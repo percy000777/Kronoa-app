@@ -1,186 +1,80 @@
-import {initializeApp} from 'firebase/app';
-import {
-  createUserWithEmailAndPassword,
-  getAuth,
-  GoogleAuthProvider,
-  onAuthStateChanged,
-  signInWithCredential,
-  signInWithEmailAndPassword,
-  signInWithPopup,
-  type User,
-} from 'firebase/auth';
-import firebaseConfig from '../../firebase-applet-config.json';
-import {isNativeCapacitorApp} from '../utils/appUrls';
+name: Compilar Apps Nativas KRONOS (Android APK, Windows EXE)
 
-export const app = initializeApp(firebaseConfig);
-export const auth = getAuth(app);
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
 
-const WEB_CLIENT_ID =
-  '593128564555-tl68kft2vq9p88isglfddmnilfg7avai.apps.googleusercontent.com';
+jobs:
+  build-android-apk:
+    name: Android APK (.apk)
+    runs-on: ubuntu-latest
+    env:
+      WEB_CLIENT_ID: 593128564555-tl68kft2vq9p88isglfddmnilfg7avai.apps.googleusercontent.com
+    steps:
+      - name: Descargar codigo
+        uses: actions/checkout@v4
 
-const googleProvider = new GoogleAuthProvider();
-googleProvider.setCustomParameters({prompt: 'select_account'});
+      - name: Instalar Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
 
-let isSigningIn = false;
-let nativeGoogleInitialized = false;
+      - name: Instalar Java 21 (Android Gradle)
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
 
-interface CapacitorGoogleAuthPlugin {
-  initialize: (options?: {
-    clientId?: string;
-    scopes?: string[];
-    grantOfflineAccess?: boolean;
-  }) => Promise<void>;
-  signIn: () => Promise<{
-    authentication?: {idToken?: string; accessToken?: string};
-    idToken?: string;
-  }>;
-  signOut: () => Promise<void>;
-}
+      - name: Instalar dependencias y configurar GoogleAuth en Capacitor
+        run: |
+          npm install --legacy-peer-deps
+          npm install --no-save @capacitor/core @capacitor/cli @capacitor/android @codetrix-studio/capacitor-google-auth
+          node -e "const fs=require('fs');const id=process.env.WEB_CLIENT_ID;let c=fs.existsSync('capacitor.config.json')?JSON.parse(fs.readFileSync('capacitor.config.json','utf8')):{};c.appId=c.appId||'com.kronos.flotas';c.appName=c.appName||'KRONOS';c.webDir='dist';c.plugins=c.plugins||{};c.plugins.GoogleAuth={scopes:['profile','email'],serverClientId:id,forceCodeForRefreshToken:true};fs.writeFileSync('capacitor.config.json',JSON.stringify(c,null,2));if(fs.existsSync('capacitor.config.ts'))fs.unlinkSync('capacitor.config.ts');"
+          npm run build
 
-function getNativeGooglePlugin(): CapacitorGoogleAuthPlugin | null {
-  if (typeof window === 'undefined') return null;
-  const cap = (
-    window as unknown as {
-      Capacitor?: {Plugins?: {GoogleAuth?: CapacitorGoogleAuthPlugin}};
-    }
-  ).Capacitor;
-  return cap?.Plugins?.GoogleAuth || null;
-}
+      - name: Configurar Capacitor Android, Permisos y Google Sign-In Nativo
+        run: |
+          npx cap add android
+          node -e "const fs=require('fs');const mp='android/app/src/main/AndroidManifest.xml';let x=fs.readFileSync(mp,'utf8');['CAMERA','FLASHLIGHT','ACCESS_NETWORK_STATE'].forEach(p=>{const t='<uses-permission android:name=\"android.permission.'+p+'\" />';if(!x.includes(t))x=x.replace('<uses-permission android:name=\"android.permission.INTERNET\" />','<uses-permission android:name=\"android.permission.INTERNET\" />\n    '+t);});fs.writeFileSync(mp,x);const sp='android/app/src/main/res/values/strings.xml';if(fs.existsSync(sp)){let s=fs.readFileSync(sp,'utf8');if(!s.includes('server_client_id')){s=s.replace('</resources>','    <string name=\"server_client_id\">'+process.env.WEB_CLIENT_ID+'</string>\n</resources>');fs.writeFileSync(sp,s);}}"
+          npx cap sync android
 
-export const initAuth = (
-  onAuthSuccess?: (user: User) => void,
-  onAuthFailure?: () => void
-) => {
-  return onAuthStateChanged(auth, (user: User | null) => {
-    if (user) {
-      if (!isSigningIn) {
-        onAuthSuccess?.(user);
-      }
-    } else {
-      onAuthFailure?.();
-    }
-  });
-};
+      - name: Compilar APK Instalable
+        working-directory: android
+        run: ./gradlew assembleDebug
 
-export const emailSignIn = async (
-  email: string,
-  password: string,
-  isRegister = false
-): Promise<{user: User}> => {
-  try {
-    isSigningIn = true;
-    const cleanEmail = email.trim().toLowerCase();
-    const result = isRegister
-      ? await createUserWithEmailAndPassword(auth, cleanEmail, password)
-      : await signInWithEmailAndPassword(auth, cleanEmail, password);
-    return {user: result.user};
-  } catch (error: unknown) {
-    const code = (error as {code?: string})?.code || '';
-    if (
-      code === 'auth/invalid-credential' ||
-      code === 'auth/wrong-password' ||
-      code === 'auth/user-not-found'
-    ) {
-      throw new Error('Correo o contraseña incorrectos.');
-    }
-    if (code === 'auth/email-already-in-use') {
-      throw new Error('Este correo ya está registrado. Inicia sesión con tu contraseña.');
-    }
-    if (code === 'auth/weak-password') {
-      throw new Error('La contraseña debe tener al menos 6 caracteres.');
-    }
-    throw error;
-  } finally {
-    isSigningIn = false;
-  }
-};
+      - name: Publicar KRONOS-Android.apk
+        uses: actions/upload-artifact@v4
+        with:
+          name: KRONOS-Android-APK
+          path: android/app/build/outputs/apk/debug/app-debug.apk
 
-export const googleSignIn = async (): Promise<{user: User}> => {
-  if (isNativeCapacitorApp()) {
-    try {
-      isSigningIn = true;
-      const googlePlugin = getNativeGooglePlugin();
-      if (!googlePlugin) {
-        throw new Error(
-          'El módulo nativo de Google Sign-In no está disponible en esta compilación del APK.'
-        );
-      }
-      if (!nativeGoogleInitialized) {
-        await googlePlugin.initialize({
-          clientId: WEB_CLIENT_ID,
-          scopes: ['profile', 'email'],
-          grantOfflineAccess: true,
-        });
-        nativeGoogleInitialized = true;
-      }
-      const googleUser = await googlePlugin.signIn();
-      const idToken =
-        googleUser?.authentication?.idToken || googleUser?.idToken;
-      if (!idToken) {
-        throw new Error(
-          'Google no devolvió el token de sesión (idToken). Verifica la huella SHA-1 en Firebase.'
-        );
-      }
-      const credential = GoogleAuthProvider.credential(idToken);
-      const result = await signInWithCredential(auth, credential);
-      return {user: result.user};
-    } catch (error: unknown) {
-      const msg = error instanceof Error ? error.message : String(error);
-      if (msg.includes('12501') || msg.toLowerCase().includes('cancel')) {
-        throw new Error('Se canceló la selección de cuenta de Google.');
-      }
-      if (msg.includes('10') || msg.includes('12500')) {
-        throw new Error(
-          'Error de configuración SHA-1 / Web Client ID en Firebase Console para com.kronos.flotas.'
-        );
-      }
-      throw new Error(`No se pudo iniciar sesión con Google en Android: ${msg}`);
-    } finally {
-      isSigningIn = false;
-    }
-  }
+  build-windows-exe:
+    name: Windows Instalador (.exe)
+    runs-on: windows-latest
+    steps:
+      - name: Descargar codigo
+        uses: actions/checkout@v4
 
-  try {
-    isSigningIn = true;
-    const result = await signInWithPopup(auth, googleProvider);
-    return {user: result.user};
-  } catch (error: unknown) {
-    const code = (error as {code?: string})?.code || '';
-    if (code === 'auth/popup-blocked') {
-      throw new Error(
-        'El navegador bloqueó la ventana de Google. Permite ventanas emergentes o abre el enlace en Google Chrome.'
-      );
-    }
-    if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
-      throw new Error('Se cerró la ventana de Google antes de completar el inicio de sesión.');
-    }
-    if (code === 'auth/unauthorized-domain') {
-      throw new Error(
-        'Falta autorizar este dominio en Firebase Console → Authentication → Settings → Authorized domains.'
-      );
-    }
-    if (code === 'auth/operation-not-allowed') {
-      throw new Error(
-        'Falta activar el proveedor Google en Firebase Console → Authentication → Sign-in method.'
-      );
-    }
-    if (code === 'auth/network-request-failed') {
-      throw new Error('Error de red al conectar con Google Auth. Verifica tu conexión a internet.');
-    }
-    throw error;
-  } finally {
-    isSigningIn = false;
-  }
-};
+      - name: Instalar Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
 
-export const logout = async () => {
-  if (isNativeCapacitorApp()) {
-    try {
-      const googlePlugin = getNativeGooglePlugin();
-      await googlePlugin?.signOut();
-    } catch {
-      // ignore native signOut error
-    }
-  }
-  await auth.signOut();
-};
+      - name: Compilar Frontend y Servidor Local para Windows
+        run: |
+          npm install --legacy-peer-deps
+          npm run build
+          npx esbuild server.ts --bundle --platform=node --format=cjs --outfile=electron/server.bundle.cjs --external:vite
+
+      - name: Empaquetar Windows Setup.exe y Portable.exe
+        run: |
+          npm install --no-save electron electron-builder
+          npx electron-builder --win --x64 --config electron-builder.json --publish never
+
+      - name: Publicar Instaladores Windows (.exe)
+        uses: actions/upload-artifact@v4
+        with:
+          name: KRONOS-Windows-EXE
+          path: |
+            release/*.exe
