@@ -420,7 +420,7 @@ export const ControlTab: React.FC<ControlTabProps> = ({
     setPinError(null);
     setVerifyingPin(true);
     try {
-      const res = await fetch('/api/pin/verify', {
+      const res = await fetch(apiUrl('/api/pin/verify'), {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({

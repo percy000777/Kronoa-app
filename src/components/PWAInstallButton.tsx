@@ -7,6 +7,7 @@ import {
   Download,
   ExternalLink,
   MonitorSmartphone,
+  RefreshCw,
   Smartphone,
   X,
 } from 'lucide-react';
@@ -21,6 +22,7 @@ import {
 interface PWAInstallButtonProps {
   sharedAppUrl?: string;
   customPublicUrl?: string;
+  apkDownloadUrl?: string;
   compactMobile?: boolean;
   fullWidth?: boolean;
   label?: string;
@@ -31,15 +33,19 @@ interface PWAInstallButtonProps {
 export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
   sharedAppUrl,
   customPublicUrl,
+  apkDownloadUrl,
   compactMobile = false,
   fullWidth = false,
   label,
   variant = 'button',
   dismissible = false,
 }) => {
-  const {isInstallable, isInstalled, isIOS, swReady, install} = usePWAInstall();
+  const {isInstallable, isInstalled, isIOS, isAndroid, swReady, install, refreshServiceWorker} =
+    usePWAInstall();
   const [showGuide, setShowGuide] = useState(false);
   const [copiedUrl, setCopiedUrl] = useState(false);
+  const [checkingSw, setCheckingSw] = useState(false);
+  const [swCheckMsg, setSwCheckMsg] = useState<string | null>(null);
   const [dismissed, setDismissed] = useState(() => {
     if (!dismissible || typeof sessionStorage === 'undefined') return false;
     try {
@@ -56,6 +62,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
   const publicUrl = getPublicShareUrl(sharedAppUrl, customPublicUrl);
   const needsExternalOpen = isInIframe || inAppBrowser;
   const usingAiStudioDomain = isAiStudioUrl(publicUrl || currentHref);
+  const cleanApkUrl = (apkDownloadUrl || '').trim();
 
   const handleCopyUrl = async () => {
     try {
@@ -73,12 +80,31 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
 
   const readyDirectInstall = isInstallable && !needsExternalOpen;
 
-  const triggerInstall = () => {
+  const triggerInstall = async () => {
     if (readyDirectInstall) {
-      void install();
+      const accepted = await install();
+      if (!accepted) {
+        setShowGuide(true);
+      }
     } else {
       setShowGuide(true);
     }
+  };
+
+  const handleCheckPwa = async () => {
+    setCheckingSw(true);
+    setSwCheckMsg(null);
+    const updated = await refreshServiceWorker();
+    setCheckingSw(false);
+    if (isInstallable) {
+      void install();
+      return;
+    }
+    setSwCheckMsg(
+      updated
+        ? 'Motor PWA activo. Si Chrome no abre la ventana automática (porque antes se cerró o hay otro acceso), usa el menú ⋮ arriba a la derecha → "Agregar a la pantalla principal" → "Instalar aplicación".'
+        : 'Abre este enlace en Google Chrome (no en WhatsApp) y usa el menú ⋮ → "Instalar aplicación".'
+    );
   };
 
   const handleDismiss = () => {
@@ -187,9 +213,9 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
                   className="h-12 w-12 rounded-2xl border border-zinc-200 shadow-sm shrink-0"
                 />
                 <div>
-                  <h3 className="text-base font-bold text-zinc-900">Instalar KRONOS con su Ícono</h3>
+                  <h3 className="text-base font-bold text-zinc-900">Instalar KRONOS como App</h3>
                   <p className="text-xs text-zinc-600">
-                    Para abrir sin la barra de Google/Chrome y funcionar offline.
+                    Para abrir sin barra de Chrome/Google y trabajar Offline.
                   </p>
                 </div>
               </div>
@@ -290,6 +316,28 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
               </div>
             )}
 
+            {cleanApkUrl && isAndroid && (
+              <div className="mt-3 rounded-xl border border-emerald-300 bg-emerald-50 p-3 space-y-2 text-xs text-emerald-950">
+                <div className="font-extrabold flex items-center gap-1.5">
+                  <Smartphone className="h-4 w-4 text-emerald-700" />
+                  <span>Instalador Directo Android (.APK)</span>
+                </div>
+                <p className="leading-relaxed text-emerald-900">
+                  Si Chrome no te muestra &ldquo;Instalar aplicación&rdquo;, descarga e instala el APK oficial
+                  de KRONOS directamente en tu celular:
+                </p>
+                <a
+                  href={cleanApkUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex min-h-[40px] w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-extrabold text-white hover:bg-emerald-700"
+                >
+                  <Download className="h-4 w-4" />
+                  <span>Descargar KRONOS.apk</span>
+                </a>
+              </div>
+            )}
+
             {isIOS ? (
               <div className="mt-3 rounded-xl border border-zinc-200 bg-zinc-50 p-3 text-xs text-zinc-700 space-y-1">
                 <div className="font-bold text-zinc-900">iPhone / iPad (Safari):</div>
@@ -301,21 +349,30 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
               <div className="mt-3 rounded-xl border border-zinc-200 bg-zinc-50 p-3 text-xs text-zinc-700 space-y-1.5">
                 <div className="font-bold text-zinc-900 flex items-center gap-1.5">
                   <MonitorSmartphone className="h-4 w-4 text-emerald-700" />
-                  <span>Celular Android y PC (Chrome):</span>
+                  <span>Cómo instalar desde Chrome (Android y PC):</span>
                 </div>
                 <p>
-                  1. Abre el enlace directo en <strong>Google Chrome</strong> (si ya instalaste antes un
-                  acceso con barra de Google, bórralo primero de tu pantalla).
+                  1. Si instalaste antes un acceso directo viejo, bórralo primero de tu pantalla.
                 </p>
                 <p>
-                  2. Toca el menú <strong>⋮</strong> (arriba a la derecha) →{' '}
-                  <strong>Agregar a la pantalla principal</strong> → elige{' '}
-                  <strong>Instalar aplicación</strong> (NO elijas &ldquo;Crear acceso directo&rdquo;).
+                  2. Toca el menú <strong>⋮</strong> de Chrome (arriba a la derecha, junto a la barra de
+                  direcciones) → <strong>Agregar a la pantalla principal</strong> →{' '}
+                  <strong>Instalar aplicación</strong>.
                 </p>
                 <p>
                   3. En <strong>PC</strong>: haz clic en el ícono de instalar en la barra superior derecha
                   o <strong>⋮ → Guardar y compartir → Instalar página como aplicación</strong>.
                 </p>
+                <p className="text-[11px] text-zinc-500 pt-1 border-t border-zinc-200">
+                  Nota: Chrome oculta el botón automático por seguridad si la invitación se cerró antes; desde
+                  el menú <strong>⋮ → Instalar aplicación</strong> siempre instala directo con el ícono KRONOS.
+                </p>
+              </div>
+            )}
+
+            {swCheckMsg && (
+              <div className="mt-3 rounded-xl border border-sky-200 bg-sky-50 p-3 text-xs text-sky-950 leading-relaxed">
+                {swCheckMsg}
               </div>
             )}
 
@@ -323,18 +380,24 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
               {!needsExternalOpen && !isIOS && (
                 <button
                   type="button"
+                  disabled={checkingSw}
                   onClick={() => {
                     if (readyDirectInstall) {
                       void install();
                     } else {
-                      window.location.reload();
+                      void handleCheckPwa();
                     }
                   }}
-                  className="flex-1 rounded-xl bg-emerald-600 py-2.5 px-3 text-xs font-extrabold text-white hover:bg-emerald-700"
+                  className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 py-2.5 px-3 text-xs font-extrabold text-white hover:bg-emerald-700 disabled:opacity-60"
                 >
-                  {readyDirectInstall
-                    ? 'Instalar Ahora en Pantalla'
-                    : 'Recargar para Activar Instalación'}
+                  <RefreshCw className={`h-3.5 w-3.5 ${checkingSw ? 'animate-spin' : ''}`} />
+                  <span>
+                    {readyDirectInstall
+                      ? 'Instalar Ahora en Pantalla'
+                      : checkingSw
+                      ? 'Verificando...'
+                      : 'Verificar Motor PWA'}
+                  </span>
                 </button>
               )}
               <button

@@ -12,7 +12,15 @@ export default defineConfig(() => {
       tailwindcss(),
       VitePWA({
         registerType: 'autoUpdate',
-        includeAssets: [],
+        includeAssets: [
+          'favicon.ico',
+          'apple-touch-icon.png',
+          'icon.svg',
+          'kronos-icon-192.png',
+          'kronos-icon-512.png',
+          'kronos-icon-maskable-192.png',
+          'kronos-icon-maskable-512.png',
+        ],
         manifest: {
           id: '/',
           lang: 'es-PE',
@@ -23,9 +31,12 @@ export default defineConfig(() => {
           theme_color: '#09090b',
           background_color: '#09090b',
           display: 'standalone',
+          display_override: ['standalone', 'minimal-ui'],
           orientation: 'any',
           start_url: '/',
           scope: '/',
+          prefer_related_applications: false,
+          categories: ['business', 'productivity', 'utilities'],
           shortcuts: [
             {
               name: 'Escanear DNI',
@@ -82,15 +93,14 @@ export default defineConfig(() => {
           clientsClaim: true,
           cleanupOutdatedCaches: true,
           navigateFallback: '/index.html',
-          navigateFallbackDenylist: [/^\/api\//, /^\/privacidad/, /^\/terminos/, /^\/__/],
-          globPatterns: ['**/*.{js,css,html,ico,svg,woff,woff2}', 'apple-touch-icon.png'],
+          navigateFallbackDenylist: [/^\/api\//, /^\/privacidad/, /^\/terminos/, /^\/\.well-known\//, /^\/__/],
+          globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
           globIgnores: [
             '**/assets/aistudio/**',
             '**/src/assets/**',
+            '**/kronos-titan-backdrop.jpg',
             '**/pwa-*.png',
             '**/kronos-apple-touch.png',
-            '**/kronos-icon-*.png',
-            '**/manifest.webmanifest',
             '**/*gabyt*',
             '**/*gaby_t*',
           ],

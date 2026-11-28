@@ -1,4 +1,5 @@
 import type {CachedDniRecord, RosterMember} from '../types';
+import {apiUrl} from '../utils/appUrls';
 import {auth} from './googleAuth';
 import {getCachedDniLocal, putCachedDniLocal} from './offlineDb';
 
@@ -84,7 +85,7 @@ export async function resolveDniZeroToken(
       const idToken = await auth.currentUser?.getIdToken(forceRefreshToken).catch(() => '');
       const headers: Record<string, string> = {};
       if (idToken) headers.Authorization = `Bearer ${idToken}`;
-      return fetch(`/api/dni/${dni}`, {
+      return fetch(apiUrl(`/api/dni/${dni}`), {
         headers,
         signal:
           typeof AbortSignal !== 'undefined' && AbortSignal.timeout
@@ -155,7 +156,7 @@ export async function saveDniEverywhere(record: CachedDniRecord, isOnline: boole
     const idToken = await auth.currentUser?.getIdToken().catch(() => '');
     const headers: Record<string, string> = {'Content-Type': 'application/json'};
     if (idToken) headers.Authorization = `Bearer ${idToken}`;
-    fetch('/api/cache/dni', {
+    fetch(apiUrl('/api/cache/dni'), {
       method: 'POST',
       headers,
       body: JSON.stringify({record}),

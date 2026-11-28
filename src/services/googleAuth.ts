@@ -1,12 +1,15 @@
 import {initializeApp} from 'firebase/app';
 import {
   getAuth,
+  getRedirectResult,
   GoogleAuthProvider,
   onAuthStateChanged,
   signInWithPopup,
+  signInWithRedirect,
   type User,
 } from 'firebase/auth';
 import firebaseConfig from '../../firebase-applet-config.json';
+import {isNativeCapacitorApp} from '../utils/appUrls';
 
 export const app = initializeApp(firebaseConfig);
 export const auth = getAuth(app);
@@ -20,6 +23,7 @@ export const initAuth = (
   onAuthSuccess?: (user: User) => void,
   onAuthFailure?: () => void
 ) => {
+  void getRedirectResult(auth).catch(() => {});
   return onAuthStateChanged(auth, (user: User | null) => {
     if (user) {
       if (!isSigningIn) {
@@ -38,6 +42,15 @@ export const googleSignIn = async (): Promise<{user: User}> => {
     return {user: result.user};
   } catch (error: unknown) {
     const code = (error as {code?: string})?.code || '';
+    if (
+      isNativeCapacitorApp() &&
+      (code === 'auth/popup-blocked' ||
+        code === 'auth/operation-not-supported-in-this-environment' ||
+        code === 'auth/cancelled-popup-request')
+    ) {
+      await signInWithRedirect(auth, googleProvider);
+      throw new Error('Redirigiendo a Google para completar el acceso...');
+    }
     if (code === 'auth/popup-blocked') {
       throw new Error(
         'El navegador bloqueó la ventana de Google. Permite ventanas emergentes o abre el enlace en Google Chrome.'

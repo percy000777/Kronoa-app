@@ -116,7 +116,7 @@ export const CompanyLicensesPanel: React.FC<CompanyLicensesPanelProps> = ({
 
       const idToken = await auth.currentUser?.getIdToken().catch(() => '');
       if (idToken) {
-        const res = await fetch('/api/domain', {
+        const res = await fetch(apiUrl('/api/domain'), {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',

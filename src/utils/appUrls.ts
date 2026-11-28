@@ -68,3 +68,66 @@ export function isEmbeddedInAppBrowser(): boolean {
   const ua = navigator.userAgent || '';
   return /WhatsApp|FBAN|FBAV|Instagram|Line\/|wv\)/i.test(ua);
 }
+
+const DEFAULT_APK_BACKEND_URL = 'https://kronoa-app.onrender.com';
+const SERVER_URL_STORAGE_KEY = 'kronos_server_url';
+
+export function isNativeCapacitorApp(): boolean {
+  if (typeof window === 'undefined') return false;
+  const cap = (window as unknown as {Capacitor?: {isNativePlatform?: () => boolean}}).Capacitor;
+  if (typeof cap?.isNativePlatform === 'function') {
+    try {
+      return Boolean(cap.isNativePlatform());
+    } catch {
+      // ignore
+    }
+  }
+  if (window.location.protocol === 'capacitor:' || window.location.protocol === 'file:') {
+    return true;
+  }
+  if (
+    window.location.hostname === 'localhost' &&
+    !window.location.port &&
+    typeof navigator !== 'undefined' &&
+    /Android|iPhone|iPad|iPod/i.test(navigator.userAgent || '')
+  ) {
+    return true;
+  }
+  return false;
+}
+
+export function setBackendBaseUrl(rawUrl: string): void {
+  if (typeof localStorage === 'undefined') return;
+  const cleaned = (rawUrl || '').trim().replace(/\/+$/, '');
+  try {
+    if (cleaned && /^https?:\/\//i.test(cleaned)) {
+      localStorage.setItem(SERVER_URL_STORAGE_KEY, cleaned);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function getBackendBaseUrl(): string {
+  if (!isNativeCapacitorApp()) return '';
+  try {
+    const saved = localStorage.getItem(SERVER_URL_STORAGE_KEY)?.trim();
+    if (saved && /^https?:\/\//i.test(saved)) {
+      return saved.replace(/\/+$/, '');
+    }
+  } catch {
+    // ignore
+  }
+  const envBase = (import.meta.env?.VITE_KRONOS_API_BASE_URL || '').trim();
+  if (envBase && /^https?:\/\//i.test(envBase)) {
+    return envBase.replace(/\/+$/, '');
+  }
+  return DEFAULT_APK_BACKEND_URL;
+}
+
+export function apiUrl(path: string): string {
+  const cleanPath = path.startsWith('/') ? path : `/${path}`;
+  const base = getBackendBaseUrl();
+  return base ? `${base}${cleanPath}` : cleanPath;
+}
+

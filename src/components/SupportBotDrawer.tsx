@@ -110,7 +110,7 @@ export const SupportBotDrawer: React.FC<SupportBotDrawerProps> = ({
     }
 
     try {
-      const res = await fetch('/api/support/chat', {
+      const res = await fetch(apiUrl('/api/support/chat'), {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({

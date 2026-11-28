@@ -67,7 +67,7 @@ if (!self.define) {
     });
   };
 }
-define(['./workbox-0f6cd090'], (function (workbox) { 'use strict';
+define(['./workbox-afac4cd2'], (function (workbox) { 'use strict';
 
   self.skipWaiting();
   workbox.clientsClaim();
@@ -78,19 +78,19 @@ define(['./workbox-0f6cd090'], (function (workbox) { 'use strict';
    */
   workbox.precacheAndRoute([{
     "url": "/index.html",
-    "revision": "0.123ogktvtdo"
+    "revision": "0.llpjvuflvog"
   }], {});
   workbox.cleanupOutdatedCaches();
   workbox.registerRoute(new workbox.NavigationRoute(workbox.createHandlerBoundToURL("/index.html"), {
     allowlist: [/^\/$/],
     denylist: [/^\/api\//, /^\/privacidad/, /^\/terminos/, /^\/__/]
   }));
-  workbox.registerRoute(({
-    request
-  }) => request.mode === "navigate", new workbox.NetworkFirst({
-    "cacheName": "kronos-pages-cache",
-    "networkTimeoutSeconds": 4,
-    plugins: [new workbox.CacheableResponsePlugin({
+  workbox.registerRoute(/\.(?:jpg|jpeg|png|webp)$/i, new workbox.CacheFirst({
+    "cacheName": "kronos-images-cache",
+    plugins: [new workbox.ExpirationPlugin({
+      maxEntries: 30,
+      maxAgeSeconds: 7776000
+    }), new workbox.CacheableResponsePlugin({
       statuses: [0, 200]
     })]
   }), 'GET');

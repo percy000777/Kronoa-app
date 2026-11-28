@@ -1,4 +1,5 @@
-import {useEffect, useState} from 'react';
+import {useCallback, useEffect, useState} from 'react';
+import {isNativeCapacitorApp} from '../utils/appUrls';
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -14,16 +15,23 @@ export function usePWAInstall() {
     );
   });
   const [isInstalled, setIsInstalled] = useState(false);
+  const [isNativeApp, setIsNativeApp] = useState(false);
   const [isIOS, setIsIOS] = useState(false);
+  const [isAndroid, setIsAndroid] = useState(false);
   const [swReady, setSwReady] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
     return Boolean((window as unknown as {__kronosSwReady?: boolean}).__kronosSwReady);
   });
 
   useEffect(() => {
+    const native = isNativeCapacitorApp();
+    setIsNativeApp(native);
+
     const checkStandalone = () =>
+      native ||
       window.matchMedia('(display-mode: fullscreen)').matches ||
       window.matchMedia('(display-mode: standalone)').matches ||
+      window.matchMedia('(display-mode: minimal-ui)').matches ||
       (window.navigator as unknown as {standalone?: boolean}).standalone === true;
 
     const updateInstalledState = () => setIsInstalled(checkStandalone());
@@ -36,11 +44,15 @@ export function usePWAInstall() {
 
     const userAgent = window.navigator.userAgent.toLowerCase();
     setIsIOS(/iphone|ipad|ipod/.test(userAgent));
+    setIsAndroid(/android/.test(userAgent));
 
-    if ('serviceWorker' in navigator) {
+    const handleControllerChange = () => setSwReady(true);
+
+    if (!native && 'serviceWorker' in navigator) {
       if (navigator.serviceWorker.controller) {
         setSwReady(true);
       }
+      navigator.serviceWorker.addEventListener?.('controllerchange', handleControllerChange);
       void navigator.serviceWorker
         .getRegistration()
         .then((reg) => {
@@ -93,6 +105,9 @@ export function usePWAInstall() {
     return () => {
       mqStandalone.removeEventListener?.('change', updateInstalledState);
       mqFullscreen.removeEventListener?.('change', updateInstalledState);
+      if ('serviceWorker' in navigator) {
+        navigator.serviceWorker.removeEventListener?.('controllerchange', handleControllerChange);
+      }
       window.removeEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
       window.removeEventListener('kronos-install-ready', handleReady);
       window.removeEventListener('kronos-sw-ready', handleSwReady);
@@ -114,11 +129,32 @@ export function usePWAInstall() {
     return false;
   };
 
+  const refreshServiceWorker = useCallback(async (): Promise<boolean> => {
+    if (!('serviceWorker' in navigator)) return false;
+    try {
+      const reg = await navigator.serviceWorker.getRegistration();
+      if (reg) {
+        await reg.update();
+        if (reg.waiting) {
+          reg.waiting.postMessage({type: 'SKIP_WAITING'});
+        }
+        setSwReady(true);
+        return true;
+      }
+      return false;
+    } catch {
+      return false;
+    }
+  }, []);
+
   return {
     isInstallable: Boolean(deferredPrompt),
     isInstalled,
+    isNativeApp,
     isIOS,
+    isAndroid,
     swReady,
     install,
+    refreshServiceWorker,
   };
 }
