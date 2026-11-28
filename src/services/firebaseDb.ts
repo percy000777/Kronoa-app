@@ -106,7 +106,16 @@ export function handleFirestoreError(
     path,
   };
   console.error('Firestore Error: ', JSON.stringify(errInfo));
-  throw new Error(JSON.stringify(errInfo));
+  const rawMsg = errInfo.error;
+  if (rawMsg.toLowerCase().includes('permission') || rawMsg.includes('PERMISSION_DENIED')) {
+    throw new Error(
+      `Sin permiso en Firebase (${path || operationType}). Verifica haber iniciado sesión con tu cuenta autorizada y tener actualizadas las reglas de Firestore.`
+    );
+  }
+  if (rawMsg.toLowerCase().includes('offline') || rawMsg.toLowerCase().includes('unavailable')) {
+    throw new Error('Sin conexión estable a Firebase. Tus datos quedan guardados en modo local.');
+  }
+  throw new Error(rawMsg);
 }
 
 export async function testFirestoreConnection(): Promise<void> {
@@ -1263,9 +1272,23 @@ export async function syncBusToFirestore(
       120,
       OWNER_ADMIN_EMAIL
     );
+    const resolvedCompanyId = clampStr(
+      bus.companyId || String(existingData?.companyId || ''),
+      128
+    );
+    const resolvedEffectiveCompanyOwner = clampStr(
+      (
+        bus.companyOwnerEmail ||
+        companyOwnerEmail ||
+        String(existingData?.companyOwnerEmail || '')
+      ).toLowerCase(),
+      120
+    );
     const optionalCompanyFields: Record<string, string> = {};
-    if (bus.companyId) optionalCompanyFields.companyId = clampStr(bus.companyId, 128);
-    if (resolvedCompanyOwner) optionalCompanyFields.companyOwnerEmail = resolvedCompanyOwner;
+    if (resolvedCompanyId) optionalCompanyFields.companyId = resolvedCompanyId;
+    if (resolvedEffectiveCompanyOwner) {
+      optionalCompanyFields.companyOwnerEmail = resolvedEffectiveCompanyOwner;
+    }
 
     const payload = {
       plate: clampStr(normalizedBus.plate.toUpperCase(), 20, 'BUS-01'),

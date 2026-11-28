@@ -251,6 +251,7 @@ export default function App() {
     DEFAULT_PLATFORM_SETTINGS
   );
   const [companies, setCompanies] = useState<CompanyLicense[]>([]);
+  const [companiesLoaded, setCompaniesLoaded] = useState(false);
   const [driverInvites, setDriverInvites] = useState<DriverInvite[]>([]);
 
   // Confirmación de compra del Dueño Comprador (correo Google + código emitido por el Creador)
@@ -760,6 +761,7 @@ export default function App() {
         setMyGrant(null);
         setGrantResolved(false);
         setCompanies([]);
+        setCompaniesLoaded(false);
         setCloudBusesLoaded(false);
         setConfirmEmailInput('');
         setConfirmCodeInput('');
@@ -847,7 +849,19 @@ export default function App() {
     const email = user.email.toLowerCase();
 
     unsubs.push(subscribePlatformSettings(setPlatformSettings, () => {}));
-    unsubs.push(subscribeCompanies(email, isCreator, setCompanies, () => {}));
+    unsubs.push(
+      subscribeCompanies(
+        email,
+        isCreator,
+        (nextCompanies) => {
+          setCompanies(nextCompanies);
+          setCompaniesLoaded(true);
+        },
+        () => {
+          setCompaniesLoaded(true);
+        }
+      )
+    );
 
     unsubs.push(
       subscribeDailyRecords(
@@ -995,6 +1009,7 @@ export default function App() {
     if (
       loadingLocal ||
       !cloudBusesLoaded ||
+      !companiesLoaded ||
       !user ||
       !isAdmin ||
       !isOnline ||
@@ -1002,6 +1017,9 @@ export default function App() {
       buses.length === 0 ||
       initialBusCloudPushRef.current
     ) {
+      return;
+    }
+    if (!isCreator && !activeCompany?.id) {
       return;
     }
     initialBusCloudPushRef.current = true;
@@ -1029,13 +1047,16 @@ export default function App() {
             setActiveBusId(scopedId);
             busesToPush = [migratedBus];
           } else {
-            busesToPush = buses.map((b) => ({
-              ...b,
-              companyId: b.companyId || activeCompany.id,
-              companyOwnerEmail: b.companyOwnerEmail || activeCompany.ownerEmail,
-            }));
+            busesToPush = buses
+              .filter((b) => b.id !== 'bus_principal' || Boolean(b.companyId))
+              .map((b) => ({
+                ...b,
+                companyId: b.companyId || activeCompany.id,
+                companyOwnerEmail: b.companyOwnerEmail || activeCompany.ownerEmail,
+              }));
           }
         }
+        if (busesToPush.length === 0) return;
         await syncAllBusesToFirestore(
           busesToPush,
           user.uid,
@@ -1051,6 +1072,7 @@ export default function App() {
   }, [
     loadingLocal,
     cloudBusesLoaded,
+    companiesLoaded,
     user,
     isAdmin,
     isCreator,
@@ -1361,12 +1383,15 @@ export default function App() {
   };
 
   const persistBusUpdate = async (savedBus: BusUnit, makeActive = true) => {
+    const resolvedCompanyId = savedBus.companyId || activeCompany?.id || myGrant?.companyId;
+    const resolvedCompanyOwner =
+      savedBus.companyOwnerEmail || activeCompany?.ownerEmail || myGrant?.companyOwnerEmail;
     const taggedBus: BusUnit = {
       ...savedBus,
       ownerUid: savedBus.ownerUid || user?.uid || '',
       creatorEmail: savedBus.creatorEmail || user?.email?.toLowerCase() || OWNER_ADMIN_EMAIL,
-      companyId: savedBus.companyId || activeCompany?.id,
-      companyOwnerEmail: savedBus.companyOwnerEmail || activeCompany?.ownerEmail,
+      companyId: resolvedCompanyId,
+      companyOwnerEmail: resolvedCompanyOwner,
     };
     if (user && isOnline && !isLicenseBlocked) {
       const hasPermissionToPush =
@@ -1378,7 +1403,7 @@ export default function App() {
           scopedAccessGrants,
           user.email || OWNER_ADMIN_EMAIL,
           ownerDesignation?.ownerEmail,
-          taggedBus.companyOwnerEmail || activeCompany?.ownerEmail
+          resolvedCompanyOwner
         );
       }
     }
@@ -1414,9 +1439,16 @@ export default function App() {
   ) => {
     const existing = editingId ? buses.find((b) => b.id === editingId) : undefined;
     const currentUserEmail = (user?.email || '').trim().toLowerCase();
+    const resolvedCompanyId = existing?.companyId || activeCompany?.id || myGrant?.companyId;
+    const resolvedCompanyOwner =
+      existing?.companyOwnerEmail || activeCompany?.ownerEmail || myGrant?.companyOwnerEmail;
+    const newBusId =
+      resolvedCompanyId && !isCreator
+        ? `bus_${sanitizeId(resolvedCompanyId).slice(0, 24)}_${Date.now().toString(36)}`
+        : `bus_${Date.now()}`;
 
     const nextBus: BusUnit = {
-      id: existing?.id || `bus_${Date.now()}`,
+      id: existing?.id || newBusId,
       plate: data.plate,
       vehicleType: data.vehicleType ?? existing?.vehicleType ?? '',
       driverName: data.driverName,
@@ -1424,8 +1456,8 @@ export default function App() {
       driverLicense: data.driverLicense ?? existing?.driverLicense ?? '',
       driverEmail: data.driverEmail,
       creatorEmail: existing?.creatorEmail || currentUserEmail || OWNER_ADMIN_EMAIL,
-      companyId: existing?.companyId || activeCompany?.id,
-      companyOwnerEmail: existing?.companyOwnerEmail || activeCompany?.ownerEmail,
+      companyId: resolvedCompanyId,
+      companyOwnerEmail: resolvedCompanyOwner,
       ownerUid: existing?.ownerUid || user?.uid || '',
       route: data.route,
       clientCompany: data.clientCompany,
@@ -1446,7 +1478,10 @@ export default function App() {
   };
 
   const handleDeleteBus = (bus: BusUnit) => {
-    const canDelete = isCreator ? buses.length > 1 : isCreatorOrOwner && visibleBuses.length > 1;
+    const canDelete = isCreator
+      ? buses.length > 1
+      : (isCreatorOrOwner || Boolean(myGrant?.active && myGrant.canManageBuses)) &&
+        visibleBuses.length > 1;
     if (!canDelete) {
       showToast(
         'Debe quedar al menos 1 bus activo en tu flota. Crea otro bus primero si deseas quitar este.',
@@ -1460,7 +1495,7 @@ export default function App() {
       confirmLabel: 'Eliminar Bus',
       destructive: true,
       onConfirm: async () => {
-        if (user && isAdmin && isOnline) {
+        if (user && (isAdmin || Boolean(myGrant?.active && myGrant.canManageBuses)) && isOnline) {
           try {
             await deleteBusFromFirestore(bus.id);
           } catch (err) {
@@ -1568,14 +1603,14 @@ export default function App() {
 
     setManualTransferring(true);
     try {
-      if (user && (isAdmin || myGrant?.active) && buses.length > 0) {
+      if (user && (isAdmin || Boolean(myGrant?.active && myGrant.canManageBuses)) && visibleBuses.length > 0) {
         await syncAllBusesToFirestore(
-          buses,
+          visibleBuses,
           user.uid,
           scopedAccessGrants,
           user.email || OWNER_ADMIN_EMAIL,
           ownerDesignation?.ownerEmail,
-          activeCompany?.ownerEmail
+          activeCompany?.ownerEmail || myGrant?.companyOwnerEmail
         ).catch(() => {});
       }
 
@@ -3412,7 +3447,11 @@ export default function App() {
           open={busModalOpen}
           editingBus={editingBus}
           canDelete={Boolean(
-            editingBus && (isCreator ? buses.length > 1 : isCreatorOrOwner && visibleBuses.length > 1)
+            editingBus &&
+              (isCreator
+                ? buses.length > 1
+                : (isCreatorOrOwner || effectivePermissions.canManageBuses) &&
+                  visibleBuses.length > 1)
           )}
           onDelete={handleDeleteBus}
           currentUserEmail={user?.email || ''}

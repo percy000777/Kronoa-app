@@ -87,11 +87,7 @@ export const BusModal: React.FC<BusModalProps> = ({
       setDriverName('');
       setDriverDni('');
       setDriverLicense('');
-      setDriverEmail(
-        currentUserEmail && currentUserEmail.toLowerCase() !== 'acunaalachep@gmail.com'
-          ? currentUserEmail.toLowerCase()
-          : ''
-      );
+      setDriverEmail('');
       setRoute('');
       setGaritaCheckpoint('');
       setGaritaDepartureTime('');

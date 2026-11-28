@@ -28,14 +28,30 @@ service cloud.firestore {
       return isSignedIn() && request.auth.token.email_verified == true;
     }
 
+    function tokenEmailLower() {
+      return request.auth.token.email.lower();
+    }
+
+    function isSameCallerEmail(val) {
+      return isVerified() &&
+        val is string &&
+        (val == request.auth.token.email || val == tokenEmailLower());
+    }
+
+    function isCallerInEmailList(listVal) {
+      return isVerified() &&
+        listVal is list &&
+        (request.auth.token.email in listVal || tokenEmailLower() in listVal);
+    }
+
     function isOwnerAdminEmail() {
-      return isVerified() && request.auth.token.email == 'acunaalachep@gmail.com';
+      return isVerified() && tokenEmailLower() == 'acunaalachep@gmail.com';
     }
 
     function isDesignatedOwner() {
       return isVerified() &&
         exists(/databases/$(database)/documents/owner_designation/primary) &&
-        get(/databases/$(database)/documents/owner_designation/primary).data.ownerEmail == request.auth.token.email;
+        isSameCallerEmail(get(/databases/$(database)/documents/owner_designation/primary).data.ownerEmail);
     }
 
     function isAdmin() {
@@ -50,7 +66,22 @@ service cloud.firestore {
         companyId.size() >= 1 &&
         companyId.size() <= 128 &&
         exists(/databases/$(database)/documents/companies/$(companyId)) &&
-        get(/databases/$(database)/documents/companies/$(companyId)).data.ownerEmail == request.auth.token.email;
+        isSameCallerEmail(get(/databases/$(database)/documents/companies/$(companyId)).data.ownerEmail);
+    }
+
+    function callerGrantDocId() {
+      return ('grant_' + tokenEmailLower()).replace('[^a-zA-Z0-9_-]', '_');
+    }
+
+    function isCompanyBusManager(companyId) {
+      return isVerified() &&
+        companyId is string &&
+        companyId.size() >= 1 &&
+        companyId.size() <= 128 &&
+        exists(/databases/$(database)/documents/access_grants/$(callerGrantDocId())) &&
+        get(/databases/$(database)/documents/access_grants/$(callerGrantDocId())).data.active == true &&
+        get(/databases/$(database)/documents/access_grants/$(callerGrantDocId())).data.canManageBuses == true &&
+        get(/databases/$(database)/documents/access_grants/$(callerGrantDocId())).data.companyId == companyId;
     }
 
     function optStr(data, key, maxLen) {
@@ -569,15 +600,18 @@ service cloud.firestore {
     match /companies/{companyId} {
       allow get: if isValidId(companyId) && isVerified() &&
         (isOwnerAdminEmail() ||
-          existing().ownerEmail == request.auth.token.email ||
-          request.auth.token.email in existing().memberEmails);
+          resource == null ||
+          isSameCallerEmail(existing().ownerEmail) ||
+          isCallerInEmailList(existing().memberEmails));
       allow list: if isVerified() &&
         (isOwnerAdminEmail() ||
           resource.data.ownerEmail == request.auth.token.email ||
-          request.auth.token.email in resource.data.memberEmails);
+          resource.data.ownerEmail == request.auth.token.email.lower() ||
+          request.auth.token.email in resource.data.memberEmails ||
+          request.auth.token.email.lower() in resource.data.memberEmails);
       allow create: if isValidId(companyId) && isOwnerAdminEmail() &&
         isValidCompany(incoming()) &&
-        incoming().createdByEmail == request.auth.token.email &&
+        isSameCallerEmail(incoming().createdByEmail) &&
         ((incoming().ownerEmail == '' && incoming().memberEmails.size() == 0) ||
           (incoming().ownerEmail.size() >= 5 && incoming().ownerEmail in incoming().memberEmails)) &&
         incoming().createdAt == request.time &&
@@ -604,8 +638,8 @@ service cloud.firestore {
                   existing().activationCode.size() >= 6 &&
                   incoming().activationCode == existing().activationCode &&
                   incoming().buyerConfirmed == true &&
-                  incoming().buyerConfirmedEmail == request.auth.token.email &&
-                  incoming().ownerEmail == request.auth.token.email &&
+                  isSameCallerEmail(incoming().buyerConfirmedEmail) &&
+                  isSameCallerEmail(incoming().ownerEmail) &&
                   incoming().manualSuspended == existing().manualSuspended &&
                   incoming().subscriptionEndsAt == existing().subscriptionEndsAt &&
                   incoming().diff(existing()).affectedKeys().hasOnly([
@@ -618,15 +652,15 @@ service cloud.firestore {
                   ]) &&
                   existsAfter(/databases/$(database)/documents/activation_invites/$(incoming().activationCode)) &&
                   getAfter(/databases/$(database)/documents/activation_invites/$(incoming().activationCode)).data.companyId == companyId &&
-                  getAfter(/databases/$(database)/documents/activation_invites/$(incoming().activationCode)).data.claimedByEmail == request.auth.token.email) ||
+                  isSameCallerEmail(getAfter(/databases/$(database)/documents/activation_invites/$(incoming().activationCode)).data.claimedByEmail)) ||
                 // Case 2+: Existing Company Owner (email pre-assigned by Creator)
-                (existing().ownerEmail == request.auth.token.email &&
+                (isSameCallerEmail(existing().ownerEmail) &&
                   incoming().ownerEmail == existing().ownerEmail &&
                   (
                     // Confirming purchase with Creator-issued code
                     (existing().buyerConfirmed == false &&
                       incoming().buyerConfirmed == true &&
-                      incoming().buyerConfirmedEmail == request.auth.token.email &&
+                      isSameCallerEmail(incoming().buyerConfirmedEmail) &&
                       (!('activationCode' in existing()) ||
                         existing().activationCode == '' ||
                         incoming().activationCode == existing().activationCode) &&
@@ -653,7 +687,7 @@ service cloud.firestore {
                       ]) &&
                       existsAfter(/databases/$(database)/documents/payment_claims/$(incoming().lastPaymentClaimId)) &&
                       getAfter(/databases/$(database)/documents/payment_claims/$(incoming().lastPaymentClaimId)).data.companyId == companyId &&
-                      getAfter(/databases/$(database)/documents/payment_claims/$(incoming().lastPaymentClaimId)).data.payerEmail == request.auth.token.email &&
+                      isSameCallerEmail(getAfter(/databases/$(database)/documents/payment_claims/$(incoming().lastPaymentClaimId)).data.payerEmail) &&
                       getAfter(/databases/$(database)/documents/payment_claims/$(incoming().lastPaymentClaimId)).data.status == 'VERIFIED' &&
                       getAfter(/databases/$(database)/documents/payment_claims/$(incoming().lastPaymentClaimId)).data.amount >= existing().monthlyFeePen)
                   )) ||
@@ -667,14 +701,14 @@ service cloud.firestore {
                   incoming().buyerConfirmed == existing().buyerConfirmed &&
                   incoming().diff(existing()).affectedKeys().hasOnly(['memberEmails', 'lastDriverInviteCode', 'updatedAt']) &&
                   incoming().memberEmails.hasAll(existing().memberEmails) &&
-                  request.auth.token.email in incoming().memberEmails &&
+                  isCallerInEmailList(incoming().memberEmails) &&
                   exists(/databases/$(database)/documents/driver_invites/$(incoming().lastDriverInviteCode)) &&
                   get(/databases/$(database)/documents/driver_invites/$(incoming().lastDriverInviteCode)).data.companyId == companyId &&
                   get(/databases/$(database)/documents/driver_invites/$(incoming().lastDriverInviteCode)).data.status == 'PENDING' &&
                   existsAfter(/databases/$(database)/documents/driver_invites/$(incoming().lastDriverInviteCode)) &&
                   getAfter(/databases/$(database)/documents/driver_invites/$(incoming().lastDriverInviteCode)).data.companyId == companyId &&
                   getAfter(/databases/$(database)/documents/driver_invites/$(incoming().lastDriverInviteCode)).data.status == 'CLAIMED' &&
-                  getAfter(/databases/$(database)/documents/driver_invites/$(incoming().lastDriverInviteCode)).data.claimedByEmail == request.auth.token.email)
+                  isSameCallerEmail(getAfter(/databases/$(database)/documents/driver_invites/$(incoming().lastDriverInviteCode)).data.claimedByEmail))
               )));
       allow delete: if isValidId(companyId) && isOwnerAdminEmail();
     }
@@ -685,7 +719,7 @@ service cloud.firestore {
       allow list: if isOwnerAdminEmail();
       allow create: if isValidId(inviteCode) && isOwnerAdminEmail() &&
         isValidActivationInvite(incoming()) &&
-        incoming().createdByEmail == request.auth.token.email &&
+        isSameCallerEmail(incoming().createdByEmail) &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time;
       allow update: if isValidId(inviteCode) && isVerified() &&
@@ -700,8 +734,8 @@ service cloud.firestore {
             incoming().status == 'CLAIMED' &&
             (!('expectedEmail' in existing()) ||
               existing().expectedEmail == '' ||
-              existing().expectedEmail == request.auth.token.email) &&
-            incoming().claimedByEmail == request.auth.token.email &&
+              isSameCallerEmail(existing().expectedEmail)) &&
+            isSameCallerEmail(incoming().claimedByEmail) &&
             incoming().diff(existing()).affectedKeys().hasOnly(['status', 'claimedByEmail', 'updatedAt'])));
       allow delete: if isValidId(inviteCode) && isOwnerAdminEmail();
     }
@@ -712,6 +746,7 @@ service cloud.firestore {
       allow list: if isVerified() &&
         (isOwnerAdminEmail() ||
           resource.data.companyOwnerEmail == request.auth.token.email ||
+          resource.data.companyOwnerEmail == request.auth.token.email.lower() ||
           resource.data.ownerUid == request.auth.uid);
       allow create: if isValidId(inviteCode) && isVerified() &&
         isValidDriverInvite(incoming()) &&
@@ -722,7 +757,7 @@ service cloud.firestore {
         incoming().updatedAt == request.time &&
         (isAdmin() ||
           (isCompanyOwnerById(incoming().companyId) &&
-            incoming().companyOwnerEmail == request.auth.token.email));
+            isSameCallerEmail(incoming().companyOwnerEmail)));
       allow update: if isValidId(inviteCode) && isVerified() &&
         isValidDriverInvite(incoming()) &&
         incoming().inviteCode == existing().inviteCode &&
@@ -738,8 +773,8 @@ service cloud.firestore {
             incoming().status == 'CLAIMED' &&
             (!('expectedEmail' in existing()) ||
               existing().expectedEmail == '' ||
-              existing().expectedEmail == request.auth.token.email) &&
-            incoming().claimedByEmail == request.auth.token.email &&
+              isSameCallerEmail(existing().expectedEmail)) &&
+            isSameCallerEmail(incoming().claimedByEmail) &&
             incoming().diff(existing()).affectedKeys().hasOnly(['status', 'claimedByEmail', 'updatedAt'])));
       allow delete: if isValidId(inviteCode) &&
         (isAdmin() || isCompanyOwnerById(existing().companyId));
@@ -748,14 +783,16 @@ service cloud.firestore {
     // Verified Yape/Plin payment claims (immutable after creation by Owner or Creator)
     match /payment_claims/{claimId} {
       allow get: if isValidId(claimId) && isVerified() &&
-        (isOwnerAdminEmail() || existing().payerEmail == request.auth.token.email);
+        (isOwnerAdminEmail() || isSameCallerEmail(existing().payerEmail));
       allow list: if isVerified() &&
-        (isOwnerAdminEmail() || resource.data.payerEmail == request.auth.token.email);
+        (isOwnerAdminEmail() ||
+          resource.data.payerEmail == request.auth.token.email ||
+          resource.data.payerEmail == request.auth.token.email.lower());
       allow create: if isValidId(claimId) && isVerified() &&
         isValidPaymentClaim(incoming()) &&
         incoming().createdAt == request.time &&
         (isOwnerAdminEmail() ||
-          (incoming().payerEmail == request.auth.token.email &&
+          (isSameCallerEmail(incoming().payerEmail) &&
             isCompanyOwnerById(incoming().companyId)));
       allow update, delete: if isValidId(claimId) && isOwnerAdminEmail();
     }
@@ -777,11 +814,11 @@ service cloud.firestore {
     // Legacy primary designated Owner (maintained for backward compatibility)
     match /owner_designation/{docId} {
       allow get: if isValidId(docId) && docId == 'primary' && isVerified() &&
-        (isOwnerAdminEmail() || resource == null || existing().ownerEmail == request.auth.token.email);
+        (isOwnerAdminEmail() || resource == null || isSameCallerEmail(existing().ownerEmail));
       allow list: if isOwnerAdminEmail();
       allow create: if isValidId(docId) && docId == 'primary' && isOwnerAdminEmail() &&
         isValidOwnerDesignation(incoming()) &&
-        incoming().assignedByEmail == request.auth.token.email &&
+        isSameCallerEmail(incoming().assignedByEmail) &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time;
       allow update: if isValidId(docId) && docId == 'primary' && isOwnerAdminEmail() &&
@@ -797,14 +834,17 @@ service cloud.firestore {
     match /access_grants/{grantId} {
       allow get: if isValidId(grantId) && isVerified() &&
         (isAdmin() ||
-          existing().email == request.auth.token.email ||
-          existing().companyOwnerEmail == request.auth.token.email ||
+          resource == null ||
+          isSameCallerEmail(existing().email) ||
+          isSameCallerEmail(existing().companyOwnerEmail) ||
           existing().ownerUid == request.auth.uid);
       allow list: if isVerified() &&
         (isOwnerAdminEmail() ||
           resource.data.companyOwnerEmail == request.auth.token.email ||
+          resource.data.companyOwnerEmail == request.auth.token.email.lower() ||
           resource.data.ownerUid == request.auth.uid ||
-          resource.data.email == request.auth.token.email);
+          resource.data.email == request.auth.token.email ||
+          resource.data.email == request.auth.token.email.lower());
       allow create: if isValidId(grantId) && isVerified() &&
         isValidAccessGrant(incoming()) &&
         incoming().ownerUid == request.auth.uid &&
@@ -813,7 +853,7 @@ service cloud.firestore {
         (isAdmin() ||
           ('companyId' in incoming() &&
             isCompanyOwnerById(incoming().companyId) &&
-            incoming().companyOwnerEmail == request.auth.token.email &&
+            isSameCallerEmail(incoming().companyOwnerEmail) &&
             incoming().role in ['chofer', 'supervisor']) ||
           ('driverInviteCode' in incoming() &&
             incoming().driverInviteCode is string &&
@@ -822,8 +862,8 @@ service cloud.firestore {
             get(/databases/$(database)/documents/driver_invites/$(incoming().driverInviteCode)).data.status == 'PENDING' &&
             existsAfter(/databases/$(database)/documents/driver_invites/$(incoming().driverInviteCode)) &&
             getAfter(/databases/$(database)/documents/driver_invites/$(incoming().driverInviteCode)).data.status == 'CLAIMED' &&
-            getAfter(/databases/$(database)/documents/driver_invites/$(incoming().driverInviteCode)).data.claimedByEmail == request.auth.token.email &&
-            incoming().email == request.auth.token.email &&
+            isSameCallerEmail(getAfter(/databases/$(database)/documents/driver_invites/$(incoming().driverInviteCode)).data.claimedByEmail) &&
+            isSameCallerEmail(incoming().email) &&
             incoming().role == 'chofer' &&
             incoming().active == true &&
             incoming().canScan == true &&
@@ -864,8 +904,8 @@ service cloud.firestore {
             incoming().companyId == existing().companyId &&
             incoming().companyOwnerEmail == existing().companyOwnerEmail &&
             incoming().role in ['chofer', 'supervisor']) ||
-          (existing().email == request.auth.token.email &&
-            incoming().email == request.auth.token.email &&
+          (isSameCallerEmail(existing().email) &&
+            isSameCallerEmail(incoming().email) &&
             'driverInviteCode' in incoming() &&
             incoming().driverInviteCode is string &&
             incoming().driverInviteCode.size() >= 6 &&
@@ -873,7 +913,7 @@ service cloud.firestore {
             get(/databases/$(database)/documents/driver_invites/$(incoming().driverInviteCode)).data.status == 'PENDING' &&
             existsAfter(/databases/$(database)/documents/driver_invites/$(incoming().driverInviteCode)) &&
             getAfter(/databases/$(database)/documents/driver_invites/$(incoming().driverInviteCode)).data.status == 'CLAIMED' &&
-            getAfter(/databases/$(database)/documents/driver_invites/$(incoming().driverInviteCode)).data.claimedByEmail == request.auth.token.email &&
+            isSameCallerEmail(getAfter(/databases/$(database)/documents/driver_invites/$(incoming().driverInviteCode)).data.claimedByEmail) &&
             incoming().role == 'chofer' &&
             incoming().active == true &&
             incoming().canScan == true &&
@@ -895,27 +935,34 @@ service cloud.firestore {
     match /buses/{busId} {
       allow get: if isValidId(busId) && isVerified() &&
         (isAdmin() ||
+          resource == null ||
           existing().ownerUid == request.auth.uid ||
-          existing().creatorEmail == request.auth.token.email ||
-          existing().companyOwnerEmail == request.auth.token.email ||
-          existing().driverEmail == request.auth.token.email ||
-          request.auth.token.email in existing().allowedEmails);
+          isSameCallerEmail(existing().creatorEmail) ||
+          isSameCallerEmail(existing().companyOwnerEmail) ||
+          isSameCallerEmail(existing().driverEmail) ||
+          isCallerInEmailList(existing().allowedEmails));
       allow list: if isVerified() &&
         (isOwnerAdminEmail() ||
           resource.data.companyOwnerEmail == request.auth.token.email ||
+          resource.data.companyOwnerEmail == request.auth.token.email.lower() ||
           resource.data.ownerUid == request.auth.uid ||
           resource.data.creatorEmail == request.auth.token.email ||
+          resource.data.creatorEmail == request.auth.token.email.lower() ||
           resource.data.driverEmail == request.auth.token.email ||
-          request.auth.token.email in resource.data.allowedEmails);
+          resource.data.driverEmail == request.auth.token.email.lower() ||
+          request.auth.token.email in resource.data.allowedEmails ||
+          request.auth.token.email.lower() in resource.data.allowedEmails);
       allow create: if isValidId(busId) && isVerified() &&
         isValidBus(incoming()) &&
         incoming().ownerUid == request.auth.uid &&
-        incoming().creatorEmail == request.auth.token.email &&
+        isSameCallerEmail(incoming().creatorEmail) &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time &&
         'acunaalachep@gmail.com' in incoming().allowedEmails &&
         (isAdmin() ||
-          ('companyId' in incoming() && isCompanyOwnerById(incoming().companyId)));
+          ('companyId' in incoming() &&
+            (isCompanyOwnerById(incoming().companyId) ||
+              isCompanyBusManager(incoming().companyId))));
       allow update: if isValidId(busId) && isVerified() &&
         isValidBus(incoming()) &&
         incoming().ownerUid == existing().ownerUid &&
@@ -923,11 +970,14 @@ service cloud.firestore {
         incoming().updatedAt == request.time &&
         'acunaalachep@gmail.com' in incoming().allowedEmails &&
         (
-          // A. Full update by Creator / Admin / Bus Owner / Company Owner
+          // A. Full update by Creator / Admin / Bus Owner / Company Owner / Authorized Fleet Manager
           ((isAdmin() ||
             existing().ownerUid == request.auth.uid ||
-            existing().creatorEmail == request.auth.token.email ||
-            existing().companyOwnerEmail == request.auth.token.email) &&
+            isSameCallerEmail(existing().creatorEmail) ||
+            isSameCallerEmail(existing().companyOwnerEmail) ||
+            (('companyId' in existing()) &&
+              (isCompanyOwnerById(existing().companyId) ||
+                isCompanyBusManager(existing().companyId)))) &&
             (!('creatorEmail' in existing())
               ? incoming().diff(existing()).affectedKeys().hasOnly([
                   'plate',
@@ -980,8 +1030,8 @@ service cloud.firestore {
                   'updatedAt'
                 ])))) ||
           // B. Assigned Driver editing operational info of ONLY their assigned bus
-          ((existing().driverEmail == request.auth.token.email ||
-            request.auth.token.email in existing().allowedEmails) &&
+          ((isSameCallerEmail(existing().driverEmail) ||
+            isCallerInEmailList(existing().allowedEmails)) &&
             incoming().creatorEmail == existing().creatorEmail &&
             incoming().companyId == existing().companyId &&
             incoming().companyOwnerEmail == existing().companyOwnerEmail &&
@@ -1013,33 +1063,38 @@ service cloud.firestore {
               'updatedAt'
             ]) &&
             incoming().allowedEmails.hasAll(existing().allowedEmails) &&
-            request.auth.token.email in incoming().allowedEmails &&
+            isCallerInEmailList(incoming().allowedEmails) &&
             exists(/databases/$(database)/documents/driver_invites/$(incoming().lastDriverInviteCode)) &&
             get(/databases/$(database)/documents/driver_invites/$(incoming().lastDriverInviteCode)).data.busId == busId &&
             get(/databases/$(database)/documents/driver_invites/$(incoming().lastDriverInviteCode)).data.status == 'PENDING' &&
             existsAfter(/databases/$(database)/documents/driver_invites/$(incoming().lastDriverInviteCode)) &&
             getAfter(/databases/$(database)/documents/driver_invites/$(incoming().lastDriverInviteCode)).data.busId == busId &&
             getAfter(/databases/$(database)/documents/driver_invites/$(incoming().lastDriverInviteCode)).data.status == 'CLAIMED' &&
-            getAfter(/databases/$(database)/documents/driver_invites/$(incoming().lastDriverInviteCode)).data.claimedByEmail == request.auth.token.email)
+            isSameCallerEmail(getAfter(/databases/$(database)/documents/driver_invites/$(incoming().lastDriverInviteCode)).data.claimedByEmail))
         );
       allow delete: if isValidId(busId) && isVerified() &&
         (isAdmin() ||
-          existing().companyOwnerEmail == request.auth.token.email ||
-          (('companyId' in existing()) && isCompanyOwnerById(existing().companyId)));
+          isSameCallerEmail(existing().companyOwnerEmail) ||
+          (('companyId' in existing()) &&
+            (isCompanyOwnerById(existing().companyId) ||
+              isCompanyBusManager(existing().companyId))));
     }
 
     // Real-time passenger scans uploaded by drivers and visible live to Company Owner and Creator
     match /daily_records/{recordId} {
       allow get: if isValidId(recordId) && isVerified() &&
         (isAdmin() ||
-          existing().companyOwnerEmail == request.auth.token.email ||
+          resource == null ||
+          isSameCallerEmail(existing().companyOwnerEmail) ||
           existing().createdByUid == request.auth.uid ||
-          request.auth.token.email in existing().allowedEmails);
+          isCallerInEmailList(existing().allowedEmails));
       allow list: if isVerified() &&
         (isOwnerAdminEmail() ||
           resource.data.companyOwnerEmail == request.auth.token.email ||
+          resource.data.companyOwnerEmail == request.auth.token.email.lower() ||
           resource.data.createdByUid == request.auth.uid ||
-          request.auth.token.email in resource.data.allowedEmails);
+          request.auth.token.email in resource.data.allowedEmails ||
+          request.auth.token.email.lower() in resource.data.allowedEmails);
       allow create: if isValidId(recordId) && isVerified() &&
         isValidDailyRecord(incoming()) &&
         incoming().createdByUid == request.auth.uid &&
@@ -1047,8 +1102,8 @@ service cloud.firestore {
         incoming().updatedAt == request.time &&
         'acunaalachep@gmail.com' in incoming().allowedEmails &&
         (isAdmin() ||
-          incoming().companyOwnerEmail == request.auth.token.email ||
-          request.auth.token.email in incoming().allowedEmails);
+          isSameCallerEmail(incoming().companyOwnerEmail) ||
+          isCallerInEmailList(incoming().allowedEmails));
       allow update: if isValidId(recordId) && isVerified() &&
         isValidDailyRecord(incoming()) &&
         incoming().createdByUid == existing().createdByUid &&
@@ -1056,9 +1111,9 @@ service cloud.firestore {
         incoming().updatedAt == request.time &&
         'acunaalachep@gmail.com' in incoming().allowedEmails &&
         (isAdmin() ||
-          existing().companyOwnerEmail == request.auth.token.email ||
+          isSameCallerEmail(existing().companyOwnerEmail) ||
           existing().createdByUid == request.auth.uid ||
-          request.auth.token.email in existing().allowedEmails) &&
+          isCallerInEmailList(existing().allowedEmails)) &&
         incoming().diff(existing()).affectedKeys().hasOnly([
           'companyId',
           'companyOwnerEmail',
@@ -1073,7 +1128,7 @@ service cloud.firestore {
         ]);
       allow delete: if isValidId(recordId) && isVerified() &&
         (isAdmin() ||
-          existing().companyOwnerEmail == request.auth.token.email ||
+          isSameCallerEmail(existing().companyOwnerEmail) ||
           (('companyId' in existing()) && isCompanyOwnerById(existing().companyId)));
     }
 
@@ -1081,14 +1136,17 @@ service cloud.firestore {
     match /garita_signatures/{sigId} {
       allow get: if isValidId(sigId) && isVerified() &&
         (isAdmin() ||
-          existing().companyOwnerEmail == request.auth.token.email ||
+          resource == null ||
+          isSameCallerEmail(existing().companyOwnerEmail) ||
           existing().updatedByUid == request.auth.uid ||
-          request.auth.token.email in existing().allowedEmails);
+          isCallerInEmailList(existing().allowedEmails));
       allow list: if isVerified() &&
         (isOwnerAdminEmail() ||
           resource.data.companyOwnerEmail == request.auth.token.email ||
+          resource.data.companyOwnerEmail == request.auth.token.email.lower() ||
           resource.data.updatedByUid == request.auth.uid ||
-          request.auth.token.email in resource.data.allowedEmails);
+          request.auth.token.email in resource.data.allowedEmails ||
+          request.auth.token.email.lower() in resource.data.allowedEmails);
       allow create: if isValidId(sigId) && isVerified() &&
         isValidGaritaSignature(incoming()) &&
         incoming().updatedByUid == request.auth.uid &&
@@ -1096,8 +1154,8 @@ service cloud.firestore {
         incoming().updatedAt == request.time &&
         'acunaalachep@gmail.com' in incoming().allowedEmails &&
         (isAdmin() ||
-          incoming().companyOwnerEmail == request.auth.token.email ||
-          request.auth.token.email in incoming().allowedEmails);
+          isSameCallerEmail(incoming().companyOwnerEmail) ||
+          isCallerInEmailList(incoming().allowedEmails));
       allow update: if isValidId(sigId) && isVerified() &&
         isValidGaritaSignature(incoming()) &&
         incoming().createdAt == existing().createdAt &&
@@ -1105,9 +1163,9 @@ service cloud.firestore {
         incoming().updatedAt == request.time &&
         'acunaalachep@gmail.com' in incoming().allowedEmails &&
         (isAdmin() ||
-          existing().companyOwnerEmail == request.auth.token.email ||
+          isSameCallerEmail(existing().companyOwnerEmail) ||
           existing().updatedByUid == request.auth.uid ||
-          request.auth.token.email in existing().allowedEmails) &&
+          isCallerInEmailList(existing().allowedEmails)) &&
         incoming().diff(existing()).affectedKeys().hasOnly([
           'companyId',
           'companyOwnerEmail',
@@ -1131,7 +1189,7 @@ service cloud.firestore {
         ]);
       allow delete: if isValidId(sigId) && isVerified() &&
         (isAdmin() ||
-          existing().companyOwnerEmail == request.auth.token.email ||
+          isSameCallerEmail(existing().companyOwnerEmail) ||
           (('companyId' in existing()) && isCompanyOwnerById(existing().companyId)));
     }
   }
