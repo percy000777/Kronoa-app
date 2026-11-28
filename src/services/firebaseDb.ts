@@ -1,0 +1,1775 @@
+import type {User} from 'firebase/auth';
+import {
+  Timestamp,
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocFromServer,
+  getFirestore,
+  initializeFirestore,
+  onSnapshot,
+  persistentLocalCache,
+  persistentMultipleTabManager,
+  query,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+  where,
+  writeBatch,
+  type Firestore,
+} from 'firebase/firestore';
+import firebaseConfig from '../../firebase-applet-config.json';
+import type {
+  AccessGrant,
+  BusUnit,
+  CompanyLicense,
+  DailyRecord,
+  DriverInvite,
+  GaritaSignatures,
+  LicenseStatusInfo,
+  OwnerDesignation,
+  PlatformSettingsConfig,
+  ScanMode,
+  UserRole,
+  WorkerStatus,
+} from '../types';
+import {app, auth} from './googleAuth';
+
+function createKronosFirestore(): Firestore {
+  try {
+    return initializeFirestore(
+      app,
+      {
+        localCache: persistentLocalCache({
+          tabManager: persistentMultipleTabManager(),
+        }),
+      },
+      firebaseConfig.firestoreDatabaseId
+    );
+  } catch {
+    return getFirestore(app, firebaseConfig.firestoreDatabaseId);
+  }
+}
+
+export const db = createKronosFirestore();
+
+export const OWNER_ADMIN_EMAIL = 'acunaalachep@gmail.com';
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+export enum OperationType {
+  CREATE = 'create',
+  UPDATE = 'update',
+  DELETE = 'delete',
+  LIST = 'list',
+  GET = 'get',
+  WRITE = 'write',
+}
+
+export interface FirestoreErrorInfo {
+  error: string;
+  operationType: OperationType;
+  path: string | null;
+  authInfo: {
+    userId?: string | null;
+    email?: string | null;
+    emailVerified?: boolean | null;
+    isAnonymous?: boolean | null;
+    tenantId?: string | null;
+    providerInfo?: {
+      providerId?: string | null;
+      email?: string | null;
+    }[];
+  };
+}
+
+export function handleFirestoreError(
+  error: unknown,
+  operationType: OperationType,
+  path: string | null
+): never {
+  const errInfo: FirestoreErrorInfo = {
+    error: error instanceof Error ? error.message : String(error),
+    authInfo: {
+      userId: auth.currentUser?.uid,
+      email: auth.currentUser?.email,
+      emailVerified: auth.currentUser?.emailVerified,
+      isAnonymous: auth.currentUser?.isAnonymous,
+      tenantId: auth.currentUser?.tenantId,
+      providerInfo:
+        auth.currentUser?.providerData?.map((provider) => ({
+          providerId: provider.providerId,
+          email: provider.email,
+        })) || [],
+    },
+    operationType,
+    path,
+  };
+  console.error('Firestore Error: ', JSON.stringify(errInfo));
+  throw new Error(JSON.stringify(errInfo));
+}
+
+export async function testFirestoreConnection(): Promise<void> {
+  try {
+    await getDocFromServer(doc(db, 'test', 'connection'));
+  } catch (error) {
+    if (error instanceof Error && error.message.includes('the client is offline')) {
+      console.error('Please check your Firebase configuration.');
+    }
+  }
+}
+
+export function isOwnerAdminUser(user: User | null): boolean {
+  if (!user || !user.email) return false;
+  return user.email.toLowerCase() === OWNER_ADMIN_EMAIL && user.emailVerified;
+}
+
+export async function checkIsDelegatedAdmin(uid: string): Promise<boolean> {
+  const path = `admins/${uid}`;
+  try {
+    const snap = await getDoc(doc(db, 'admins', uid));
+    return snap.exists();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+}
+
+export function sanitizeId(raw: string): string {
+  const clean = raw.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 120);
+  return clean || `id_${Date.now()}`;
+}
+
+export function emailToGrantId(email: string): string {
+  return sanitizeId(`grant_${email.trim().toLowerCase()}`);
+}
+
+function clampStr(val: string, maxLen: number, fallback = ''): string {
+  const trimmed = (val || '').trim();
+  return (trimmed || fallback).slice(0, maxLen);
+}
+
+function tsToMs(val: unknown): number {
+  if (!val) return 0;
+  if (typeof val === 'number') return val;
+  if (val instanceof Timestamp) return val.toMillis();
+  if (typeof (val as {toMillis?: () => number}).toMillis === 'function') {
+    return (val as {toMillis: () => number}).toMillis();
+  }
+  return 0;
+}
+
+export function computeCompanyLicenseStatus(
+  company: CompanyLicense | null | undefined,
+  nowMs = Date.now()
+): LicenseStatusInfo {
+  if (!company) {
+    return {
+      active: true,
+      status: 'ACTIVE',
+      daysRemaining: 999,
+      effectiveEndsAtMs: nowMs + 30 * DAY_MS,
+      inTrial: false,
+    };
+  }
+
+  const effectiveEndsAtMs = Math.max(company.trialEndsAtMs || 0, company.subscriptionEndsAtMs || 0);
+  const diffMs = effectiveEndsAtMs - nowMs;
+  const daysRemaining = Math.max(0, Math.ceil(diffMs / DAY_MS));
+  const inTrial =
+    nowMs <= (company.trialEndsAtMs || 0) &&
+    (company.subscriptionEndsAtMs || 0) <= (company.trialEndsAtMs || 0);
+
+  if (company.manualSuspended) {
+    return {
+      active: false,
+      status: 'SUSPENDED',
+      daysRemaining: 0,
+      effectiveEndsAtMs,
+      inTrial,
+    };
+  }
+
+  if (diffMs <= 0) {
+    return {
+      active: false,
+      status: 'EXPIRED',
+      daysRemaining: 0,
+      effectiveEndsAtMs,
+      inTrial: false,
+    };
+  }
+
+  return {
+    active: true,
+    status: inTrial ? 'TRIAL' : 'ACTIVE',
+    daysRemaining,
+    effectiveEndsAtMs,
+    inTrial,
+  };
+}
+
+export function computeAllowedEmailsForBus(
+  bus: BusUnit,
+  grants: AccessGrant[],
+  designatedOwnerEmail?: string | null,
+  companyOwnerEmail?: string | null
+): string[] {
+  const busId = sanitizeId(bus.id);
+  const emails = new Set<string>([OWNER_ADMIN_EMAIL]);
+  const owner = (designatedOwnerEmail || '').trim().toLowerCase();
+  const compOwner = (companyOwnerEmail || bus.companyOwnerEmail || '').trim().toLowerCase();
+  const creator = (bus.creatorEmail || '').trim().toLowerCase();
+  const driver = (bus.driverEmail || '').trim().toLowerCase();
+  if (owner.length >= 5 && owner.includes('@')) emails.add(owner);
+  if (compOwner.length >= 5 && compOwner.includes('@')) emails.add(compOwner);
+  if (creator.length >= 5 && creator.includes('@')) emails.add(creator);
+  if (driver.length >= 5 && driver.includes('@')) emails.add(driver);
+
+  const busCompanyId = bus.companyId ? sanitizeId(bus.companyId) : '';
+  for (const g of grants) {
+    if (!g.active) continue;
+    if (busCompanyId && g.companyId && sanitizeId(g.companyId) !== busCompanyId) continue;
+    const allBuses = !g.allowedBusIds || g.allowedBusIds.length === 0;
+    if (allBuses || g.allowedBusIds.includes(busId) || g.allowedBusIds.includes(bus.id)) {
+      emails.add(g.email.toLowerCase());
+    }
+  }
+  return [...emails].slice(0, 50);
+}
+
+// --- PLATFORM SETTINGS (Creador KRONOS) ---
+
+export const DEFAULT_PLATFORM_SETTINGS: PlatformSettingsConfig = {
+  trialDays: 30,
+  alertDaysBefore: 5,
+  publicAppUrl: '',
+};
+
+export function subscribePlatformSettings(
+  onUpdate: (cfg: PlatformSettingsConfig) => void,
+  onError?: (err: Error) => void
+): () => void {
+  const path = 'platform_settings/yape_plin';
+  return onSnapshot(
+    doc(db, 'platform_settings', 'yape_plin'),
+    (snap) => {
+      if (!snap.exists()) {
+        onUpdate(DEFAULT_PLATFORM_SETTINGS);
+        return;
+      }
+      const d = snap.data();
+      onUpdate({
+        trialDays: Number(d.trialDays || 30),
+        alertDaysBefore: Math.max(1, Math.min(29, Number(d.alertDaysBefore || 5))),
+        publicAppUrl: String(d.publicAppUrl || ''),
+        updatedByEmail: String(d.updatedByEmail || ''),
+        updatedAtMs: tsToMs(d.updatedAt),
+      });
+    },
+    (error) => {
+      const code = (error as {code?: string})?.code;
+      if (code === 'permission-denied') {
+        onUpdate(DEFAULT_PLATFORM_SETTINGS);
+        return;
+      }
+      if (onError) onError(error);
+      else handleFirestoreError(error, OperationType.GET, path);
+    }
+  );
+}
+
+export async function savePlatformSettings(
+  creatorEmail: string,
+  config: PlatformSettingsConfig
+): Promise<void> {
+  const path = 'platform_settings/yape_plin';
+  const payload = {
+    yapePhone: '',
+    plinPhone: '',
+    recipientName: 'KRONOS Control de Flotas',
+    monthlyFeePen: 50,
+    trialDays: Math.max(1, Math.min(365, Math.round(Number(config.trialDays) || 30))),
+    alertDaysBefore: Math.max(1, Math.min(29, Math.round(Number(config.alertDaysBefore) || 5))),
+    publicAppUrl: clampStr(config.publicAppUrl || '', 240),
+    yapeQrDataUrl: '',
+    plinQrDataUrl: '',
+    paymentNotes: '',
+    updatedByEmail: clampStr(creatorEmail.toLowerCase(), 120, OWNER_ADMIN_EMAIL),
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    await setDoc(doc(db, 'platform_settings', 'yape_plin'), payload, {merge: false});
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+// --- MULTI-COMPANY SaaS LICENSES ---
+
+function generateActivationCode(): string {
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let suffix = '';
+  const bytes = new Uint8Array(6);
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < bytes.length; i++) {
+      bytes[i] = Math.floor(Math.random() * 256);
+    }
+  }
+  for (let i = 0; i < 6; i++) {
+    suffix += alphabet[bytes[i] % alphabet.length];
+  }
+  return `KR${suffix}`;
+}
+
+function generateDriverCode(): string {
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let suffix = '';
+  const bytes = new Uint8Array(6);
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < bytes.length; i++) {
+      bytes[i] = Math.floor(Math.random() * 256);
+    }
+  }
+  for (let i = 0; i < 6; i++) {
+    suffix += alphabet[bytes[i] % alphabet.length];
+  }
+  return `DR${suffix}`;
+}
+
+function mapCompanyDoc(id: string, d: Record<string, unknown>): CompanyLicense {
+  return {
+    id,
+    companyName: String(d.companyName || ''),
+    ruc: String(d.ruc || ''),
+    ownerEmail: String(d.ownerEmail || '').toLowerCase(),
+    ownerName: String(d.ownerName || ''),
+    ownerPhone: String(d.ownerPhone || ''),
+    activationCode: d.activationCode ? String(d.activationCode).toUpperCase() : undefined,
+    buyerConfirmed: d.buyerConfirmed === undefined ? true : Boolean(d.buyerConfirmed),
+    buyerConfirmedEmail: d.buyerConfirmedEmail
+      ? String(d.buyerConfirmedEmail).toLowerCase()
+      : undefined,
+    buyerConfirmedAtMs: tsToMs(d.buyerConfirmedAt),
+    trialStartedAtMs: tsToMs(d.trialStartedAt),
+    trialEndsAtMs: tsToMs(d.trialEndsAt),
+    subscriptionEndsAtMs: tsToMs(d.subscriptionEndsAt),
+    manualSuspended: Boolean(d.manualSuspended),
+    suspensionReason: String(d.suspensionReason || ''),
+    memberEmails: Array.isArray(d.memberEmails) ? d.memberEmails.map((e) => String(e).toLowerCase()) : [],
+    createdByEmail: String(d.createdByEmail || '').toLowerCase(),
+  };
+}
+
+export function subscribeCompanies(
+  userEmail: string,
+  isCreatorUser: boolean,
+  onUpdate: (companies: CompanyLicense[]) => void,
+  onError?: (err: Error) => void
+): () => void {
+  const path = 'companies';
+  const normalized = userEmail.trim().toLowerCase();
+  const q = isCreatorUser
+    ? collection(db, path)
+    : query(collection(db, path), where('memberEmails', 'array-contains', normalized));
+
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const list = snapshot.docs.map((docSnap) =>
+        mapCompanyDoc(docSnap.id, docSnap.data() as Record<string, unknown>)
+      );
+      list.sort((a, b) => a.companyName.localeCompare(b.companyName));
+      onUpdate(list);
+    },
+    (error) => {
+      if (onError) onError(error);
+      else handleFirestoreError(error, OperationType.LIST, path);
+    }
+  );
+}
+
+export async function createClientCompany(
+  creatorEmail: string,
+  input: {
+    companyName: string;
+    ruc?: string;
+    ownerEmail?: string;
+    ownerName: string;
+    ownerPhone?: string;
+    trialDays: number;
+  }
+): Promise<{companyId: string; activationCode: string}> {
+  const cleanCompany = clampStr(input.companyName, 120);
+  const cleanOwnerEmail = clampStr((input.ownerEmail || '').toLowerCase(), 120);
+  const cleanOwnerName = clampStr(input.ownerName, 80);
+  const cleanOwnerPhone = clampStr(input.ownerPhone || '', 24);
+  if (cleanCompany.length < 2) throw new Error('Ingresa el nombre de la empresa compradora.');
+  if (!cleanOwnerName) throw new Error('Ingresa el nombre del Dueño comprador.');
+
+  const hasValidEmail = cleanOwnerEmail.length >= 5 && cleanOwnerEmail.includes('@');
+  if (cleanOwnerEmail && !hasValidEmail) {
+    throw new Error('El correo Google ingresado no es válido.');
+  }
+  const phoneDigits = cleanOwnerPhone.replace(/\D/g, '');
+  if (!hasValidEmail && phoneDigits.length < 6) {
+    throw new Error('Ingresa el Correo Google o el Número de Celular/SMS del Dueño comprador.');
+  }
+
+  const slug = cleanCompany
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 40);
+  const companyId = sanitizeId(`emp_${slug || 'cliente'}_${Date.now().toString(36)}`);
+  const activationCode = generateActivationCode();
+  const trialDays = Math.max(1, Math.min(365, Math.round(Number(input.trialDays) || 30)));
+  const nowMs = Date.now();
+  const endMs = nowMs + trialDays * DAY_MS;
+  const cleanCreator = clampStr(creatorEmail.toLowerCase(), 120, OWNER_ADMIN_EMAIL);
+
+  const path = `companies/${companyId}`;
+  try {
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'companies', companyId), {
+      companyName: cleanCompany,
+      ruc: clampStr((input.ruc || '').replace(/\D/g, ''), 20),
+      ownerEmail: hasValidEmail ? cleanOwnerEmail : '',
+      ownerName: cleanOwnerName,
+      ownerPhone: cleanOwnerPhone,
+      activationCode,
+      buyerConfirmed: false,
+      buyerConfirmedEmail: '',
+      monthlyFeePen: 50,
+      trialStartedAt: Timestamp.fromMillis(nowMs),
+      trialEndsAt: Timestamp.fromMillis(endMs),
+      subscriptionEndsAt: Timestamp.fromMillis(endMs),
+      manualSuspended: false,
+      suspensionReason: '',
+      memberEmails: hasValidEmail ? [cleanOwnerEmail] : [],
+      createdByEmail: cleanCreator,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    batch.set(doc(db, 'activation_invites', activationCode), {
+      companyId,
+      companyName: cleanCompany,
+      status: 'PENDING',
+      expectedEmail: hasValidEmail ? cleanOwnerEmail : '',
+      claimedByEmail: '',
+      createdByEmail: cleanCreator,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    await batch.commit();
+    return {companyId, activationCode};
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function confirmCompanyPurchase(params: {
+  user: User;
+  enteredEmail: string;
+  activationCode: string;
+  existingCompany?: CompanyLicense | null;
+}): Promise<{companyId: string; companyName: string}> {
+  const userEmail = (params.user.email || '').trim().toLowerCase();
+  const enteredEmail = params.enteredEmail.trim().toLowerCase();
+  const code = params.activationCode
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9_-]/g, '');
+
+  if (!userEmail || !params.user.emailVerified) {
+    throw new Error('Debes iniciar sesión con una cuenta Google verificada.');
+  }
+  if (!enteredEmail || enteredEmail !== userEmail) {
+    throw new Error(
+      `El correo ingresado (${enteredEmail || 'vacío'}) debe coincidir con tu sesión Google (${userEmail}).`
+    );
+  }
+  if (code.length < 6) {
+    throw new Error('Ingresa el código de confirmación enviado por el creador (ej. KRXXXXXX).');
+  }
+
+  const inviteRef = doc(db, 'activation_invites', code);
+  let inviteSnap;
+  try {
+    inviteSnap = await getDoc(inviteRef);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, `activation_invites/${code}`);
+  }
+
+  if (inviteSnap.exists()) {
+    const inv = inviteSnap.data() as {
+      companyId?: string;
+      companyName?: string;
+      status?: string;
+      expectedEmail?: string;
+    };
+    const targetCompanyId = String(inv.companyId || '');
+    const targetCompanyName = String(inv.companyName || 'Tu Empresa');
+    const expectedEmail = String(inv.expectedEmail || '').trim().toLowerCase();
+
+    if (inv.status !== 'PENDING') {
+      throw new Error('Este código de confirmación ya fue utilizado anteriormente.');
+    }
+    if (expectedEmail && expectedEmail !== userEmail) {
+      throw new Error(
+        `Este código fue asignado para ${expectedEmail}. Inicia sesión con esa cuenta Google.`
+      );
+    }
+    if (!targetCompanyId) {
+      throw new Error('El código no está vinculado a ninguna empresa.');
+    }
+
+    const companyRef = doc(db, 'companies', targetCompanyId);
+    const batch = writeBatch(db);
+    batch.update(inviteRef, {
+      status: 'CLAIMED',
+      claimedByEmail: userEmail,
+      updatedAt: serverTimestamp(),
+    });
+
+    if (expectedEmail) {
+      batch.update(companyRef, {
+        buyerConfirmed: true,
+        buyerConfirmedEmail: userEmail,
+        buyerConfirmedAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      batch.update(companyRef, {
+        ownerEmail: userEmail,
+        memberEmails: [userEmail],
+        buyerConfirmed: true,
+        buyerConfirmedEmail: userEmail,
+        buyerConfirmedAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    try {
+      await batch.commit();
+      return {companyId: targetCompanyId, companyName: targetCompanyName};
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, `companies/${targetCompanyId}`);
+    }
+  }
+
+  // Fallback para empresas creadas previamente con correo pre-asignado sin invite doc
+  if (params.existingCompany && params.existingCompany.ownerEmail.toLowerCase() === userEmail) {
+    if (
+      params.existingCompany.activationCode &&
+      params.existingCompany.activationCode.toUpperCase() !== code
+    ) {
+      throw new Error('Código de confirmación incorrecto. Verifica el mensaje del creador.');
+    }
+    const companyRef = doc(db, 'companies', sanitizeId(params.existingCompany.id));
+    try {
+      await updateDoc(companyRef, {
+        buyerConfirmed: true,
+        buyerConfirmedEmail: userEmail,
+        buyerConfirmedAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      return {
+        companyId: params.existingCompany.id,
+        companyName: params.existingCompany.companyName,
+      };
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `companies/${params.existingCompany.id}`);
+    }
+  }
+
+  throw new Error('Código de confirmación no encontrado. Solicita el código correcto al desarrollador.');
+}
+
+export async function toggleCompanySuspension(
+  company: CompanyLicense,
+  suspend: boolean,
+  reason?: string
+): Promise<void> {
+  const safeId = sanitizeId(company.id);
+  const path = `companies/${safeId}`;
+  try {
+    await updateDoc(doc(db, 'companies', safeId), {
+      manualSuspended: suspend,
+      suspensionReason: suspend
+        ? clampStr(reason || 'Acceso suspendido por el administrador de KRONOS.', 200)
+        : '',
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function extendCompanyDays(
+  company: CompanyLicense,
+  extraDays: number
+): Promise<void> {
+  const safeId = sanitizeId(company.id);
+  const path = `companies/${safeId}`;
+  const baseMs = Math.max(Date.now(), company.subscriptionEndsAtMs || 0, company.trialEndsAtMs || 0);
+  const nextEndMs = baseMs + Math.max(1, extraDays) * DAY_MS;
+  try {
+    await updateDoc(doc(db, 'companies', safeId), {
+      subscriptionEndsAt: Timestamp.fromMillis(nextEndMs),
+      manualSuspended: false,
+      suspensionReason: '',
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteClientCompany(companyId: string, activationCode?: string): Promise<void> {
+  const safeId = sanitizeId(companyId);
+  const path = `companies/${safeId}`;
+  try {
+    await deleteDoc(doc(db, 'companies', safeId));
+    if (activationCode && /^[a-zA-Z0-9_-]{6,24}$/.test(activationCode)) {
+      await deleteDoc(doc(db, 'activation_invites', activationCode)).catch(() => {});
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function updateCompanyMemberEmails(
+  company: CompanyLicense,
+  extraEmails: string[]
+): Promise<void> {
+  const safeId = sanitizeId(company.id);
+  const path = `companies/${safeId}`;
+  const cleanOwner = company.ownerEmail.trim().toLowerCase();
+  const nextMembers = Array.from(
+    new Set(
+      [cleanOwner, ...extraEmails.map((e) => e.trim().toLowerCase())].filter(
+        (e) => e.length >= 5 && e.includes('@')
+      )
+    )
+  ).slice(0, 50);
+
+  try {
+    await updateDoc(doc(db, 'companies', safeId), {
+      memberEmails: nextMembers,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+// --- OWNER DESIGNATION (Legacy primary owner support) ---
+
+export function subscribeOwnerDesignation(
+  isCreatorUser: boolean,
+  onUpdate: (designation: OwnerDesignation | null) => void,
+  onError?: (err: Error) => void
+): () => void {
+  const path = 'owner_designation/primary';
+  return onSnapshot(
+    doc(db, 'owner_designation', 'primary'),
+    (snap) => {
+      if (!snap.exists()) {
+        onUpdate(null);
+        return;
+      }
+      const data = snap.data();
+      onUpdate({
+        ownerEmail: String(data.ownerEmail || '').toLowerCase(),
+        ownerName: String(data.ownerName || ''),
+        assignedByEmail: String(data.assignedByEmail || '').toLowerCase(),
+      });
+    },
+    (error) => {
+      const code = (error as {code?: string})?.code;
+      if (!isCreatorUser && code === 'permission-denied') {
+        onUpdate(null);
+        return;
+      }
+      if (onError) onError(error);
+      else handleFirestoreError(error, OperationType.GET, path);
+    }
+  );
+}
+
+export async function upsertOwnerDesignation(
+  creatorEmail: string,
+  creatorUid: string,
+  ownerEmail: string,
+  ownerName: string,
+  allBuses: BusUnit[],
+  currentGrants: AccessGrant[]
+): Promise<void> {
+  const normalizedOwner = clampStr(ownerEmail.toLowerCase(), 120);
+  const normalizedCreator = clampStr(creatorEmail.toLowerCase(), 120, OWNER_ADMIN_EMAIL);
+  if (normalizedOwner.length < 5 || !normalizedOwner.includes('@')) {
+    throw new Error('Ingresa un correo Google válido para el Dueño.');
+  }
+  const cleanName = clampStr(ownerName, 80);
+  if (!cleanName) {
+    throw new Error('Ingresa el nombre del Dueño.');
+  }
+
+  const path = 'owner_designation/primary';
+  const docRef = doc(db, 'owner_designation', 'primary');
+  try {
+    const existingSnap = await getDoc(docRef);
+    if (existingSnap.exists()) {
+      await updateDoc(docRef, {
+        ownerEmail: normalizedOwner,
+        ownerName: cleanName,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(docRef, {
+        ownerEmail: normalizedOwner,
+        ownerName: cleanName,
+        assignedByEmail: normalizedCreator,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    await syncAllBusesToFirestore(allBuses, creatorUid, currentGrants, normalizedCreator, normalizedOwner);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function clearOwnerDesignation(
+  creatorUid: string,
+  creatorEmail: string,
+  allBuses: BusUnit[],
+  currentGrants: AccessGrant[]
+): Promise<void> {
+  const path = 'owner_designation/primary';
+  try {
+    await deleteDoc(doc(db, 'owner_designation', 'primary'));
+    await syncAllBusesToFirestore(allBuses, creatorUid, currentGrants, creatorEmail, '');
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+// --- ACCESS GRANTS (Scoped to Creator or Company Owner) ---
+
+function mapGrantDoc(id: string, data: Record<string, unknown>): AccessGrant {
+  return {
+    id,
+    email: String(data.email || '').toLowerCase(),
+    displayName: String(data.displayName || ''),
+    role: (data.role as UserRole) || 'chofer',
+    active: Boolean(data.active),
+    canScan: Boolean(data.canScan),
+    canViewControl: Boolean(data.canViewControl),
+    canExportGarita: Boolean(data.canExportGarita),
+    canSendWhatsapp: Boolean(data.canSendWhatsapp),
+    canEditRoster: Boolean(data.canEditRoster),
+    canManageBuses: Boolean(data.canManageBuses),
+    allowedBusIds: Array.isArray(data.allowedBusIds) ? data.allowedBusIds.map(String) : [],
+    companyId: data.companyId ? String(data.companyId) : undefined,
+    companyOwnerEmail: data.companyOwnerEmail ? String(data.companyOwnerEmail).toLowerCase() : undefined,
+    driverInviteCode: data.driverInviteCode ? String(data.driverInviteCode).toUpperCase() : undefined,
+    ownerUid: String(data.ownerUid || ''),
+  };
+}
+
+// --- PER-BUS DRIVER INVITES (Claves rápidas generadas por Dueño o Creador) ---
+
+function mapDriverInviteDoc(id: string, d: Record<string, unknown>): DriverInvite {
+  return {
+    inviteCode: String(d.inviteCode || id).toUpperCase(),
+    companyId: String(d.companyId || ''),
+    companyOwnerEmail: String(d.companyOwnerEmail || '').toLowerCase(),
+    companyName: String(d.companyName || ''),
+    busId: String(d.busId || ''),
+    busPlate: String(d.busPlate || ''),
+    driverName: String(d.driverName || ''),
+    expectedEmail: d.expectedEmail ? String(d.expectedEmail).toLowerCase() : undefined,
+    status: d.status === 'CLAIMED' ? 'CLAIMED' : 'PENDING',
+    claimedByEmail: d.claimedByEmail ? String(d.claimedByEmail).toLowerCase() : undefined,
+    ownerUid: String(d.ownerUid || ''),
+  };
+}
+
+export function subscribeDriverInvites(
+  userEmail: string,
+  isCreatorUser: boolean,
+  onUpdate: (invites: DriverInvite[]) => void,
+  onError?: (err: Error) => void
+): () => void {
+  const path = 'driver_invites';
+  const normalized = userEmail.trim().toLowerCase();
+  const q = isCreatorUser
+    ? collection(db, path)
+    : query(collection(db, path), where('companyOwnerEmail', '==', normalized));
+
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const list = snapshot.docs.map((d) =>
+        mapDriverInviteDoc(d.id, d.data() as Record<string, unknown>)
+      );
+      list.sort((a, b) => a.status.localeCompare(b.status) || a.busPlate.localeCompare(b.busPlate));
+      onUpdate(list);
+    },
+    (error) => {
+      if (onError) onError(error);
+      else handleFirestoreError(error, OperationType.LIST, path);
+    }
+  );
+}
+
+export async function createDriverInvite(params: {
+  actorUid: string;
+  company: CompanyLicense;
+  bus: BusUnit;
+  driverName: string;
+  expectedEmail?: string;
+}): Promise<DriverInvite> {
+  const inviteCode = generateDriverCode();
+  const cleanCompanyOwner = clampStr(params.company.ownerEmail.toLowerCase(), 120);
+  if (!cleanCompanyOwner || cleanCompanyOwner.length < 5) {
+    throw new Error('La empresa debe tener un correo de dueño confirmado para generar claves.');
+  }
+  const cleanDriverName = clampStr(params.driverName || params.bus.driverName, 80, 'Chofer');
+  const cleanExpectedEmail = clampStr((params.expectedEmail || '').toLowerCase(), 120);
+  if (cleanExpectedEmail && (cleanExpectedEmail.length < 5 || !cleanExpectedEmail.includes('@'))) {
+    throw new Error('El correo opcional del chofer no es válido.');
+  }
+
+  const path = `driver_invites/${inviteCode}`;
+  const payload = {
+    inviteCode,
+    companyId: sanitizeId(params.company.id),
+    companyOwnerEmail: cleanCompanyOwner,
+    companyName: clampStr(params.company.companyName, 120, 'Empresa'),
+    busId: sanitizeId(params.bus.id),
+    busPlate: clampStr(params.bus.plate.toUpperCase(), 20, 'BUS-01'),
+    driverName: cleanDriverName,
+    expectedEmail: cleanExpectedEmail,
+    status: 'PENDING' as const,
+    claimedByEmail: '',
+    ownerUid: sanitizeId(params.actorUid),
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    await setDoc(doc(db, 'driver_invites', inviteCode), payload);
+    return {
+      inviteCode,
+      companyId: payload.companyId,
+      companyOwnerEmail: payload.companyOwnerEmail,
+      companyName: payload.companyName,
+      busId: payload.busId,
+      busPlate: payload.busPlate,
+      driverName: payload.driverName,
+      expectedEmail: cleanExpectedEmail || undefined,
+      status: 'PENDING',
+      ownerUid: payload.ownerUid,
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function deleteDriverInvite(inviteCode: string): Promise<void> {
+  const safeCode = sanitizeId(inviteCode.trim().toUpperCase());
+  const path = `driver_invites/${safeCode}`;
+  try {
+    await deleteDoc(doc(db, 'driver_invites', safeCode));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function claimDriverKey(params: {
+  user: User;
+  inviteCode: string;
+}): Promise<{busId: string; busPlate: string; companyId: string; companyName: string}> {
+  const userEmail = (params.user.email || '').trim().toLowerCase();
+  const code = params.inviteCode
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9_-]/g, '');
+
+  if (!userEmail || !params.user.emailVerified) {
+    throw new Error('Debes iniciar sesión con una cuenta Google verificada.');
+  }
+  if (code.length < 6) {
+    throw new Error('Ingresa la clave de chofer entregada por tu empresa (ej. DRXXXXXX).');
+  }
+
+  const inviteRef = doc(db, 'driver_invites', code);
+  let inviteSnap;
+  try {
+    inviteSnap = await getDoc(inviteRef);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, `driver_invites/${code}`);
+  }
+
+  if (!inviteSnap.exists()) {
+    throw new Error('Clave de chofer no encontrada. Pídele a tu Dueño una clave válida.');
+  }
+
+  const inv = mapDriverInviteDoc(inviteSnap.id, inviteSnap.data() as Record<string, unknown>);
+  if (inv.status !== 'PENDING') {
+    throw new Error('Esta clave de chofer ya fue utilizada. Solicita una nueva al Dueño.');
+  }
+  if (inv.expectedEmail && inv.expectedEmail !== userEmail) {
+    throw new Error(
+      `Esta clave fue asignada exclusivamente para ${inv.expectedEmail}. Inicia sesión con ese correo.`
+    );
+  }
+
+  const busRef = doc(db, 'buses', sanitizeId(inv.busId));
+  const companyRef = doc(db, 'companies', sanitizeId(inv.companyId));
+  const grantId = emailToGrantId(userEmail);
+  const grantRef = doc(db, 'access_grants', grantId);
+
+  let busSnap;
+  let companySnap;
+  let grantSnap;
+  try {
+    [busSnap, companySnap, grantSnap] = await Promise.all([
+      getDoc(busRef),
+      getDoc(companyRef),
+      getDoc(grantRef),
+    ]);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, `buses/${inv.busId}`);
+  }
+
+  if (!busSnap.exists() || !companySnap.exists()) {
+    throw new Error('El bus o la empresa asociada a esta clave ya no existen.');
+  }
+
+  const existingBus = busSnap.data() as Record<string, unknown>;
+  const existingCompany = companySnap.data() as Record<string, unknown>;
+
+  const currentMembers = Array.isArray(existingCompany.memberEmails)
+    ? existingCompany.memberEmails.map((e) => String(e).toLowerCase())
+    : [];
+  const nextMembers = Array.from(
+    new Set([inv.companyOwnerEmail, ...currentMembers, userEmail])
+  ).slice(0, 50);
+
+  const currentBusAllowed = Array.isArray(existingBus.allowedEmails)
+    ? existingBus.allowedEmails.map((e) => String(e).toLowerCase())
+    : [];
+  const nextBusAllowed = Array.from(
+    new Set([OWNER_ADMIN_EMAIL, inv.companyOwnerEmail, ...currentBusAllowed, userEmail])
+  ).slice(0, 50);
+
+  const batch = writeBatch(db);
+  batch.update(inviteRef, {
+    status: 'CLAIMED',
+    claimedByEmail: userEmail,
+    updatedAt: serverTimestamp(),
+  });
+  batch.update(companyRef, {
+    memberEmails: nextMembers,
+    lastDriverInviteCode: code,
+    updatedAt: serverTimestamp(),
+  });
+  batch.update(busRef, {
+    allowedEmails: nextBusAllowed,
+    driverEmail: clampStr(
+      String(existingBus.driverEmail || userEmail).trim().toLowerCase() || userEmail,
+      120
+    ),
+    lastDriverInviteCode: code,
+    updatedAt: serverTimestamp(),
+  });
+
+  const baseGrantFields = {
+    email: userEmail,
+    displayName: clampStr(inv.driverName || params.user.displayName || userEmail, 80, userEmail),
+    role: 'chofer' as const,
+    active: true,
+    canScan: true,
+    canViewControl: true,
+    canExportGarita: true,
+    canSendWhatsapp: false,
+    canEditRoster: false,
+    canManageBuses: false,
+    allowedBusIds: [sanitizeId(inv.busId)],
+    companyId: sanitizeId(inv.companyId),
+    companyOwnerEmail: clampStr(inv.companyOwnerEmail, 120),
+    driverInviteCode: code,
+    updatedAt: serverTimestamp(),
+  };
+
+  if (grantSnap.exists()) {
+    batch.update(grantRef, baseGrantFields);
+  } else {
+    batch.set(grantRef, {
+      ...baseGrantFields,
+      ownerUid: sanitizeId(params.user.uid),
+      createdAt: serverTimestamp(),
+    });
+  }
+
+  try {
+    await batch.commit();
+    return {
+      busId: inv.busId,
+      busPlate: inv.busPlate,
+      companyId: inv.companyId,
+      companyName: inv.companyName,
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `driver_invites/${code}`);
+  }
+}
+
+export function subscribeAllAccessGrants(
+  userEmail: string,
+  isCreatorUser: boolean,
+  onUpdate: (grants: AccessGrant[]) => void,
+  onError?: (err: Error) => void
+): () => void {
+  const path = 'access_grants';
+  const normalized = userEmail.trim().toLowerCase();
+  const q = isCreatorUser
+    ? collection(db, path)
+    : query(collection(db, path), where('companyOwnerEmail', '==', normalized));
+
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const list = snapshot.docs.map((d) => mapGrantDoc(d.id, d.data() as Record<string, unknown>));
+      list.sort((a, b) => a.displayName.localeCompare(b.displayName));
+      onUpdate(list);
+    },
+    (error) => {
+      if (onError) onError(error);
+      else handleFirestoreError(error, OperationType.LIST, path);
+    }
+  );
+}
+
+export function subscribeMyAccessGrant(
+  email: string,
+  onUpdate: (grant: AccessGrant | null) => void,
+  onError?: (err: Error) => void
+): () => void {
+  const normalized = email.trim().toLowerCase();
+  const path = 'access_grants';
+  const q = query(collection(db, path), where('email', '==', normalized));
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      if (snapshot.empty) {
+        onUpdate(null);
+        return;
+      }
+      const d = snapshot.docs[0];
+      onUpdate(mapGrantDoc(d.id, d.data() as Record<string, unknown>));
+    },
+    (error) => {
+      if (onError) onError(error);
+      else handleFirestoreError(error, OperationType.LIST, path);
+    }
+  );
+}
+
+export async function upsertAccessGrant(
+  adminUid: string,
+  input: Omit<AccessGrant, 'id' | 'ownerUid'>,
+  allBuses: BusUnit[],
+  currentGrants: AccessGrant[],
+  designatedOwnerEmail?: string,
+  companyContext?: CompanyLicense | null
+): Promise<void> {
+  const normalizedEmail = clampStr(input.email.toLowerCase(), 120);
+  if (normalizedEmail.length < 5 || !normalizedEmail.includes('@')) {
+    throw new Error('Ingresa un correo Google válido.');
+  }
+
+  const grantId = emailToGrantId(normalizedEmail);
+  const path = `access_grants/${grantId}`;
+  const docRef = doc(db, 'access_grants', grantId);
+
+  try {
+    const existingSnap = await getDoc(docRef);
+    const allowedBusIds = (input.allowedBusIds || []).map((id) => sanitizeId(id)).slice(0, 30);
+    const companyId = clampStr(
+      input.companyId || companyContext?.id || '',
+      128
+    );
+    const companyOwnerEmail = clampStr(
+      (input.companyOwnerEmail || companyContext?.ownerEmail || '').toLowerCase(),
+      120
+    );
+
+    const optionalFields: Record<string, string> = {};
+    if (companyId) optionalFields.companyId = companyId;
+    if (companyOwnerEmail) optionalFields.companyOwnerEmail = companyOwnerEmail;
+
+    if (existingSnap.exists()) {
+      await updateDoc(docRef, {
+        email: normalizedEmail,
+        displayName: clampStr(input.displayName, 80, normalizedEmail),
+        role: input.role,
+        active: Boolean(input.active),
+        canScan: Boolean(input.canScan),
+        canViewControl: Boolean(input.canViewControl),
+        canExportGarita: Boolean(input.canExportGarita),
+        canSendWhatsapp: Boolean(input.canSendWhatsapp),
+        canEditRoster: Boolean(input.canEditRoster),
+        canManageBuses: Boolean(input.canManageBuses),
+        allowedBusIds,
+        ...optionalFields,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(docRef, {
+        email: normalizedEmail,
+        displayName: clampStr(input.displayName, 80, normalizedEmail),
+        role: input.role,
+        active: Boolean(input.active),
+        canScan: Boolean(input.canScan),
+        canViewControl: Boolean(input.canViewControl),
+        canExportGarita: Boolean(input.canExportGarita),
+        canSendWhatsapp: Boolean(input.canSendWhatsapp),
+        canEditRoster: Boolean(input.canEditRoster),
+        canManageBuses: Boolean(input.canManageBuses),
+        allowedBusIds,
+        ...optionalFields,
+        ownerUid: sanitizeId(adminUid),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    const mergedGrants: AccessGrant[] = [
+      ...currentGrants.filter((g) => g.id !== grantId),
+      {
+        ...input,
+        id: grantId,
+        email: normalizedEmail,
+        allowedBusIds,
+        companyId: companyId || undefined,
+        companyOwnerEmail: companyOwnerEmail || undefined,
+        ownerUid: adminUid,
+      },
+    ];
+
+    if (companyContext && input.active) {
+      const nextEmails = mergedGrants
+        .filter((g) => g.active && (!g.companyId || g.companyId === companyContext.id))
+        .map((g) => g.email);
+      await updateCompanyMemberEmails(companyContext, nextEmails);
+    }
+
+    await syncAllBusesToFirestore(
+      allBuses,
+      adminUid,
+      mergedGrants,
+      undefined,
+      designatedOwnerEmail,
+      companyContext?.ownerEmail
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function removeAccessGrant(
+  adminUid: string,
+  grantId: string,
+  allBuses: BusUnit[],
+  currentGrants: AccessGrant[],
+  designatedOwnerEmail?: string,
+  companyContext?: CompanyLicense | null
+): Promise<void> {
+  const safeId = sanitizeId(grantId);
+  const path = `access_grants/${safeId}`;
+  try {
+    await deleteDoc(doc(db, 'access_grants', safeId));
+    const remaining = currentGrants.filter((g) => g.id !== safeId);
+    if (companyContext) {
+      const nextEmails = remaining
+        .filter((g) => g.active && (!g.companyId || g.companyId === companyContext.id))
+        .map((g) => g.email);
+      await updateCompanyMemberEmails(companyContext, nextEmails);
+    }
+    await syncAllBusesToFirestore(
+      allBuses,
+      adminUid,
+      remaining,
+      undefined,
+      designatedOwnerEmail,
+      companyContext?.ownerEmail
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+// --- SHARED BUSES ---
+
+export async function syncBusToFirestore(
+  bus: BusUnit,
+  actorUid: string,
+  grants: AccessGrant[],
+  actorEmail?: string,
+  designatedOwnerEmail?: string,
+  companyOwnerEmail?: string
+): Promise<void> {
+  const busId = sanitizeId(bus.id);
+  const path = `buses/${busId}`;
+  const docRef = doc(db, 'buses', busId);
+  const resolvedCreatorEmail = clampStr(
+    (bus.creatorEmail || actorEmail || auth.currentUser?.email || OWNER_ADMIN_EMAIL).toLowerCase(),
+    120,
+    OWNER_ADMIN_EMAIL
+  );
+  const resolvedCompanyOwner = clampStr(
+    (bus.companyOwnerEmail || companyOwnerEmail || '').toLowerCase(),
+    120
+  );
+  const normalizedBus: BusUnit = {
+    ...bus,
+    creatorEmail: resolvedCreatorEmail,
+    companyOwnerEmail: resolvedCompanyOwner || undefined,
+    driverEmail: (bus.driverEmail || '').trim().toLowerCase(),
+  };
+  const allowedEmails = computeAllowedEmailsForBus(
+    normalizedBus,
+    grants,
+    designatedOwnerEmail,
+    resolvedCompanyOwner
+  );
+
+  try {
+    const snap = await getDoc(docRef);
+    const existingData = snap.exists() ? snap.data() : null;
+    const preservedCreatorEmail = clampStr(
+      String(existingData?.creatorEmail || resolvedCreatorEmail).toLowerCase(),
+      120,
+      OWNER_ADMIN_EMAIL
+    );
+    const optionalCompanyFields: Record<string, string> = {};
+    if (bus.companyId) optionalCompanyFields.companyId = clampStr(bus.companyId, 128);
+    if (resolvedCompanyOwner) optionalCompanyFields.companyOwnerEmail = resolvedCompanyOwner;
+
+    const payload = {
+      plate: clampStr(normalizedBus.plate.toUpperCase(), 20, 'BUS-01'),
+      driverName: clampStr(normalizedBus.driverName, 80, 'Chofer'),
+      driverDni: clampStr(normalizedBus.driverDni || '', 16),
+      driverLicense: clampStr(normalizedBus.driverLicense || '', 30),
+      driverEmail: clampStr(normalizedBus.driverEmail || '', 120),
+      ...optionalCompanyFields,
+      route: clampStr(normalizedBus.route, 120, 'Ruta Principal'),
+      clientCompany: clampStr(normalizedBus.clientCompany, 120, 'Empresa Cliente'),
+      companyRuc: clampStr(normalizedBus.companyRuc || '', 20),
+      serviceCompany: clampStr(normalizedBus.serviceCompany || '', 120),
+      serviceRuc: clampStr(normalizedBus.serviceRuc || '', 20),
+      vehicleType: clampStr(normalizedBus.vehicleType || '', 60),
+      garitaCheckpoint: clampStr(normalizedBus.garitaCheckpoint || '', 80),
+      garitaDepartureTime: clampStr(normalizedBus.garitaDepartureTime || '', 16),
+      garitaNotes: clampStr(normalizedBus.garitaNotes || '', 240),
+      shift: normalizedBus.shift,
+      spreadsheetId: clampStr(normalizedBus.spreadsheetId || '', 160),
+      spreadsheetTitle: clampStr(normalizedBus.spreadsheetTitle || '', 160),
+      allowedEmails,
+      updatedAt: serverTimestamp(),
+    };
+
+    if (snap.exists() && existingData) {
+      const currentActorEmail = (actorEmail || auth.currentUser?.email || '').trim().toLowerCase();
+      const isFullManager =
+        currentActorEmail === OWNER_ADMIN_EMAIL ||
+        currentActorEmail === String(existingData.companyOwnerEmail || '').toLowerCase() ||
+        currentActorEmail === String(existingData.creatorEmail || '').toLowerCase() ||
+        String(existingData.ownerUid || '') === sanitizeId(actorUid);
+
+      if (!isFullManager) {
+        // Assigned Driver updating only operational fields of their own bus (matches Rule Case B)
+        await updateDoc(docRef, {
+          plate: payload.plate,
+          driverName: payload.driverName,
+          driverDni: payload.driverDni,
+          driverLicense: payload.driverLicense,
+          vehicleType: payload.vehicleType,
+          route: payload.route,
+          garitaCheckpoint: payload.garitaCheckpoint,
+          garitaDepartureTime: payload.garitaDepartureTime,
+          garitaNotes: payload.garitaNotes,
+          shift: payload.shift,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        const updatePayload = existingData.creatorEmail
+          ? payload
+          : {...payload, creatorEmail: preservedCreatorEmail};
+        await updateDoc(docRef, updatePayload);
+      }
+    } else {
+      await setDoc(docRef, {
+        ...payload,
+        creatorEmail: resolvedCreatorEmail,
+        ownerUid: sanitizeId(actorUid),
+        createdAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function syncAllBusesToFirestore(
+  buses: BusUnit[],
+  actorUid: string,
+  grants: AccessGrant[],
+  actorEmail?: string,
+  designatedOwnerEmail?: string,
+  companyOwnerEmail?: string
+): Promise<void> {
+  if (buses.length === 0) return;
+  const path = 'buses';
+  const fallbackActorEmail = (actorEmail || auth.currentUser?.email || OWNER_ADMIN_EMAIL).toLowerCase();
+  try {
+    const batch = writeBatch(db);
+    for (const bus of buses) {
+      const busId = sanitizeId(bus.id);
+      const docRef = doc(db, 'buses', busId);
+      const snap = await getDoc(docRef);
+      const existingData = snap.exists() ? snap.data() : null;
+      const resolvedCreatorEmail = clampStr(
+        String(existingData?.creatorEmail || bus.creatorEmail || fallbackActorEmail).toLowerCase(),
+        120,
+        OWNER_ADMIN_EMAIL
+      );
+      const resolvedCompanyOwner = clampStr(
+        (bus.companyOwnerEmail || companyOwnerEmail || String(existingData?.companyOwnerEmail || '')).toLowerCase(),
+        120
+      );
+      const normalizedBus: BusUnit = {
+        ...bus,
+        creatorEmail: resolvedCreatorEmail,
+        companyOwnerEmail: resolvedCompanyOwner || undefined,
+        driverEmail: (bus.driverEmail || '').trim().toLowerCase(),
+      };
+      const allowedEmails = computeAllowedEmailsForBus(
+        normalizedBus,
+        grants,
+        designatedOwnerEmail,
+        resolvedCompanyOwner
+      );
+      const optionalCompanyFields: Record<string, string> = {};
+      if (bus.companyId) optionalCompanyFields.companyId = clampStr(bus.companyId, 128);
+      if (resolvedCompanyOwner) optionalCompanyFields.companyOwnerEmail = resolvedCompanyOwner;
+
+      const common = {
+        plate: clampStr(normalizedBus.plate.toUpperCase(), 20, 'BUS-01'),
+        driverName: clampStr(normalizedBus.driverName, 80, 'Chofer'),
+        driverDni: clampStr(normalizedBus.driverDni || '', 16),
+        driverLicense: clampStr(normalizedBus.driverLicense || '', 30),
+        driverEmail: clampStr(normalizedBus.driverEmail || '', 120),
+        ...optionalCompanyFields,
+        route: clampStr(normalizedBus.route, 120, 'Ruta Principal'),
+        clientCompany: clampStr(normalizedBus.clientCompany, 120, 'Empresa Cliente'),
+        companyRuc: clampStr(normalizedBus.companyRuc || '', 20),
+        serviceCompany: clampStr(normalizedBus.serviceCompany || '', 120),
+        serviceRuc: clampStr(normalizedBus.serviceRuc || '', 20),
+        vehicleType: clampStr(normalizedBus.vehicleType || '', 60),
+        garitaCheckpoint: clampStr(normalizedBus.garitaCheckpoint || '', 80),
+        garitaDepartureTime: clampStr(normalizedBus.garitaDepartureTime || '', 16),
+        garitaNotes: clampStr(normalizedBus.garitaNotes || '', 240),
+        shift: normalizedBus.shift,
+        spreadsheetId: clampStr(normalizedBus.spreadsheetId || '', 160),
+        spreadsheetTitle: clampStr(normalizedBus.spreadsheetTitle || '', 160),
+        allowedEmails,
+        updatedAt: serverTimestamp(),
+      };
+      if (snap.exists()) {
+        const updatePayload = existingData?.creatorEmail
+          ? common
+          : {...common, creatorEmail: resolvedCreatorEmail};
+        batch.update(docRef, updatePayload);
+      } else {
+        batch.set(docRef, {
+          ...common,
+          creatorEmail: resolvedCreatorEmail,
+          ownerUid: sanitizeId(actorUid),
+          createdAt: serverTimestamp(),
+        });
+      }
+    }
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function deleteBusFromFirestore(busId: string): Promise<void> {
+  const safeId = sanitizeId(busId);
+  const path = `buses/${safeId}`;
+  const docRef = doc(db, 'buses', safeId);
+  try {
+    const snap = await getDoc(docRef);
+    if (!snap.exists()) return;
+    await deleteDoc(docRef);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export function subscribeSharedBuses(
+  userEmail: string,
+  isAdminUser: boolean,
+  onUpdate: (buses: BusUnit[]) => void,
+  onError?: (err: Error) => void
+): () => void {
+  const path = 'buses';
+  const normalized = userEmail.trim().toLowerCase();
+  const q = isAdminUser
+    ? collection(db, path)
+    : query(collection(db, path), where('allowedEmails', 'array-contains', normalized));
+
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const list: BusUnit[] = snapshot.docs.map((d) => {
+        const data = d.data();
+        return {
+          id: d.id,
+          plate: String(data.plate || 'BUS'),
+          driverName: String(data.driverName || 'Chofer'),
+          driverDni: String(data.driverDni || ''),
+          driverLicense: String(data.driverLicense || ''),
+          driverEmail: String(data.driverEmail || '').toLowerCase(),
+          creatorEmail: String(data.creatorEmail || '').toLowerCase(),
+          companyId: data.companyId ? String(data.companyId) : undefined,
+          companyOwnerEmail: data.companyOwnerEmail
+            ? String(data.companyOwnerEmail).toLowerCase()
+            : undefined,
+          ownerUid: String(data.ownerUid || ''),
+          route: String(data.route || 'Ruta'),
+          clientCompany: String(data.clientCompany || 'Empresa'),
+          companyRuc: String(data.companyRuc || ''),
+          serviceCompany: String(data.serviceCompany || ''),
+          serviceRuc: String(data.serviceRuc || ''),
+          vehicleType: String(data.vehicleType || ''),
+          garitaCheckpoint: String(data.garitaCheckpoint || ''),
+          garitaDepartureTime: String(data.garitaDepartureTime || ''),
+          garitaNotes: String(data.garitaNotes || ''),
+          shift:
+            data.shift === 'TARDE' || data.shift === 'NOCHE' ? data.shift : 'MAÑANA',
+          spreadsheetId: String(data.spreadsheetId || ''),
+          spreadsheetTitle: String(data.spreadsheetTitle || ''),
+          createdAt: new Date().toISOString(),
+        };
+      });
+      onUpdate(list);
+    },
+    (error) => {
+      if (onError) onError(error);
+      else handleFirestoreError(error, OperationType.LIST, path);
+    }
+  );
+}
+
+// --- REAL-TIME DAILY RECORDS (Driver -> Company Owner & Creator live sync) ---
+
+export function buildRecordAllowedEmails(
+  record: DailyRecord,
+  bus: BusUnit | undefined,
+  grants: AccessGrant[],
+  actorEmail?: string,
+  designatedOwnerEmail?: string,
+  companyOwnerEmail?: string
+): string[] {
+  const emails = new Set<string>([OWNER_ADMIN_EMAIL]);
+  const add = (e?: string | null) => {
+    const clean = (e || '').trim().toLowerCase();
+    if (clean.length >= 5 && clean.includes('@')) emails.add(clean);
+  };
+  add(actorEmail);
+  add(record.driverEmail);
+  add(record.companyOwnerEmail);
+  add(companyOwnerEmail);
+  add(designatedOwnerEmail);
+  if (bus) {
+    for (const em of computeAllowedEmailsForBus(bus, grants, designatedOwnerEmail, companyOwnerEmail)) {
+      emails.add(em);
+    }
+  }
+  return [...emails].slice(0, 50);
+}
+
+export async function pushDailyRecordToFirestore(
+  record: DailyRecord,
+  actorUid: string,
+  allowedEmails: string[]
+): Promise<void> {
+  const recordId = sanitizeId(record.id);
+  const path = `daily_records/${recordId}`;
+  const docRef = doc(db, 'daily_records', recordId);
+  const safeEmails = Array.from(new Set([OWNER_ADMIN_EMAIL, ...allowedEmails])).slice(0, 50);
+
+  const safeDate = /^\d{4}-\d{2}-\d{2}$/.test(record.date)
+    ? record.date
+    : new Date().toISOString().slice(0, 10);
+  const safeTime = clampStr(record.time, 12, '00:00:00');
+  const safeDni = clampStr(record.dni, 12, '00000000').padStart(8, '0').slice(0, 12);
+
+  try {
+    const existingSnap = await getDoc(docRef);
+    const optFields: Record<string, string> = {};
+    if (record.companyId) optFields.companyId = clampStr(record.companyId, 128);
+    if (record.companyOwnerEmail) {
+      optFields.companyOwnerEmail = clampStr(record.companyOwnerEmail.toLowerCase(), 120);
+    }
+    if (record.driverEmail) optFields.driverEmail = clampStr(record.driverEmail.toLowerCase(), 120);
+    if (record.supervisorNote !== undefined) {
+      optFields.supervisorNote = clampStr(record.supervisorNote, 240);
+    }
+
+    if (existingSnap.exists()) {
+      const updatePayload: Record<string, unknown> = {
+        mode: record.mode,
+        fullName: clampStr(record.fullName, 140, 'SIN NOMBRE'),
+        workerStatus: record.workerStatus,
+        syncedToSheets: Boolean(record.syncedToSheets),
+        tokenSpent: Boolean(record.tokenSpent),
+        allowedEmails: safeEmails,
+        updatedAt: serverTimestamp(),
+      };
+      if (optFields.companyId) updatePayload.companyId = optFields.companyId;
+      if (optFields.companyOwnerEmail) updatePayload.companyOwnerEmail = optFields.companyOwnerEmail;
+      if (optFields.supervisorNote !== undefined) updatePayload.supervisorNote = optFields.supervisorNote;
+      await updateDoc(docRef, updatePayload);
+    } else {
+      await setDoc(docRef, {
+        ...optFields,
+        busId: clampStr(record.busId || 'bus_principal', 128, 'bus_principal'),
+        date: safeDate,
+        time: safeTime.length >= 5 ? safeTime : '00:00:00',
+        mode: record.mode,
+        dni: safeDni,
+        fullName: clampStr(record.fullName, 140, 'SIN NOMBRE'),
+        workerStatus: record.workerStatus,
+        route: clampStr(record.route || 'Ruta Principal', 120),
+        plate: clampStr(record.plate || 'BUS-01', 20),
+        driverName: clampStr(record.driverName || 'Chofer', 80),
+        company: clampStr(record.company || 'Empresa Cliente', 120),
+        syncedToSheets: Boolean(record.syncedToSheets),
+        tokenSpent: Boolean(record.tokenSpent),
+        allowedEmails: safeEmails,
+        createdByUid: sanitizeId(actorUid),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function deleteDailyRecordFromFirestore(recordId: string): Promise<void> {
+  const safeId = sanitizeId(recordId);
+  const path = `daily_records/${safeId}`;
+  try {
+    await deleteDoc(doc(db, 'daily_records', safeId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export function subscribeDailyRecords(
+  userEmail: string,
+  isCreatorUser: boolean,
+  onUpdate: (records: DailyRecord[]) => void,
+  onError?: (err: Error) => void
+): () => void {
+  const path = 'daily_records';
+  const normalized = userEmail.trim().toLowerCase();
+  const q = isCreatorUser
+    ? collection(db, path)
+    : query(collection(db, path), where('allowedEmails', 'array-contains', normalized));
+
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const list: DailyRecord[] = snapshot.docs.map((d) => {
+        const data = d.data();
+        return {
+          id: d.id,
+          companyId: data.companyId ? String(data.companyId) : undefined,
+          companyOwnerEmail: data.companyOwnerEmail
+            ? String(data.companyOwnerEmail).toLowerCase()
+            : undefined,
+          busId: String(data.busId || 'bus_principal'),
+          date: String(data.date || ''),
+          time: String(data.time || ''),
+          mode: (data.mode as ScanMode) || 'ingreso_manana',
+          dni: String(data.dni || ''),
+          fullName: String(data.fullName || ''),
+          workerStatus: (data.workerStatus as WorkerStatus) || 'LABORANDO',
+          route: String(data.route || ''),
+          plate: String(data.plate || ''),
+          driverName: String(data.driverName || ''),
+          driverEmail: data.driverEmail ? String(data.driverEmail).toLowerCase() : undefined,
+          company: String(data.company || ''),
+          supervisorNote: data.supervisorNote ? String(data.supervisorNote) : '',
+          syncedToSheets: Boolean(data.syncedToSheets),
+          syncedToCloud: true,
+          tokenSpent: Boolean(data.tokenSpent),
+        };
+      });
+      list.sort((a, b) => `${b.date} ${b.time}`.localeCompare(`${a.date} ${a.time}`));
+      onUpdate(list);
+    },
+    (error) => {
+      if (onError) onError(error);
+      else handleFirestoreError(error, OperationType.LIST, path);
+    }
+  );
+}
+
+// --- REAL-TIME GARITA SIGNATURES ---
+
+export async function pushGaritaSignaturesToFirestore(
+  sig: GaritaSignatures,
+  actorUid: string,
+  allowedEmails: string[]
+): Promise<void> {
+  const sigId = sanitizeId(`${sig.busId}__${sig.date}`);
+  const path = `garita_signatures/${sigId}`;
+  const docRef = doc(db, 'garita_signatures', sigId);
+  const safeEmails = Array.from(new Set([OWNER_ADMIN_EMAIL, ...allowedEmails])).slice(0, 50);
+
+  const payload: Record<string, unknown> = {
+    busId: clampStr(sig.busId, 128),
+    date: /^\d{4}-\d{2}-\d{2}$/.test(sig.date) ? sig.date : new Date().toISOString().slice(0, 10),
+    allowedEmails: safeEmails,
+    updatedByUid: sanitizeId(actorUid),
+    updatedAt: serverTimestamp(),
+  };
+
+  if (sig.companyId) payload.companyId = clampStr(sig.companyId, 128);
+  if (sig.companyOwnerEmail) {
+    payload.companyOwnerEmail = clampStr(sig.companyOwnerEmail.toLowerCase(), 120);
+  }
+  if (sig.driver) {
+    payload.driverSignerName = clampStr(sig.driver.signerName, 100);
+    if (sig.driver.signerDni) payload.driverSignerDni = clampStr(sig.driver.signerDni, 16);
+    payload.driverDataUrl = sig.driver.dataUrl.slice(0, 340000);
+    payload.driverSignedAt = clampStr(sig.driver.signedAt, 40);
+  }
+  if (sig.garita) {
+    payload.garitaSignerName = clampStr(sig.garita.signerName, 100);
+    if (sig.garita.signerDni) payload.garitaSignerDni = clampStr(sig.garita.signerDni, 16);
+    payload.garitaDataUrl = sig.garita.dataUrl.slice(0, 340000);
+    payload.garitaSignedAt = clampStr(sig.garita.signedAt, 40);
+  }
+  if (sig.returnReceipt) {
+    payload.returnStatus = clampStr(sig.returnReceipt.status, 20);
+    payload.returnFormat = clampStr(sig.returnReceipt.format, 40);
+    payload.returnByName = clampStr(sig.returnReceipt.returnedByName, 100);
+    payload.returnAt = clampStr(sig.returnReceipt.returnedAt, 40);
+    if (sig.returnReceipt.notes) payload.returnNotes = clampStr(sig.returnReceipt.notes, 240);
+    if (sig.returnReceipt.photoDataUrl) {
+      payload.returnPhotoDataUrl = sig.returnReceipt.photoDataUrl.slice(0, 390000);
+    }
+  }
+
+  try {
+    const snap = await getDoc(docRef);
+    if (snap.exists()) {
+      const {busId: _b, date: _d, ...updateFields} = payload;
+      await updateDoc(docRef, updateFields);
+    } else {
+      await setDoc(docRef, {
+        ...payload,
+        createdAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export function subscribeGaritaSignatures(
+  userEmail: string,
+  isCreatorUser: boolean,
+  onUpdate: (sigs: GaritaSignatures[]) => void,
+  onError?: (err: Error) => void
+): () => void {
+  const path = 'garita_signatures';
+  const normalized = userEmail.trim().toLowerCase();
+  const q = isCreatorUser
+    ? collection(db, path)
+    : query(collection(db, path), where('allowedEmails', 'array-contains', normalized));
+
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const list: GaritaSignatures[] = snapshot.docs.map((d) => {
+        const data = d.data();
+        const busId = String(data.busId || '');
+        const date = String(data.date || '');
+        const item: GaritaSignatures = {
+          key: `${busId}__${date}`,
+          companyId: data.companyId ? String(data.companyId) : undefined,
+          companyOwnerEmail: data.companyOwnerEmail
+            ? String(data.companyOwnerEmail).toLowerCase()
+            : undefined,
+          busId,
+          date,
+        };
+        if (data.driverDataUrl && data.driverSignerName) {
+          item.driver = {
+            signerName: String(data.driverSignerName),
+            signerDni: data.driverSignerDni ? String(data.driverSignerDni) : undefined,
+            dataUrl: String(data.driverDataUrl),
+            signedAt: String(data.driverSignedAt || ''),
+          };
+        }
+        if (data.garitaDataUrl && data.garitaSignerName) {
+          item.garita = {
+            signerName: String(data.garitaSignerName),
+            signerDni: data.garitaSignerDni ? String(data.garitaSignerDni) : undefined,
+            dataUrl: String(data.garitaDataUrl),
+            signedAt: String(data.garitaSignedAt || ''),
+          };
+        }
+        if (data.returnStatus && data.returnByName) {
+          item.returnReceipt = {
+            status: data.returnStatus === 'OBSERVADO' ? 'OBSERVADO' : 'CONFORME',
+            format:
+              data.returnFormat === 'impresa_devuelta'
+                ? 'impresa_devuelta'
+                : 'digital_firmada',
+            returnedByName: String(data.returnByName),
+            returnedAt: String(data.returnAt || ''),
+            notes: data.returnNotes ? String(data.returnNotes) : undefined,
+            photoDataUrl: data.returnPhotoDataUrl ? String(data.returnPhotoDataUrl) : undefined,
+          };
+        }
+        return item;
+      });
+      onUpdate(list);
+    },
+    (error) => {
+      if (onError) onError(error);
+      else handleFirestoreError(error, OperationType.LIST, path);
+    }
+  );
+}

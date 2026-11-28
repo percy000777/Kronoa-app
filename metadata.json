@@ -1,0 +1,6 @@
+{
+  "name": "KRONOS - Control de Flotas",
+  "description": "Sistema PWA offline/online de KRONOS para control diario de embarque multi-empresa por bus, escaneo de DNI con caché anti-gasto de tokens, hoja de garita PDF/Excel, reportes WhatsApp y gestión de licencias.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

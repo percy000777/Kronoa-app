@@ -1,0 +1,441 @@
+import type {
+  BusUnit,
+  CachedDniRecord,
+  DailyRecord,
+  GaritaSignatures,
+  RosterMember,
+  SheetConfig,
+  TripConfig,
+} from '../types';
+
+const DB_NAME = 'kronos_db';
+const LEGACY_DB_NAME = 'servis_gaby_db';
+const DB_VERSION = 3;
+
+const STORE_DNI_CACHE = 'dni_cache';
+const STORE_ROSTER = 'roster';
+const STORE_DAILY = 'daily_records';
+const STORE_META = 'app_meta';
+const STORE_BUSES = 'bus_units';
+const STORE_SIGNATURES = 'garita_signatures';
+const STORE_BILLING = 'billing_rates';
+
+const ALL_STORES = [
+  STORE_DNI_CACHE,
+  STORE_ROSTER,
+  STORE_DAILY,
+  STORE_META,
+  STORE_BUSES,
+  STORE_SIGNATURES,
+  STORE_BILLING,
+];
+
+function ensureStores(db: IDBDatabase) {
+  if (!db.objectStoreNames.contains(STORE_DNI_CACHE)) {
+    db.createObjectStore(STORE_DNI_CACHE, {keyPath: 'dni'});
+  }
+  if (!db.objectStoreNames.contains(STORE_ROSTER)) {
+    db.createObjectStore(STORE_ROSTER, {keyPath: 'dni'});
+  }
+  if (!db.objectStoreNames.contains(STORE_DAILY)) {
+    const daily = db.createObjectStore(STORE_DAILY, {keyPath: 'id'});
+    daily.createIndex('by_date', 'date', {unique: false});
+  }
+  if (!db.objectStoreNames.contains(STORE_META)) {
+    db.createObjectStore(STORE_META, {keyPath: 'key'});
+  }
+  if (!db.objectStoreNames.contains(STORE_BUSES)) {
+    db.createObjectStore(STORE_BUSES, {keyPath: 'id'});
+  }
+  if (!db.objectStoreNames.contains(STORE_SIGNATURES)) {
+    db.createObjectStore(STORE_SIGNATURES, {keyPath: 'key'});
+  }
+  if (!db.objectStoreNames.contains(STORE_BILLING)) {
+    db.createObjectStore(STORE_BILLING, {keyPath: 'id'});
+  }
+}
+
+let dbPromise: Promise<IDBDatabase> | null = null;
+
+async function migrateLegacyDbIfNeeded(targetDb: IDBDatabase): Promise<void> {
+  try {
+    if (typeof localStorage !== 'undefined' && localStorage.getItem('kronos_idb_migrated') === '1') {
+      return;
+    }
+    if (typeof indexedDB.databases === 'function') {
+      const list = await indexedDB.databases();
+      if (!list.some((info) => info.name === LEGACY_DB_NAME)) {
+        localStorage.setItem('kronos_idb_migrated', '1');
+        return;
+      }
+    }
+    const legacyDb = await new Promise<IDBDatabase | null>((resolve) => {
+      const req = indexedDB.open(LEGACY_DB_NAME, DB_VERSION);
+      req.onupgradeneeded = () => {
+        ensureStores(req.result);
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => resolve(null);
+    });
+    if (!legacyDb) return;
+
+    for (const storeName of ALL_STORES) {
+      if (
+        !legacyDb.objectStoreNames.contains(storeName) ||
+        !targetDb.objectStoreNames.contains(storeName)
+      ) {
+        continue;
+      }
+      const items = await new Promise<unknown[]>((resolve) => {
+        const tx = legacyDb.transaction(storeName, 'readonly');
+        const req = tx.objectStore(storeName).getAll();
+        req.onsuccess = () => resolve(Array.isArray(req.result) ? req.result : []);
+        req.onerror = () => resolve([]);
+      });
+      if (items.length > 0) {
+        await new Promise<void>((resolve) => {
+          const tx = targetDb.transaction(storeName, 'readwrite');
+          const store = tx.objectStore(storeName);
+          for (const item of items) {
+            if (item && typeof item === 'object') {
+              store.put(item);
+            }
+          }
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => resolve();
+        });
+      }
+    }
+    legacyDb.close();
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem('kronos_idb_migrated', '1');
+    }
+  } catch {
+    // non-fatal migration safeguard
+  }
+}
+
+function openDb(): Promise<IDBDatabase> {
+  if (dbPromise) return dbPromise;
+  dbPromise = new Promise<IDBDatabase>((resolve, reject) => {
+    const request = indexedDB.open(DB_NAME, DB_VERSION);
+    request.onupgradeneeded = () => {
+      ensureStores(request.result);
+    };
+    request.onsuccess = async () => {
+      const db = request.result;
+      await migrateLegacyDbIfNeeded(db);
+      resolve(db);
+    };
+    request.onerror = () => {
+      dbPromise = null;
+      reject(request.error);
+    };
+  });
+  return dbPromise;
+}
+
+function txPromise<T>(
+  storeName: string,
+  mode: IDBTransactionMode,
+  operation: (store: IDBObjectStore) => IDBRequest<T>
+): Promise<T> {
+  return openDb().then(
+    (db) =>
+      new Promise<T>((resolve, reject) => {
+        const tx = db.transaction(storeName, mode);
+        const store = tx.objectStore(storeName);
+        const req = operation(store);
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      })
+  );
+}
+
+// --- DNI CACHE (Anti-gasto de tokens ApisPeru + Offline) ---
+export async function getCachedDniLocal(dni: string): Promise<CachedDniRecord | undefined> {
+  return txPromise<CachedDniRecord | undefined>(STORE_DNI_CACHE, 'readonly', (s) => s.get(dni));
+}
+
+export async function putCachedDniLocal(record: CachedDniRecord): Promise<void> {
+  await txPromise(STORE_DNI_CACHE, 'readwrite', (s) => s.put(record));
+}
+
+export async function getAllCachedDnisLocal(): Promise<CachedDniRecord[]> {
+  return txPromise<CachedDniRecord[]>(STORE_DNI_CACHE, 'readonly', (s) => s.getAll());
+}
+
+export async function bulkPutCachedDnisLocal(records: CachedDniRecord[]): Promise<void> {
+  if (records.length === 0) return;
+  const db = await openDb();
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(STORE_DNI_CACHE, 'readwrite');
+    const store = tx.objectStore(STORE_DNI_CACHE);
+    for (const r of records) {
+      if (r && r.dni) store.put(r);
+    }
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
+// --- BUS UNITS (Flota multi-bus independiente por empresa cliente) ---
+export async function getAllBusesLocal(): Promise<BusUnit[]> {
+  const list = await txPromise<BusUnit[]>(STORE_BUSES, 'readonly', (s) => s.getAll());
+  return list.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+}
+
+export async function putBusLocal(bus: BusUnit): Promise<void> {
+  await txPromise(STORE_BUSES, 'readwrite', (s) => s.put(bus));
+}
+
+export async function deleteBusLocal(id: string): Promise<void> {
+  await txPromise(STORE_BUSES, 'readwrite', (s) => s.delete(id));
+}
+
+// --- MASTER ROSTER (Padrón de Personal KRONOS) ---
+export async function getAllRosterLocal(): Promise<RosterMember[]> {
+  return txPromise<RosterMember[]>(STORE_ROSTER, 'readonly', (s) => s.getAll());
+}
+
+export async function putRosterMemberLocal(member: RosterMember): Promise<void> {
+  await txPromise(STORE_ROSTER, 'readwrite', (s) => s.put(member));
+}
+
+export async function replaceRosterLocal(members: RosterMember[]): Promise<void> {
+  const db = await openDb();
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(STORE_ROSTER, 'readwrite');
+    const store = tx.objectStore(STORE_ROSTER);
+    store.clear();
+    for (const m of members) {
+      if (m && m.dni) store.put(m);
+    }
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
+export async function deleteRosterMemberLocal(dni: string): Promise<void> {
+  await txPromise(STORE_ROSTER, 'readwrite', (s) => s.delete(dni));
+}
+
+// --- DAILY RECORDS ---
+export async function getAllDailyRecordsLocal(): Promise<DailyRecord[]> {
+  const all = await txPromise<DailyRecord[]>(STORE_DAILY, 'readonly', (s) => s.getAll());
+  return all.sort((a, b) => `${b.date} ${b.time}`.localeCompare(`${a.date} ${a.time}`));
+}
+
+export async function putDailyRecordLocal(record: DailyRecord): Promise<void> {
+  await txPromise(STORE_DAILY, 'readwrite', (s) => s.put(record));
+}
+
+export async function bulkPutDailyRecordsLocal(records: DailyRecord[]): Promise<void> {
+  if (records.length === 0) return;
+  const db = await openDb();
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(STORE_DAILY, 'readwrite');
+    const store = tx.objectStore(STORE_DAILY);
+    for (const r of records) {
+      store.put(r);
+    }
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
+export async function deleteDailyRecordLocal(id: string): Promise<void> {
+  await txPromise(STORE_DAILY, 'readwrite', (s) => s.delete(id));
+}
+
+// --- GARITA DIGITAL SIGNATURES (Offline-ready) ---
+export function signatureStoreKey(busId: string, date: string): string {
+  return `${busId}__${date}`;
+}
+
+export async function getGaritaSignaturesLocal(
+  busId: string,
+  date: string
+): Promise<GaritaSignatures | undefined> {
+  const key = signatureStoreKey(busId, date);
+  return txPromise<GaritaSignatures | undefined>(STORE_SIGNATURES, 'readonly', (s) => s.get(key));
+}
+
+export async function putGaritaSignaturesLocal(sig: GaritaSignatures): Promise<void> {
+  const key = sig.key || signatureStoreKey(sig.busId, sig.date);
+  await txPromise(STORE_SIGNATURES, 'readwrite', (s) => s.put({...sig, key}));
+}
+
+// --- META / CONFIG ---
+export async function getMeta<T>(key: string, fallback: T): Promise<T> {
+  const item = await txPromise<{key: string; value: T} | undefined>(STORE_META, 'readonly', (s) =>
+    s.get(key)
+  );
+  return item ? item.value : fallback;
+}
+
+export async function setMeta<T>(key: string, value: T): Promise<void> {
+  await txPromise(STORE_META, 'readwrite', (s) => s.put({key, value}));
+}
+
+export async function clearTenantDataLocal(): Promise<void> {
+  const db = await openDb();
+  await new Promise<void>((resolve, reject) => {
+    const stores = [STORE_BUSES, STORE_DAILY, STORE_ROSTER, STORE_SIGNATURES];
+    const tx = db.transaction(stores, 'readwrite');
+    for (const name of stores) {
+      tx.objectStore(name).clear();
+    }
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+  await setMeta('active_bus_id', 'bus_principal');
+  await setMeta('sheet_config', DEFAULT_SHEET_CONFIG);
+}
+
+export const DEFAULT_TRIP_CONFIG: TripConfig = {
+  driverName: 'Chofer Principal',
+  plate: 'BUS-01',
+  route: 'Ruta Principal',
+  company: 'Empresa Cliente 01',
+  shift: 'MAÑANA',
+};
+
+export const DEFAULT_SHEET_CONFIG: SheetConfig = {
+  spreadsheetId: '',
+  spreadsheetTitle: '',
+  autoSyncOnScan: true,
+  whatsappOwnerPhone: '',
+  whatsappAdminPhone: '',
+  whatsappGaritaPhone: '',
+};
+
+export function createDefaultBusUnit(trip?: TripConfig, sheet?: SheetConfig): BusUnit {
+  const t = trip || DEFAULT_TRIP_CONFIG;
+  return {
+    id: 'bus_principal',
+    plate: t.plate || 'BUS-01',
+    driverName: t.driverName || 'Chofer Principal',
+    route: t.route || 'Ruta Principal',
+    clientCompany: t.company || 'Empresa Cliente 01',
+    shift: t.shift || 'MAÑANA',
+    spreadsheetId: sheet?.spreadsheetId || '',
+    spreadsheetTitle: sheet?.spreadsheetTitle || '',
+    createdAt: new Date().toISOString(),
+  };
+}
+
+export async function getAllGaritaSignaturesLocal(): Promise<GaritaSignatures[]> {
+  return txPromise<GaritaSignatures[]>(STORE_SIGNATURES, 'readonly', (s) => s.getAll());
+}
+
+export interface OfflineSoftwareSnapshot {
+  app: 'KRONOS' | 'KRONO' | 'GABY.T';
+  version: number;
+  exportedAt: string;
+  activeBusId: string;
+  sheetConfig: SheetConfig;
+  buses: BusUnit[];
+  roster: RosterMember[];
+  dailyRecords: DailyRecord[];
+  cachedDnis: CachedDniRecord[];
+  signatures: GaritaSignatures[];
+}
+
+export async function exportOfflineSnapshot(): Promise<OfflineSoftwareSnapshot> {
+  const [
+    activeBusId,
+    sheetConfig,
+    buses,
+    roster,
+    dailyRecords,
+    cachedDnis,
+    signatures,
+  ] = await Promise.all([
+    getMeta<string>('active_bus_id', 'bus_principal'),
+    getMeta<SheetConfig>('sheet_config', DEFAULT_SHEET_CONFIG),
+    getAllBusesLocal(),
+    getAllRosterLocal(),
+    getAllDailyRecordsLocal(),
+    getAllCachedDnisLocal(),
+    getAllGaritaSignaturesLocal(),
+  ]);
+
+  return {
+    app: 'KRONOS',
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    activeBusId,
+    sheetConfig,
+    buses,
+    roster,
+    dailyRecords,
+    cachedDnis,
+    signatures,
+  };
+}
+
+export async function importOfflineSnapshot(rawText: string): Promise<{
+  buses: BusUnit[];
+  roster: RosterMember[];
+  dailyRecords: DailyRecord[];
+  cachedDniCount: number;
+  sheetConfig: SheetConfig;
+  activeBusId: string;
+}> {
+  const parsed = JSON.parse(rawText) as Partial<OfflineSoftwareSnapshot>;
+  if (
+    !parsed ||
+    (parsed.app !== 'KRONOS' && parsed.app !== 'KRONO' && parsed.app !== 'GABY.T') ||
+    !Array.isArray(parsed.buses)
+  ) {
+    throw new Error('El archivo no es un respaldo válido de KRONOS.');
+  }
+
+  for (const bus of parsed.buses) {
+    if (bus && bus.id && bus.plate) {
+      await putBusLocal(bus);
+    }
+  }
+  if (Array.isArray(parsed.roster) && parsed.roster.length > 0) {
+    for (const member of parsed.roster) {
+      if (member && member.dni) await putRosterMemberLocal(member);
+    }
+  }
+  if (Array.isArray(parsed.dailyRecords) && parsed.dailyRecords.length > 0) {
+    await bulkPutDailyRecordsLocal(parsed.dailyRecords);
+  }
+  if (Array.isArray(parsed.cachedDnis) && parsed.cachedDnis.length > 0) {
+    await bulkPutCachedDnisLocal(parsed.cachedDnis);
+  }
+  if (Array.isArray(parsed.signatures) && parsed.signatures.length > 0) {
+    for (const sig of parsed.signatures) {
+      if (sig && sig.busId && sig.date) await putGaritaSignaturesLocal(sig);
+    }
+  }
+  if (parsed.sheetConfig) {
+    await setMeta('sheet_config', parsed.sheetConfig);
+  }
+  if (parsed.activeBusId) {
+    await setMeta('active_bus_id', parsed.activeBusId);
+  }
+
+  const [buses, roster, dailyRecords, cachedDnis, sheetConfig, activeBusId] =
+    await Promise.all([
+      getAllBusesLocal(),
+      getAllRosterLocal(),
+      getAllDailyRecordsLocal(),
+      getAllCachedDnisLocal(),
+      getMeta<SheetConfig>('sheet_config', DEFAULT_SHEET_CONFIG),
+      getMeta<string>('active_bus_id', ''),
+    ]);
+
+  return {
+    buses,
+    roster,
+    dailyRecords,
+    cachedDniCount: cachedDnis.length,
+    sheetConfig,
+    activeBusId: activeBusId || buses[0]?.id || 'bus_principal',
+  };
+}

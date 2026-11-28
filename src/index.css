@@ -1,0 +1,130 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "Public Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+@layer base {
+  html,
+  body {
+    max-width: 100%;
+    overflow-x: hidden;
+  }
+
+  body {
+    font-family: var(--font-sans);
+    background-color: #09090b;
+    color: #18181b;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  h1, h2, h3, h4, .font-display {
+    font-family: var(--font-display);
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* Lienzo moderno en escala de grises con fondo escultórico del dios griego Kronos */
+.kronos-canvas {
+  background-color: #09090b;
+  background-image:
+    radial-gradient(ellipse 75% 50% at 50% 0%, rgba(255, 255, 255, 0.08) 0%, transparent 65%),
+    linear-gradient(
+      180deg,
+      rgba(9, 9, 11, 0.72) 0%,
+      rgba(24, 24, 27, 0.80) 45%,
+      rgba(9, 9, 11, 0.92) 100%
+    ),
+    url('/kronos-titan-backdrop.jpg');
+  background-size: cover;
+  background-position: center top;
+  background-repeat: no-repeat;
+  background-attachment: fixed;
+}
+
+@media (max-width: 768px) {
+  .kronos-canvas {
+    background-attachment: scroll;
+    background-position: center 12%;
+  }
+}
+
+.kronos-surface {
+  background-color: rgba(250, 250, 250, 0.94);
+  backdrop-filter: blur(12px);
+  box-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.14),
+    0 14px 36px -14px rgba(0, 0, 0, 0.45);
+}
+
+@keyframes kronosLightningFlash {
+  0%, 100% {
+    opacity: 0.96;
+  }
+  8% {
+    opacity: 1;
+    filter: brightness(1.35);
+  }
+  14% {
+    opacity: 0.88;
+  }
+  22% {
+    opacity: 1;
+    filter: brightness(1.25);
+  }
+  36% {
+    opacity: 0.94;
+  }
+}
+
+.kronos-thunder-alert {
+  animation: kronosLightningFlash 1.25s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+.pt-safe {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+@media print {
+  @page {
+    size: A4 portrait;
+    margin: 12mm;
+  }
+
+  body,
+  .kronos-canvas {
+    background: #ffffff !important;
+    background-image: none !important;
+    color: #000000 !important;
+  }
+
+  .no-print {
+    display: none !important;
+  }
+
+  .print-only-sheet {
+    display: block !important;
+    box-shadow: none !important;
+    border: none !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    width: 100% !important;
+  }
+}

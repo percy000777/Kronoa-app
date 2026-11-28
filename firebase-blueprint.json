@@ -1,0 +1,931 @@
+{
+  "entities": {
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Delegated administrator entry in Firestore.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 120
+        },
+        "grantedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["email", "grantedBy", "createdAt"]
+    },
+    "PlatformSettings": {
+      "title": "PlatformSettings",
+      "description": "Creator global Yape/Plin payment configuration and monthly pricing defaults for KRONOS.",
+      "type": "object",
+      "properties": {
+        "yapePhone": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "plinPhone": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "recipientName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "monthlyFeePen": {
+          "type": "number"
+        },
+        "trialDays": {
+          "type": "number"
+        },
+        "alertDaysBefore": {
+          "type": "number"
+        },
+        "publicAppUrl": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "yapeQrDataUrl": {
+          "type": "string",
+          "maxLength": 350000
+        },
+        "plinQrDataUrl": {
+          "type": "string",
+          "maxLength": 350000
+        },
+        "paymentNotes": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "updatedByEmail": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 120
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["recipientName", "monthlyFeePen", "trialDays", "updatedByEmail", "updatedAt"]
+    },
+    "CompanyLicense": {
+      "title": "CompanyLicense",
+      "description": "Client transport company subscription with buyer confirmation code, 30-day free trial, manual suspension, and Yape/Plin renewal.",
+      "type": "object",
+      "properties": {
+        "companyName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "ruc": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "ownerEmail": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 120
+        },
+        "ownerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "ownerPhone": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "activationCode": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "buyerConfirmed": {
+          "type": "boolean"
+        },
+        "buyerConfirmedEmail": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "buyerConfirmedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "monthlyFeePen": {
+          "type": "number"
+        },
+        "trialStartedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "trialEndsAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "subscriptionEndsAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "manualSuspended": {
+          "type": "boolean"
+        },
+        "suspensionReason": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "lastPaymentClaimId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "lastPaymentAmount": {
+          "type": "number"
+        },
+        "lastPaymentAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "lastDriverInviteCode": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "memberEmails": {
+          "type": "array",
+          "description": "Owner and driver emails authorized to read this company's license status."
+        },
+        "createdByEmail": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 120
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "companyName",
+        "ownerEmail",
+        "ownerName",
+        "monthlyFeePen",
+        "trialStartedAt",
+        "trialEndsAt",
+        "subscriptionEndsAt",
+        "manualSuspended",
+        "memberEmails",
+        "createdByEmail",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ActivationInvite": {
+      "title": "ActivationInvite",
+      "description": "One-time purchase confirmation invite keyed by Creator-issued code for email or phone-first buyer onboarding.",
+      "type": "object",
+      "properties": {
+        "companyId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "companyName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "status": {
+          "type": "string",
+          "enum": ["PENDING", "CLAIMED"]
+        },
+        "expectedEmail": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "claimedByEmail": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "createdByEmail": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 120
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["companyId", "companyName", "status", "createdByEmail", "createdAt", "updatedAt"]
+    },
+    "DriverInvite": {
+      "title": "DriverInvite",
+      "description": "One-time per-bus driver key generated by Company Owner or Creator for single-bus scoped access.",
+      "type": "object",
+      "properties": {
+        "inviteCode": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 32
+        },
+        "companyId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "companyOwnerEmail": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 120
+        },
+        "companyName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "busId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "busPlate": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 20
+        },
+        "driverName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "expectedEmail": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "status": {
+          "type": "string",
+          "enum": ["PENDING", "CLAIMED"]
+        },
+        "claimedByEmail": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "inviteCode",
+        "companyId",
+        "companyOwnerEmail",
+        "companyName",
+        "busId",
+        "busPlate",
+        "driverName",
+        "status",
+        "ownerUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PaymentClaim": {
+      "title": "PaymentClaim",
+      "description": "Server-verified Yape or Plin payment receipt renewing a company license for 30 days.",
+      "type": "object",
+      "properties": {
+        "companyId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "companyName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "payerEmail": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 120
+        },
+        "provider": {
+          "type": "string",
+          "enum": ["YAPE", "PLIN"]
+        },
+        "amount": {
+          "type": "number"
+        },
+        "currency": {
+          "type": "string",
+          "enum": ["PEN"]
+        },
+        "operationCode": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 64
+        },
+        "senderName": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "recipientDetected": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "paymentDateText": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "verificationSignature": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64
+        },
+        "status": {
+          "type": "string",
+          "enum": ["VERIFIED"]
+        },
+        "monthsGranted": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "companyId",
+        "companyName",
+        "payerEmail",
+        "provider",
+        "amount",
+        "currency",
+        "operationCode",
+        "verificationSignature",
+        "status",
+        "monthsGranted",
+        "createdAt"
+      ]
+    },
+    "AccessGrant": {
+      "title": "AccessGrant",
+      "description": "Per-user granular access grant configured by the KRONO Creator or Company Owner.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 120
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "role": {
+          "type": "string",
+          "enum": ["chofer", "supervisor", "duena"]
+        },
+        "active": {
+          "type": "boolean"
+        },
+        "canScan": {
+          "type": "boolean"
+        },
+        "canViewControl": {
+          "type": "boolean"
+        },
+        "canExportGarita": {
+          "type": "boolean"
+        },
+        "canSendWhatsapp": {
+          "type": "boolean"
+        },
+        "canEditRoster": {
+          "type": "boolean"
+        },
+        "canManageBuses": {
+          "type": "boolean"
+        },
+        "allowedBusIds": {
+          "type": "array",
+          "description": "List of bus document IDs this user can access (empty = all company buses)."
+        },
+        "companyId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "companyOwnerEmail": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "driverInviteCode": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "email",
+        "displayName",
+        "role",
+        "active",
+        "canScan",
+        "canViewControl",
+        "canExportGarita",
+        "canSendWhatsapp",
+        "canEditRoster",
+        "canManageBuses",
+        "allowedBusIds",
+        "ownerUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "OwnerDesignation": {
+      "title": "OwnerDesignation",
+      "description": "Legacy primary designated Owner identity assigned by Creator.",
+      "type": "object",
+      "properties": {
+        "ownerEmail": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 120
+        },
+        "ownerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "assignedByEmail": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 120
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerEmail", "ownerName", "assignedByEmail", "createdAt", "updatedAt"]
+    },
+    "SharedBus": {
+      "title": "SharedBus",
+      "description": "Fleet bus unit scoped to a client company with Garita manifest details and exclusive Owner/Creator Google Sheet linkage.",
+      "type": "object",
+      "properties": {
+        "plate": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 20
+        },
+        "driverName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "driverDni": {
+          "type": "string",
+          "maxLength": 16
+        },
+        "driverLicense": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "driverEmail": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 120
+        },
+        "creatorEmail": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 120
+        },
+        "companyId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "companyOwnerEmail": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "route": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "clientCompany": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "companyRuc": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "serviceCompany": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "serviceRuc": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "vehicleType": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "garitaCheckpoint": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "garitaDepartureTime": {
+          "type": "string",
+          "maxLength": 16
+        },
+        "garitaNotes": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "shift": {
+          "type": "string",
+          "enum": ["MAÑANA", "TARDE", "NOCHE"]
+        },
+        "spreadsheetId": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "spreadsheetTitle": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "lastDriverInviteCode": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "allowedEmails": {
+          "type": "array",
+          "description": "Emails authorized by admin, company owner, or assigned driver to view and operate this bus."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "plate",
+        "driverName",
+        "driverEmail",
+        "creatorEmail",
+        "route",
+        "clientCompany",
+        "shift",
+        "spreadsheetId",
+        "spreadsheetTitle",
+        "ownerUid",
+        "allowedEmails",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "DailyRecordDoc": {
+      "title": "DailyRecordDoc",
+      "description": "Real-time passenger scan or attendance event uploaded by driver and visible live to Company Owner and Creator.",
+      "type": "object",
+      "properties": {
+        "companyId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "companyOwnerEmail": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "busId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "date": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10
+        },
+        "time": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 12
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["ingreso_manana", "salida_bus", "permiso", "abandono"]
+        },
+        "dni": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 12
+        },
+        "fullName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 140
+        },
+        "workerStatus": {
+          "type": "string",
+          "enum": ["LABORANDO", "NUEVO", "CESADO", "NO_PERTENECE"]
+        },
+        "route": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "plate": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "driverName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "driverEmail": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "company": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "supervisorNote": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "syncedToSheets": {
+          "type": "boolean"
+        },
+        "tokenSpent": {
+          "type": "boolean"
+        },
+        "allowedEmails": {
+          "type": "array",
+          "description": "Authorized emails (includes Creator, Company Owner, and bus driver) for real-time visibility."
+        },
+        "createdByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "busId",
+        "date",
+        "time",
+        "mode",
+        "dni",
+        "fullName",
+        "workerStatus",
+        "route",
+        "plate",
+        "driverName",
+        "company",
+        "syncedToSheets",
+        "tokenSpent",
+        "allowedEmails",
+        "createdByUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "GaritaSignatureDoc": {
+      "title": "GaritaSignatureDoc",
+      "description": "Real-time Garita manifest signatures and printed return confirmation per bus and date.",
+      "type": "object",
+      "properties": {
+        "companyId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "companyOwnerEmail": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "busId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "date": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10
+        },
+        "driverSignerName": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "driverSignerDni": {
+          "type": "string",
+          "maxLength": 16
+        },
+        "driverDataUrl": {
+          "type": "string",
+          "maxLength": 350000
+        },
+        "driverSignedAt": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "garitaSignerName": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "garitaSignerDni": {
+          "type": "string",
+          "maxLength": 16
+        },
+        "garitaDataUrl": {
+          "type": "string",
+          "maxLength": 350000
+        },
+        "garitaSignedAt": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "returnStatus": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "returnFormat": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "returnByName": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "returnAt": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "returnNotes": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "returnPhotoDataUrl": {
+          "type": "string",
+          "maxLength": 400000
+        },
+        "allowedEmails": {
+          "type": "array",
+          "description": "Authorized emails (includes Creator, Company Owner, and bus driver) for real-time Garita visibility."
+        },
+        "updatedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "busId",
+        "date",
+        "allowedEmails",
+        "updatedByUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/admins/{uid}": {
+      "schema": {
+        "$ref": "#/entities/AdminRecord"
+      },
+      "description": "Delegated admin identities."
+    },
+    "/platform_settings/{docId}": {
+      "schema": {
+        "$ref": "#/entities/PlatformSettings"
+      },
+      "description": "Global KRONOS Creator Yape/Plin receiver settings and monthly pricing."
+    },
+    "/companies/{companyId}": {
+      "schema": {
+        "$ref": "#/entities/CompanyLicense"
+      },
+      "description": "Client transport companies, buyer confirmation state, 30-day free trial dates, manual suspension flag, and active members."
+    },
+    "/activation_invites/{inviteCode}": {
+      "schema": {
+        "$ref": "#/entities/ActivationInvite"
+      },
+      "description": "Non-enumerable purchase confirmation invites keyed by Creator-issued code."
+    },
+    "/driver_invites/{inviteCode}": {
+      "schema": {
+        "$ref": "#/entities/DriverInvite"
+      },
+      "description": "Per-bus driver keys issued by Company Owner or Creator for single-bus scoped access."
+    },
+    "/payment_claims/{claimId}": {
+      "schema": {
+        "$ref": "#/entities/PaymentClaim"
+      },
+      "description": "Verified Yape/Plin payment claims linked to company renewals."
+    },
+    "/owner_designation/{docId}": {
+      "schema": {
+        "$ref": "#/entities/OwnerDesignation"
+      },
+      "description": "Legacy single designated Owner entry."
+    },
+    "/access_grants/{grantId}": {
+      "schema": {
+        "$ref": "#/entities/AccessGrant"
+      },
+      "description": "Per-user limited access permissions scoped by company."
+    },
+    "/buses/{busId}": {
+      "schema": {
+        "$ref": "#/entities/SharedBus"
+      },
+      "description": "Shared fleet buses and independent Google Sheet IDs (visible to Sheets only for Creator and Company Owner)."
+    },
+    "/daily_records/{recordId}": {
+      "schema": {
+        "$ref": "#/entities/DailyRecordDoc"
+      },
+      "description": "Real-time passenger scan records synced live from drivers to Company Owner and Creator."
+    },
+    "/garita_signatures/{sigId}": {
+      "schema": {
+        "$ref": "#/entities/GaritaSignatureDoc"
+      },
+      "description": "Real-time Garita manifest signatures and return receipts."
+    }
+  }
+}

@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>KRONOS - Control de Flotas</title>
+    <meta
+      name="description"
+      content="KRONOS: control diario de embarque por flota, validación de personal, hoja de garita digital, tiempo real y gestión multi-empresa."
+    />
+    <meta property="og:title" content="KRONOS - Control de Flotas" />
+    <meta
+      property="og:description"
+      content="KRONOS: control diario de embarque por flota, validación de personal, hoja de garita digital, tiempo real y gestión multi-empresa."
+    />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="theme-color" content="#09090b" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="KRONOS" />
+    <link rel="icon" href="/favicon.ico" sizes="any" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+    <link rel="shortcut icon" type="image/png" href="/kronos-icon-192.png" />
+    <link rel="icon" type="image/png" sizes="192x192" href="/kronos-icon-192.png" />
+    <link rel="icon" type="image/png" sizes="512x512" href="/kronos-icon-512.png" />
+    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700;800&family=Public+Sans:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+      media="print"
+      onload="this.media='all'"
+    />
+    <script>
+      window.__kronosInstallPrompt = null;
+      window.addEventListener('beforeinstallprompt', function (e) {
+        e.preventDefault();
+        window.__kronosInstallPrompt = e;
+        window.dispatchEvent(new Event('kronos-install-ready'));
+      });
+      window.addEventListener('appinstalled', function () {
+        window.__kronosInstallPrompt = null;
+      });
+      window.addEventListener('vite:preloadError', function () {
+        if (!navigator.onLine) return;
+        var k = 'kronos_preload_recover';
+        var last = Number(sessionStorage.getItem(k) || '0');
+        if (Date.now() - last > 15000) {
+          sessionStorage.setItem(k, String(Date.now()));
+          if ('caches' in window) {
+            caches.keys().then(function (keys) {
+              return Promise.all(keys.map(function (c) { return caches.delete(c); }));
+            }).finally(function () { window.location.reload(); });
+          } else {
+            window.location.reload();
+          }
+        }
+      });
+    </script>
+  </head>
+  <body class="bg-[#09090b] text-zinc-900 antialiased selection:bg-zinc-900 selection:text-white">
+    <div id="root">
+      <div
+        style="min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;font-family:system-ui,-apple-system,sans-serif;background:radial-gradient(circle at 50% 35%, #27272a 0%, #09090b 75%);color:#f4f4f5;padding:24px;text-align:center;"
+      >
+        <img
+          src="/kronos-icon-192.png"
+          alt="KRONOS"
+          width="88"
+          height="88"
+          style="border-radius:22px;box-shadow:0 12px 34px rgba(0,0,0,0.65);border:1px solid rgba(255,255,255,0.16);"
+        />
+        <div style="font-size:22px;font-weight:800;letter-spacing:0.12em;">KRONOS</div>
+        <div style="font-size:13px;color:#a1a1aa;">Iniciando plataforma de flotas...</div>
+      </div>
+    </div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

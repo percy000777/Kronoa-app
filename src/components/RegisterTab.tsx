@@ -1,0 +1,1135 @@
+import React, {useMemo, useRef, useState} from 'react';
+import {
+  AlertOctagon,
+  Bus,
+  CheckCircle2,
+  ChevronDown,
+  ClipboardCheck,
+  Clock,
+  Database,
+  Edit3,
+  FileText,
+  MessageCircle,
+  Plus,
+  Search,
+  ShieldAlert,
+  ShieldCheck,
+  SlidersHorizontal,
+  UserCheck,
+  UserMinus,
+  UserPlus,
+  UserX,
+  Volume2,
+} from 'lucide-react';
+import type {
+  BusUnit,
+  DailyRecord,
+  ManualStatusOverride,
+  RosterMember,
+  ScanMode,
+  SheetConfig,
+  UserRole,
+  WorkerStatus,
+} from '../types';
+import {extractDniFromRawScan, resolveDniZeroToken, saveDniEverywhere} from '../services/dniResolver';
+import {triggerScanFeedback} from '../services/sound';
+import {extractSpokenDni} from '../services/voiceInput';
+import {BarcodeScanner} from './BarcodeScanner';
+import {ThunderAlertOverlay, type ThunderAlertData} from './ThunderAlertOverlay';
+import {VoiceMicButton} from './VoiceMicButton';
+
+interface RegisterTabProps {
+  role: UserRole;
+  canManageBuses?: boolean;
+  canEditActiveBus?: boolean;
+  isSingleBusScoped?: boolean;
+  busSelectionLocked?: boolean;
+  buses: BusUnit[];
+  activeBus: BusUnit;
+  sheetConfig: SheetConfig;
+  onSelectBus: (busId: string) => void;
+  onOpenNewBus: () => void;
+  onOpenEditBus: (bus: BusUnit) => void;
+  roster: RosterMember[];
+  todayRecords: DailyRecord[];
+  todayStr: string;
+  isOnline: boolean;
+  onRecordAdded: (record: DailyRecord, newRosterMember?: RosterMember) => Promise<void>;
+  onQuickChangeStatus: (
+    recordId: string,
+    dni: string,
+    nextStatus: 'NUEVO' | 'LABORANDO'
+  ) => Promise<void>;
+  onOpenGarita: () => void;
+}
+
+interface ScanBannerState {
+  recordId?: string;
+  status: WorkerStatus;
+  mode: ScanMode;
+  dni: string;
+  fullName: string;
+  message: string;
+  subMessage: string;
+  tokenInfo: string;
+  time: string;
+}
+
+const MODE_LABELS: Record<'ingreso_manana' | 'salida_bus', {label: string; short: string; desc: string}> = {
+  ingreso_manana: {
+    label: 'Ingreso Mañana',
+    short: 'Ingreso',
+    desc: 'Embarque matutino y hoja simultánea de garita',
+  },
+  salida_bus: {
+    label: 'Salida / Retorno Bus',
+    short: 'Salida Bus',
+    desc: 'Valida que pertenezca a KRONOS; alerta roja si es ajeno',
+  },
+};
+
+export const RegisterTab: React.FC<RegisterTabProps> = ({
+  role,
+  canManageBuses = true,
+  canEditActiveBus = false,
+  isSingleBusScoped = false,
+  busSelectionLocked = false,
+  buses,
+  activeBus,
+  sheetConfig,
+  onSelectBus,
+  onOpenNewBus,
+  onOpenEditBus,
+  roster,
+  todayRecords,
+  todayStr,
+  isOnline,
+  onRecordAdded,
+  onQuickChangeStatus,
+  onOpenGarita,
+}) => {
+  const [mode, setMode] = useState<'ingreso_manana' | 'salida_bus'>('ingreso_manana');
+  const [statusOverride, setStatusOverride] = useState<ManualStatusOverride>('AUTO');
+  const [showScanOptions, setShowScanOptions] = useState(false);
+  const [dniInput, setDniInput] = useState('');
+  const [voiceStatusMsg, setVoiceStatusMsg] = useState<string | null>(null);
+  const [isLookingUp, setIsLookingUp] = useState(false);
+  const [banner, setBanner] = useState<ScanBannerState | null>(null);
+  const [thunderAlert, setThunderAlert] = useState<ThunderAlertData | null>(null);
+
+  // Registro manual único si el DNI no está en caché y no hay token ApisPeru / internet
+  const [manualPrompt, setManualPrompt] = useState<{
+    dni: string;
+    errorHint?: string;
+  } | null>(null);
+  const [manualFullName, setManualFullName] = useState('');
+  const [manualStatus, setManualStatus] = useState<'NUEVO' | 'LABORANDO'>('NUEVO');
+
+  const inputRef = useRef<HTMLInputElement | null>(null);
+
+  const availableModes: Array<'ingreso_manana' | 'salida_bus'> = useMemo(
+    () => ['ingreso_manana', 'salida_bus'],
+    []
+  );
+
+  const busRecordsToday = useMemo(() => {
+    return todayRecords.filter((r) => {
+      if (r.date !== todayStr) return false;
+      if (r.busId) return r.busId === activeBus.id;
+      return r.plate.toUpperCase() === activeBus.plate.toUpperCase();
+    });
+  }, [todayRecords, todayStr, activeBus]);
+
+  const stats = useMemo(() => {
+    const uniqueBoarded = new Set(
+      busRecordsToday
+        .filter(
+          (r) =>
+            r.mode === 'ingreso_manana' &&
+            r.workerStatus !== 'NO_PERTENECE' &&
+            r.workerStatus !== 'CESADO'
+        )
+        .map((r) => r.dni)
+    );
+    return {
+      totalBoarded: uniqueBoarded.size,
+      laborando: busRecordsToday.filter((r) => r.workerStatus === 'LABORANDO').length,
+      nuevo: busRecordsToday.filter((r) => r.workerStatus === 'NUEVO').length,
+      cesado: busRecordsToday.filter((r) => r.workerStatus === 'CESADO').length,
+      alertas: busRecordsToday.filter((r) => r.workerStatus === 'NO_PERTENECE').length,
+    };
+  }, [busRecordsToday]);
+
+  const commitScan = async (
+    dni: string,
+    fullName: string,
+    resolvedSource: string,
+    tokenSpent: boolean,
+    explicitRosterStatus?: 'NUEVO' | 'LABORANDO',
+    overrides?: {mode?: 'ingreso_manana' | 'salida_bus'; status?: ManualStatusOverride; note?: string}
+  ) => {
+    const effectiveMode = overrides?.mode ?? mode;
+    const effectiveOverride = overrides?.status ?? statusOverride;
+    const effectiveNote = (overrides?.note || '').trim();
+    const now = new Date();
+    const timeStr = now.toTimeString().slice(0, 8);
+    const rosterEntry = roster.find((m) => m.dni === dni);
+    const manualChoice = effectiveOverride !== 'AUTO' ? effectiveOverride : undefined;
+
+    let workerStatus: WorkerStatus = 'NUEVO';
+    let newRosterMember: RosterMember | undefined;
+    let message = '';
+    let subMessage = '';
+
+    if (effectiveMode === 'salida_bus') {
+      const boardedToday = todayRecords.some(
+        (r) =>
+          r.date === todayStr &&
+          r.dni === dni &&
+          r.mode === 'ingreso_manana' &&
+          r.workerStatus !== 'NO_PERTENECE' &&
+          r.workerStatus !== 'CESADO'
+      );
+
+      if (!rosterEntry && !boardedToday) {
+        workerStatus = 'NO_PERTENECE';
+        message = '¡ALERTA! NO PERTENECE A KRONOS';
+        subMessage = `NO SUBIR AL BUS — Persona ajena al padrón de ${activeBus.clientCompany}.`;
+      } else if (rosterEntry?.status === 'CESADO') {
+        workerStatus = 'CESADO';
+        message = 'PERSONAL CESADO — NO ABORDAR';
+        subMessage = 'Figura como CESADO en el padrón de personal. Verificar con el Dueño.';
+      } else {
+        workerStatus = manualChoice || (rosterEntry?.status === 'NUEVO' ? 'NUEVO' : 'LABORANDO');
+        if (manualChoice && (!rosterEntry || rosterEntry.status !== manualChoice)) {
+          newRosterMember = {
+            ...(rosterEntry || {
+              dni,
+              fullName,
+              route: activeBus.route,
+              company: activeBus.clientCompany,
+              firstSeenAt: todayStr,
+              source: tokenSpent ? 'apisperu' : 'manual',
+            }),
+            status: manualChoice,
+          };
+        }
+        message =
+          workerStatus === 'NUEVO'
+            ? 'SALIDA AUTORIZADA · PERSONAL NUEVO'
+            : 'SALIDA AUTORIZADA · TRABAJANDO';
+        subMessage = boardedToday
+          ? 'Validado con ingreso de la mañana y padrón KRONOS.'
+          : 'Pertenece al padrón activo de KRONOS.';
+      }
+    } else {
+      // INGRESO MAÑANA
+      if (rosterEntry?.status === 'CESADO') {
+        workerStatus = 'CESADO';
+        message = 'PERSONAL CESADO (BLOQUEADO)';
+        subMessage = 'Trabajador figura como CESADO en el padrón. Consultar con la Dueña.';
+      } else if (rosterEntry) {
+        workerStatus = manualChoice || rosterEntry.status;
+        if (manualChoice && rosterEntry.status !== manualChoice) {
+          newRosterMember = {
+            ...rosterEntry,
+            status: manualChoice,
+            route: activeBus.route,
+            company: activeBus.clientCompany,
+          };
+        }
+        if (workerStatus === 'NUEVO') {
+          message = 'PERSONAL NUEVO — INGRESO REGISTRADO';
+          subMessage = manualChoice
+            ? `Marcado manualmente como NUEVO · Bus ${activeBus.plate}.`
+            : 'Agregado automáticamente a la Hoja Imprimible de Garita.';
+        } else {
+          message = 'PERSONAL TRABAJANDO — BIENVENIDO';
+          subMessage = manualChoice
+            ? `Marcado manualmente como TRABAJANDO · Bus ${activeBus.plate}.`
+            : 'Validado como personal activo · Agregado a Hoja de Garita.';
+        }
+      } else {
+        workerStatus = manualChoice || explicitRosterStatus || 'NUEVO';
+        newRosterMember = {
+          dni,
+          fullName,
+          status: workerStatus === 'LABORANDO' ? 'LABORANDO' : 'NUEVO',
+          route: activeBus.route,
+          company: activeBus.clientCompany,
+          firstSeenAt: todayStr,
+          source: tokenSpent ? 'apisperu' : 'manual',
+        };
+        message =
+          workerStatus === 'NUEVO'
+            ? 'PERSONAL NUEVO DETECTADO Y REGISTRADO'
+            : 'PERSONAL TRABAJANDO REGISTRADO';
+        subMessage = 'Guardado en padrón y caché permanente para no volver a gastar tokens.';
+      }
+    }
+
+    const tokenLabel = tokenSpent
+      ? 'Consulta única ApisPeru (1 token usado y guardado en caché para siempre)'
+      : `Desde ${
+          resolvedSource === 'roster'
+            ? 'Padrón KRONOS'
+            : resolvedSource === 'local_cache'
+            ? 'Caché Offline del teléfono'
+            : resolvedSource === 'server_cache'
+            ? 'Caché compartida del servidor'
+            : 'Registro manual'
+        } (0 tokens)`;
+
+    const recordId = `${todayStr}_${timeStr}_${dni}_${Math.random().toString(36).slice(2, 6)}`;
+    const record: DailyRecord = {
+      id: recordId,
+      busId: activeBus.id,
+      date: todayStr,
+      time: timeStr,
+      mode: effectiveMode,
+      dni,
+      fullName,
+      workerStatus,
+      route: rosterEntry?.route || activeBus.route,
+      plate: activeBus.plate,
+      driverName: activeBus.driverName,
+      company: activeBus.clientCompany,
+      supervisorNote: effectiveNote,
+      syncedToSheets: false,
+      tokenSpent,
+    };
+
+    triggerScanFeedback(workerStatus, effectiveMode);
+    if (workerStatus === 'NO_PERTENECE' || workerStatus === 'CESADO') {
+      setThunderAlert({
+        status: workerStatus,
+        dni,
+        fullName,
+        message,
+        subMessage,
+        plate: activeBus.plate,
+        company: activeBus.clientCompany,
+        time: timeStr,
+      });
+    }
+    setBanner({
+      recordId,
+      status: workerStatus,
+      mode: effectiveMode,
+      dni,
+      fullName,
+      message,
+      subMessage,
+      tokenInfo: tokenLabel,
+      time: timeStr,
+    });
+
+    await onRecordAdded(record, newRosterMember);
+    setDniInput('');
+    setManualPrompt(null);
+    setManualFullName('');
+    inputRef.current?.focus();
+  };
+
+  const handleScanOrSubmit = async (
+    rawValue: string,
+    overrides?: {mode?: 'ingreso_manana' | 'salida_bus'; status?: ManualStatusOverride; note?: string; fullName?: string}
+  ) => {
+    const effectiveMode = overrides?.mode ?? mode;
+    const dni = extractDniFromRawScan(rawValue);
+    if (!dni) {
+      setBanner({
+        status: 'NO_PERTENECE',
+        mode: effectiveMode,
+        dni: rawValue.slice(0, 12) || '---',
+        fullName: 'CÓDIGO INVÁLIDO',
+        message: 'No se detectó un DNI válido de 8 dígitos',
+        subMessage: 'Verifica el código de barras/QR o digita los 8 números del DNI.',
+        tokenInfo: '0 tokens consumidos',
+        time: new Date().toTimeString().slice(0, 8),
+      });
+      return;
+    }
+
+    setIsLookingUp(true);
+    setManualPrompt(null);
+
+    try {
+      const lookup = await resolveDniZeroToken(dni, roster, isOnline);
+
+      if (lookup.found && lookup.fullName) {
+        await commitScan(dni, lookup.fullName, lookup.source, lookup.tokenSpent, undefined, overrides);
+        return;
+      }
+
+      if (overrides?.fullName && overrides.fullName.length >= 4) {
+        await saveDniEverywhere(
+          {
+            dni,
+            nombres: overrides.fullName,
+            apellidoPaterno: '',
+            apellidoMaterno: '',
+            fullName: overrides.fullName,
+            source: 'manual',
+            cachedAt: new Date().toISOString(),
+          },
+          isOnline
+        );
+        await commitScan(
+          dni,
+          overrides.fullName,
+          'manual',
+          false,
+          overrides.status === 'LABORANDO' ? 'LABORANDO' : 'NUEVO',
+          overrides
+        );
+        return;
+      }
+
+      if (effectiveMode === 'salida_bus') {
+        await commitScan(
+          dni,
+          'PERSONA NO REGISTRADA EN KRONOS',
+          'not_found',
+          lookup.tokenSpent,
+          undefined,
+          overrides
+        );
+        return;
+      }
+
+      setManualPrompt({
+        dni,
+        errorHint: lookup.error,
+      });
+      setManualFullName('');
+      setManualStatus((overrides?.status ?? statusOverride) === 'LABORANDO' ? 'LABORANDO' : 'NUEVO');
+    } finally {
+      setIsLookingUp(false);
+    }
+  };
+
+  const handleVoiceDniCommand = async (transcript: string) => {
+    const dni = extractSpokenDni(transcript);
+    if (dni) {
+      setVoiceStatusMsg(`DNI por voz: ${dni}`);
+      setDniInput(dni);
+      await handleScanOrSubmit(dni);
+    } else {
+      setVoiceStatusMsg(`No se detectaron 8 dígitos. Di los 8 números del DNI (escuchado: "${transcript}").`);
+    }
+  };
+
+  const handleManualSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!manualPrompt) return;
+    const cleanName = manualFullName.replace(/\s+/g, ' ').trim().toUpperCase();
+    if (cleanName.length < 4) return;
+
+    await saveDniEverywhere(
+      {
+        dni: manualPrompt.dni,
+        nombres: cleanName,
+        apellidoPaterno: '',
+        apellidoMaterno: '',
+        fullName: cleanName,
+        source: 'manual',
+        cachedAt: new Date().toISOString(),
+      },
+      isOnline
+    );
+
+    await commitScan(manualPrompt.dni, cleanName, 'manual', false, manualStatus);
+  };
+
+  const handleQuickBannerToggle = async (nextStatus: 'NUEVO' | 'LABORANDO') => {
+    if (!banner || !banner.recordId) return;
+    await onQuickChangeStatus(banner.recordId, banner.dni, nextStatus);
+    triggerScanFeedback(nextStatus, banner.mode);
+    setBanner({
+      ...banner,
+      status: nextStatus,
+      message:
+        nextStatus === 'NUEVO'
+          ? 'PERSONAL NUEVO (ACTUALIZADO MANUALMENTE)'
+          : 'PERSONAL TRABAJANDO (ACTUALIZADO MANUALMENTE)',
+      subMessage: `Clasificación guardada en el padrón y registro de ${activeBus.plate}.`,
+    });
+  };
+
+  const bannerStyles = useMemo(() => {
+    if (!banner) return null;
+    switch (banner.status) {
+      case 'LABORANDO':
+        return {
+          wrap: 'border-emerald-500 bg-emerald-600 text-white',
+          sub: 'text-emerald-50',
+          icon: <UserCheck className="h-8 w-8 shrink-0" />,
+          badge: 'VERDE · TRABAJANDO',
+        };
+      case 'NUEVO':
+        return {
+          wrap: 'border-amber-500 bg-amber-400 text-slate-950',
+          sub: 'text-slate-900/85',
+          icon: <UserPlus className="h-8 w-8 shrink-0" />,
+          badge: 'AMARILLO · PERSONAL NUEVO',
+        };
+      case 'CESADO':
+        return {
+          wrap: 'border-slate-950 bg-slate-950 text-white',
+          sub: 'text-slate-300',
+          icon: <UserX className="h-8 w-8 shrink-0 text-amber-400" />,
+          badge: 'NEGRO · PERSONAL CESADO',
+        };
+      case 'NO_PERTENECE':
+      default:
+        return {
+          wrap: 'border-red-700 bg-red-600 text-white',
+          sub: 'text-red-50',
+          icon: <AlertOctagon className="h-9 w-9 shrink-0 animate-bounce" />,
+          badge: 'ROJO · ALERTA DE SEGURIDAD',
+        };
+    }
+  }, [banner]);
+
+  const recentToday = useMemo(() => busRecordsToday.slice(0, 6), [busRecordsToday]);
+
+  const isDriverView = role === 'chofer';
+
+  return (
+    <div className="space-y-4 min-w-0 overflow-hidden">
+      {/* Hero Card diferenciada: Cabina de Chofer (Ámbar) vs Gestión Empresarial (Esmeralda/Obsidiana) */}
+      <div
+        className={`rounded-2xl border p-4 sm:p-5 text-white shadow-xl space-y-3 overflow-hidden min-w-0 backdrop-blur-md ${
+          isDriverView
+            ? 'border-amber-500/45 bg-gradient-to-br from-zinc-950 via-[#1c160b] to-black'
+            : 'border-emerald-500/35 bg-gradient-to-br from-zinc-950 via-[#0d1915] to-black'
+        }`}
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2.5 sm:gap-3">
+          <div className="flex items-center gap-3 min-w-0 flex-1">
+            <img
+              src="/kronos-icon-192.png"
+              alt="KRONOS"
+              className={`h-11 w-11 shrink-0 rounded-xl border bg-zinc-900 object-cover shadow-xs ${
+                isDriverView ? 'border-amber-500/60' : 'border-emerald-500/50'
+              }`}
+            />
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                <span
+                  className={`rounded-md px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wider ${
+                    isDriverView
+                      ? 'bg-amber-400 text-zinc-950'
+                      : 'bg-emerald-500 text-zinc-950'
+                  }`}
+                >
+                  {isDriverView ? 'Cabina Chofer' : 'Flota Empresa'}
+                </span>
+                <span className="font-mono rounded-lg bg-zinc-100 px-2 py-0.5 text-xs font-extrabold tracking-wider text-zinc-950">
+                  {activeBus.plate}
+                </span>
+                <h1 className="truncate text-sm sm:text-base font-extrabold text-white tracking-tight">
+                  {activeBus.clientCompany}
+                </h1>
+              </div>
+              <p className="text-xs text-zinc-400 truncate mt-1">
+                {activeBus.route} · {activeBus.driverName} · {activeBus.shift} · {todayStr}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <div className="flex items-center gap-2 rounded-xl border border-zinc-700/80 bg-zinc-900/90 px-3 py-1.5 text-xs">
+              <span className="text-zinc-400 font-medium">
+                {isDriverView ? 'Pasajeros:' : 'En Garita:'}
+              </span>
+              <span className="font-mono font-extrabold text-zinc-100 tabular-nums">
+                {stats.totalBoarded}
+              </span>
+            </div>
+
+            {isDriverView ? (
+              <button
+                type="button"
+                onClick={onOpenGarita}
+                className="min-h-[36px] inline-flex items-center gap-1.5 rounded-lg bg-amber-400 px-3 py-1 text-[11px] font-extrabold text-zinc-950 hover:bg-amber-300 transition-colors whitespace-nowrap"
+              >
+                <FileText className="h-3.5 w-3.5" />
+                <span>Hoja Garita</span>
+              </button>
+            ) : (
+              <span
+                className="min-h-[36px] inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/30 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-bold text-emerald-300"
+                title="Sincronización automática en tiempo real con la nube KRONOS"
+              >
+                <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                <span className="hidden sm:inline">Tiempo Real</span>
+              </span>
+            )}
+
+            {(canManageBuses || canEditActiveBus) && (
+              <>
+                {canManageBuses && (
+                  <button
+                    type="button"
+                    onClick={onOpenNewBus}
+                    className="min-h-[36px] inline-flex items-center gap-1 rounded-lg bg-white px-2.5 py-1 text-[11px] font-extrabold text-zinc-950 hover:bg-zinc-200 transition-colors whitespace-nowrap"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    <span>Bus</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => onOpenEditBus(activeBus)}
+                  className="min-h-[36px] inline-flex items-center gap-1 rounded-lg border border-zinc-700 bg-zinc-800/90 px-2.5 py-1 text-[11px] font-semibold text-zinc-200 hover:bg-zinc-700 transition-colors whitespace-nowrap"
+                  title="Editar datos del bus"
+                >
+                  <Edit3 className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">Editar</span>
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+
+        {/* Selector rápido de unidad (oculto para chofer asignado a un solo bus) */}
+        {!isDriverView && (buses.length > 1 || isSingleBusScoped) && (
+          <div className="flex items-center gap-2.5 border-t border-zinc-800 pt-2.5">
+            <label htmlFor="active-bus-select" className="text-[11px] font-bold text-zinc-400 whitespace-nowrap">
+              {isSingleBusScoped ? 'Unidad asignada:' : 'Cambiar bus:'}
+            </label>
+            <select
+              id="active-bus-select"
+              value={activeBus.id}
+              disabled={busSelectionLocked || buses.length <= 1}
+              onChange={(e) => onSelectBus(e.target.value)}
+              className="min-h-[36px] flex-1 rounded-xl border border-zinc-700 bg-zinc-900/90 px-3 text-xs font-semibold text-white focus:border-emerald-400 focus:outline-none disabled:opacity-75"
+            >
+              {buses.map((b) => (
+                <option key={b.id} value={b.id}>
+                  {b.plate} · {b.clientCompany} · {b.route} ({b.driverName})
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+      </div>
+
+      {/* Selector Intuitivo de Modo Operativo con Iconos + Ajuste Manual Plegable */}
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 min-w-0">
+        <div className="grid grid-cols-2 sm:flex sm:flex-wrap gap-1.5 w-full sm:flex-1 rounded-2xl border border-slate-200/90 bg-white/90 p-1.5 shadow-2xs min-w-0">
+          {availableModes.map((m) => {
+            const active = mode === m;
+            const info = MODE_LABELS[m];
+            const modeIcon =
+              m === 'ingreso_manana' ? (
+                <UserCheck className="h-3.5 w-3.5 shrink-0" />
+              ) : (
+                <Bus className="h-3.5 w-3.5 shrink-0" />
+              );
+            return (
+              <button
+                key={m}
+                type="button"
+                onClick={() => setMode(m)}
+                title={info.desc}
+                className={`min-h-[40px] sm:flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl px-2 sm:px-3 py-1.5 text-[11px] sm:text-xs font-bold transition-all active:scale-[0.98] min-w-0 ${
+                  active
+                    ? m === 'salida_bus'
+                      ? 'bg-red-600 text-white shadow-xs'
+                      : 'bg-emerald-600 text-white shadow-xs'
+                    : 'text-slate-600 hover:bg-slate-100 hover:text-slate-950'
+                }`}
+              >
+                {modeIcon}
+                <span className="truncate">{info.label}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        <button
+          type="button"
+          onClick={() => setShowScanOptions((prev) => !prev)}
+          className={`min-h-[42px] w-full sm:w-auto inline-flex items-center justify-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition-colors shrink-0 ${
+            statusOverride !== 'AUTO'
+              ? statusOverride === 'NUEVO'
+                ? 'border-amber-400 bg-amber-100 text-amber-950'
+                : 'border-emerald-400 bg-emerald-100 text-emerald-950'
+              : 'border-zinc-300/80 bg-white/95 text-zinc-700 hover:bg-zinc-100'
+          }`}
+          title="Opciones de clasificación manual al escanear"
+        >
+          <SlidersHorizontal className="h-3.5 w-3.5" />
+          <span>
+            {statusOverride === 'AUTO'
+              ? 'Modo: Auto'
+              : statusOverride === 'NUEVO'
+              ? 'Forzar: Nuevo'
+              : 'Forzar: Trabajando'}
+          </span>
+          <ChevronDown
+            className={`h-3.5 w-3.5 transition-transform ${showScanOptions ? 'rotate-180' : ''}`}
+          />
+        </button>
+      </div>
+
+      {/* Opciones avanzadas plegadas por defecto para mantener limpia la pantalla */}
+      {showScanOptions && (
+        <div className="rounded-xl border border-zinc-300/80 bg-white/95 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2.5 shadow-xs">
+          <span className="text-[11px] font-semibold text-zinc-600">
+            Clasificación al escanear (opcional):
+          </span>
+          <div className="inline-flex rounded-lg bg-zinc-100 p-0.5 gap-1">
+            <button
+              type="button"
+              onClick={() => setStatusOverride('AUTO')}
+              className={`min-h-[32px] rounded-md px-2.5 py-1 text-[11px] font-bold transition-colors ${
+                statusOverride === 'AUTO'
+                  ? 'bg-zinc-900 text-white shadow-xs'
+                  : 'text-zinc-700 hover:bg-white'
+              }`}
+            >
+              Automático
+            </button>
+            <button
+              type="button"
+              onClick={() => setStatusOverride('NUEVO')}
+              className={`min-h-[32px] rounded-md px-2.5 py-1 text-[11px] font-bold transition-colors ${
+                statusOverride === 'NUEVO'
+                  ? 'bg-amber-400 text-zinc-950 shadow-xs'
+                  : 'text-amber-800 hover:bg-amber-100'
+              }`}
+            >
+              Nuevo
+            </button>
+            <button
+              type="button"
+              onClick={() => setStatusOverride('LABORANDO')}
+              className={`min-h-[32px] rounded-md px-2.5 py-1 text-[11px] font-bold transition-colors ${
+                statusOverride === 'LABORANDO'
+                  ? 'bg-emerald-600 text-white shadow-xs'
+                  : 'text-emerald-800 hover:bg-emerald-100'
+              }`}
+            >
+              Trabajando
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Resultado Visual Inmediato (Verde / Amarillo / Negro / Rojo) */}
+      {banner && bannerStyles && (
+        <div
+          className={`rounded-2xl border-2 p-5 shadow-lg transition-all ${bannerStyles.wrap}`}
+          role="alert"
+        >
+          <div className="flex items-start justify-between gap-4">
+            <div className="flex items-start gap-3.5">
+              {bannerStyles.icon}
+              <div>
+                <div className="text-xs font-extrabold tracking-wide opacity-90">
+                  {bannerStyles.badge} · {banner.time}
+                </div>
+                <h2 className="mt-1 text-xl font-extrabold leading-tight">
+                  {banner.fullName}
+                </h2>
+                <p className="mt-0.5 font-mono text-sm font-semibold">DNI: {banner.dni}</p>
+                <p className={`mt-2 text-sm font-bold ${bannerStyles.sub}`}>{banner.message}</p>
+                <p className={`text-xs ${bannerStyles.sub}`}>{banner.subMessage}</p>
+                <div className={`mt-2 inline-flex items-center gap-1.5 text-[11px] font-medium ${bannerStyles.sub}`}>
+                  <Database className="h-3.5 w-3.5" />
+                  <span>{banner.tokenInfo}</span>
+                </div>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => triggerScanFeedback(banner.status, banner.mode)}
+              className="rounded-xl bg-black/15 p-2.5 hover:bg-black/25 transition-colors"
+              title="Repetir sonido de alerta"
+            >
+              <Volume2 className="h-5 w-5" />
+            </button>
+          </div>
+
+          {/* Cambio manual instantáneo entre Nuevo y Trabajando */}
+          {banner.recordId && (banner.status === 'NUEVO' || banner.status === 'LABORANDO') && (
+            <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-black/15 pt-3">
+              <span className="text-xs font-bold opacity-90">Ajuste rápido manual:</span>
+              {banner.status !== 'NUEVO' && (
+                <button
+                  type="button"
+                  onClick={() => handleQuickBannerToggle('NUEVO')}
+                  className="min-h-[38px] rounded-xl bg-amber-400 px-3.5 py-1.5 text-xs font-extrabold text-slate-950 shadow-xs hover:bg-amber-300"
+                >
+                  Cambiar a Nuevo (Amarillo)
+                </button>
+              )}
+              {banner.status !== 'LABORANDO' && (
+                <button
+                  type="button"
+                  onClick={() => handleQuickBannerToggle('LABORANDO')}
+                  className="min-h-[38px] rounded-xl bg-emerald-600 px-3.5 py-1.5 text-xs font-extrabold text-white shadow-xs hover:bg-emerald-700"
+                >
+                  Cambiar a Trabajando (Verde)
+                </button>
+              )}
+            </div>
+          )}
+
+          {(banner.status === 'NO_PERTENECE' || banner.status === 'CESADO') && (() => {
+            const alertText = encodeURIComponent(
+              `*ALERTA CRÍTICA KRONOS*\nEmpresa: ${activeBus.clientCompany}\nEvento: ${banner.message}\nDNI: ${banner.dni}\nPersona: ${banner.fullName}\nHora: ${banner.time} (${todayStr})\nUnidad: ${activeBus.plate} · Chofer: ${activeBus.driverName}\nRuta: ${activeBus.route}\nDetalle: ${banner.subMessage}`
+            );
+            const fmt = (raw: string) => {
+              const d = raw.replace(/\D/g, '');
+              return d.length === 9 && d.startsWith('9') ? `51${d}` : d;
+            };
+            const ownerDigits = fmt(sheetConfig.whatsappOwnerPhone);
+            const adminDigits = fmt(sheetConfig.whatsappAdminPhone);
+
+            return (
+              <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-white/25 pt-3">
+                <a
+                  href={
+                    ownerDigits
+                      ? `https://wa.me/${ownerDigits}?text=${alertText}`
+                      : `https://wa.me/?text=${alertText}`
+                  }
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex min-h-[40px] items-center gap-2 rounded-xl bg-white px-3.5 py-2 text-xs font-extrabold text-slate-950 shadow-xs hover:bg-slate-100 transition-colors"
+                >
+                  <MessageCircle className="h-4 w-4 text-emerald-600" />
+                  <span>
+                    {ownerDigits
+                      ? 'Enviar Alerta WhatsApp a Dueña'
+                      : 'Enviar Alerta Crítica por WhatsApp'}
+                  </span>
+                </a>
+                {adminDigits && (
+                  <a
+                    href={`https://wa.me/${adminDigits}?text=${alertText}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex min-h-[40px] items-center gap-2 rounded-xl bg-black/25 px-3.5 py-2 text-xs font-bold text-white hover:bg-black/35 transition-colors"
+                  >
+                    <MessageCircle className="h-4 w-4" />
+                    <span>Alertar a Encargado</span>
+                  </a>
+                )}
+              </div>
+            );
+          })()}
+        </div>
+      )}
+
+      {/* Modal inline de registro manual único (cuando ApisPeru no está disponible o sin red) */}
+      {manualPrompt && (
+        <form
+          onSubmit={handleManualSave}
+          className="rounded-2xl border-2 border-blue-600 bg-blue-50/70 p-4 space-y-3"
+        >
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-bold text-slate-900">
+                Registrar DNI {manualPrompt.dni} por primera vez
+              </h3>
+              <p className="text-xs text-slate-600">
+                {manualPrompt.errorHint ||
+                  'Ingresa los apellidos y nombres una sola vez; quedará guardado en caché para no gastar tokens nunca más.'}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setManualPrompt(null)}
+              className="text-xs font-semibold text-slate-500 hover:text-slate-900"
+            >
+              Cancelar
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <label className="sm:col-span-2 block">
+              <span className="text-xs font-semibold text-slate-700">
+                Apellidos y Nombres Completos
+              </span>
+              <input
+                type="text"
+                required
+                autoFocus
+                placeholder="Ej. PEREZ GOMEZ JUAN CARLOS"
+                value={manualFullName}
+                onChange={(e) => setManualFullName(e.target.value)}
+                className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm uppercase text-slate-900 focus:border-blue-600 focus:outline-none"
+              />
+            </label>
+            <label className="block">
+              <span className="text-xs font-semibold text-slate-700">Estado Inicial</span>
+              <select
+                value={manualStatus}
+                onChange={(e) => setManualStatus(e.target.value as 'NUEVO' | 'LABORANDO')}
+                className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+              >
+                <option value="NUEVO">NUEVO (Amarillo)</option>
+                <option value="LABORANDO">TRABAJANDO (Verde)</option>
+              </select>
+            </label>
+          </div>
+
+          <button
+            type="submit"
+            className="min-h-[44px] w-full rounded-xl bg-blue-700 px-4 py-2.5 text-sm font-bold text-white hover:bg-blue-800 transition-colors"
+          >
+            Guardar en Caché y Registrar Embarque
+          </button>
+        </form>
+      )}
+
+      {/* Área principal en 2 columnas en Desktop: Escáner + Entrada Rápida */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+        <div className="lg:col-span-7">
+          <BarcodeScanner
+            onDniDetected={(dni) => handleScanOrSubmit(dni)}
+            disabled={isLookingUp}
+          />
+        </div>
+
+        <div className="lg:col-span-5 flex flex-col gap-3.5">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (dniInput.trim()) handleScanOrSubmit(dniInput);
+            }}
+            className="rounded-2xl border border-zinc-300/80 bg-white/95 p-3.5 sm:p-4 shadow-xs space-y-2.5"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-bold text-zinc-900">
+                  Ingreso de DNI (Manual, USB o Voz)
+                </h3>
+                <p className="text-[11px] text-zinc-500">
+                  Digita 8 dígitos, usa lector USB o dicta el DNI por micrófono
+                </p>
+              </div>
+              <VoiceMicButton
+                compact
+                label="DNI Voz"
+                listeningLabel="Oído..."
+                title="Dictar 8 dígitos del DNI por voz"
+                onResult={handleVoiceDniCommand}
+                onError={(msg) => setVoiceStatusMsg(msg)}
+              />
+            </div>
+
+            {voiceStatusMsg && (
+              <p className="rounded-lg border border-zinc-200 bg-zinc-100 px-2.5 py-1 text-[11px] font-medium text-zinc-700">
+                {voiceStatusMsg}
+              </p>
+            )}
+
+            <div className="flex gap-2 min-w-0">
+              <div className="relative flex-1 min-w-0">
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-400" />
+                <input
+                  ref={inputRef}
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={24}
+                  value={dniInput}
+                  onChange={(e) => setDniInput(e.target.value)}
+                  placeholder="Ej. 71234567"
+                  className="min-h-[46px] w-full min-w-0 rounded-xl border border-zinc-300 bg-zinc-50/70 pl-9 pr-3 font-mono text-base font-semibold tracking-wider text-zinc-900 focus:border-zinc-900 focus:bg-white focus:outline-none"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={isLookingUp || !dniInput.trim()}
+                className="min-h-[46px] rounded-xl bg-zinc-900 px-3.5 sm:px-5 text-sm font-bold text-white hover:bg-zinc-800 disabled:opacity-45 transition-colors whitespace-nowrap shrink-0 shadow-xs"
+              >
+                {isLookingUp ? 'Validando...' : 'Validar'}
+              </button>
+            </div>
+
+            {/* Leyenda compacta en 1 línea */}
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-2 border-t border-zinc-100 text-[10px] font-semibold text-zinc-600">
+              <span className="inline-flex items-center gap-1">
+                <span className="h-2 w-2 rounded-full bg-emerald-600" /> Activo
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <span className="h-2 w-2 rounded-full bg-amber-400" /> Nuevo
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <span className="h-2 w-2 rounded-full bg-zinc-900" /> Cesado
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <span className="h-2 w-2 rounded-full bg-red-600" /> Ajeno
+              </span>
+            </div>
+          </form>
+
+          {/* Resumen compacto del día por Bus */}
+          <div className="rounded-2xl border border-zinc-300/80 bg-white/95 p-3.5 shadow-xs space-y-2.5">
+            <div className="flex items-center justify-between text-[11px] font-bold text-zinc-500">
+              <span>Resumen Hoy · {activeBus.plate}</span>
+              {stats.alertas > 0 && (
+                <span className="text-red-600 tabular-nums">
+                  {stats.alertas} Alerta{stats.alertas > 1 ? 's' : ''}
+                </span>
+              )}
+            </div>
+            <div className="grid grid-cols-3 gap-2 text-center">
+              <div className="rounded-xl bg-zinc-100/90 p-2 border border-zinc-200/80">
+                <div className="font-mono text-lg font-extrabold tabular-nums text-zinc-900">
+                  {stats.totalBoarded}
+                </div>
+                <div className="text-[10px] font-semibold text-zinc-500">En Garita</div>
+              </div>
+              <div className="rounded-xl bg-zinc-100/90 p-2 border border-zinc-200/80">
+                <div className="font-mono text-lg font-extrabold tabular-nums text-emerald-700">
+                  {stats.laborando}
+                </div>
+                <div className="text-[10px] font-semibold text-zinc-500">Activos</div>
+              </div>
+              <div className="rounded-xl bg-zinc-100/90 p-2 border border-zinc-200/80">
+                <div className="font-mono text-lg font-extrabold tabular-nums text-amber-700">
+                  {stats.nuevo}
+                </div>
+                <div className="text-[10px] font-semibold text-zinc-500">Nuevos</div>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={onOpenGarita}
+              className="min-h-[40px] w-full inline-flex items-center justify-center gap-2 rounded-xl border border-zinc-300 bg-zinc-50 px-3 py-1.5 text-xs font-bold text-zinc-800 hover:bg-zinc-100 transition-colors"
+            >
+              <FileText className="h-3.5 w-3.5 text-zinc-700" />
+              <span>Hoja de Garita ({stats.totalBoarded}) · PDF / Excel</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Últimos movimientos registrados hoy */}
+      <div className="rounded-2xl border border-zinc-300/80 bg-white/95 p-3.5 sm:p-4 shadow-xs">
+        <div className="flex items-center justify-between mb-2.5">
+          <h3 className="text-xs sm:text-sm font-bold text-zinc-900">
+            Últimos Escaneos · {activeBus.plate}
+          </h3>
+          <span className="text-[11px] font-medium text-zinc-500 tabular-nums">
+            {recentToday.length} hoy
+          </span>
+        </div>
+
+        {recentToday.length === 0 ? (
+          <div className="rounded-xl border border-dashed border-slate-200 py-8 text-center">
+            <ClipboardCheck className="mx-auto h-7 w-7 text-slate-400" />
+            <p className="mt-2 text-sm font-semibold text-slate-700">
+              Aún no hay escaneos registrados hoy en este bus
+            </p>
+            <p className="mt-0.5 text-xs text-slate-500">
+              Escanea un DNI con la cámara o ingrésalo arriba para comenzar la lista simultánea de garita.
+            </p>
+          </div>
+        ) : (
+          <div className="divide-y divide-slate-100">
+            {recentToday.map((rec) => {
+              const colorDot =
+                rec.workerStatus === 'LABORANDO'
+                  ? 'bg-emerald-600 text-white'
+                  : rec.workerStatus === 'NUEVO'
+                  ? 'bg-amber-400 text-slate-950'
+                  : rec.workerStatus === 'CESADO'
+                  ? 'bg-slate-950 text-white'
+                  : 'bg-red-600 text-white';
+
+              const statusText =
+                rec.workerStatus === 'LABORANDO'
+                  ? 'TRABAJANDO'
+                  : rec.workerStatus.replace('_', ' ');
+
+              return (
+                <div key={rec.id} className="flex flex-wrap items-center justify-between gap-2.5 py-2.5">
+                  <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                    <div
+                      className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-xs font-bold ${colorDot}`}
+                    >
+                      {rec.workerStatus === 'LABORANDO' ? (
+                        <CheckCircle2 className="h-4 w-4" />
+                      ) : rec.workerStatus === 'NUEVO' ? (
+                        <UserPlus className="h-4 w-4" />
+                      ) : rec.workerStatus === 'CESADO' ? (
+                        <UserMinus className="h-4 w-4" />
+                      ) : (
+                        <ShieldAlert className="h-4 w-4" />
+                      )}
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-sm font-semibold text-slate-900">
+                        {rec.fullName}
+                      </p>
+                      <p className="text-xs text-slate-500 break-words">
+                        <span className="font-mono">{rec.dni}</span>
+                        {' · '}
+                        <span>
+                          {rec.mode === 'salida_bus' ? 'Salida Bus' : 'Ingreso'}
+                        </span>
+                        {' · '}
+                        <span className="font-semibold text-slate-700">{statusText}</span>
+                        {rec.supervisorNote ? ` · ${rec.supervisorNote}` : ''}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2 shrink-0">
+                    {(rec.workerStatus === 'NUEVO' || rec.workerStatus === 'LABORANDO') && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onQuickChangeStatus(
+                            rec.id,
+                            rec.dni,
+                            rec.workerStatus === 'NUEVO' ? 'LABORANDO' : 'NUEVO'
+                          )
+                        }
+                        className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-bold text-slate-700 hover:bg-slate-100"
+                        title="Cambiar manualmente entre Nuevo y Trabajando"
+                      >
+                        {rec.workerStatus === 'NUEVO' ? 'Pasar a Trabajando' : 'Pasar a Nuevo'}
+                      </button>
+                    )}
+                    <div className="text-right">
+                      <div className="font-mono text-xs font-semibold tabular-nums text-slate-700">
+                        {rec.time}
+                      </div>
+                      <div className="text-[11px] text-slate-400">
+                        {rec.syncedToCloud ? 'En Nube' : 'Local'}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      {/* Trueno Rojo en Toda la Pantalla para Pasajero No Correspondiente / Cesado */}
+      <ThunderAlertOverlay
+        alert={thunderAlert}
+        whatsappOwnerPhone={sheetConfig.whatsappOwnerPhone}
+        onReplayThunder={() => {
+          if (thunderAlert) {
+            triggerScanFeedback(thunderAlert.status, 'salida_bus');
+          }
+        }}
+        onDismiss={() => setThunderAlert(null)}
+      />
+    </div>
+  );
+};

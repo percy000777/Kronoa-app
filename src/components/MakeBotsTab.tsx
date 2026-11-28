@@ -1,0 +1,389 @@
+import React, {useEffect, useState} from 'react';
+import {
+  Bot,
+  CheckCircle2,
+  Copy,
+  Webhook,
+  Zap,
+} from 'lucide-react';
+import type {
+  BusUnit,
+  MakeIntegrationStatus,
+} from '../types';
+
+interface MakeBotsTabProps {
+  buses: BusUnit[];
+  todayStr: string;
+  isOnline: boolean;
+  makeStatus: MakeIntegrationStatus | null;
+  onSaveMakeConfig: (cfg: {
+    makeWebhookUrl: string;
+    makeSecret?: string;
+    clearSecret?: boolean;
+    autoSendScan: boolean;
+    autoSendCritical: boolean;
+    autoSendGarita: boolean;
+  }) => Promise<void>;
+  onDispatchMake: (
+    event: string,
+    payload: Record<string, unknown>
+  ) => Promise<{delivered: boolean; error?: string; httpStatus?: number}>;
+}
+
+export const MakeBotsTab: React.FC<MakeBotsTabProps> = ({
+  buses,
+  todayStr,
+  isOnline,
+  makeStatus,
+  onSaveMakeConfig,
+  onDispatchMake,
+}) => {
+  const [webhookUrl, setWebhookUrl] = useState(makeStatus?.makeWebhookUrl || '');
+  const [webhookSecret, setWebhookSecret] = useState('');
+  const [autoSendScan, setAutoSendScan] = useState(makeStatus?.autoSendScan ?? false);
+  const [autoSendCritical, setAutoSendCritical] = useState(makeStatus?.autoSendCritical ?? true);
+  const [autoSendGarita, setAutoSendGarita] = useState(makeStatus?.autoSendGarita ?? true);
+  const [savingMake, setSavingMake] = useState(false);
+  const [testingMake, setTestingMake] = useState(false);
+  const [makeMsg, setMakeMsg] = useState<{ok: boolean; text: string} | null>(null);
+  const [copiedPayload, setCopiedPayload] = useState(false);
+  const [copiedInbound, setCopiedInbound] = useState(false);
+
+  useEffect(() => {
+    if (!makeStatus) return;
+    setWebhookUrl(makeStatus.makeWebhookUrl || '');
+    setAutoSendScan(makeStatus.autoSendScan);
+    setAutoSendCritical(makeStatus.autoSendCritical);
+    setAutoSendGarita(makeStatus.autoSendGarita);
+  }, [makeStatus]);
+
+  const handleSaveMakeSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingMake(true);
+    setMakeMsg(null);
+    try {
+      await onSaveMakeConfig({
+        makeWebhookUrl: webhookUrl.trim(),
+        makeSecret: webhookSecret.trim() || undefined,
+        autoSendScan,
+        autoSendCritical,
+        autoSendGarita,
+      });
+      setWebhookSecret('');
+      setMakeMsg({ok: true, text: 'Conexión con Make y disparadores guardados correctamente.'});
+    } catch (err) {
+      setMakeMsg({
+        ok: false,
+        text: err instanceof Error ? err.message : 'No se pudo guardar la configuración de Make.',
+      });
+    } finally {
+      setSavingMake(false);
+    }
+  };
+
+  const handleTestMakeWebhook = async () => {
+    setTestingMake(true);
+    setMakeMsg(null);
+    const res = await onDispatchMake('test_ping', {
+      message: 'Prueba oficial desde KRONOS hacia escenario Make / Bot WhatsApp',
+      activeBuses: buses.length,
+      date: todayStr,
+    });
+    setTestingMake(false);
+    setMakeMsg(
+      res.delivered
+        ? {ok: true, text: `Make respondió OK (HTTP ${res.httpStatus || 200}). Escenario conectado.`}
+        : {ok: false, text: res.error || 'No se pudo contactar el Webhook de Make.'}
+    );
+  };
+
+  const sampleJson = JSON.stringify(
+    {
+      source: 'KRONOS',
+      event: 'garita_signed | security_alert | passenger_scan | garita_returned',
+      sentAt: new Date().toISOString(),
+      data: {
+        plate: buses[0]?.plate || 'BUS-01',
+        clientCompany: buses[0]?.clientCompany || 'Empresa',
+        driverName: buses[0]?.driverName || 'Chofer',
+        totalPassengers: 24,
+        signedByDriver: true,
+        signedByGarita: true,
+      },
+    },
+    null,
+    2
+  );
+
+  const inboundUrl =
+    typeof window !== 'undefined' ? `${window.location.origin}/api/bot/inbound` : '/api/bot/inbound';
+
+  const handleCopyJson = async () => {
+    try {
+      await navigator.clipboard.writeText(sampleJson);
+      setCopiedPayload(true);
+      setTimeout(() => setCopiedPayload(false), 2000);
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleCopyInbound = async () => {
+    try {
+      await navigator.clipboard.writeText(inboundUrl);
+      setCopiedInbound(true);
+      setTimeout(() => setCopiedInbound(false), 2000);
+    } catch {
+      // ignore
+    }
+  };
+
+  return (
+    <div className="space-y-4">
+      <div className="rounded-2xl border border-slate-200/90 bg-white/95 p-4 flex flex-wrap items-center justify-between gap-3 shadow-xs">
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-zinc-900 text-emerald-400">
+            <Webhook className="h-5 w-5" />
+          </div>
+          <div className="min-w-0">
+            <h2 className="text-base font-extrabold text-slate-900">
+              Make y Bots — Automatización Exclusiva del Creador
+            </h2>
+            <p className="text-xs text-slate-500">
+              Conecta KRONOS con Make.com para automatizar alertas WhatsApp, respaldo de Garita y bots.
+            </p>
+          </div>
+        </div>
+
+        <div className="text-xs text-slate-600 flex items-center gap-3">
+          <span>
+            Estado Make:{' '}
+            <strong className={makeStatus?.configured ? 'text-emerald-700' : 'text-amber-700'}>
+              {makeStatus?.configured ? 'Conectado' : 'Sin configurar'}
+            </strong>
+          </span>
+          <span aria-hidden="true">·</span>
+          <span>
+            Flota activa: <strong className="font-mono text-slate-900">{buses.length}</strong>
+          </span>
+        </div>
+      </div>
+
+      {makeMsg && (
+        <div
+          className={`rounded-2xl border px-4 py-3 text-xs font-semibold ${
+            makeMsg.ok
+              ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
+              : 'border-red-200 bg-red-50 text-red-900'
+          }`}
+        >
+          {makeMsg.text}
+        </div>
+      )}
+
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+        <div className="lg:col-span-7 space-y-4">
+          <form
+            onSubmit={handleSaveMakeSubmit}
+            className="rounded-2xl border border-slate-200 bg-white p-5 space-y-4 shadow-xs"
+          >
+            <div>
+              <h3 className="text-sm font-bold text-slate-900">
+                Configuración de Custom Webhook (Make.com)
+              </h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Los eventos se envían desde el servidor sin exponer tu clave ni tus escenarios a compradores o choferes.
+              </p>
+            </div>
+
+            <label className="block">
+              <span className="text-xs font-bold text-slate-700">
+                URL del Custom Webhook de Make
+              </span>
+              <input
+                type="url"
+                value={webhookUrl}
+                onChange={(e) => setWebhookUrl(e.target.value)}
+                placeholder="https://hook.us1.make.com/..."
+                className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-300 px-3 font-mono text-xs text-slate-900 focus:border-emerald-600 focus:outline-none"
+              />
+            </label>
+
+            <label className="block">
+              <span className="text-xs font-bold text-slate-700">
+                Clave / API Key secreta de Make (Opcional — Header x-make-apikey)
+              </span>
+              <input
+                type="password"
+                value={webhookSecret}
+                onChange={(e) => setWebhookSecret(e.target.value)}
+                placeholder={
+                  makeStatus?.hasSecret
+                    ? '•••••••• (ya configurada; escribe solo para cambiarla)'
+                    : 'Opcional para autenticar tu webhook'
+                }
+                className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-300 px-3 font-mono text-xs text-slate-900 focus:border-emerald-600 focus:outline-none"
+              />
+            </label>
+
+            <div className="space-y-2.5 rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs">
+              <div className="font-bold text-slate-800">
+                Disparadores Automáticos hacia Make:
+              </div>
+              <label className="flex items-center gap-2.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={autoSendCritical}
+                  onChange={(e) => setAutoSendCritical(e.target.checked)}
+                  className="h-4 w-4 rounded border-slate-300 text-emerald-600"
+                />
+                <span>
+                  <strong>Alertas Críticas (Bot WhatsApp inmediato):</strong> cuando detecta personal
+                  que NO PERTENECE o CESADO.
+                </span>
+              </label>
+              <label className="flex items-center gap-2.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={autoSendGarita}
+                  onChange={(e) => setAutoSendGarita(e.target.checked)}
+                  className="h-4 w-4 rounded border-slate-300 text-emerald-600"
+                />
+                <span>
+                  <strong>Hoja de Garita Firmada:</strong> dispara el manifiesto firmado digitalmente por Chofer y Garita.
+                </span>
+              </label>
+              <label className="flex items-center gap-2.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={autoSendScan}
+                  onChange={(e) => setAutoSendScan(e.target.checked)}
+                  className="h-4 w-4 rounded border-slate-300 text-emerald-600"
+                />
+                <span>
+                  <strong>Cada escaneo de pasajero:</strong> envía cada registro DNI en vivo hacia Make.
+                </span>
+              </label>
+            </div>
+
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="submit"
+                disabled={savingMake}
+                className="min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl bg-slate-900 px-5 text-xs font-bold text-white hover:bg-slate-800 disabled:opacity-50"
+              >
+                <CheckCircle2 className="h-4 w-4" />
+                <span>{savingMake ? 'Guardando...' : 'Guardar Conexión Make'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleTestMakeWebhook}
+                disabled={testingMake || !webhookUrl.trim() || !isOnline}
+                className="min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl border border-emerald-600 bg-emerald-50 px-4 text-xs font-bold text-emerald-900 hover:bg-emerald-100 disabled:opacity-50"
+              >
+                <Zap className="h-4 w-4" />
+                <span>{testingMake ? 'Probando...' : 'Probar Webhook Make'}</span>
+              </button>
+            </div>
+          </form>
+
+          {makeStatus && makeStatus.recentLogs.length > 0 && (
+            <div className="rounded-2xl border border-slate-200 bg-white p-4 space-y-2 shadow-xs">
+              <h3 className="text-xs font-bold text-slate-700">
+                Últimos envíos a Make ({makeStatus.recentLogs.length})
+              </h3>
+              <div className="divide-y divide-slate-100 text-xs">
+                {makeStatus.recentLogs.slice(0, 8).map((log) => (
+                  <div key={log.id} className="flex items-center justify-between gap-2 py-2">
+                    <div className="min-w-0">
+                      <span className="font-mono font-bold text-slate-900">{log.event}</span>
+                      <span className="text-slate-500">
+                        {' '}
+                        · {log.timestamp.slice(0, 19).replace('T', ' ')}
+                      </span>
+                      {log.error && (
+                        <div className="text-[11px] text-red-600 truncate">{log.error}</div>
+                      )}
+                    </div>
+                    <span
+                      className={`font-bold shrink-0 ${
+                        log.delivered ? 'text-emerald-700' : 'text-red-600'
+                      }`}
+                    >
+                      {log.delivered ? `OK (${log.httpStatus || 200})` : 'Error'}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+
+        <div className="lg:col-span-5 space-y-4">
+          <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-3.5 shadow-xs">
+            <div className="flex items-center gap-2.5">
+              <Bot className="h-5 w-5 text-emerald-600" />
+              <h3 className="text-sm font-bold text-slate-900">
+                Guía de Conexión: Make y Bots WhatsApp
+              </h3>
+            </div>
+            <ol className="list-decimal pl-5 space-y-2 text-xs leading-relaxed text-slate-700">
+              <li>
+                En <strong>Make.com</strong>, crea un escenario nuevo y agrega{' '}
+                <strong>Webhooks → Custom Webhook</strong>. Pega la URL a la izquierda y pulsa{' '}
+                <strong>Probar Webhook Make</strong>.
+              </li>
+              <li>
+                Conecta un <strong>Router</strong> filtrando por{' '}
+                <code className="font-mono bg-slate-100 px-1 rounded">event</code>:
+                <ul className="list-disc pl-4 mt-1 space-y-1 text-slate-600">
+                  <li>
+                    <code className="font-mono">security_alert</code> → Notificación inmediata al WhatsApp de flota ante personal no autorizado o cesado.
+                  </li>
+                  <li>
+                    <code className="font-mono">garita_signed</code> → Archiva el manifiesto firmado en tu nube y notifica a Garita por WhatsApp o correo.
+                  </li>
+                  <li>
+                    <code className="font-mono">passenger_scan</code> → Procesa en vivo cada abordaje DNI en tus flujos externos.
+                  </li>
+                </ul>
+              </li>
+              <li>
+                Para consultar KRONOS desde un bot en Make, realiza un HTTP POST hacia:
+                <div className="mt-1.5 flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5">
+                  <code className="flex-1 font-mono text-[11px] text-slate-800 break-all">
+                    {inboundUrl}
+                  </code>
+                  <button
+                    type="button"
+                    onClick={handleCopyInbound}
+                    className="shrink-0 text-[11px] font-bold text-emerald-700 hover:underline"
+                  >
+                    {copiedInbound ? 'Copiado' : 'Copiar'}
+                  </button>
+                </div>
+              </li>
+            </ol>
+
+            <div className="pt-2 space-y-1.5">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-bold text-slate-700">Estructura JSON enviada a Make:</span>
+                <button
+                  type="button"
+                  onClick={handleCopyJson}
+                  className="inline-flex items-center gap-1 font-semibold text-emerald-700 hover:underline"
+                >
+                  <Copy className="h-3.5 w-3.5" />
+                  <span>{copiedPayload ? 'Copiado' : 'Copiar JSON'}</span>
+                </button>
+              </div>
+              <pre className="overflow-x-auto rounded-xl bg-slate-900 p-3 font-mono text-[11px] text-slate-100">
+                {sampleJson}
+              </pre>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};

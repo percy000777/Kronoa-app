@@ -1,0 +1,126 @@
+name: Compilar Apps Nativas GABY.T (Android APK, Windows EXE, iOS)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+
+jobs:
+  build-android-apk:
+    name: Android APK (.apk)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Descargar codigo
+        uses: actions/checkout@v4
+
+      - name: Instalar Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Instalar Java 17 (Android Gradle)
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Compilar Web Bundle (dist)
+        run: |
+          npm ci
+          npm run build
+
+      - name: Configurar Capacitor Android y Permisos de Camara/Linterna
+        run: |
+          npm install --no-save @capacitor/core @capacitor/cli @capacitor/android
+          npx cap add android
+          node -e '
+            const fs = require("fs");
+            const manifestPath = "android/app/src/main/AndroidManifest.xml";
+            let xml = fs.readFileSync(manifestPath, "utf8");
+            const perms = [
+              "<uses-permission android:name=\"android.permission.CAMERA\" />",
+              "<uses-permission android:name=\"android.permission.FLASHLIGHT\" />",
+              "<uses-permission android:name=\"android.permission.ACCESS_NETWORK_STATE\" />"
+            ];
+            for (const p of perms) {
+              if (!xml.includes(p)) {
+                xml = xml.replace("<uses-permission android:name=\"android.permission.INTERNET\" />", "<uses-permission android:name=\"android.permission.INTERNET\" />\n    " + p);
+              }
+            }
+            fs.writeFileSync(manifestPath, xml);
+          '
+          npx cap sync android
+
+      - name: Compilar APK Instalable
+        working-directory: android
+        run: ./gradlew assembleDebug
+
+      - name: Publicar GABY.T-Android.apk
+        uses: actions/upload-artifact@v4
+        with:
+          name: GABY.T-Android-APK
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+
+  build-windows-exe:
+    name: Windows Instalador (.exe)
+    runs-on: windows-latest
+    steps:
+      - name: Descargar codigo
+        uses: actions/checkout@v4
+
+      - name: Instalar Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Compilar Frontend y Servidor Local para Windows
+        run: |
+          npm ci
+          npm run build
+          npx esbuild server.ts --bundle --platform=node --format=cjs --outfile=electron/server.bundle.cjs --external:vite
+
+      - name: Empaquetar Windows Setup.exe y Portable.exe
+        run: |
+          npm install --no-save electron electron-builder
+          npx electron-builder --win --x64 --config electron-builder.json --publish never
+
+      - name: Publicar Instaladores Windows (.exe)
+        uses: actions/upload-artifact@v4
+        with:
+          name: GABY.T-Windows-EXE
+          path: |
+            release/*.exe
+
+  build-ios-xcode:
+    name: iPhone / iPad (Proyecto iOS Xcode)
+    runs-on: macos-latest
+    steps:
+      - name: Descargar codigo
+        uses: actions/checkout@v4
+
+      - name: Instalar Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Compilar Web Bundle y Agregar Proyecto iOS Capacitor
+        run: |
+          npm ci
+          npm run build
+          npm install --no-save @capacitor/core @capacitor/cli @capacitor/ios
+          npx cap add ios
+          /usr/libexec/PlistBuddy -c "Add :NSCameraUsageDescription string 'GABY.T usa la camara para escanear codigos de barras y QR de DNI.'" ios/App/App/Info.plist || true
+          npx cap sync ios
+
+      - name: Compilar App iOS (Sin firma Apple Developer)
+        working-directory: ios/App
+        run: xcodebuild -project App.xcodeproj -scheme App -configuration Release -sdk iphoneos CODE_SIGNING_ALLOWED=NO build
+
+      - name: Publicar Proyecto iOS Empaquetado
+        uses: actions/upload-artifact@v4
+        with:
+          name: GABY.T-iOS-Xcode
+          path: ios
