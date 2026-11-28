@@ -38,7 +38,7 @@ const STAGES: StageDef[] = [
     title: 'Creador registra a la Empresa y genera Clave Maestra',
     actor: 'Edición Creador',
     summary:
-      'Cuando activas KRONOS para una empresa de transporte, registras su nombre y correo Google (o celular). El sistema genera un código único KRXXXXXX y 30 días gratis.',
+      'Cuando un cliente ingresa con su correo Gmail o activas una empresa, puedes autorizarle acceso por 7 días en 1 clic desde la pestaña Empresas.',
     bullets: [
       'Creas la empresa en "Empresas" con 1 clic.',
       'Envías por WhatsApp/SMS su enlace exclusivo (?modo=empresa) + código KRXXXXXX.',
@@ -302,7 +302,7 @@ export const KronosTourSimulator: React.FC<KronosTourSimulatorProps> = ({
                   <div className="font-mono text-lg font-extrabold tracking-widest text-emerald-400">
                     KR9M4P2X
                   </div>
-                  <div className="text-[11px] text-emerald-200">Prueba gratuita: 30 días</div>
+                  <div className="text-[11px] text-emerald-200">Acceso autorizado: 7 días</div>
                 </div>
               </div>
               <div className="rounded-xl border border-zinc-800 bg-zinc-900/80 p-3 flex flex-wrap items-center justify-between gap-2 text-xs">

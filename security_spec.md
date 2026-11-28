@@ -10,6 +10,7 @@
 
 7. Creator-issued `/activation_invites/{inviteCode}` documents cannot be listed by non-creators, contain no phone PII, and can only transition once from `PENDING` to `CLAIMED` atomically with confirming the matching `/companies/{companyId}` record for the authenticated email.
 8. Owner-issued `/driver_invites/{inviteCode}` documents scope a driver to strictly one bus (`allowedBusIds: [busId]`, `role: 'chofer'`, zero WhatsApp/Roster/ManageBuses permissions), and drivers can only edit operational bus fields of that assigned bus—never other buses, Sheets links, or companies.
+9. Verified Gmail users may create and update only their own `PENDING` `/access_requests/{uid}` doc (`displayName`, `companyName`, `phone`, `notes`), and can never self-approve (`status: 'APPROVED'`) or grant themselves days—only the Creator (`acunaalachep@gmail.com`) may approve, reject, or delete access requests.
 
 ## 2. Dirty Dozen Adversarial Payloads (Must Return PERMISSION_DENIED)
 1. **Unauthenticated read on `/companies` or `/daily_records`**: `request.auth == null` attempts `getDoc` or `getDocs`.
@@ -25,3 +26,5 @@
 11. **Client timestamp forgery**: Create payload sets `createdAt` to a backdated timestamp instead of `request.time`.
 12. **Oversized resource / array DoW**: Payload pushes 51 emails into `allowedEmails` or `memberEmails`, or injects >250 char strings into bounded fields.
 13. **Activation / Driver invite enumeration or hijacking**: Non-creator attempts `list` on `/activation_invites`, non-owner attempts to list `/driver_invites` of another company, or a third party attempts to claim an invite with a mismatched `expectedEmail` or escalate bus access.
+14. **Self-approval or reading other users' `/access_requests`**: User creates or updates `/access_requests/{uid}` with `status: 'APPROVED'` or lists/reads another user's request.
+

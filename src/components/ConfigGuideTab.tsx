@@ -39,6 +39,7 @@ import {getPublicShareUrl, getRoleShareUrl, isPrivateDevPreview} from '../utils/
 import {AccessControlSection} from './AccessControlSection';
 import {CompanyLicensesPanel} from './CompanyLicensesPanel';
 import {KronosTourSimulator} from './KronosTourSimulator';
+import {ProviderContactCard} from './ProviderContactCard';
 
 interface ConfigGuideTabProps {
   role: UserRole;
@@ -414,20 +415,31 @@ export const ConfigGuideTab: React.FC<ConfigGuideTabProps> = ({
                   }`}
                 >
                   {licenseStatus.status === 'TRIAL'
-                    ? 'Prueba Gratuita 30 Días'
+                    ? `Acceso Inicial ${platformSettings?.trialDays || 7} Días`
                     : licenseStatus.status === 'ACTIVE'
                     ? 'Licencia Activa'
-                    : 'Acceso Restringido'}
+                    : 'Acceso Finalizado'}
                 </span>
               </div>
               <p className="text-xs text-zinc-600 mt-0.5">
                 {licenseStatus.status === 'TRIAL' || licenseStatus.status === 'ACTIVE'
-                  ? `Quedan ${licenseStatus.daysRemaining} día(s) vigentes de servicio.`
+                  ? `Quedan ${licenseStatus.daysRemaining} día(s) vigentes de acceso.`
                   : activeCompany.suspensionReason ||
-                    `Servicio pausado o vencido. Comunícate con ${adminEmail} para renovar tu licencia.`}
+                    'Tu período de acceso finalizó. Comunícate con el proveedor para renovarlo.'}
               </p>
             </div>
           </div>
+
+          {platformSettings && (
+            <ProviderContactCard
+              platformSettings={platformSettings}
+              userEmail={user?.email}
+              companyName={activeCompany.companyName}
+              context={licenseStatus.active ? 'expiring' : 'expired'}
+              daysRemaining={licenseStatus.daysRemaining}
+              compact
+            />
+          )}
         </div>
       )}
 

@@ -131,6 +131,9 @@ service cloud.firestore {
           'yapeQrDataUrl',
           'plinQrDataUrl',
           'paymentNotes',
+          'providerName',
+          'providerWhatsapp',
+          'providerEmail',
           'updatedByEmail',
           'updatedAt'
         ]) &&
@@ -144,7 +147,42 @@ service cloud.firestore {
         optStr(data, 'yapeQrDataUrl', 350000) &&
         optStr(data, 'plinQrDataUrl', 350000) &&
         optStr(data, 'paymentNotes', 240) &&
+        optStr(data, 'providerName', 80) &&
+        optStr(data, 'providerWhatsapp', 24) &&
+        optStr(data, 'providerEmail', 120) &&
         data.updatedByEmail is string && data.updatedByEmail.size() >= 5 && data.updatedByEmail.size() <= 120 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAccessRequest(data) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'uid',
+          'email',
+          'displayName',
+          'companyName',
+          'phone',
+          'notes',
+          'status',
+          'grantedDays',
+          'companyId',
+          'grantedByEmail',
+          'grantedAt',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
+        data.email is string && data.email.size() >= 5 && data.email.size() <= 120 &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+        optStr(data, 'companyName', 120) &&
+        optStr(data, 'phone', 24) &&
+        optStr(data, 'notes', 240) &&
+        data.status in ['PENDING', 'APPROVED', 'REJECTED'] &&
+        optNum(data, 'grantedDays') &&
+        optStr(data, 'companyId', 128) &&
+        optStr(data, 'grantedByEmail', 120) &&
+        optTimestamp(data, 'grantedAt') &&
+        data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
 
@@ -596,7 +634,43 @@ service cloud.firestore {
       allow delete: if isValidId(docId) && docId == 'yape_plin' && isOwnerAdminEmail();
     }
 
-    // Client transport companies (30-day free trial, buyer confirmation, 1-click Creator suspension, Yape/Plin renewal)
+    // Access requests from verified Gmail users awaiting 7-day provider authorization
+    match /access_requests/{requestId} {
+      allow get: if isValidId(requestId) && isVerified() &&
+        (isOwnerAdminEmail() || request.auth.uid == requestId);
+      allow list: if isVerified() &&
+        (isOwnerAdminEmail() || resource.data.uid == request.auth.uid);
+      allow create: if isValidId(requestId) && isVerified() &&
+        request.auth.uid == requestId &&
+        isValidAccessRequest(incoming()) &&
+        incoming().uid == request.auth.uid &&
+        isSameCallerEmail(incoming().email) &&
+        incoming().status == 'PENDING' &&
+        (!('grantedDays' in incoming()) || incoming().grantedDays == 0) &&
+        (!('companyId' in incoming()) || incoming().companyId == '') &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(requestId) && isVerified() &&
+        isValidAccessRequest(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().email == existing().email &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (isOwnerAdminEmail() ||
+          (request.auth.uid == requestId &&
+            existing().status == 'PENDING' &&
+            incoming().status == 'PENDING' &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName',
+              'companyName',
+              'phone',
+              'notes',
+              'updatedAt'
+            ])));
+      allow delete: if isValidId(requestId) && isOwnerAdminEmail();
+    }
+
+    // Client transport companies (7-day provider-granted trial, buyer confirmation, 1-click Creator suspension)
     match /companies/{companyId} {
       allow get: if isValidId(companyId) && isVerified() &&
         (isOwnerAdminEmail() ||

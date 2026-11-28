@@ -22,6 +22,7 @@ import {
 import firebaseConfig from '../../firebase-applet-config.json';
 import type {
   AccessGrant,
+  AccessRequest,
   BusUnit,
   CompanyLicense,
   DailyRecord,
@@ -249,9 +250,12 @@ export function computeAllowedEmailsForBus(
 // --- PLATFORM SETTINGS (Creador KRONOS) ---
 
 export const DEFAULT_PLATFORM_SETTINGS: PlatformSettingsConfig = {
-  trialDays: 30,
-  alertDaysBefore: 5,
+  trialDays: 7,
+  alertDaysBefore: 2,
   publicAppUrl: '',
+  providerName: 'Proveedor KRONOS',
+  providerWhatsapp: '',
+  providerEmail: OWNER_ADMIN_EMAIL,
 };
 
 export function subscribePlatformSettings(
@@ -267,10 +271,14 @@ export function subscribePlatformSettings(
         return;
       }
       const d = snap.data();
+      const rawPhone = String(d.providerWhatsapp || d.yapePhone || '');
       onUpdate({
-        trialDays: Number(d.trialDays || 30),
-        alertDaysBefore: Math.max(1, Math.min(29, Number(d.alertDaysBefore || 5))),
+        trialDays: Number(d.trialDays || 7),
+        alertDaysBefore: Math.max(1, Math.min(29, Number(d.alertDaysBefore || 2))),
         publicAppUrl: String(d.publicAppUrl || ''),
+        providerName: String(d.providerName || d.recipientName || 'Proveedor KRONOS'),
+        providerWhatsapp: rawPhone,
+        providerEmail: String(d.providerEmail || d.updatedByEmail || OWNER_ADMIN_EMAIL),
         updatedByEmail: String(d.updatedByEmail || ''),
         updatedAtMs: tsToMs(d.updatedAt),
       });
@@ -292,17 +300,27 @@ export async function savePlatformSettings(
   config: PlatformSettingsConfig
 ): Promise<void> {
   const path = 'platform_settings/yape_plin';
+  const cleanProviderWhatsapp = clampStr(config.providerWhatsapp || '', 24);
+  const cleanProviderEmail = clampStr(
+    (config.providerEmail || creatorEmail || OWNER_ADMIN_EMAIL).toLowerCase(),
+    120,
+    OWNER_ADMIN_EMAIL
+  );
+  const cleanProviderName = clampStr(config.providerName || 'Proveedor KRONOS', 80, 'Proveedor KRONOS');
   const payload = {
-    yapePhone: '',
+    yapePhone: cleanProviderWhatsapp,
     plinPhone: '',
-    recipientName: 'KRONOS Control de Flotas',
+    recipientName: cleanProviderName,
     monthlyFeePen: 50,
-    trialDays: Math.max(1, Math.min(365, Math.round(Number(config.trialDays) || 30))),
-    alertDaysBefore: Math.max(1, Math.min(29, Math.round(Number(config.alertDaysBefore) || 5))),
+    trialDays: Math.max(1, Math.min(365, Math.round(Number(config.trialDays) || 7))),
+    alertDaysBefore: Math.max(1, Math.min(29, Math.round(Number(config.alertDaysBefore) || 2))),
     publicAppUrl: clampStr(config.publicAppUrl || '', 240),
     yapeQrDataUrl: '',
     plinQrDataUrl: '',
     paymentNotes: '',
+    providerName: cleanProviderName,
+    providerWhatsapp: cleanProviderWhatsapp,
+    providerEmail: cleanProviderEmail,
     updatedByEmail: clampStr(creatorEmail.toLowerCase(), 120, OWNER_ADMIN_EMAIL),
     updatedAt: serverTimestamp(),
   };
@@ -436,7 +454,7 @@ export async function createClientCompany(
     .slice(0, 40);
   const companyId = sanitizeId(`emp_${slug || 'cliente'}_${Date.now().toString(36)}`);
   const activationCode = generateActivationCode();
-  const trialDays = Math.max(1, Math.min(365, Math.round(Number(input.trialDays) || 30)));
+  const trialDays = Math.max(1, Math.min(365, Math.round(Number(input.trialDays) || 7)));
   const nowMs = Date.now();
   const endMs = nowMs + trialDays * DAY_MS;
   const cleanCreator = clampStr(creatorEmail.toLowerCase(), 120, OWNER_ADMIN_EMAIL);
@@ -676,6 +694,271 @@ export async function updateCompanyMemberEmails(
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+// --- GMAIL ACCESS REQUESTS (7-DAY PROVIDER AUTHORIZATION) ---
+
+function mapAccessRequestDoc(id: string, d: Record<string, unknown>): AccessRequest {
+  const rawStatus = String(d.status || 'PENDING').toUpperCase();
+  const status: AccessRequest['status'] =
+    rawStatus === 'APPROVED' || rawStatus === 'REJECTED' ? rawStatus : 'PENDING';
+  return {
+    uid: String(d.uid || id),
+    email: String(d.email || '').toLowerCase(),
+    displayName: String(d.displayName || 'Usuario Gmail'),
+    companyName: d.companyName ? String(d.companyName) : undefined,
+    phone: d.phone ? String(d.phone) : undefined,
+    notes: d.notes ? String(d.notes) : undefined,
+    status,
+    grantedDays: typeof d.grantedDays === 'number' ? d.grantedDays : undefined,
+    companyId: d.companyId ? String(d.companyId) : undefined,
+    grantedByEmail: d.grantedByEmail ? String(d.grantedByEmail).toLowerCase() : undefined,
+    grantedAtMs: tsToMs(d.grantedAt),
+    createdAtMs: tsToMs(d.createdAt),
+    updatedAtMs: tsToMs(d.updatedAt),
+  };
+}
+
+export function subscribeAccessRequests(
+  userUid: string,
+  isCreatorUser: boolean,
+  onUpdate: (requests: AccessRequest[]) => void,
+  onError?: (err: Error) => void
+): () => void {
+  if (isCreatorUser) {
+    const path = 'access_requests';
+    return onSnapshot(
+      collection(db, path),
+      (snapshot) => {
+        const list = snapshot.docs.map((docSnap) =>
+          mapAccessRequestDoc(docSnap.id, docSnap.data() as Record<string, unknown>)
+        );
+        list.sort((a, b) => {
+          const order = {PENDING: 0, APPROVED: 1, REJECTED: 2};
+          const diff = order[a.status] - order[b.status];
+          if (diff !== 0) return diff;
+          return (b.updatedAtMs || 0) - (a.updatedAtMs || 0);
+        });
+        onUpdate(list);
+      },
+      (error) => {
+        if (onError) onError(error);
+        else handleFirestoreError(error, OperationType.LIST, path);
+      }
+    );
+  }
+
+  const safeUid = sanitizeId(userUid);
+  const path = `access_requests/${safeUid}`;
+  return onSnapshot(
+    doc(db, 'access_requests', safeUid),
+    (snap) => {
+      if (!snap.exists()) {
+        onUpdate([]);
+        return;
+      }
+      onUpdate([mapAccessRequestDoc(snap.id, snap.data() as Record<string, unknown>)]);
+    },
+    (error) => {
+      const code = (error as {code?: string})?.code;
+      if (code === 'permission-denied') {
+        onUpdate([]);
+        return;
+      }
+      if (onError) onError(error);
+      else handleFirestoreError(error, OperationType.GET, path);
+    }
+  );
+}
+
+export async function upsertMyAccessRequest(
+  user: User,
+  details?: {
+    displayName?: string;
+    companyName?: string;
+    phone?: string;
+    notes?: string;
+  }
+): Promise<void> {
+  const email = (user.email || '').trim().toLowerCase();
+  if (!email || !user.emailVerified) return;
+  const safeUid = sanitizeId(user.uid);
+  const path = `access_requests/${safeUid}`;
+  const docRef = doc(db, 'access_requests', safeUid);
+
+  try {
+    const snap = await getDoc(docRef);
+    const cleanName = clampStr(
+      details?.displayName || user.displayName || email.split('@')[0] || 'Usuario Gmail',
+      80,
+      'Usuario Gmail'
+    );
+    const cleanCompany = clampStr(details?.companyName || '', 120);
+    const cleanPhone = clampStr(details?.phone || '', 24);
+    const cleanNotes = clampStr(details?.notes || '', 240);
+
+    if (!snap.exists()) {
+      await setDoc(docRef, {
+        uid: safeUid,
+        email,
+        displayName: cleanName,
+        companyName: cleanCompany,
+        phone: cleanPhone,
+        notes: cleanNotes,
+        status: 'PENDING',
+        grantedDays: 0,
+        companyId: '',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      return;
+    }
+
+    const existing = snap.data() as Record<string, unknown>;
+    if (existing.status === 'PENDING' && details) {
+      await updateDoc(docRef, {
+        displayName: cleanName,
+        companyName: cleanCompany,
+        phone: cleanPhone,
+        notes: cleanNotes,
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function approveAccessRequestWithDays(
+  creatorEmail: string,
+  req: AccessRequest,
+  days = 7,
+  existingCompanies: CompanyLicense[] = []
+): Promise<{companyId: string; companyName: string; days: number}> {
+  const cleanDays = Math.max(1, Math.min(365, Math.round(Number(days) || 7)));
+  const cleanCreator = clampStr(creatorEmail.toLowerCase(), 120, OWNER_ADMIN_EMAIL);
+  const targetEmail = clampStr(req.email.toLowerCase(), 120);
+  if (!targetEmail || !targetEmail.includes('@')) {
+    throw new Error('La solicitud no tiene un correo Gmail válido.');
+  }
+
+  const nowMs = Date.now();
+  const existingCompany = existingCompanies.find(
+    (c) => c.ownerEmail.toLowerCase() === targetEmail
+  );
+
+  const reqRef = doc(db, 'access_requests', sanitizeId(req.uid));
+  const batch = writeBatch(db);
+
+  let targetCompanyId: string;
+  let targetCompanyName: string;
+
+  if (existingCompany) {
+    targetCompanyId = sanitizeId(existingCompany.id);
+    targetCompanyName = existingCompany.companyName;
+    const baseMs = Math.max(
+      nowMs,
+      existingCompany.subscriptionEndsAtMs || 0,
+      existingCompany.trialEndsAtMs || 0
+    );
+    const nextEndMs = baseMs + cleanDays * DAY_MS;
+    const nextMembers = Array.from(
+      new Set([targetEmail, ...(existingCompany.memberEmails || []).map((e) => e.toLowerCase())])
+    ).slice(0, 50);
+
+    batch.update(doc(db, 'companies', targetCompanyId), {
+      buyerConfirmed: true,
+      buyerConfirmedEmail: targetEmail,
+      buyerConfirmedAt: serverTimestamp(),
+      trialEndsAt: Timestamp.fromMillis(nextEndMs),
+      subscriptionEndsAt: Timestamp.fromMillis(nextEndMs),
+      manualSuspended: false,
+      suspensionReason: '',
+      memberEmails: nextMembers,
+      updatedAt: serverTimestamp(),
+    });
+  } else {
+    const rawCompanyName = clampStr(
+      req.companyName || `Flota ${req.displayName || targetEmail.split('@')[0]}`,
+      120,
+      'Empresa KRONOS'
+    );
+    targetCompanyName = rawCompanyName;
+    const slug = rawCompanyName
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '_')
+      .replace(/^_+|_+$/g, '')
+      .slice(0, 36);
+    targetCompanyId = sanitizeId(`emp_${slug || 'gmail'}_${Date.now().toString(36)}`);
+    const endMs = nowMs + cleanDays * DAY_MS;
+
+    batch.set(doc(db, 'companies', targetCompanyId), {
+      companyName: rawCompanyName,
+      ruc: '',
+      ownerEmail: targetEmail,
+      ownerName: clampStr(req.displayName || targetEmail.split('@')[0], 80, 'Usuario Gmail'),
+      ownerPhone: clampStr(req.phone || '', 24),
+      activationCode: '',
+      buyerConfirmed: true,
+      buyerConfirmedEmail: targetEmail,
+      buyerConfirmedAt: serverTimestamp(),
+      monthlyFeePen: 50,
+      trialStartedAt: Timestamp.fromMillis(nowMs),
+      trialEndsAt: Timestamp.fromMillis(endMs),
+      subscriptionEndsAt: Timestamp.fromMillis(endMs),
+      manualSuspended: false,
+      suspensionReason: '',
+      memberEmails: [targetEmail],
+      createdByEmail: cleanCreator,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  }
+
+  batch.update(reqRef, {
+    status: 'APPROVED',
+    grantedDays: cleanDays,
+    companyId: targetCompanyId,
+    grantedByEmail: cleanCreator,
+    grantedAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+
+  try {
+    await batch.commit();
+    return {companyId: targetCompanyId, companyName: targetCompanyName, days: cleanDays};
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `access_requests/${req.uid}`);
+  }
+}
+
+export async function rejectAccessRequest(
+  creatorEmail: string,
+  uid: string,
+  reason?: string
+): Promise<void> {
+  const safeUid = sanitizeId(uid);
+  const path = `access_requests/${safeUid}`;
+  try {
+    await updateDoc(doc(db, 'access_requests', safeUid), {
+      status: 'REJECTED',
+      notes: clampStr(reason || 'Solicitud no autorizada. Comunícate con el proveedor.', 240),
+      grantedByEmail: clampStr(creatorEmail.toLowerCase(), 120, OWNER_ADMIN_EMAIL),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteAccessRequest(uid: string): Promise<void> {
+  const safeUid = sanitizeId(uid);
+  const path = `access_requests/${safeUid}`;
+  try {
+    await deleteDoc(doc(db, 'access_requests', safeUid));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
   }
 }
 

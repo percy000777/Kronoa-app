@@ -40,7 +40,28 @@ export interface PlatformSettingsConfig {
   trialDays: number;
   alertDaysBefore?: number;
   publicAppUrl?: string;
+  providerName?: string;
+  providerWhatsapp?: string;
+  providerEmail?: string;
   updatedByEmail?: string;
+  updatedAtMs?: number;
+}
+
+export type AccessRequestStatus = 'PENDING' | 'APPROVED' | 'REJECTED';
+
+export interface AccessRequest {
+  uid: string;
+  email: string;
+  displayName: string;
+  companyName?: string;
+  phone?: string;
+  notes?: string;
+  status: AccessRequestStatus;
+  grantedDays?: number;
+  companyId?: string;
+  grantedByEmail?: string;
+  grantedAtMs?: number;
+  createdAtMs?: number;
   updatedAtMs?: number;
 }
 

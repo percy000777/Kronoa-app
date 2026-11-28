@@ -10,15 +10,23 @@ import {
   ChevronUp,
   Clock,
   History,
+  MailCheck,
   Plus,
   Search,
+  Trash2,
+  UserPlus,
+  XCircle,
 } from 'lucide-react';
 import {
+  approveAccessRequestWithDays,
   computeCompanyLicenseStatus,
+  deleteAccessRequest,
   extendCompanyDays,
+  rejectAccessRequest,
   toggleCompanySuspension,
 } from '../services/firebaseDb';
 import type {
+  AccessRequest,
   BusUnit,
   CompanyLicense,
   DailyRecord,
@@ -30,6 +38,7 @@ interface CreatorCompaniesTabProps {
   creatorEmail: string;
   platformSettings: PlatformSettingsConfig;
   companies: CompanyLicense[];
+  accessRequests?: AccessRequest[];
   buses: BusUnit[];
   records: DailyRecord[];
   todayStr: string;
@@ -52,6 +61,7 @@ export const CreatorCompaniesTab: React.FC<CreatorCompaniesTabProps> = ({
   creatorEmail,
   platformSettings,
   companies,
+  accessRequests = [],
   buses,
   records,
   todayStr,
@@ -65,10 +75,16 @@ export const CreatorCompaniesTab: React.FC<CreatorCompaniesTabProps> = ({
     companies[0]?.id || null
   );
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [busyReqUid, setBusyReqUid] = useState<string | null>(null);
   const [showGlobalSetup, setShowGlobalSetup] = useState(false);
 
   const currentMonthPrefix = todayStr.slice(0, 7);
-  const alertDays = platformSettings.alertDaysBefore || 5;
+  const alertDays = platformSettings.alertDaysBefore || 2;
+  const defaultAccessDays = platformSettings.trialDays || 7;
+  const pendingRequests = useMemo(
+    () => accessRequests.filter((r) => r.status === 'PENDING'),
+    [accessRequests]
+  );
 
   const activeBusById = useMemo(() => new Map(buses.map((b) => [b.id, b])), [buses]);
 
@@ -247,15 +263,54 @@ export const CreatorCompaniesTab: React.FC<CreatorCompaniesTabProps> = ({
     }
   };
 
-  const handleExtend30 = async (c: CompanyLicense) => {
+  const handleExtendDays = async (c: CompanyLicense, days: number) => {
     setBusyId(c.id);
     try {
-      await extendCompanyDays(c, 30);
-      onNotify?.(`Se sumaron +30 días y se reactivó el servicio para "${c.companyName}".`, 'ok');
+      await extendCompanyDays(c, days);
+      onNotify?.(`Se sumaron +${days} días y se reactivó el servicio para "${c.companyName}".`, 'ok');
     } catch (err) {
       onNotify?.(err instanceof Error ? err.message : 'Error renovando días.', 'err');
     } finally {
       setBusyId(null);
+    }
+  };
+
+  const handleApproveRequest = async (req: AccessRequest, days: number) => {
+    setBusyReqUid(req.uid);
+    try {
+      const res = await approveAccessRequestWithDays(creatorEmail, req, days, companies);
+      onNotify?.(
+        `Acceso por ${res.days} días activado para ${req.email} (${res.companyName}).`,
+        'ok'
+      );
+    } catch (err) {
+      onNotify?.(err instanceof Error ? err.message : 'Error aprobando solicitud.', 'err');
+    } finally {
+      setBusyReqUid(null);
+    }
+  };
+
+  const handleRejectRequest = async (req: AccessRequest) => {
+    setBusyReqUid(req.uid);
+    try {
+      await rejectAccessRequest(creatorEmail, req.uid);
+      onNotify?.(`Solicitud de ${req.email} marcada como rechazada.`, 'info');
+    } catch (err) {
+      onNotify?.(err instanceof Error ? err.message : 'Error rechazando solicitud.', 'err');
+    } finally {
+      setBusyReqUid(null);
+    }
+  };
+
+  const handleDeleteRequest = async (req: AccessRequest) => {
+    setBusyReqUid(req.uid);
+    try {
+      await deleteAccessRequest(req.uid);
+      onNotify?.(`Solicitud de ${req.email} eliminada.`, 'info');
+    } catch (err) {
+      onNotify?.(err instanceof Error ? err.message : 'Error eliminando solicitud.', 'err');
+    } finally {
+      setBusyReqUid(null);
     }
   };
 
@@ -338,6 +393,127 @@ export const CreatorCompaniesTab: React.FC<CreatorCompaniesTabProps> = ({
         </div>
       </div>
 
+      {/* Bandeja en vivo: Usuarios Gmail esperando autorización por 7 días */}
+      <div className="kronos-surface rounded-2xl border border-zinc-300 p-4 sm:p-5 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-600 text-white shrink-0">
+              <UserPlus className="h-4 w-4" />
+            </div>
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-sm sm:text-base font-extrabold text-zinc-950">
+                  Solicitudes de Acceso Gmail ({accessRequests.length})
+                </h2>
+                {pendingRequests.length > 0 && (
+                  <span className="rounded-md bg-amber-400 px-2 py-0.5 text-[10px] font-extrabold uppercase text-zinc-950 tabular-nums">
+                    {pendingRequests.length} Pendiente{pendingRequests.length === 1 ? '' : 's'}
+                  </span>
+                )}
+              </div>
+              <p className="text-xs text-zinc-600">
+                Quien ingrese con su cuenta Gmail aparece aquí para que le des acceso por {defaultAccessDays} días en 1 clic.
+              </p>
+            </div>
+          </div>
+        </div>
+
+        {accessRequests.length === 0 ? (
+          <div className="rounded-xl border border-dashed border-zinc-300 bg-zinc-50 px-4 py-4 text-center text-xs text-zinc-500">
+            Cuando un usuario nuevo inicie sesión con Gmail, aparecerá aquí al instante para aprobarle 7 días de acceso.
+          </div>
+        ) : (
+          <div className="divide-y divide-zinc-200 rounded-xl border border-zinc-200 bg-white overflow-hidden">
+            {accessRequests.map((req) => {
+              const busyReq = busyReqUid === req.uid;
+              return (
+                <div
+                  key={req.uid}
+                  className="p-3.5 flex flex-wrap items-center justify-between gap-3 hover:bg-zinc-50/70"
+                >
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-sm font-extrabold text-zinc-950">
+                        {req.displayName}
+                      </span>
+                      <span
+                        className={`rounded-md px-2 py-0.5 text-[10px] font-extrabold uppercase ${
+                          req.status === 'PENDING'
+                            ? 'bg-amber-400 text-zinc-950'
+                            : req.status === 'APPROVED'
+                            ? 'bg-emerald-600 text-white'
+                            : 'bg-red-600 text-white'
+                        }`}
+                      >
+                        {req.status === 'PENDING'
+                          ? 'ESPERANDO ACCESO'
+                          : req.status === 'APPROVED'
+                          ? `AUTORIZADO · ${req.grantedDays || 7}D`
+                          : 'RECHAZADO'}
+                      </span>
+                    </div>
+                    <div className="text-xs text-zinc-600 flex flex-wrap items-center gap-x-3 gap-y-0.5">
+                      <span className="font-mono font-semibold text-zinc-900">{req.email}</span>
+                      {req.companyName && <span>Empresa: <strong>{req.companyName}</strong></span>}
+                      {req.phone && <span className="font-mono">Tel: {req.phone}</span>}
+                      {req.updatedAtMs ? (
+                        <span className="text-[11px] text-zinc-500">
+                          {new Date(req.updatedAtMs).toLocaleDateString('es-PE')}
+                        </span>
+                      ) : null}
+                    </div>
+                    {req.notes && (
+                      <p className="text-[11px] text-zinc-500 italic">{req.notes}</p>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      disabled={busyReq || !isOnline}
+                      onClick={() => handleApproveRequest(req, 7)}
+                      className="min-h-[38px] inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-1.5 text-xs font-extrabold text-white hover:bg-emerald-700 disabled:opacity-50 whitespace-nowrap"
+                    >
+                      <MailCheck className="h-3.5 w-3.5" />
+                      <span>{req.status === 'APPROVED' ? 'Renovar +7 Días' : 'Dar Acceso 7 Días'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busyReq || !isOnline}
+                      onClick={() => handleApproveRequest(req, 30)}
+                      className="min-h-[38px] inline-flex items-center gap-1 rounded-xl border border-zinc-300 bg-white px-2.5 py-1.5 text-xs font-bold text-zinc-800 hover:bg-zinc-100 disabled:opacity-50 whitespace-nowrap"
+                    >
+                      <CalendarPlus className="h-3.5 w-3.5" />
+                      <span>30d</span>
+                    </button>
+                    {req.status === 'PENDING' && (
+                      <button
+                        type="button"
+                        disabled={busyReq || !isOnline}
+                        onClick={() => handleRejectRequest(req)}
+                        className="min-h-[38px] inline-flex items-center gap-1 rounded-xl border border-red-200 bg-red-50 px-2.5 py-1.5 text-xs font-bold text-red-700 hover:bg-red-100 disabled:opacity-50 whitespace-nowrap"
+                      >
+                        <XCircle className="h-3.5 w-3.5" />
+                        <span>Rechazar</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      disabled={busyReq || !isOnline}
+                      onClick={() => handleDeleteRequest(req)}
+                      title="Eliminar registro de solicitud"
+                      className="min-h-[38px] rounded-xl border border-zinc-200 p-2 text-zinc-400 hover:bg-red-50 hover:text-red-600 disabled:opacity-50"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
       {/* Panel Global de Alta + Configuración cuando se despliega */}
       {showGlobalSetup && (
         <CompanyLicensesPanel
@@ -356,11 +532,11 @@ export const CreatorCompaniesTab: React.FC<CreatorCompaniesTabProps> = ({
             <Building2 className="mx-auto h-8 w-8 text-zinc-400" />
             <p className="text-sm font-bold text-zinc-800">
               {companies.length === 0
-                ? 'Aún no has registrado empresas compradoras'
+                ? 'Aún no has registrado empresas activas'
                 : 'No hay empresas que coincidan con tu filtro'}
             </p>
             <p className="text-xs text-zinc-500">
-              Usa &quot;Nueva Empresa / Config Prueba&quot; arriba para crear una empresa con 30 días gratis y su código.
+              Aprueba una solicitud Gmail arriba con 7 días de acceso o usa &quot;Nueva Empresa / Config Prueba&quot;.
             </p>
           </div>
         ) : (
@@ -471,11 +647,21 @@ export const CreatorCompaniesTab: React.FC<CreatorCompaniesTabProps> = ({
                         <button
                           type="button"
                           disabled={busy || !isOnline}
-                          onClick={() => handleExtend30(c)}
-                          className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl bg-zinc-900 px-3.5 py-2 text-xs font-bold text-white hover:bg-zinc-800 disabled:opacity-50"
+                          onClick={() => handleExtendDays(c, 7)}
+                          className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl bg-emerald-700 px-3.5 py-2 text-xs font-extrabold text-white hover:bg-emerald-800 disabled:opacity-50 whitespace-nowrap"
                         >
                           <CalendarPlus className="h-4 w-4" />
-                          <span>+30 Días Automáticos</span>
+                          <span>+7 Días</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          disabled={busy || !isOnline}
+                          onClick={() => handleExtendDays(c, 30)}
+                          className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl bg-zinc-900 px-3.5 py-2 text-xs font-bold text-white hover:bg-zinc-800 disabled:opacity-50 whitespace-nowrap"
+                        >
+                          <CalendarPlus className="h-4 w-4" />
+                          <span>+30 Días</span>
                         </button>
                       </div>
                     </div>

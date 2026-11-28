@@ -50,22 +50,31 @@ export const CompanyLicensesPanel: React.FC<CompanyLicensesPanelProps> = ({
   sharedAppUrl,
   onNotify,
 }) => {
-  // Configuración global de prueba gratuita, alertas y enlace público del Creador
-  const [defaultTrialDays, setDefaultTrialDays] = useState(String(platformSettings.trialDays || 30));
+  // Configuración global de acceso (7 días por defecto), alertas y contacto del proveedor
+  const [defaultTrialDays, setDefaultTrialDays] = useState(String(platformSettings.trialDays || 7));
   const [alertDaysBefore, setAlertDaysBefore] = useState(
-    String(platformSettings.alertDaysBefore || 5)
+    String(platformSettings.alertDaysBefore || 2)
   );
   const [publicAppUrl, setPublicAppUrl] = useState(platformSettings.publicAppUrl || '');
+  const [providerName, setProviderName] = useState(
+    platformSettings.providerName || 'Proveedor KRONOS'
+  );
+  const [providerWhatsapp, setProviderWhatsapp] = useState(
+    platformSettings.providerWhatsapp || ''
+  );
+  const [providerEmail, setProviderEmail] = useState(
+    platformSettings.providerEmail || creatorEmail
+  );
   const [savingSettings, setSavingSettings] = useState(false);
 
-  // Registro de nueva empresa compradora (30 días gratis + código de confirmación)
+  // Registro de nueva empresa compradora (7 días de acceso + código de confirmación)
   const [newCompanyName, setNewCompanyName] = useState('');
   const [newCompanyRuc, setNewCompanyRuc] = useState('');
   const [newOwnerEmail, setNewOwnerEmail] = useState('');
   const [newOwnerName, setNewOwnerName] = useState('');
   const [newOwnerPhone, setNewOwnerPhone] = useState('');
   const [newCompanyTrialDays, setNewCompanyTrialDays] = useState(
-    String(platformSettings.trialDays || 30)
+    String(platformSettings.trialDays || 7)
   );
   const [creatingCompany, setCreatingCompany] = useState(false);
   const [lastCreatedInvite, setLastCreatedInvite] = useState<{
@@ -83,10 +92,13 @@ export const CompanyLicensesPanel: React.FC<CompanyLicensesPanelProps> = ({
   const [copiedRoleLink, setCopiedRoleLink] = useState<'empresa' | 'chofer' | null>(null);
 
   useEffect(() => {
-    setDefaultTrialDays(String(platformSettings.trialDays || 30));
-    setAlertDaysBefore(String(platformSettings.alertDaysBefore || 5));
+    setDefaultTrialDays(String(platformSettings.trialDays || 7));
+    setAlertDaysBefore(String(platformSettings.alertDaysBefore || 2));
     setPublicAppUrl(platformSettings.publicAppUrl || '');
-  }, [platformSettings]);
+    setProviderName(platformSettings.providerName || 'Proveedor KRONOS');
+    setProviderWhatsapp(platformSettings.providerWhatsapp || '');
+    setProviderEmail(platformSettings.providerEmail || creatorEmail);
+  }, [platformSettings, creatorEmail]);
 
   const handleSavePlatformConfig = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -94,9 +106,12 @@ export const CompanyLicensesPanel: React.FC<CompanyLicensesPanelProps> = ({
     const normalizedUrl = publicAppUrl.trim() ? normalizeDomainUrl(publicAppUrl) : '';
     try {
       await savePlatformSettings(creatorEmail, {
-        trialDays: Math.max(1, Math.min(365, Math.round(Number(defaultTrialDays) || 30))),
-        alertDaysBefore: Math.max(1, Math.min(29, Math.round(Number(alertDaysBefore) || 5))),
+        trialDays: Math.max(1, Math.min(365, Math.round(Number(defaultTrialDays) || 7))),
+        alertDaysBefore: Math.max(1, Math.min(29, Math.round(Number(alertDaysBefore) || 2))),
         publicAppUrl: normalizedUrl,
+        providerName: providerName.trim() || 'Proveedor KRONOS',
+        providerWhatsapp: providerWhatsapp.trim(),
+        providerEmail: providerEmail.trim().toLowerCase() || creatorEmail,
       });
 
       const idToken = await auth.currentUser?.getIdToken().catch(() => '');
@@ -151,7 +166,7 @@ export const CompanyLicensesPanel: React.FC<CompanyLicensesPanelProps> = ({
         ownerEmail: cleanEmail,
         ownerName: newOwnerName.trim(),
         ownerPhone: cleanPhone,
-        trialDays: Math.max(1, Math.min(365, Math.round(Number(newCompanyTrialDays) || 30))),
+        trialDays: Math.max(1, Math.min(365, Math.round(Number(newCompanyTrialDays) || 7))),
       });
       setLastCreatedInvite({
         companyName: newCompanyName.trim(),
@@ -201,11 +216,11 @@ export const CompanyLicensesPanel: React.FC<CompanyLicensesPanelProps> = ({
     }
   };
 
-  const handleExtend30Days = async (c: CompanyLicense) => {
+  const handleExtendDays = async (c: CompanyLicense, days: number) => {
     setBusyCompanyId(c.id);
     try {
-      await extendCompanyDays(c, 30);
-      onNotify?.(`Se agregaron +30 días de licencia a "${c.companyName}".`, 'ok');
+      await extendCompanyDays(c, days);
+      onNotify?.(`Se agregaron +${days} días de acceso a "${c.companyName}".`, 'ok');
     } catch (err) {
       onNotify?.(err instanceof Error ? err.message : 'No se pudo extender la licencia.', 'err');
     } finally {
@@ -232,7 +247,7 @@ export const CompanyLicensesPanel: React.FC<CompanyLicensesPanelProps> = ({
   const empresaShareUrl = getRoleShareUrl(effectivePublicUrl, 'empresa');
   const choferShareUrl = getRoleShareUrl(effectivePublicUrl, 'chofer');
   const isUsingAiStudioDomain = isAiStudioUrl(effectivePublicUrl);
-  const alertDaysThreshold = Math.max(1, Math.min(29, platformSettings.alertDaysBefore || 5));
+  const alertDaysThreshold = Math.max(1, Math.min(29, platformSettings.alertDaysBefore || 2));
 
   return (
     <div className="space-y-5">
@@ -290,9 +305,9 @@ export const CompanyLicensesPanel: React.FC<CompanyLicensesPanelProps> = ({
           </div>
         )}
 
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
           <label className="block">
-            <span className="text-xs font-bold text-zinc-700">Días Prueba Gratis</span>
+            <span className="text-xs font-bold text-zinc-700">Días de Acceso / Prueba (por defecto 7)</span>
             <input
               type="number"
               min="1"
@@ -314,6 +329,45 @@ export const CompanyLicensesPanel: React.FC<CompanyLicensesPanelProps> = ({
               value={alertDaysBefore}
               onChange={(e) => setAlertDaysBefore(e.target.value)}
               className="mt-1 min-h-[40px] w-full rounded-xl border border-zinc-300 px-3 font-mono text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none"
+            />
+          </label>
+          <label className="block">
+            <span className="text-xs font-bold text-zinc-700">Nombre del Proveedor</span>
+            <input
+              type="text"
+              maxLength={80}
+              value={providerName}
+              onChange={(e) => setProviderName(e.target.value)}
+              placeholder="Ej. Proveedor KRONOS"
+              className="mt-1 min-h-[40px] w-full rounded-xl border border-zinc-300 px-3 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none"
+            />
+          </label>
+          <label className="block">
+            <span className="text-xs font-bold text-zinc-700 flex items-center gap-1">
+              <MessageCircle className="h-3.5 w-3.5 text-emerald-700" />
+              <span>WhatsApp del Proveedor (para renovar tras 7d)</span>
+            </span>
+            <input
+              type="tel"
+              maxLength={24}
+              value={providerWhatsapp}
+              onChange={(e) => setProviderWhatsapp(e.target.value)}
+              placeholder="Ej. +51 999 888 777"
+              className="mt-1 min-h-[40px] w-full rounded-xl border border-zinc-300 px-3 font-mono text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none"
+            />
+          </label>
+          <label className="block sm:col-span-2">
+            <span className="text-xs font-bold text-zinc-700 flex items-center gap-1">
+              <Mail className="h-3.5 w-3.5 text-zinc-700" />
+              <span>Correo Gmail del Proveedor</span>
+            </span>
+            <input
+              type="email"
+              maxLength={120}
+              value={providerEmail}
+              onChange={(e) => setProviderEmail(e.target.value)}
+              placeholder={creatorEmail}
+              className="mt-1 min-h-[40px] w-full rounded-xl border border-zinc-300 px-3 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none"
             />
           </label>
         </div>
@@ -410,7 +464,7 @@ export const CompanyLicensesPanel: React.FC<CompanyLicensesPanelProps> = ({
                 Empresas Clientes KRONOS ({companies.length})
               </h3>
               <p className="text-xs text-zinc-500">
-                Cada empresa tiene su propio Dueño comprador (con panel aislado de flota), sus choferes limitados, 30 días gratis y bloqueo/reactivación en 1 clic.
+                Cada empresa tiene su propio Dueño (panel aislado), choferes limitados, acceso inicial de {platformSettings.trialDays || 7} días y bloqueo/renovación en 1 clic.
               </p>
             </div>
           </div>
@@ -521,7 +575,7 @@ export const CompanyLicensesPanel: React.FC<CompanyLicensesPanelProps> = ({
 
         {companies.length === 0 ? (
           <div className="rounded-xl border border-dashed border-zinc-300 p-6 text-center text-xs text-zinc-500">
-            Aún no registraste empresas compradoras. Crea la primera arriba para entregarle 30 días gratis, código de confirmación y control en 1 clic.
+            Aún no registraste empresas. Autoriza un usuario Gmail arriba o crea una empresa con 7 días de acceso y código de confirmación.
           </div>
         ) : (
           <div className="divide-y divide-zinc-200 rounded-xl border border-zinc-200 overflow-hidden">
@@ -542,13 +596,17 @@ export const CompanyLicensesPanel: React.FC<CompanyLicensesPanelProps> = ({
 
               const inviteMessage =
                 isExpiringSoon || !st.active
-                  ? `Hola ${c.ownerName}, te recordamos que la licencia de *${c.companyName}* en *KRONOS* ${
-                      !st.active ? 'ya venció' : `vence en ${st.daysRemaining} día(s) (${endStr})`
-                    }.\n\nComunícate con el administrador (${creatorEmail}) para coordinar la renovación y mantener activo tu acceso en:\n${empresaShareUrl}`
-                  : `Hola ${c.ownerName}, ya está lista tu empresa *${c.companyName}* en *KRONOS* con *30 días gratis*.\n\n1. Abre el enlace para Empresas en Chrome o Safari: ${empresaShareUrl}\n2. Toca "Ingresar con Google" usando tu cuenta Google${
+                  ? `Hola ${c.ownerName}, te recordamos que el acceso de *${c.companyName}* en *KRONOS* ${
+                      !st.active ? 'ya finalizó' : `vence en ${st.daysRemaining} día(s) (${endStr})`
+                    }.\n\nComunícate con el proveedor (${providerEmail}) para coordinar la renovación y mantener activo tu acceso en:\n${empresaShareUrl}`
+                  : `Hola ${c.ownerName}, ya está lista tu empresa *${c.companyName}* en *KRONOS* con *${
+                      platformSettings.trialDays || 7
+                    } días de acceso*.\n\n1. Abre el enlace para Empresas en Chrome o Safari: ${empresaShareUrl}\n2. Toca "Ingresar con Google" usando tu cuenta Gmail${
                       c.ownerEmail ? ` (${c.ownerEmail})` : ''
-                    }.\n3. Activa tu cuenta ingresando tu correo Google y este código: ${
-                      c.activationCode || '(solicita tu código)'
+                    }.${
+                      c.activationCode
+                        ? `\n3. Activa tu cuenta ingresando tu correo Gmail y este código: ${c.activationCode}`
+                        : ''
                     }\n\nPodrás registrar tus buses, generar claves para choferes y ver tu flota en tiempo real.`;
 
               const smsHref = cleanPhone ? `sms:${cleanPhone}?body=${encodeURIComponent(inviteMessage)}` : '';
@@ -707,8 +765,19 @@ export const CompanyLicensesPanel: React.FC<CompanyLicensesPanelProps> = ({
                     <button
                       type="button"
                       disabled={isBusy}
-                      onClick={() => handleExtend30Days(c)}
-                      className="min-h-[36px] inline-flex items-center gap-1 rounded-lg border border-blue-300 bg-blue-50 px-2.5 py-1 text-xs font-bold text-blue-900 hover:bg-blue-100 disabled:opacity-50"
+                      onClick={() => handleExtendDays(c, 7)}
+                      className="min-h-[36px] inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 px-2.5 py-1 text-xs font-extrabold text-emerald-900 hover:bg-emerald-100 disabled:opacity-50 whitespace-nowrap"
+                      title="Dar +7 días de acceso"
+                    >
+                      <CalendarPlus className="h-3.5 w-3.5" />
+                      <span>+7 días</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => handleExtendDays(c, 30)}
+                      className="min-h-[36px] inline-flex items-center gap-1 rounded-lg border border-blue-300 bg-blue-50 px-2.5 py-1 text-xs font-bold text-blue-900 hover:bg-blue-100 disabled:opacity-50 whitespace-nowrap"
                       title="Sumar +30 días de licencia"
                     >
                       <CalendarPlus className="h-3.5 w-3.5" />

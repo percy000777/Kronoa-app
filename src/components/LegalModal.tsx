@@ -162,13 +162,12 @@ export const LegalModal: React.FC<LegalModalProps> = ({tab, onChangeTab, onClose
                 </h3>
                 <ul className="list-disc pl-5 space-y-1">
                   <li>
-                    Cada empresa nueva recibe un período de prueba gratuita de 30 días calendario desde su
-                    activación.
+                    Cada empresa o cuenta Gmail autorizada por el proveedor recibe un período inicial de
+                    acceso de 7 días calendario desde su activación.
                   </li>
                   <li>
-                    Antes del vencimiento se mostrará una alerta exclusiva para el Dueño de la empresa
-                    para coordinar la renovación directamente con el administrador (acunaalachep@gmail.com).
-                    Los choferes no visualizan ni gestionan licencias.
+                    Al vencer el período, se habilitará la opción directa para comunicarse con el proveedor
+                    y coordinar la renovación de acceso. Los choferes no visualizan ni gestionan licencias.
                   </li>
                   <li>
                     El vencimiento del período o el uso indebido faculta al Creador a suspender temporalmente

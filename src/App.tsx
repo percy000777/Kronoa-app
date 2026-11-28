@@ -16,7 +16,6 @@ import {
   QrCode,
   RefreshCw,
   Settings,
-  ShieldAlert,
   ShieldCheck,
   Users,
   Webhook,
@@ -25,6 +24,7 @@ import {
 import {BusModal} from './components/BusModal';
 import {ConfirmationModal} from './components/ConfirmationModal';
 import {LegalModal, type LegalTab} from './components/LegalModal';
+import {ProviderContactCard} from './components/ProviderContactCard';
 import {PWAInstallButton} from './components/PWAInstallButton';
 import {RegisterTab} from './components/RegisterTab';
 import {SupportBotDrawer} from './components/SupportBotDrawer';
@@ -97,6 +97,7 @@ import {
   pushGaritaSignaturesToFirestore,
   removeAccessGrant,
   sanitizeId,
+  subscribeAccessRequests,
   subscribeAllAccessGrants,
   subscribeCompanies,
   subscribeDailyRecords,
@@ -110,6 +111,7 @@ import {
   syncBusToFirestore,
   testFirestoreConnection,
   upsertAccessGrant,
+  upsertMyAccessRequest,
   upsertOwnerDesignation,
 } from './services/firebaseDb';
 import {
@@ -145,6 +147,7 @@ import {buildGaritaRows} from './services/pdfExport';
 import type {
   AccessGrant,
   AccessPermissions,
+  AccessRequest,
   BusUnit,
   CachedDniRecord,
   CompanyLicense,
@@ -253,6 +256,12 @@ export default function App() {
   const [companies, setCompanies] = useState<CompanyLicense[]>([]);
   const [companiesLoaded, setCompaniesLoaded] = useState(false);
   const [driverInvites, setDriverInvites] = useState<DriverInvite[]>([]);
+  const [accessRequests, setAccessRequests] = useState<AccessRequest[]>([]);
+  const [accessRequestsLoaded, setAccessRequestsLoaded] = useState(false);
+  const [reqCompanyInput, setReqCompanyInput] = useState('');
+  const [reqPhoneInput, setReqPhoneInput] = useState('');
+  const [savingAccessReq, setSavingAccessReq] = useState(false);
+  const [accessReqSaved, setAccessReqSaved] = useState(false);
 
   // Confirmación de compra del Dueño Comprador (correo Google + código emitido por el Creador)
   const [confirmEmailInput, setConfirmEmailInput] = useState('');
@@ -316,7 +325,7 @@ export default function App() {
     [user, isCreator, ownedCompany]
   );
 
-  const alertDaysThreshold = Math.max(1, Math.min(29, platformSettings.alertDaysBefore || 5));
+  const alertDaysThreshold = Math.max(1, Math.min(29, platformSettings.alertDaysBefore || 2));
 
   const isExpiringSoon = useMemo(
     () =>
@@ -758,6 +767,11 @@ export default function App() {
         setOwnerDesignation(null);
         setAccessGrants([]);
         setDriverInvites([]);
+        setAccessRequests([]);
+        setAccessRequestsLoaded(false);
+        setReqCompanyInput('');
+        setReqPhoneInput('');
+        setAccessReqSaved(false);
         setMyGrant(null);
         setGrantResolved(false);
         setCompanies([]);
@@ -849,6 +863,19 @@ export default function App() {
     const email = user.email.toLowerCase();
 
     unsubs.push(subscribePlatformSettings(setPlatformSettings, () => {}));
+    unsubs.push(
+      subscribeAccessRequests(
+        user.uid,
+        isCreator,
+        (nextReqs) => {
+          setAccessRequests(nextReqs);
+          setAccessRequestsLoaded(true);
+        },
+        () => {
+          setAccessRequestsLoaded(true);
+        }
+      )
+    );
     unsubs.push(
       subscribeCompanies(
         email,
@@ -1003,6 +1030,48 @@ export default function App() {
       for (const u of unsubs) u();
     };
   }, [user, isCreator, isAdmin, todayStr]);
+
+  // Registrar automáticamente a cualquier usuario Gmail nuevo en "Solicitudes de Acceso Gmail"
+  useEffect(() => {
+    if (
+      !user ||
+      !user.email ||
+      !user.emailVerified ||
+      !isOnline ||
+      !grantResolved ||
+      !companiesLoaded ||
+      !accessRequestsLoaded ||
+      isCreator ||
+      isAdmin ||
+      Boolean(myGrant) ||
+      Boolean(ownedCompany) ||
+      accessRequests.length > 0
+    ) {
+      return;
+    }
+    upsertMyAccessRequest(user).catch(() => {});
+  }, [
+    user,
+    isOnline,
+    grantResolved,
+    companiesLoaded,
+    accessRequestsLoaded,
+    isCreator,
+    isAdmin,
+    myGrant,
+    ownedCompany,
+    accessRequests.length,
+  ]);
+
+  const myAccessRequest = useMemo(() => {
+    if (!user || isCreator) return null;
+    return accessRequests.find((r) => r.uid === user.uid) || accessRequests[0] || null;
+  }, [user, isCreator, accessRequests]);
+
+  const pendingAccessRequestsCount = useMemo(
+    () => accessRequests.filter((r) => r.status === 'PENDING').length,
+    [accessRequests]
+  );
 
   // Empujar buses locales iniciales a Firestore (aislando bus_principal para cada empresa compradora)
   useEffect(() => {
@@ -1267,23 +1336,49 @@ export default function App() {
     setMyGrant(null);
     setIsDelegatedAdmin(false);
     setAccessGrants([]);
-    setDriverInvites([]);
-    setCompanies([]);
-    setRecords([]);
-    setRoster([]);
-    setBuses([createDefaultBusUnit()]);
-    setActiveBusId('bus_principal');
-    setSheetConfig(DEFAULT_SHEET_CONFIG);
-    setUnlockedPinLevel('none');
-    setAuthGateError(null);
-    setCloudBusesLoaded(false);
-    setConfirmCodeInput('');
-    setConfirmPurchaseError(null);
-    setDriverKeyInput('');
-    setDriverClaimError(null);
-    initialBusCloudPushRef.current = false;
-    showToast('Sesión cerrada', 'info');
-  };
+      setDriverInvites([]);
+      setAccessRequests([]);
+      setAccessRequestsLoaded(false);
+      setReqCompanyInput('');
+      setReqPhoneInput('');
+      setAccessReqSaved(false);
+      setCompanies([]);
+      setRecords([]);
+      setRoster([]);
+      setBuses([createDefaultBusUnit()]);
+      setActiveBusId('bus_principal');
+      setSheetConfig(DEFAULT_SHEET_CONFIG);
+      setUnlockedPinLevel('none');
+      setAuthGateError(null);
+      setCloudBusesLoaded(false);
+      setConfirmCodeInput('');
+      setConfirmPurchaseError(null);
+      setDriverKeyInput('');
+      setDriverClaimError(null);
+      initialBusCloudPushRef.current = false;
+      showToast('Sesión cerrada', 'info');
+    };
+
+    const handleSubmitAccessRequestDetails = async (e: React.FormEvent) => {
+      e.preventDefault();
+      if (!user) return;
+      setSavingAccessReq(true);
+      try {
+        await upsertMyAccessRequest(user, {
+          companyName: reqCompanyInput.trim(),
+          phone: reqPhoneInput.trim(),
+        });
+        setAccessReqSaved(true);
+        showToast('Datos enviados al proveedor para activar tus 7 días de acceso.', 'ok');
+      } catch (err) {
+        showToast(
+          err instanceof Error ? err.message : 'No se pudo actualizar tu solicitud.',
+          'err'
+        );
+      } finally {
+        setSavingAccessReq(false);
+      }
+    };
 
   const handleConfirmPurchase = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -1299,7 +1394,7 @@ export default function App() {
       });
       setConfirmCodeInput('');
       showToast(
-        `¡Cuenta activada para ${res.companyName}! Tu prueba de 30 días quedó activa.`,
+        `¡Cuenta activada para ${res.companyName}! Tu acceso inicial quedó activo.`,
         'ok'
       );
     } catch (err) {
@@ -2226,8 +2321,14 @@ export default function App() {
     if (isCreator) {
       items.push({
         id: 'empresas',
-        label: 'Empresas',
-        mobileLabel: 'Empresas',
+        label:
+          pendingAccessRequestsCount > 0
+            ? `Empresas (${pendingAccessRequestsCount})`
+            : 'Empresas',
+        mobileLabel:
+          pendingAccessRequestsCount > 0
+            ? `Emp (${pendingAccessRequestsCount})`
+            : 'Empresas',
         icon: <Building2 className="h-5 w-5" />,
       });
       items.push({
@@ -2246,7 +2347,7 @@ export default function App() {
       });
     }
     return items;
-  }, [effectivePermissions, isCreator, isCreatorOrOwner, effectiveRole]);
+  }, [effectivePermissions, isCreator, isCreatorOrOwner, effectiveRole, pendingAccessRequestsCount]);
 
   // Asegurar que activeTab siempre esté permitido
   useEffect(() => {
@@ -2529,22 +2630,21 @@ export default function App() {
                   {signingInGate
                     ? 'Conectando...'
                     : portalMode === 'empresa'
-                    ? 'Ingresar como Empresa (Google)'
+                    ? 'Ingresar con Gmail (Empresa)'
                     : portalMode === 'chofer'
-                    ? 'Ingresar como Chofer (Google)'
-                    : 'Ingresar con Google'}
+                    ? 'Ingresar con Gmail (Chofer)'
+                    : 'Ingresar con Gmail'}
                 </span>
               </button>
 
               <PWAInstallButton
-                fullWidth
-                label="Instalar App KRONOS (Ícono sin barra)"
+                variant="card"
                 sharedAppUrl={sharedAppUrl}
                 customPublicUrl={effectiveCustomDomain}
               />
 
               <p className="text-[11px] leading-relaxed text-zinc-400">
-                Acceso privado KRONOS: solo cuentas autorizadas por el Creador o el Dueño de flota.
+                Ingresa con tu cuenta Gmail para solicitar autorización por {effectivePlatformSettings.trialDays || 7} días o acceder a tu flota.
               </p>
             </div>
           ) : isPendingBuyerConfirmation && ownedCompany ? (
@@ -2563,9 +2663,7 @@ export default function App() {
                   Activa tu Cuenta de Dueño
                 </h1>
                 <p className="text-xs leading-relaxed text-zinc-300">
-                  Para activar tu prueba gratuita de 30 días y administrar toda tu flota en tiempo
-                  real (WhatsApp, PDF y Excel), confirma tu correo Google y el código enviado por el
-                  creador.
+                  Para activar tu acceso inicial de {effectivePlatformSettings.trialDays || 7} días y administrar tu flota en tiempo real, confirma tu correo Gmail y el código enviado por el proveedor.
                 </p>
               </div>
 
@@ -2622,38 +2720,53 @@ export default function App() {
             </div>
           ) : isLicenseBlocked && activeCompany ? (
             ownedCompany && user ? (
-              <div className="mx-auto max-w-md rounded-2xl border border-zinc-300 bg-white p-6 text-center shadow-sm space-y-4 mt-6">
+              <div className="mx-auto max-w-md rounded-3xl border border-zinc-300 bg-white p-6 text-center shadow-xl space-y-4 mt-6">
                 <img
                   src="/kronos-icon-192.png"
                   alt="KRONOS"
                   className="mx-auto h-20 w-20 rounded-2xl border border-zinc-200 shadow-md"
                 />
-                <div className="mx-auto flex h-10 w-10 items-center justify-center rounded-full bg-zinc-100 text-zinc-900">
-                  <Clock className="h-5 w-5" />
+                <div className="inline-flex items-center gap-1.5 rounded-md bg-red-100 border border-red-200 px-2.5 py-1 text-[10px] font-extrabold uppercase text-red-800">
+                  <Clock className="h-3.5 w-3.5" />
+                  <span>
+                    {activeCompany.manualSuspended
+                      ? 'Servicio Pausado'
+                      : 'Acceso de 7 Días Finalizado · 0 Días Restantes'}
+                  </span>
                 </div>
                 <div>
                   <h1 className="text-lg font-extrabold text-zinc-950">
-                    Licencia Vencida o Suspendida
+                    {activeCompany.manualSuspended
+                      ? 'Licencia Suspendida'
+                      : 'Tu Acceso de 7 Días Ha Finalizado'}
                   </h1>
                   <p className="mt-1 text-xs font-bold text-zinc-700">
-                    {activeCompany.companyName}
+                    {activeCompany.companyName} · <span className="font-mono">{user.email}</span>
                   </p>
                   <p className="mt-2 text-xs leading-relaxed text-zinc-600">
                     {activeCompany.suspensionReason ||
-                      `Tu período gratuito o licencia ha finalizado. Comunícate con ${OWNER_ADMIN_EMAIL} para renovarla y reactivar el acceso.`}
+                      'Tu período autorizado ha culminado. Comunícate ahora con el proveedor para renovar y reactivar tu acceso en tiempo real.'}
                   </p>
                 </div>
+
+                <ProviderContactCard
+                  platformSettings={effectivePlatformSettings}
+                  userEmail={user.email}
+                  companyName={activeCompany.companyName}
+                  context="expired"
+                />
+
                 <button
                   type="button"
                   onClick={handleGoogleSignOut}
                   className="min-h-[44px] w-full inline-flex items-center justify-center gap-2 rounded-xl bg-zinc-900 px-4 py-2.5 text-sm font-bold text-white hover:bg-zinc-800"
                 >
                   <LogOut className="h-4 w-4" />
-                  <span>Cerrar Sesión</span>
+                  <span>Cerrar Sesión / Cambiar Gmail</span>
                 </button>
               </div>
             ) : (
-              <div className="mx-auto max-w-md rounded-2xl border border-amber-300 bg-white p-6 text-center shadow-sm space-y-4 mt-6">
+              <div className="mx-auto max-w-md rounded-3xl border border-amber-300 bg-white p-6 text-center shadow-xl space-y-4 mt-6">
                 <img
                   src="/kronos-icon-192.png"
                   alt="KRONOS"
@@ -2667,11 +2780,19 @@ export default function App() {
                     Unidad Temporalmente Pausada
                   </h1>
                   <p className="mt-2 text-xs leading-relaxed text-zinc-600">
-                    La flota de <strong>{activeCompany.companyName}</strong> se encuentra pausada en este
-                    momento. Comunícate con el administrador responsable de tu empresa (
-                    <strong>{activeCompany.ownerName}</strong>) para habilitar nuevamente tu ingreso.
+                    El acceso de <strong>{activeCompany.companyName}</strong> se encuentra pausado o
+                    vencido. Comunícate con el administrador responsable de tu empresa (
+                    <strong>{activeCompany.ownerName}</strong>) o con el proveedor para renovar.
                   </p>
                 </div>
+
+                <ProviderContactCard
+                  platformSettings={effectivePlatformSettings}
+                  userEmail={user?.email}
+                  companyName={activeCompany.companyName}
+                  context="expired"
+                />
+
                 <button
                   type="button"
                   onClick={handleGoogleSignOut}
@@ -2683,33 +2804,86 @@ export default function App() {
               </div>
             )
           ) : (
-            <div className="mx-auto max-w-md rounded-2xl border border-slate-200 bg-white p-5 sm:p-6 shadow-sm space-y-5 mt-4 sm:mt-6">
-              <div className="text-center space-y-3">
+            <div className="mx-auto max-w-md rounded-3xl border border-slate-200 bg-white p-5 sm:p-6 shadow-xl space-y-4 mt-4 sm:mt-6">
+              <div className="text-center space-y-2.5">
                 <img
                   src="/kronos-icon-192.png"
                   alt="KRONOS"
                   className="mx-auto h-20 w-20 rounded-2xl border border-slate-200 shadow-md"
                 />
-                <div className="mx-auto flex h-10 w-10 items-center justify-center rounded-full bg-red-100 text-red-600">
-                  <ShieldAlert className="h-5 w-5" />
+                <div className="inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-[10px] font-extrabold uppercase tracking-wider bg-amber-50 border-amber-300 text-amber-900">
+                  <Clock className="h-3.5 w-3.5" />
+                  <span>
+                    {myGrant && !myGrant.active
+                      ? 'Acceso Suspendido'
+                      : myAccessRequest?.status === 'REJECTED'
+                      ? 'Solicitud No Autorizada'
+                      : 'Gmail Registrado · Esperando Acceso 7 Días'}
+                  </span>
                 </div>
                 <div>
                   <h1 className="text-lg font-extrabold text-slate-900">
                     {myGrant && !myGrant.active
                       ? 'Acceso Suspendido por el Dueño / Creador'
-                      : 'Acceso KRONOS — Activa tu Cuenta'}
+                      : myAccessRequest?.status === 'REJECTED'
+                      ? 'Acceso Pendiente de Validación'
+                      : 'Solicitud Enviada al Proveedor'}
                   </h1>
-                  <p className="mt-2 text-xs leading-relaxed text-slate-600 break-words">
-                    Iniciaste sesión con <strong>{user?.email}</strong>.{' '}
+                  <p className="mt-1.5 text-xs leading-relaxed text-slate-600 break-words">
+                    Ingresaste con tu Gmail <strong className="text-slate-900">{user?.email}</strong>.{' '}
                     {myGrant && !myGrant.active
-                      ? 'Tu acceso fue suspendido temporalmente. Comunícate con el Dueño de tu flota.'
-                      : 'Activa tu acceso como Chofer (con la clave de tu bus) o como Dueño comprador.'}
+                      ? 'Tu acceso fue suspendido temporalmente. Comunícate con el Dueño de tu flota o el proveedor.'
+                      : myAccessRequest?.status === 'REJECTED'
+                      ? myAccessRequest.notes || 'Comunícate con el proveedor para habilitar tu acceso por 7 días.'
+                      : `El proveedor ya recibió tu correo para habilitarte acceso por ${effectivePlatformSettings.trialDays || 7} días. Si ya tienes un código, ingrésalo abajo.`}
                   </p>
                 </div>
               </div>
 
               {!myGrant && (
                 <div className="space-y-4">
+                  <form
+                    onSubmit={handleSubmitAccessRequestDetails}
+                    className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 space-y-2.5"
+                  >
+                    <div className="text-xs font-extrabold text-slate-900">
+                      Completa tus datos (opcional para activar más rápido)
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <input
+                        type="text"
+                        value={reqCompanyInput}
+                        onChange={(e) => setReqCompanyInput(e.target.value)}
+                        placeholder={myAccessRequest?.companyName || 'Nombre de Empresa'}
+                        className="min-h-[40px] rounded-lg border border-slate-300 bg-white px-3 text-xs text-slate-900 focus:border-emerald-600 focus:outline-none"
+                      />
+                      <input
+                        type="tel"
+                        value={reqPhoneInput}
+                        onChange={(e) => setReqPhoneInput(e.target.value)}
+                        placeholder={myAccessRequest?.phone || 'Tu WhatsApp / Celular'}
+                        className="min-h-[40px] rounded-lg border border-slate-300 bg-white px-3 font-mono text-xs text-slate-900 focus:border-emerald-600 focus:outline-none"
+                      />
+                    </div>
+                    <button
+                      type="submit"
+                      disabled={savingAccessReq || !isOnline || myAccessRequest?.status === 'REJECTED'}
+                      className="min-h-[40px] w-full rounded-xl bg-slate-900 px-3 text-xs font-extrabold text-white hover:bg-slate-800 disabled:opacity-50"
+                    >
+                      {savingAccessReq
+                        ? 'Enviando datos...'
+                        : accessReqSaved
+                        ? 'Datos Actualizados para el Proveedor'
+                        : 'Enviar Empresa / Teléfono al Proveedor'}
+                    </button>
+                  </form>
+
+                  <ProviderContactCard
+                    platformSettings={effectivePlatformSettings}
+                    userEmail={user?.email}
+                    companyName={reqCompanyInput || myAccessRequest?.companyName}
+                    context="pending"
+                  />
                   {portalMode === 'empresa' ? (
                     <>
                       <form
@@ -3119,21 +3293,31 @@ export default function App() {
 
             {isExpiringSoon && activeCompany && (
               <div className="no-print rounded-2xl border border-amber-400 bg-amber-50 px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs text-amber-950 shadow-2xs">
-                <div className="flex items-start gap-2.5 min-w-0">
+                <div className="flex items-start gap-2.5 min-w-0 flex-1">
                   <BellRing className="h-4 w-4 text-amber-700 shrink-0 mt-0.5" />
                   <div className="min-w-0">
                     <div className="font-extrabold">
-                      Aviso Automático: Tu{' '}
-                      {activeLicenseStatus.inTrial ? 'prueba gratis' : 'licencia'} vence en{' '}
-                      {activeLicenseStatus.daysRemaining} día(s)
+                      Aviso: Tu{' '}
+                      {activeLicenseStatus.inTrial ? 'acceso de prueba' : 'licencia'} vence en{' '}
+                      <span className="tabular-nums">{activeLicenseStatus.daysRemaining}</span> día(s)
                     </div>
                     <p className="text-[11px] text-amber-900/90 mt-0.5">
                       {ownedCompany
-                        ? `Comunícate con ${OWNER_ADMIN_EMAIL} para coordinar la renovación y evitar cortes.`
-                        : `Informa al Dueño (${activeCompany.ownerName}) para renovar la licencia y mantener activa la flota.`}
+                        ? 'Comunícate con el proveedor para renovar y evitar cortes al terminar el período.'
+                        : `Informa al Dueño (${activeCompany.ownerName}) para renovar y mantener activa la flota.`}
                     </p>
                   </div>
                 </div>
+                {ownedCompany && (
+                  <ProviderContactCard
+                    platformSettings={effectivePlatformSettings}
+                    userEmail={user?.email}
+                    companyName={activeCompany.companyName}
+                    context="expiring"
+                    daysRemaining={activeLicenseStatus.daysRemaining}
+                    compact
+                  />
+                )}
               </div>
             )}
 
@@ -3269,6 +3453,7 @@ export default function App() {
                       creatorEmail={OWNER_ADMIN_EMAIL}
                       platformSettings={effectivePlatformSettings}
                       companies={companies}
+                      accessRequests={accessRequests}
                       buses={buses}
                       records={records}
                       todayStr={todayStr}

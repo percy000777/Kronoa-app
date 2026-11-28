@@ -65,6 +65,18 @@
           "type": "string",
           "maxLength": 240
         },
+        "providerName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "providerWhatsapp": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "providerEmail": {
+          "type": "string",
+          "maxLength": 120
+        },
         "updatedByEmail": {
           "type": "string",
           "minLength": 5,
@@ -77,9 +89,71 @@
       },
       "required": ["recipientName", "monthlyFeePen", "trialDays", "updatedByEmail", "updatedAt"]
     },
+    "AccessRequest": {
+      "title": "AccessRequest",
+      "description": "Gmail sign-in access request submitted automatically or updated by an authenticated user awaiting 7-day provider authorization.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "email": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 120
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "companyName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "phone": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "status": {
+          "type": "string",
+          "enum": ["PENDING", "APPROVED", "REJECTED"]
+        },
+        "grantedDays": {
+          "type": "number"
+        },
+        "companyId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "grantedByEmail": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "grantedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "displayName", "status", "createdAt", "updatedAt"]
+    },
     "CompanyLicense": {
       "title": "CompanyLicense",
-      "description": "Client transport company subscription with buyer confirmation code, 30-day free trial, manual suspension, and Yape/Plin renewal.",
+      "description": "Client transport company subscription with buyer confirmation code, 7-day provider-granted trial, manual suspension, and renewal.",
       "type": "object",
       "properties": {
         "companyName": {
@@ -877,7 +951,13 @@
       "schema": {
         "$ref": "#/entities/CompanyLicense"
       },
-      "description": "Client transport companies, buyer confirmation state, 30-day free trial dates, manual suspension flag, and active members."
+      "description": "Client transport companies, buyer confirmation state, 7-day trial dates, manual suspension flag, and active members."
+    },
+    "/access_requests/{requestId}": {
+      "schema": {
+        "$ref": "#/entities/AccessRequest"
+      },
+      "description": "Authenticated Gmail user requests awaiting 7-day access approval from the provider."
     },
     "/activation_invites/{inviteCode}": {
       "schema": {

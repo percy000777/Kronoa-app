@@ -582,9 +582,10 @@ export const AccessControlSection: React.FC<AccessControlSectionProps> = ({
           </div>
 
           <p className="text-xs text-amber-950/90 leading-relaxed">
-            Para vender KRONOS a <strong>distintas empresas</strong> con prueba de 30 días y suspensión
-            en 1 clic, usa la pestaña <strong>Empresas</strong>. Cada empresa compradora gestiona su
-            flota en tiempo real dentro de la app y exporta sus reportes por WhatsApp, PDF y Excel.
+            Para autorizar cuentas Gmail o vender KRONOS a <strong>distintas empresas</strong> con
+            acceso de 7 días y renovación directa con el proveedor, usa la pestaña{' '}
+            <strong>Empresas</strong>. Cada empresa gestiona su flota en tiempo real y exporta sus
+            reportes por WhatsApp, PDF y Excel.
           </p>
 
           <form onSubmit={handleSaveOwner} className="space-y-2.5">

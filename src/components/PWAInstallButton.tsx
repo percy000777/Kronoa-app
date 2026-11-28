@@ -24,6 +24,7 @@ interface PWAInstallButtonProps {
   compactMobile?: boolean;
   fullWidth?: boolean;
   label?: string;
+  variant?: 'button' | 'card';
 }
 
 export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
@@ -32,6 +33,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
   compactMobile = false,
   fullWidth = false,
   label,
+  variant = 'button',
 }) => {
   const {isInstallable, isInstalled, isIOS, swReady, install} = usePWAInstall();
   const [showGuide, setShowGuide] = useState(false);
@@ -61,46 +63,89 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
 
   const readyDirectInstall = isInstallable && !needsExternalOpen;
 
+  const triggerInstall = () => {
+    if (readyDirectInstall) {
+      void install();
+    } else {
+      setShowGuide(true);
+    }
+  };
+
   return (
     <>
-      <button
-        type="button"
-        onClick={() => {
-          if (readyDirectInstall) {
-            void install();
-          } else {
-            setShowGuide(true);
-          }
-        }}
-        className={`inline-flex items-center justify-center gap-2 rounded-xl font-extrabold transition-all active:scale-[0.98] ${
-          fullWidth
-            ? 'w-full min-h-[44px] px-4 py-2.5 text-xs sm:text-sm'
-            : 'px-2.5 sm:px-3 py-1.5 text-[11px] sm:text-xs whitespace-nowrap shrink-0 min-h-[36px] rounded-lg'
-        } ${
-          readyDirectInstall
-            ? 'bg-emerald-400 text-zinc-950 hover:bg-emerald-300 shadow-xs'
-            : fullWidth
-            ? 'bg-zinc-900 border border-zinc-700 text-zinc-100 hover:bg-zinc-800'
-            : 'bg-zinc-800/90 border border-zinc-700 text-zinc-100 hover:bg-zinc-700'
-        }`}
-        title="Instalar KRONOS con su ícono en tu equipo o celular (online y offline)"
-      >
-        {readyDirectInstall ? (
-          <Download className="h-4 w-4 shrink-0" />
-        ) : (
-          <Smartphone className="h-4 w-4 shrink-0 text-emerald-400" />
-        )}
-        {label ? (
-          <span>{readyDirectInstall ? 'Instalar KRONOS Ahora (Sin barra)' : label}</span>
-        ) : (
-          <>
-            <span className={compactMobile ? 'hidden sm:inline' : ''}>
-              {readyDirectInstall ? 'Instalar KRONOS' : 'Instalar App'}
-            </span>
-            {compactMobile && <span className="sm:hidden">Instalar</span>}
-          </>
-        )}
-      </button>
+      {variant === 'card' ? (
+        <div className="rounded-2xl border border-zinc-700/80 bg-zinc-900/90 p-3.5 text-left space-y-2.5">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <img
+                src="/kronos-icon-192.png"
+                alt="App KRONOS"
+                className="h-11 w-11 rounded-xl border border-zinc-700 shadow-sm shrink-0"
+              />
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-xs font-extrabold text-white truncate">
+                    App KRONOS Descargable
+                  </span>
+                  <span className="rounded bg-emerald-500/15 border border-emerald-500/30 px-1.5 py-0.5 text-[9px] font-extrabold uppercase text-emerald-300">
+                    {swReady ? 'Offline Listo' : 'PWA'}
+                  </span>
+                </div>
+                <p className="text-[11px] text-zinc-400 truncate">
+                  {isIOS
+                    ? 'iPhone / iPad · Pantalla completa'
+                    : 'Android y PC · Ícono directo sin barra'}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={triggerInstall}
+              className={`min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-extrabold transition-all active:scale-[0.98] whitespace-nowrap shrink-0 ${
+                readyDirectInstall
+                  ? 'bg-emerald-400 text-zinc-950 hover:bg-emerald-300 shadow-xs'
+                  : 'bg-zinc-800 border border-zinc-600 text-white hover:bg-zinc-700'
+              }`}
+            >
+              <Download className="h-3.5 w-3.5 shrink-0" />
+              <span>{readyDirectInstall ? 'Descargar App' : 'Instalar PWA'}</span>
+            </button>
+          </div>
+        </div>
+      ) : (
+        <button
+          type="button"
+          onClick={triggerInstall}
+          className={`inline-flex items-center justify-center gap-2 rounded-xl font-extrabold transition-all active:scale-[0.98] ${
+            fullWidth
+              ? 'w-full min-h-[44px] px-4 py-2.5 text-xs sm:text-sm'
+              : 'px-2.5 sm:px-3 py-1.5 text-[11px] sm:text-xs whitespace-nowrap shrink-0 min-h-[36px] rounded-lg'
+          } ${
+            readyDirectInstall
+              ? 'bg-emerald-400 text-zinc-950 hover:bg-emerald-300 shadow-xs'
+              : fullWidth
+              ? 'bg-zinc-900 border border-zinc-700 text-zinc-100 hover:bg-zinc-800'
+              : 'bg-zinc-800/90 border border-zinc-700 text-zinc-100 hover:bg-zinc-700'
+          }`}
+          title="Descargar e instalar KRONOS con su ícono en tu equipo o celular (online y offline)"
+        >
+          {readyDirectInstall ? (
+            <Download className="h-4 w-4 shrink-0" />
+          ) : (
+            <Smartphone className="h-4 w-4 shrink-0 text-emerald-400" />
+          )}
+          {label ? (
+            <span>{readyDirectInstall ? 'Descargar e Instalar App KRONOS' : label}</span>
+          ) : (
+            <>
+              <span className={compactMobile ? 'hidden sm:inline' : ''}>
+                {readyDirectInstall ? 'Descargar App' : 'Instalar PWA'}
+              </span>
+              {compactMobile && <span className="sm:hidden">Descargar</span>}
+            </>
+          )}
+        </button>
+      )}
 
       {showGuide && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-zinc-950/75 p-4 backdrop-blur-xs text-left">

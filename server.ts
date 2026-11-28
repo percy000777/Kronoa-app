@@ -2,6 +2,7 @@ import 'dotenv/config';
 import {GoogleGenAI} from '@google/genai';
 import express from 'express';
 import fs from 'fs';
+import http from 'http';
 import path from 'path';
 import {fileURLToPath} from 'url';
 
@@ -1113,7 +1114,7 @@ async function startServer() {
         : `<h2>1. Uso Autorizado</h2>
     <p>KRONOS es una plataforma privada para empresas de transporte y conductores autorizados mediante códigos de acceso emitidos por el Creador o el Dueño de flota. Se prohíbe el uso automatizado o la extracción masiva de consultas RENIEC fuera de la operación diaria.</p>
     <h2>2. Licencias y Renovación</h2>
-    <p>Las empresas nuevas cuentan con 30 días calendario de prueba gratuita. La renovación o reactivación de licencia se coordina directamente con el administrador de KRONOS (acunaalachep@gmail.com).</p>
+    <p>Las cuentas Gmail y empresas autorizadas cuentan con un acceso inicial de 7 días calendario. Al finalizar ese plazo, la app activa la opción directa para comunicarse con el proveedor (acunaalachep@gmail.com) y coordinar la renovación.</p>
     <h2>3. Disponibilidad Offline y Soporte</h2>
     <p>La app almacena datos localmente sin conexión y los sincroniza al recuperar internet. Soporte técnico disponible en acunaalachep@gmail.com.</p>`
     }
@@ -1169,7 +1170,7 @@ async function startServer() {
       }
       if (qLower.includes('licen') || qLower.includes('venc') || qLower.includes('suspend') || qLower.includes('activ')) {
         return (
-          'El Dueño cuenta con 30 días gratis de prueba. El Creador puede extender días (+30d) o suspender/reactivar cualquier empresa en 1 clic desde la pestaña Empresas.'
+          'Quien ingresa con su cuenta Gmail solicita acceso al proveedor, quien puede autorizar 7 días en 1 clic desde Empresas. Al vencer los 7 días, la app habilita el botón para comunicarse con el proveedor.'
         );
       }
       return (
@@ -1213,7 +1214,7 @@ async function startServer() {
           .join('\n'),
         config: {
           systemInstruction:
-            'Eres el Bot Oficial de Soporte Técnico de KRONOS (Control de Flotas y Personal en Perú). Responde SIEMPRE en español claro, práctico y breve (máximo 6 líneas o 4 pasos). Conoces: 1) Roles: Creador (control total, empresas, Make/Bots y caché ApisPeru), Dueño Empresa (gestiona su flota, claves de choferes, Garita PDF/Excel, WhatsApp y ve el estado de su licencia de 30 días gratis), Chofer (solo escanea DNI en su bus, ve Garita/Control de su bus, sin acceso a config). 2) Si una empresa borra un bus, el historial de pasajeros queda intacto en Control Histórico y en la pestaña Empresas del Creador. 3) Instalación móvil sin barra de Chrome: abrir enlace público en Chrome (Android) -> menú ⋮ -> Instalar aplicación (WebAPK standalone), o Safari -> Agregar a inicio (iOS). 4) Offline sin colgarse: IndexedDB + caché persistente de Firestore + timeouts cortos de red + Service Worker con caché HTML.',
+            'Eres el Bot Oficial de Soporte Técnico de KRONOS (Control de Flotas y Personal en Perú). Responde SIEMPRE en español claro, práctico y breve (máximo 6 líneas o 4 pasos). Conoces: 1) Roles: Creador/Proveedor (control total, aprueba cuentas Gmail por 7 días en 1 clic, empresas, Make/Bots y caché ApisPeru), Dueño Empresa (gestiona su flota, claves de choferes, Garita PDF/Excel, WhatsApp y al vencer sus 7 días puede comunicarse directo con el proveedor), Chofer (solo escanea DNI en su bus, ve Garita/Control de su bus, sin acceso a config). 2) Si una empresa borra un bus, el historial de pasajeros queda intacto en Control Histórico y en la pestaña Empresas del Creador. 3) Instalación móvil PWA sin barra de Chrome: abrir enlace público en Chrome (Android) -> menú ⋮ -> Instalar aplicación (WebAPK standalone), o Safari -> Agregar a inicio (iOS). 4) Offline sin colgarse: IndexedDB + caché persistente de Firestore + timeouts cortos de red + Service Worker con caché HTML.',
         },
       });
 
@@ -1232,11 +1233,20 @@ async function startServer() {
     res.status(404).json({ok: false, error: 'Ruta API no encontrada'});
   });
 
+  const httpServer = http.createServer(app);
+
   // Vite dev middleware vs static production build
   if (process.env.NODE_ENV !== 'production') {
     const {createServer: createViteServer} = await import('vite');
     const vite = await createViteServer({
-      server: {middlewareMode: true},
+      server: {
+        middlewareMode: true,
+        hmr: false,
+        allowedHosts: true,
+        ws: {
+          server: httpServer,
+        },
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);
@@ -1279,7 +1289,7 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`KRONOS server listening on http://0.0.0.0:${PORT}`);
   });
 }
