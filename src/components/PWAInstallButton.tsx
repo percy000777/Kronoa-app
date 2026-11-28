@@ -328,8 +328,7 @@ const cleanApkUrl = (apkDownloadUrl || 'https://github.com/percy000777/Kronoa-ap
                 </p>
                 <a
                   href={cleanApkUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
+                  download="KRONOS-v1.apk"
                   className="inline-flex min-h-[40px] w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-extrabold text-white hover:bg-emerald-700"
                 >
                   <Download className="h-4 w-4" />
