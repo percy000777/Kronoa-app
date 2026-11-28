@@ -12,20 +12,7 @@ export default defineConfig(() => {
       tailwindcss(),
       VitePWA({
         registerType: 'autoUpdate',
-        includeAssets: [
-          'favicon.ico',
-          'icon.svg',
-          'apple-touch-icon.png',
-          'kronos-apple-touch.png',
-          'kronos-icon-192.png',
-          'kronos-icon-512.png',
-          'kronos-icon-maskable-192.png',
-          'kronos-icon-maskable-512.png',
-          'pwa-192x192.png',
-          'pwa-512x512.png',
-          'pwa-maskable-512x512.png',
-          'kronos-titan-backdrop.jpg',
-        ],
+        includeAssets: [],
         manifest: {
           id: '/',
           lang: 'es-PE',
@@ -36,7 +23,6 @@ export default defineConfig(() => {
           theme_color: '#09090b',
           background_color: '#09090b',
           display: 'standalone',
-          display_override: ['standalone'],
           orientation: 'any',
           start_url: '/',
           scope: '/',
@@ -97,20 +83,16 @@ export default defineConfig(() => {
           cleanupOutdatedCaches: true,
           navigateFallback: '/index.html',
           navigateFallbackDenylist: [/^\/api\//, /^\/privacidad/, /^\/terminos/, /^\/__/],
-          globPatterns: ['**/*.{js,css,html,ico,png,jpg,svg,woff,woff2}'],
-          globIgnores: ['**/assets/aistudio/**', '**/*gabyt*', '**/*gaby_t*'],
+          globPatterns: ['**/*.{js,css,html,ico,png,jpg,svg,woff,woff2,webmanifest}'],
+          globIgnores: [
+            '**/assets/aistudio/**',
+            '**/src/assets/**',
+            '**/pwa-*.png',
+            '**/kronos-apple-touch.png',
+            '**/*gabyt*',
+            '**/*gaby_t*',
+          ],
           runtimeCaching: [
-            {
-              urlPattern: ({request}) => request.mode === 'navigate',
-              handler: 'NetworkFirst',
-              options: {
-                cacheName: 'kronos-pages-cache',
-                networkTimeoutSeconds: 4,
-                cacheableResponse: {
-                  statuses: [0, 200],
-                },
-              },
-            },
             {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
               handler: 'CacheFirst',
@@ -143,7 +125,7 @@ export default defineConfig(() => {
         },
         devOptions: {
           enabled: true,
-          type: 'classic',
+          type: 'module',
         },
       }),
       // Copies src/assets into dist/ so root-relative URLs like

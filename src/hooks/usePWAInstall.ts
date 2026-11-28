@@ -26,16 +26,27 @@ export function usePWAInstall() {
       window.matchMedia('(display-mode: standalone)').matches ||
       (window.navigator as unknown as {standalone?: boolean}).standalone === true;
 
-    setIsInstalled(checkStandalone());
+    const updateInstalledState = () => setIsInstalled(checkStandalone());
+    updateInstalledState();
+
+    const mqStandalone = window.matchMedia('(display-mode: standalone)');
+    const mqFullscreen = window.matchMedia('(display-mode: fullscreen)');
+    mqStandalone.addEventListener?.('change', updateInstalledState);
+    mqFullscreen.addEventListener?.('change', updateInstalledState);
 
     const userAgent = window.navigator.userAgent.toLowerCase();
     setIsIOS(/iphone|ipad|ipod/.test(userAgent));
 
     if ('serviceWorker' in navigator) {
+      if (navigator.serviceWorker.controller) {
+        setSwReady(true);
+      }
       void navigator.serviceWorker
         .getRegistration()
         .then((reg) => {
-          if (reg) setSwReady(true);
+          if (reg && (reg.active || reg.waiting || reg.installing)) {
+            setSwReady(true);
+          }
         })
         .catch(() => {});
       void navigator.serviceWorker.ready
@@ -80,6 +91,8 @@ export function usePWAInstall() {
     window.addEventListener('appinstalled', handleAppInstalled);
 
     return () => {
+      mqStandalone.removeEventListener?.('change', updateInstalledState);
+      mqFullscreen.removeEventListener?.('change', updateInstalledState);
       window.removeEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
       window.removeEventListener('kronos-install-ready', handleReady);
       window.removeEventListener('kronos-sw-ready', handleSwReady);

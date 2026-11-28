@@ -2654,6 +2654,13 @@ export default function App() {
                 </span>
               </button>
 
+              {!isOnline && (
+                <div className="rounded-xl border border-amber-400/50 bg-amber-500/15 px-3.5 py-2 text-left text-[11px] text-amber-200">
+                  <strong>Sin señal de internet:</strong> solo el primer ingreso con Gmail necesita red.
+                  Una vez iniciada tu sesión e instalada la app, KRONOS abre y escanea totalmente Offline.
+                </div>
+              )}
+
               <PWAInstallButton
                 variant="card"
                 sharedAppUrl={sharedAppUrl}
@@ -3297,6 +3304,17 @@ export default function App() {
                     <span>Creador (Control Total)</span>
                   </button>
                 )}
+              </div>
+            )}
+
+            {!isInstalled && (
+              <div className="no-print">
+                <PWAInstallButton
+                  variant="card"
+                  dismissible
+                  sharedAppUrl={sharedAppUrl}
+                  customPublicUrl={effectiveCustomDomain}
+                />
               </div>
             )}
 

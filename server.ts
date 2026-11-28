@@ -1258,15 +1258,11 @@ async function startServer() {
       express.static(distDir, {
         setHeaders: (res, filePath) => {
           const base = path.basename(filePath);
-          if (
-            base === 'index.html' ||
-            base === 'sw.js' ||
-            base === 'registerSW.js' ||
-            base === 'manifest.webmanifest'
-          ) {
-            res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
-            res.setHeader('Pragma', 'no-cache');
-            res.setHeader('Expires', '0');
+          if (base === 'manifest.webmanifest') {
+            res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
+            res.setHeader('Cache-Control', 'public, max-age=300, must-revalidate');
+          } else if (base === 'index.html' || base === 'sw.js' || base === 'registerSW.js') {
+            res.setHeader('Cache-Control', 'no-cache, must-revalidate');
           } else if (filePath.includes(`${path.sep}assets${path.sep}`)) {
             res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
           }
@@ -1282,9 +1278,7 @@ async function startServer() {
         res.status(404).type('text/plain').send('Archivo no encontrado');
         return;
       }
-      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
-      res.setHeader('Pragma', 'no-cache');
-      res.setHeader('Expires', '0');
+      res.setHeader('Cache-Control', 'no-cache, must-revalidate');
       res.sendFile(path.join(distDir, 'index.html'));
     });
   }

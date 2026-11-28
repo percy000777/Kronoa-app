@@ -25,6 +25,7 @@ interface PWAInstallButtonProps {
   fullWidth?: boolean;
   label?: string;
   variant?: 'button' | 'card';
+  dismissible?: boolean;
 }
 
 export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
@@ -34,10 +35,19 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
   fullWidth = false,
   label,
   variant = 'button',
+  dismissible = false,
 }) => {
   const {isInstallable, isInstalled, isIOS, swReady, install} = usePWAInstall();
   const [showGuide, setShowGuide] = useState(false);
   const [copiedUrl, setCopiedUrl] = useState(false);
+  const [dismissed, setDismissed] = useState(() => {
+    if (!dismissible || typeof sessionStorage === 'undefined') return false;
+    try {
+      return sessionStorage.getItem('kronos_install_banner_dismissed') === '1';
+    } catch {
+      return false;
+    }
+  });
 
   const isInIframe = typeof window !== 'undefined' && window.self !== window.top;
   const onPrivateDev = isPrivateDevPreview();
@@ -57,7 +67,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
     }
   };
 
-  if (isInstalled) {
+  if (isInstalled || (dismissible && dismissed)) {
     return null;
   }
 
@@ -71,11 +81,20 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
     }
   };
 
+  const handleDismiss = () => {
+    setDismissed(true);
+    try {
+      sessionStorage.setItem('kronos_install_banner_dismissed', '1');
+    } catch {
+      // ignore
+    }
+  };
+
   return (
     <>
       {variant === 'card' ? (
-        <div className="rounded-2xl border border-zinc-700/80 bg-zinc-900/90 p-3.5 text-left space-y-2.5">
-          <div className="flex items-center justify-between gap-3">
+        <div className="rounded-2xl border border-emerald-500/35 bg-zinc-900/95 p-3.5 text-left space-y-2 shadow-sm">
+          <div className="flex items-center justify-between gap-2.5">
             <div className="flex items-center gap-2.5 min-w-0">
               <img
                 src="/kronos-icon-192.png"
@@ -85,63 +104,73 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-1.5">
                   <span className="text-xs font-extrabold text-white truncate">
-                    App KRONOS Descargable
+                    Instalar KRONOS en Celular / PC
                   </span>
                   <span className="rounded bg-emerald-500/15 border border-emerald-500/30 px-1.5 py-0.5 text-[9px] font-extrabold uppercase text-emerald-300">
-                    {swReady ? 'Offline Listo' : 'PWA'}
+                    {swReady ? 'Offline Listo' : 'App PWA'}
                   </span>
                 </div>
-                <p className="text-[11px] text-zinc-400 truncate">
+                <p className="text-[11px] text-zinc-300 truncate">
                   {isIOS
-                    ? 'iPhone / iPad · Pantalla completa'
-                    : 'Android y PC · Ícono directo sin barra'}
+                    ? 'iPhone / iPad · Ícono en pantalla y uso offline'
+                    : 'Crea el ícono KRONOS en tu pantalla · Funciona con y sin línea'}
                 </p>
               </div>
             </div>
-            <button
-              type="button"
-              onClick={triggerInstall}
-              className={`min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-extrabold transition-all active:scale-[0.98] whitespace-nowrap shrink-0 ${
-                readyDirectInstall
-                  ? 'bg-emerald-400 text-zinc-950 hover:bg-emerald-300 shadow-xs'
-                  : 'bg-zinc-800 border border-zinc-600 text-white hover:bg-zinc-700'
-              }`}
-            >
-              <Download className="h-3.5 w-3.5 shrink-0" />
-              <span>{readyDirectInstall ? 'Descargar App' : 'Instalar PWA'}</span>
-            </button>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={triggerInstall}
+                className="min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-extrabold transition-all active:scale-[0.98] whitespace-nowrap bg-emerald-400 text-zinc-950 hover:bg-emerald-300 shadow-xs"
+              >
+                <Download className="h-3.5 w-3.5 shrink-0" />
+                <span>
+                  {readyDirectInstall
+                    ? 'Descargar App'
+                    : isIOS
+                    ? 'Instalar iPhone'
+                    : 'Instalar App'}
+                </span>
+              </button>
+              {dismissible && (
+                <button
+                  type="button"
+                  onClick={handleDismiss}
+                  aria-label="Ocultar aviso de instalación"
+                  className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-xl border border-zinc-700 bg-zinc-800/80 text-zinc-400 hover:text-white hover:bg-zinc-700"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              )}
+            </div>
           </div>
         </div>
       ) : (
         <button
           type="button"
           onClick={triggerInstall}
-          className={`inline-flex items-center justify-center gap-2 rounded-xl font-extrabold transition-all active:scale-[0.98] ${
+          className={`inline-flex items-center justify-center gap-1.5 rounded-xl font-extrabold transition-all active:scale-[0.98] ${
             fullWidth
               ? 'w-full min-h-[44px] px-4 py-2.5 text-xs sm:text-sm'
-              : 'px-2.5 sm:px-3 py-1.5 text-[11px] sm:text-xs whitespace-nowrap shrink-0 min-h-[36px] rounded-lg'
+              : 'px-2.5 sm:px-3 py-1.5 text-[11px] sm:text-xs whitespace-nowrap shrink-0 min-h-[34px] sm:min-h-[36px] rounded-lg'
           } ${
             readyDirectInstall
               ? 'bg-emerald-400 text-zinc-950 hover:bg-emerald-300 shadow-xs'
               : fullWidth
-              ? 'bg-zinc-900 border border-zinc-700 text-zinc-100 hover:bg-zinc-800'
-              : 'bg-zinc-800/90 border border-zinc-700 text-zinc-100 hover:bg-zinc-700'
+              ? 'bg-emerald-500 text-zinc-950 hover:bg-emerald-400'
+              : 'bg-emerald-500/20 border border-emerald-400/50 text-emerald-200 hover:bg-emerald-500/30'
           }`}
           title="Descargar e instalar KRONOS con su ícono en tu equipo o celular (online y offline)"
         >
-          {readyDirectInstall ? (
-            <Download className="h-4 w-4 shrink-0" />
-          ) : (
-            <Smartphone className="h-4 w-4 shrink-0 text-emerald-400" />
-          )}
+          <Download className="h-3.5 w-3.5 shrink-0" />
           {label ? (
             <span>{readyDirectInstall ? 'Descargar e Instalar App KRONOS' : label}</span>
           ) : (
             <>
               <span className={compactMobile ? 'hidden sm:inline' : ''}>
-                {readyDirectInstall ? 'Descargar App' : 'Instalar PWA'}
+                {readyDirectInstall ? 'Descargar App' : 'Instalar App'}
               </span>
-              {compactMobile && <span className="sm:hidden">Descargar</span>}
+              {compactMobile && <span className="sm:hidden">App</span>}
             </>
           )}
         </button>

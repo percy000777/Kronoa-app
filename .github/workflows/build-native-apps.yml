@@ -1,4 +1,4 @@
-name: Compilar Apps Nativas GABY.T (Android APK, Windows EXE, iOS)
+name: Compilar Apps Nativas KRONOS (Android APK, Windows EXE, iOS)
 
 on:
   workflow_dispatch:
@@ -27,7 +27,7 @@ jobs:
 
       - name: Compilar Web Bundle (dist)
         run: |
-          npm ci
+          npm ci --legacy-peer-deps
           npm run build
 
       - name: Configurar Capacitor Android y Permisos de Camara/Linterna
@@ -56,10 +56,10 @@ jobs:
         working-directory: android
         run: ./gradlew assembleDebug
 
-      - name: Publicar GABY.T-Android.apk
+      - name: Publicar KRONOS-Android.apk
         uses: actions/upload-artifact@v4
         with:
-          name: GABY.T-Android-APK
+          name: KRONOS-Android-APK
           path: android/app/build/outputs/apk/debug/app-debug.apk
 
   build-windows-exe:
@@ -77,7 +77,7 @@ jobs:
 
       - name: Compilar Frontend y Servidor Local para Windows
         run: |
-          npm ci
+          npm ci --legacy-peer-deps
           npm run build
           npx esbuild server.ts --bundle --platform=node --format=cjs --outfile=electron/server.bundle.cjs --external:vite
 
@@ -89,7 +89,7 @@ jobs:
       - name: Publicar Instaladores Windows (.exe)
         uses: actions/upload-artifact@v4
         with:
-          name: GABY.T-Windows-EXE
+          name: KRONOS-Windows-EXE
           path: |
             release/*.exe
 
@@ -108,11 +108,11 @@ jobs:
 
       - name: Compilar Web Bundle y Agregar Proyecto iOS Capacitor
         run: |
-          npm ci
+          npm ci --legacy-peer-deps
           npm run build
           npm install --no-save @capacitor/core @capacitor/cli @capacitor/ios
           npx cap add ios
-          /usr/libexec/PlistBuddy -c "Add :NSCameraUsageDescription string 'GABY.T usa la camara para escanear codigos de barras y QR de DNI.'" ios/App/App/Info.plist || true
+          /usr/libexec/PlistBuddy -c "Add :NSCameraUsageDescription string 'KRONOS usa la camara para escanear codigos de barras y QR de DNI.'" ios/App/App/Info.plist || true
           npx cap sync ios
 
       - name: Compilar App iOS (Sin firma Apple Developer)
@@ -122,5 +122,5 @@ jobs:
       - name: Publicar Proyecto iOS Empaquetado
         uses: actions/upload-artifact@v4
         with:
-          name: GABY.T-iOS-Xcode
+          name: KRONOS-iOS-Xcode
           path: ios
