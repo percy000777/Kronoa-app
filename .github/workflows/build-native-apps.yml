@@ -18,11 +18,11 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Instalar Java 17 (Android Gradle)
+      - name: Instalar Java 21 (Android Gradle)
         uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
-          java-version: '17'
+          java-version: '21'
 
       - name: Compilar Web Bundle (dist)
         run: |
