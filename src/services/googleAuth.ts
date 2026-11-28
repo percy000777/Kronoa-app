@@ -1,11 +1,11 @@
 import {initializeApp} from 'firebase/app';
 import {
+  createUserWithEmailAndPassword,
   getAuth,
-  getRedirectResult,
   GoogleAuthProvider,
   onAuthStateChanged,
+  signInWithEmailAndPassword,
   signInWithPopup,
-  signInWithRedirect,
   type User,
 } from 'firebase/auth';
 import firebaseConfig from '../../firebase-applet-config.json';
@@ -23,7 +23,6 @@ export const initAuth = (
   onAuthSuccess?: (user: User) => void,
   onAuthFailure?: () => void
 ) => {
-  void getRedirectResult(auth).catch(() => {});
   return onAuthStateChanged(auth, (user: User | null) => {
     if (user) {
       if (!isSigningIn) {
@@ -35,22 +34,47 @@ export const initAuth = (
   });
 };
 
+export const emailSignIn = async (
+  email: string,
+  password: string,
+  isRegister = false
+): Promise<{user: User}> => {
+  try {
+    isSigningIn = true;
+    const cleanEmail = email.trim().toLowerCase();
+    const result = isRegister
+      ? await createUserWithEmailAndPassword(auth, cleanEmail, password)
+      : await signInWithEmailAndPassword(auth, cleanEmail, password);
+    return {user: result.user};
+  } catch (error: unknown) {
+    const code = (error as {code?: string})?.code || '';
+    if (code === 'auth/invalid-credential' || code === 'auth/wrong-password' || code === 'auth/user-not-found') {
+      throw new Error('Correo o contraseña incorrectos.');
+    }
+    if (code === 'auth/email-already-in-use') {
+      throw new Error('Este correo ya está registrado. Inicia sesión con tu contraseña.');
+    }
+    if (code === 'auth/weak-password') {
+      throw new Error('La contraseña debe tener al menos 6 caracteres.');
+    }
+    throw error;
+  } finally {
+    isSigningIn = false;
+  }
+};
+
 export const googleSignIn = async (): Promise<{user: User}> => {
+  if (isNativeCapacitorApp()) {
+    throw new Error(
+      'En la App Android instalada, ingresa con tu Correo y Contraseña asignados.'
+    );
+  }
   try {
     isSigningIn = true;
     const result = await signInWithPopup(auth, googleProvider);
     return {user: result.user};
   } catch (error: unknown) {
     const code = (error as {code?: string})?.code || '';
-    if (
-      isNativeCapacitorApp() &&
-      (code === 'auth/popup-blocked' ||
-        code === 'auth/operation-not-supported-in-this-environment' ||
-        code === 'auth/cancelled-popup-request')
-    ) {
-      await signInWithRedirect(auth, googleProvider);
-      throw new Error('Redirigiendo a Google para completar el acceso...');
-    }
     if (code === 'auth/popup-blocked') {
       throw new Error(
         'El navegador bloqueó la ventana de Google. Permite ventanas emergentes o abre el enlace en Google Chrome.'
