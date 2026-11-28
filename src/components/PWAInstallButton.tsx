@@ -62,7 +62,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
   const publicUrl = getPublicShareUrl(sharedAppUrl, customPublicUrl);
   const needsExternalOpen = isInIframe || inAppBrowser;
   const usingAiStudioDomain = isAiStudioUrl(publicUrl || currentHref);
-const cleanApkUrl = (apkDownloadUrl || 'https://github.com').trim();
+const cleanApkUrl = (apkDownloadUrl || 'https://github.com/percy000777/Kronoa-app/releases/download/v1.0/KRONOS-v1.apk').trim();
 
   const handleCopyUrl = async () => {
     try {
