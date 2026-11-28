@@ -45,6 +45,7 @@ interface GaritaTabProps {
   ownerPhone?: string;
   signatures: GaritaSignatures;
   makeConfigured?: boolean;
+  canEditBusDetails?: boolean;
   onUpdateGaritaPhone: (phone: string) => void;
   onUpdateBusDetails: (patch: Partial<BusUnit>) => Promise<void>;
   onSaveSignature: (party: 'driver' | 'garita', sig: GaritaPartySignature) => Promise<void>;
@@ -75,6 +76,7 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
   ownerPhone = '',
   signatures,
   makeConfigured = false,
+  canEditBusDetails = true,
   onUpdateGaritaPhone,
   onUpdateBusDetails,
   onSaveSignature,
@@ -510,47 +512,58 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
 
         <div className="p-4 space-y-3.5">
 
-        {/* Toggle para editar todos los datos obligatorios de Garita */}
+        {/* Toggle para editar todos los datos obligatorios de Garita (solo Empresa / Supervisor) */}
         <div className="pt-0.5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <button
-              type="button"
-              onClick={() => setShowMetaEditor((v) => !v)}
-              className="min-h-[40px] w-full sm:w-auto inline-flex items-center justify-between gap-2 rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 text-xs font-bold text-slate-800 hover:bg-slate-100 text-left"
-            >
-              <span className="inline-flex items-center gap-2 min-w-0">
-                <SlidersHorizontal className="h-3.5 w-3.5 text-blue-700 shrink-0" />
-                <span className="leading-snug">
-                  Datos de Garita (RUC, Lic., Hora, Obs.)
-                </span>
-              </span>
-              {showMetaEditor ? (
-                <ChevronUp className="h-4 w-4 text-slate-500 shrink-0" />
-              ) : (
-                <ChevronDown className="h-4 w-4 text-slate-500 shrink-0" />
-              )}
-            </button>
-
-            <div className="flex items-center gap-2">
-              <span className="font-mono text-xs font-bold text-slate-600">
-                Hora Control: {garitaTime || getNowHhMm()}
-              </span>
+          {canEditBusDetails ? (
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <button
                 type="button"
-                onClick={() => {
-                  const now = getNowHhMm();
-                  setGaritaTime(now);
-                  onUpdateBusDetails({garitaDepartureTime: now}).catch(() => {});
-                }}
-                className="min-h-[36px] inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1 text-[11px] font-bold text-blue-800 hover:bg-blue-100"
+                onClick={() => setShowMetaEditor((v) => !v)}
+                className="min-h-[40px] w-full sm:w-auto inline-flex items-center justify-between gap-2 rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 text-xs font-bold text-slate-800 hover:bg-slate-100 text-left"
               >
-                <Clock className="h-3 w-3" />
-                <span>Sellar Hora Actual</span>
+                <span className="inline-flex items-center gap-2 min-w-0">
+                  <SlidersHorizontal className="h-3.5 w-3.5 text-blue-700 shrink-0" />
+                  <span className="leading-snug">
+                    Datos de Garita (RUC, Lic., Hora, Obs.)
+                  </span>
+                </span>
+                {showMetaEditor ? (
+                  <ChevronUp className="h-4 w-4 text-slate-500 shrink-0" />
+                ) : (
+                  <ChevronDown className="h-4 w-4 text-slate-500 shrink-0" />
+                )}
               </button>
-            </div>
-          </div>
 
-          {showMetaEditor && (
+              <div className="flex items-center gap-2">
+                <span className="font-mono text-xs font-bold text-slate-600">
+                  Hora Control: {garitaTime || getNowHhMm()}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const now = getNowHhMm();
+                    setGaritaTime(now);
+                    onUpdateBusDetails({garitaDepartureTime: now}).catch(() => {});
+                  }}
+                  className="min-h-[36px] inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1 text-[11px] font-bold text-blue-800 hover:bg-blue-100"
+                >
+                  <Clock className="h-3 w-3" />
+                  <span>Sellar Hora Actual</span>
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-700">
+              <span>
+                <strong>Bus {activeBus.plate} (Solo Lectura):</strong> los datos de la unidad son administrados por la Empresa.
+              </span>
+              <span className="font-mono font-bold text-slate-800">
+                Hora Control: {garitaTime || getNowHhMm()}
+              </span>
+            </div>
+          )}
+
+          {canEditBusDetails && showMetaEditor && (
             <form
               onSubmit={handleSaveGaritaMeta}
               className="mt-3 rounded-xl border border-slate-200 bg-slate-50 p-3.5 space-y-3"

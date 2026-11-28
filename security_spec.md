@@ -9,7 +9,7 @@
 6. All document IDs must satisfy `^[a-zA-Z0-9_\-]+$` with length `1..128`.
 
 7. Creator-issued `/activation_invites/{inviteCode}` documents cannot be listed by non-creators, contain no phone PII, and can only transition once from `PENDING` to `CLAIMED` atomically with confirming the matching `/companies/{companyId}` record for the authenticated email.
-8. Owner-issued `/driver_invites/{inviteCode}` documents scope a driver to strictly one bus (`allowedBusIds: [busId]`, `role: 'chofer'`, zero WhatsApp/Roster/ManageBuses permissions), and drivers can only edit operational bus fields of that assigned bus—never other buses, Sheets links, or companies.
+8. Owner-issued `/driver_invites/{inviteCode}` documents scope a driver to strictly one bus (`allowedBusIds: [busId]`, `role: 'chofer'`, zero WhatsApp/Roster/ManageBuses permissions), and drivers only have read access to their assigned bus info (`buses`) and existing records (`daily_records`)—they can create new boarding scans but cannot edit bus details, edit records, or see other buses or companies.
 9. Verified Gmail users may create and update only their own `PENDING` `/access_requests/{uid}` doc (`displayName`, `companyName`, `phone`, `notes`), and can never self-approve (`status: 'APPROVED'`) or grant themselves days—only the Creator (`acunaalachep@gmail.com`) may approve, reject, or delete access requests.
 
 ## 2. Dirty Dozen Adversarial Payloads (Must Return PERMISSION_DENIED)

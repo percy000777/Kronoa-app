@@ -25,6 +25,7 @@ import type {
 interface ControlTabProps {
   role: UserRole;
   canEditRoster?: boolean;
+  canEditRecords?: boolean;
   isSingleBusScoped?: boolean;
   unlockedPinLevel?: 'none' | 'chofer' | 'admin';
   onPinUnlockChange?: (level: 'none' | 'chofer' | 'admin') => void;
@@ -104,6 +105,7 @@ function modeLabel(mode: DailyRecord['mode']): string {
 export const ControlTab: React.FC<ControlTabProps> = ({
   role,
   canEditRoster = true,
+  canEditRecords,
   isSingleBusScoped = false,
   unlockedPinLevel = 'none',
   onPinUnlockChange,
@@ -139,11 +141,8 @@ export const ControlTab: React.FC<ControlTabProps> = ({
   const [verifyingPin, setVerifyingPin] = useState(false);
 
   const isPadronUnlocked = unlockedPinLevel === 'admin';
-  const isBusDailyUnlocked =
-    isAuthenticatedDriver ||
-    unlockedPinLevel === 'admin' ||
-    unlockedPinLevel === 'chofer' ||
-    !isSingleBusScoped;
+  const canEditDailyRecords =
+    Boolean(canEditRecords ?? (canEditRoster || isPadronUnlocked)) && !isAuthenticatedDriver;
   const effectiveFleetScope: 'active' | 'all' = isSingleBusScoped ? 'active' : fleetScope;
   const effectiveSubTab: 'diario' | 'historico' | 'padron' =
     subTab === 'padron' && !(canEditRoster || isPadronUnlocked) ? 'diario' : subTab;
@@ -711,7 +710,7 @@ export const ControlTab: React.FC<ControlTabProps> = ({
                 <div className="flex items-center gap-2 text-emerald-950">
                   <span className="h-2 w-2 rounded-full bg-emerald-600 animate-pulse shrink-0" />
                   <span>
-                    <strong>Modo Chofer ({activeBus.plate}):</strong> solo ves y editas tu bus asignado en tiempo real.
+                    <strong>Modo Chofer ({activeBus.plate} · Solo Lectura):</strong> ves únicamente la información de tu bus asignado en tiempo real, sin opción a editarla.
                   </span>
                 </div>
               </div>
@@ -723,8 +722,8 @@ export const ControlTab: React.FC<ControlTabProps> = ({
                 <div className="flex items-center gap-2.5 text-xs text-amber-950">
                   <KeyRound className="h-4 w-4 shrink-0 text-amber-700" />
                   <span>
-                    <strong>Modo Chofer ({activeBus.plate}):</strong> tus escaneos llegan al instante al Dueño.
-                    Si necesitas editar este bus, ingresa tu clave de acceso.
+                    <strong>Modo Chofer ({activeBus.plate} · Solo Lectura):</strong> tus escaneos llegan al instante al Dueño.
+                    Solo el Dueño o Supervisor puede desbloquear edición con su clave.
                   </span>
                 </div>
                 <div className="flex items-center gap-2">
@@ -748,7 +747,9 @@ export const ControlTab: React.FC<ControlTabProps> = ({
             ) : (
               <div className="rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
                 <span className="font-bold text-emerald-900">
-                  Edición Desbloqueada (Clave Chofer): bus {activeBus.plate} en Tiempo Real
+                  {unlockedPinLevel === 'admin'
+                    ? `Edición Desbloqueada (Dueño / Supervisor): bus ${activeBus.plate} en Tiempo Real`
+                    : `Solo Lectura · Chofer: bus ${activeBus.plate} en Tiempo Real (sin edición)`}
                 </span>
                 <button
                   type="button"
@@ -804,7 +805,7 @@ export const ControlTab: React.FC<ControlTabProps> = ({
                         </div>
 
                         {(rec.workerStatus === 'NUEVO' || rec.workerStatus === 'LABORANDO') &&
-                        isBusDailyUnlocked ? (
+                        canEditDailyRecords ? (
                           <select
                             value={rec.workerStatus}
                             onChange={(e) =>
@@ -864,7 +865,7 @@ export const ControlTab: React.FC<ControlTabProps> = ({
                           >
                             {rec.syncedToCloud ? 'Nube OK' : 'Local'}
                           </span>
-                          {(isPadronUnlocked || isBusDailyUnlocked) && (
+                          {canEditDailyRecords && (
                             <button
                               type="button"
                               onClick={() =>
@@ -900,7 +901,7 @@ export const ControlTab: React.FC<ControlTabProps> = ({
                         <th className="px-4 py-3">Modo / Nota</th>
                         <th className="px-4 py-3">Empresa / Bus / Ruta</th>
                         <th className="px-4 py-3 text-right">Sync</th>
-                        {(isPadronUnlocked || isBusDailyUnlocked) && (
+                        {canEditDailyRecords && (
                           <th className="px-4 py-3 text-right">Acción</th>
                         )}
                       </tr>
@@ -919,7 +920,7 @@ export const ControlTab: React.FC<ControlTabProps> = ({
                           </td>
                           <td className="px-4 py-3 whitespace-nowrap">
                             {(rec.workerStatus === 'NUEVO' || rec.workerStatus === 'LABORANDO') &&
-                            isBusDailyUnlocked ? (
+                            canEditDailyRecords ? (
                               <select
                                 value={rec.workerStatus}
                                 onChange={(e) =>
@@ -978,7 +979,7 @@ export const ControlTab: React.FC<ControlTabProps> = ({
                               {rec.syncedToCloud ? 'Nube OK' : 'Local'}
                             </span>
                           </td>
-                          {(isPadronUnlocked || isBusDailyUnlocked) && (
+                          {canEditDailyRecords && (
                             <td className="px-4 py-3 text-right">
                               <button
                                 type="button"
@@ -1285,7 +1286,7 @@ export const ControlTab: React.FC<ControlTabProps> = ({
                               <div className="flex items-center gap-2 shrink-0">
                                 {(rec.workerStatus === 'NUEVO' ||
                                   rec.workerStatus === 'LABORANDO') &&
-                                isBusDailyUnlocked ? (
+                                canEditDailyRecords ? (
                                   <select
                                     value={rec.workerStatus}
                                     onChange={(e) =>
@@ -1321,7 +1322,7 @@ export const ControlTab: React.FC<ControlTabProps> = ({
                                   {rec.syncedToCloud ? 'Nube' : 'Local'}
                                 </span>
 
-                                {(isPadronUnlocked || isBusDailyUnlocked) && (
+                                {canEditDailyRecords && (
                                   <button
                                     type="button"
                                     onClick={() =>

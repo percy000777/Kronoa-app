@@ -17,6 +17,7 @@ export const DIRTY_DOZEN_CASES = [
   {name: 'Oversized memberEmails or allowedEmails (>50) array', expected: 'PERMISSION_DENIED'},
   {name: 'Non-creator listing /activation_invites or claiming mismatched expectedEmail', expected: 'PERMISSION_DENIED'},
   {name: 'Driver claiming /driver_invites for multiple buses or mutating companyId/spreadsheetId', expected: 'PERMISSION_DENIED'},
+  {name: 'Driver attempting to update buses/{busId} or existing daily_records/{recordId}', expected: 'PERMISSION_DENIED'},
   {name: 'User self-approving /access_requests/{uid} or reading another user request', expected: 'PERMISSION_DENIED'},
 ] as const;
 

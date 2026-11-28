@@ -550,17 +550,10 @@ export default function App() {
   const canEditBus = useCallback(
     (bus: BusUnit) => {
       if (effectivePermissions.canManageBuses) return true;
+      if (isAuthenticatedDriver || effectiveRole === 'chofer') {
+        return unlockedPinLevel === 'admin';
+      }
       const userEmail = (user?.email || '').toLowerCase();
-      if (isAuthenticatedDriver && myGrant) {
-        const assignedToBus =
-          myGrant.allowedBusIds.length === 0 ||
-          myGrant.allowedBusIds.includes(bus.id) ||
-          (Boolean(userEmail) && (bus.driverEmail || '').toLowerCase() === userEmail);
-        return assignedToBus && bus.id === activeBus.id && bus.id !== 'placeholder_empty';
-      }
-      if (effectiveRole === 'chofer') {
-        return isSingleBusScoped && unlockedPinLevel === 'chofer' && bus.id === activeBus.id;
-      }
       if (
         user &&
         myGrant?.active &&
@@ -577,9 +570,7 @@ export default function App() {
       effectiveRole,
       user,
       myGrant,
-      isSingleBusScoped,
       unlockedPinLevel,
-      activeBus.id,
     ]
   );
 
@@ -1249,7 +1240,9 @@ export default function App() {
             ownerDesignation?.ownerEmail,
             enriched.companyOwnerEmail
           );
-          await pushDailyRecordToFirestore(enriched, user.uid, allowedEmails);
+          await pushDailyRecordToFirestore(enriched, user.uid, allowedEmails, {
+            createOnly: isAuthenticatedDriver || effectiveRole === 'chofer',
+          });
           pushedIds.add(rec.id);
         }
         if (pushedIds.size > 0) {
@@ -1478,6 +1471,15 @@ export default function App() {
   };
 
   const persistBusUpdate = async (savedBus: BusUnit, makeActive = true) => {
+    const canManageBusInfo =
+      isAdmin ||
+      Boolean(myGrant?.active && myGrant.canManageBuses) ||
+      unlockedPinLevel === 'admin' ||
+      (!user && !isSingleBusScoped);
+    if (!canManageBusInfo) {
+      showToast('Solo la Empresa puede editar la información de los buses.', 'err');
+      return;
+    }
     const resolvedCompanyId = savedBus.companyId || activeCompany?.id || myGrant?.companyId;
     const resolvedCompanyOwner =
       savedBus.companyOwnerEmail || activeCompany?.ownerEmail || myGrant?.companyOwnerEmail;
@@ -1490,7 +1492,7 @@ export default function App() {
     };
     if (user && isOnline && !isLicenseBlocked) {
       const hasPermissionToPush =
-        isAdmin || (myGrant?.active && user.email);
+        isAdmin || Boolean(myGrant?.active && myGrant.canManageBuses && user.email);
       if (hasPermissionToPush) {
         await syncBusToFirestore(
           taggedBus,
@@ -1732,7 +1734,9 @@ export default function App() {
               ownerDesignation?.ownerEmail,
               enriched.companyOwnerEmail
             );
-            await pushDailyRecordToFirestore(enriched, user.uid, allowedEmails);
+            await pushDailyRecordToFirestore(enriched, user.uid, allowedEmails, {
+              createOnly: isAuthenticatedDriver || effectiveRole === 'chofer',
+            });
             pushedIds.add(rec.id);
           }
           if (pushedIds.size > 0) {
@@ -2109,7 +2113,9 @@ export default function App() {
           ownerDesignation?.ownerEmail,
           finalRecord.companyOwnerEmail
         );
-        await pushDailyRecordToFirestore(finalRecord, user.uid, allowedEmails);
+        await pushDailyRecordToFirestore(finalRecord, user.uid, allowedEmails, {
+          createOnly: isAuthenticatedDriver || effectiveRole === 'chofer',
+        });
         finalRecord = {...finalRecord, syncedToCloud: true};
       } catch {
         // Queda en cola para sincronizar apenas vuelva señal
@@ -2156,11 +2162,18 @@ export default function App() {
     setCachedDniCount(allCache.length);
   };
 
+  const canEditRecordsInApp =
+    effectivePermissions.canEditRoster || isAdmin || unlockedPinLevel === 'admin';
+
   const handleQuickChangeStatus = async (
     recordId: string,
     dni: string,
     nextStatus: 'NUEVO' | 'LABORANDO'
   ) => {
+    if (!canEditRecordsInApp) {
+      showToast('Solo la Empresa o Supervisor pueden editar registros existentes.', 'err');
+      return;
+    }
     const targetRecord = records.find((r) => r.id === recordId);
     if (targetRecord) {
       const updatedRecord: DailyRecord = {...targetRecord, workerStatus: nextStatus};
@@ -2207,6 +2220,10 @@ export default function App() {
   };
 
   const handleDeleteRecord = async (id: string) => {
+    if (!canEditRecordsInApp) {
+      showToast('Solo la Empresa o Supervisor pueden eliminar registros.', 'err');
+      return;
+    }
     await deleteDailyRecordLocal(id);
     setRecords((prev) => prev.filter((r) => r.id !== id));
     if (user && isOnline) {
@@ -3332,6 +3349,7 @@ export default function App() {
                     role={effectiveRole}
                     canManageBuses={canCreateBus}
                     canEditActiveBus={canEditBus(activeBus)}
+                    canQuickAdjustStatus={canEditRecordsInApp}
                     isSingleBusScoped={isSingleBusScoped}
                     busSelectionLocked={Boolean(
                       isSingleBusScoped &&
@@ -3373,6 +3391,7 @@ export default function App() {
                       role={effectiveRole}
                       isAuthenticatedDriver={isAuthenticatedDriver}
                       canEditRoster={effectivePermissions.canEditRoster}
+                      canEditRecords={canEditRecordsInApp}
                       isSingleBusScoped={isSingleBusScoped}
                       unlockedPinLevel={unlockedPinLevel}
                       onPinUnlockChange={(lvl) => {
@@ -3380,7 +3399,7 @@ export default function App() {
                         if (lvl === 'admin') {
                           showToast('Acceso Total desbloqueado (Dueño / Supervisor)', 'ok');
                         } else if (lvl === 'chofer') {
-                          showToast(`Edición desbloqueada solo para bus ${activeBus.plate}`, 'ok');
+                          showToast(`Vista Solo Lectura activa para bus ${activeBus.plate}`, 'ok');
                         } else {
                           showToast('Clave bloqueada', 'info');
                         }
@@ -3404,6 +3423,7 @@ export default function App() {
                       activeBus={activeBus}
                       todayStr={todayStr}
                       isOnline={isOnline}
+                      canEditBusDetails={canEditBus(activeBus)}
                       garitaPhone={sheetConfig.whatsappGaritaPhone || ''}
                       ownerPhone={
                         sheetConfig.whatsappOwnerPhone || sheetConfig.whatsappAdminPhone || ''

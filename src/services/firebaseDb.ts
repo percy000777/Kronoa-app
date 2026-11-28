@@ -1597,34 +1597,10 @@ export async function syncBusToFirestore(
     };
 
     if (snap.exists() && existingData) {
-      const currentActorEmail = (actorEmail || auth.currentUser?.email || '').trim().toLowerCase();
-      const isFullManager =
-        currentActorEmail === OWNER_ADMIN_EMAIL ||
-        currentActorEmail === String(existingData.companyOwnerEmail || '').toLowerCase() ||
-        currentActorEmail === String(existingData.creatorEmail || '').toLowerCase() ||
-        String(existingData.ownerUid || '') === sanitizeId(actorUid);
-
-      if (!isFullManager) {
-        // Assigned Driver updating only operational fields of their own bus (matches Rule Case B)
-        await updateDoc(docRef, {
-          plate: payload.plate,
-          driverName: payload.driverName,
-          driverDni: payload.driverDni,
-          driverLicense: payload.driverLicense,
-          vehicleType: payload.vehicleType,
-          route: payload.route,
-          garitaCheckpoint: payload.garitaCheckpoint,
-          garitaDepartureTime: payload.garitaDepartureTime,
-          garitaNotes: payload.garitaNotes,
-          shift: payload.shift,
-          updatedAt: serverTimestamp(),
-        });
-      } else {
-        const updatePayload = existingData.creatorEmail
-          ? payload
-          : {...payload, creatorEmail: preservedCreatorEmail};
-        await updateDoc(docRef, updatePayload);
-      }
+      const updatePayload = existingData.creatorEmail
+        ? payload
+        : {...payload, creatorEmail: preservedCreatorEmail};
+      await updateDoc(docRef, updatePayload);
     } else {
       await setDoc(docRef, {
         ...payload,
@@ -1822,7 +1798,8 @@ export function buildRecordAllowedEmails(
 export async function pushDailyRecordToFirestore(
   record: DailyRecord,
   actorUid: string,
-  allowedEmails: string[]
+  allowedEmails: string[],
+  options?: {createOnly?: boolean}
 ): Promise<void> {
   const recordId = sanitizeId(record.id);
   const path = `daily_records/${recordId}`;
@@ -1848,6 +1825,9 @@ export async function pushDailyRecordToFirestore(
     }
 
     if (existingSnap.exists()) {
+      if (options?.createOnly) {
+        return;
+      }
       const updatePayload: Record<string, unknown> = {
         mode: record.mode,
         fullName: clampStr(record.fullName, 140, 'SIN NOMBRE'),

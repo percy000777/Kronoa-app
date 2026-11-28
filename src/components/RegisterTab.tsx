@@ -42,6 +42,7 @@ interface RegisterTabProps {
   role: UserRole;
   canManageBuses?: boolean;
   canEditActiveBus?: boolean;
+  canQuickAdjustStatus?: boolean;
   isSingleBusScoped?: boolean;
   busSelectionLocked?: boolean;
   buses: BusUnit[];
@@ -92,6 +93,7 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
   role,
   canManageBuses = true,
   canEditActiveBus = false,
+  canQuickAdjustStatus = true,
   isSingleBusScoped = false,
   busSelectionLocked = false,
   buses,
@@ -580,15 +582,17 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
                     <span>Bus</span>
                   </button>
                 )}
-                <button
-                  type="button"
-                  onClick={() => onOpenEditBus(activeBus)}
-                  className="min-h-[36px] inline-flex items-center gap-1 rounded-lg border border-zinc-700 bg-zinc-800/90 px-2.5 py-1 text-[11px] font-semibold text-zinc-200 hover:bg-zinc-700 transition-colors whitespace-nowrap"
-                  title="Editar datos del bus"
-                >
-                  <Edit3 className="h-3.5 w-3.5" />
-                  <span className="hidden sm:inline">Editar</span>
-                </button>
+                {canEditActiveBus && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenEditBus(activeBus)}
+                    className="min-h-[36px] inline-flex items-center gap-1 rounded-lg border border-zinc-700 bg-zinc-800/90 px-2.5 py-1 text-[11px] font-semibold text-zinc-200 hover:bg-zinc-700 transition-colors whitespace-nowrap"
+                    title="Editar datos del bus"
+                  >
+                    <Edit3 className="h-3.5 w-3.5" />
+                    <span className="hidden sm:inline">Editar</span>
+                  </button>
+                )}
               </>
             )}
           </div>
@@ -650,34 +654,36 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
           })}
         </div>
 
-        <button
-          type="button"
-          onClick={() => setShowScanOptions((prev) => !prev)}
-          className={`min-h-[42px] w-full sm:w-auto inline-flex items-center justify-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition-colors shrink-0 ${
-            statusOverride !== 'AUTO'
-              ? statusOverride === 'NUEVO'
-                ? 'border-amber-400 bg-amber-100 text-amber-950'
-                : 'border-emerald-400 bg-emerald-100 text-emerald-950'
-              : 'border-zinc-300/80 bg-white/95 text-zinc-700 hover:bg-zinc-100'
-          }`}
-          title="Opciones de clasificación manual al escanear"
-        >
-          <SlidersHorizontal className="h-3.5 w-3.5" />
-          <span>
-            {statusOverride === 'AUTO'
-              ? 'Modo: Auto'
-              : statusOverride === 'NUEVO'
-              ? 'Forzar: Nuevo'
-              : 'Forzar: Trabajando'}
-          </span>
-          <ChevronDown
-            className={`h-3.5 w-3.5 transition-transform ${showScanOptions ? 'rotate-180' : ''}`}
-          />
-        </button>
+        {canQuickAdjustStatus && (
+          <button
+            type="button"
+            onClick={() => setShowScanOptions((prev) => !prev)}
+            className={`min-h-[42px] w-full sm:w-auto inline-flex items-center justify-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition-colors shrink-0 ${
+              statusOverride !== 'AUTO'
+                ? statusOverride === 'NUEVO'
+                  ? 'border-amber-400 bg-amber-100 text-amber-950'
+                  : 'border-emerald-400 bg-emerald-100 text-emerald-950'
+                : 'border-zinc-300/80 bg-white/95 text-zinc-700 hover:bg-zinc-100'
+            }`}
+            title="Opciones de clasificación manual al escanear"
+          >
+            <SlidersHorizontal className="h-3.5 w-3.5" />
+            <span>
+              {statusOverride === 'AUTO'
+                ? 'Modo: Auto'
+                : statusOverride === 'NUEVO'
+                ? 'Forzar: Nuevo'
+                : 'Forzar: Trabajando'}
+            </span>
+            <ChevronDown
+              className={`h-3.5 w-3.5 transition-transform ${showScanOptions ? 'rotate-180' : ''}`}
+            />
+          </button>
+        )}
       </div>
 
       {/* Opciones avanzadas plegadas por defecto para mantener limpia la pantalla */}
-      {showScanOptions && (
+      {canQuickAdjustStatus && showScanOptions && (
         <div className="rounded-xl border border-zinc-300/80 bg-white/95 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2.5 shadow-xs">
           <span className="text-[11px] font-semibold text-zinc-600">
             Clasificación al escanear (opcional):
@@ -756,8 +762,10 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
             </button>
           </div>
 
-          {/* Cambio manual instantáneo entre Nuevo y Trabajando */}
-          {banner.recordId && (banner.status === 'NUEVO' || banner.status === 'LABORANDO') && (
+          {/* Cambio manual instantáneo entre Nuevo y Trabajando (solo Empresa / Supervisor) */}
+          {canQuickAdjustStatus &&
+            banner.recordId &&
+            (banner.status === 'NUEVO' || banner.status === 'LABORANDO') && (
             <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-black/15 pt-3">
               <span className="text-xs font-bold opacity-90">Ajuste rápido manual:</span>
               {banner.status !== 'NUEVO' && (

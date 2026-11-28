@@ -377,8 +377,8 @@ export const AccessControlSection: React.FC<AccessControlSectionProps> = ({
 
           <p className="text-xs text-emerald-950/90 leading-relaxed">
             Genera una clave única (<strong className="font-mono">DRXXXXXX</strong>) para enviar por
-            WhatsApp o SMS a cada chofer. Al ingresar, ese chofer solo verá y podrá modificar la
-            información de <strong>su bus asignado</strong> (sin acceso a otros buses ni empresas).
+            WhatsApp o SMS a cada chofer. Al ingresar, ese chofer solo verá la información de{' '}
+            <strong>su bus asignado (sin opción a editarla)</strong> ni acceso a otros buses o empresas.
           </p>
 
           <form onSubmit={handleGenerateDriverInvite} className="space-y-2.5">

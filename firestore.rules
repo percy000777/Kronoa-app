@@ -84,6 +84,12 @@ service cloud.firestore {
         get(/databases/$(database)/documents/access_grants/$(callerGrantDocId())).data.companyId == companyId;
     }
 
+    function isCallerChofer() {
+      return isVerified() &&
+        exists(/databases/$(database)/documents/access_grants/$(callerGrantDocId())) &&
+        get(/databases/$(database)/documents/access_grants/$(callerGrantDocId())).data.role == 'chofer';
+    }
+
     function optStr(data, key, maxLen) {
       return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
     }
@@ -1044,14 +1050,15 @@ service cloud.firestore {
         incoming().updatedAt == request.time &&
         'acunaalachep@gmail.com' in incoming().allowedEmails &&
         (
-          // A. Full update by Creator / Admin / Bus Owner / Company Owner / Authorized Fleet Manager
-          ((isAdmin() ||
-            existing().ownerUid == request.auth.uid ||
-            isSameCallerEmail(existing().creatorEmail) ||
-            isSameCallerEmail(existing().companyOwnerEmail) ||
-            (('companyId' in existing()) &&
-              (isCompanyOwnerById(existing().companyId) ||
-                isCompanyBusManager(existing().companyId)))) &&
+          // A. Full update by Creator / Admin / Company Owner / Authorized Fleet Manager (drivers are strictly read-only on bus info)
+          (!isCallerChofer() &&
+            (isAdmin() ||
+              existing().ownerUid == request.auth.uid ||
+              isSameCallerEmail(existing().creatorEmail) ||
+              isSameCallerEmail(existing().companyOwnerEmail) ||
+              (('companyId' in existing()) &&
+                (isCompanyOwnerById(existing().companyId) ||
+                  isCompanyBusManager(existing().companyId)))) &&
             (!('creatorEmail' in existing())
               ? incoming().diff(existing()).affectedKeys().hasOnly([
                   'plate',
@@ -1103,29 +1110,7 @@ service cloud.firestore {
                   'allowedEmails',
                   'updatedAt'
                 ])))) ||
-          // B. Assigned Driver editing operational info of ONLY their assigned bus
-          ((isSameCallerEmail(existing().driverEmail) ||
-            isCallerInEmailList(existing().allowedEmails)) &&
-            incoming().creatorEmail == existing().creatorEmail &&
-            incoming().companyId == existing().companyId &&
-            incoming().companyOwnerEmail == existing().companyOwnerEmail &&
-            incoming().allowedEmails == existing().allowedEmails &&
-            incoming().spreadsheetId == existing().spreadsheetId &&
-            incoming().spreadsheetTitle == existing().spreadsheetTitle &&
-            incoming().diff(existing()).affectedKeys().hasOnly([
-              'plate',
-              'driverName',
-              'driverDni',
-              'driverLicense',
-              'vehicleType',
-              'route',
-              'garitaCheckpoint',
-              'garitaDepartureTime',
-              'garitaNotes',
-              'shift',
-              'updatedAt'
-            ])) ||
-          // C. Driver atomically claiming a pending driver_invites/{code} for this specific bus
+          // B. Driver atomically claiming a pending driver_invites/{code} for this specific bus
           ('lastDriverInviteCode' in incoming() &&
             incoming().lastDriverInviteCode is string &&
             incoming().lastDriverInviteCode.size() >= 6 &&
@@ -1186,8 +1171,10 @@ service cloud.firestore {
         'acunaalachep@gmail.com' in incoming().allowedEmails &&
         (isAdmin() ||
           isSameCallerEmail(existing().companyOwnerEmail) ||
-          existing().createdByUid == request.auth.uid ||
-          isCallerInEmailList(existing().allowedEmails)) &&
+          (('companyId' in existing()) && isCompanyOwnerById(existing().companyId)) ||
+          (!isCallerChofer() &&
+            (existing().createdByUid == request.auth.uid ||
+              isCallerInEmailList(existing().allowedEmails)))) &&
         incoming().diff(existing()).affectedKeys().hasOnly([
           'companyId',
           'companyOwnerEmail',
