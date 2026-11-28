@@ -1,6 +1,5 @@
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
-import fs from 'fs';
 import path from 'path';
 import {defineConfig} from 'vite';
 import {VitePWA} from 'vite-plugin-pwa';
@@ -32,34 +31,11 @@ export default defineConfig(() => {
           background_color: '#09090b',
           display: 'standalone',
           display_override: ['standalone', 'minimal-ui'],
-          orientation: 'any',
+          orientation: 'portrait',
           start_url: '/',
           scope: '/',
           prefer_related_applications: false,
           categories: ['business', 'productivity', 'utilities'],
-          shortcuts: [
-            {
-              name: 'Escanear DNI',
-              short_name: 'Escanear',
-              description: 'Abrir cámara rápida para escanear DNI',
-              url: '/?tab=registro',
-              icons: [{src: '/kronos-icon-192.png', sizes: '192x192', type: 'image/png'}],
-            },
-            {
-              name: 'Hoja de Garita',
-              short_name: 'Garita',
-              description: 'Ver, firmar y devolver hoja de Garita',
-              url: '/?tab=garita',
-              icons: [{src: '/kronos-icon-192.png', sizes: '192x192', type: 'image/png'}],
-            },
-            {
-              name: 'Control Diario',
-              short_name: 'Control',
-              description: 'Lista de pasajeros y control diario',
-              url: '/?tab=control',
-              icons: [{src: '/kronos-icon-192.png', sizes: '192x192', type: 'image/png'}],
-            },
-          ],
           icons: [
             {
               src: '/kronos-icon-192.png',
@@ -88,7 +64,7 @@ export default defineConfig(() => {
           ],
         },
         workbox: {
-          maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
+          maximumFileSizeToCacheInBytes: 3 * 1024 * 1024,
           skipWaiting: true,
           clientsClaim: true,
           cleanupOutdatedCaches: true,
@@ -104,74 +80,11 @@ export default defineConfig(() => {
             '**/*gabyt*',
             '**/*gaby_t*',
           ],
-          runtimeCaching: [
-            {
-              urlPattern: /\.(?:jpg|jpeg|png|webp)$/i,
-              handler: 'CacheFirst',
-              options: {
-                cacheName: 'kronos-images-cache',
-                expiration: {
-                  maxEntries: 30,
-                  maxAgeSeconds: 60 * 60 * 24 * 90,
-                },
-                cacheableResponse: {
-                  statuses: [0, 200],
-                },
-              },
-            },
-            {
-              urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
-              handler: 'CacheFirst',
-              options: {
-                cacheName: 'google-fonts-cache',
-                expiration: {
-                  maxEntries: 10,
-                  maxAgeSeconds: 60 * 60 * 24 * 365,
-                },
-                cacheableResponse: {
-                  statuses: [0, 200],
-                },
-              },
-            },
-            {
-              urlPattern: /^https:\/\/fonts\.gstatic\.com\/.*/i,
-              handler: 'CacheFirst',
-              options: {
-                cacheName: 'gstatic-fonts-cache',
-                expiration: {
-                  maxEntries: 10,
-                  maxAgeSeconds: 60 * 60 * 24 * 365,
-                },
-                cacheableResponse: {
-                  statuses: [0, 200],
-                },
-              },
-            },
-          ],
         },
         devOptions: {
-          enabled: true,
-          type: 'module',
+          enabled: false,
         },
       }),
-      // Copies src/assets into dist/ so root-relative URLs like
-      // "/src/assets/images/..." (e.g. generate_image output) still resolve
-      // in production builds. Do not remove.
-      {
-        name: 'copy-unbundled-src-assets',
-        apply: 'build',
-        closeBundle(error?: Error): void {
-          if (error) {
-            return;
-          }
-          const distDir = path.resolve(import.meta.dirname, 'dist');
-          const srcAssets = path.resolve(import.meta.dirname, 'src/assets');
-          const distAssets = path.resolve(distDir, 'src/assets');
-          if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
-            fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
-          }
-        },
-      },
     ],
     resolve: {
       alias: {
@@ -195,13 +108,6 @@ export default defineConfig(() => {
           },
         },
       },
-    },
-    server: {
-      // HMR is disabled in AI Studio via DISABLE_HMR env var.
-      // Do not modify—file watching is disabled to prevent flickering during agent edits.
-      hmr: process.env.DISABLE_HMR !== 'true',
-      // Disable file watching when DISABLE_HMR is true to save CPU during agent edits.
-      watch: process.env.DISABLE_HMR === 'true' ? null : {},
     },
   };
 });
