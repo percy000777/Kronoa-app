@@ -319,13 +319,32 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
               </div>
             )}
 
-            <button
-              type="button"
-              onClick={() => setShowGuide(false)}
-              className="mt-4 w-full rounded-xl bg-zinc-900 py-2.5 text-xs font-bold text-white hover:bg-zinc-800"
-            >
-              Entendido
-            </button>
+            <div className="mt-4 flex flex-col sm:flex-row gap-2">
+              {!needsExternalOpen && !isIOS && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (readyDirectInstall) {
+                      void install();
+                    } else {
+                      window.location.reload();
+                    }
+                  }}
+                  className="flex-1 rounded-xl bg-emerald-600 py-2.5 px-3 text-xs font-extrabold text-white hover:bg-emerald-700"
+                >
+                  {readyDirectInstall
+                    ? 'Instalar Ahora en Pantalla'
+                    : 'Recargar para Activar Instalación'}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setShowGuide(false)}
+                className="flex-1 rounded-xl bg-zinc-900 py-2.5 px-3 text-xs font-bold text-white hover:bg-zinc-800"
+              >
+                Entendido
+              </button>
+            </div>
           </div>
         </div>
       )}

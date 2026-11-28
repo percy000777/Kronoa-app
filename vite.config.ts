@@ -83,16 +83,32 @@ export default defineConfig(() => {
           cleanupOutdatedCaches: true,
           navigateFallback: '/index.html',
           navigateFallbackDenylist: [/^\/api\//, /^\/privacidad/, /^\/terminos/, /^\/__/],
-          globPatterns: ['**/*.{js,css,html,ico,png,jpg,svg,woff,woff2,webmanifest}'],
+          globPatterns: ['**/*.{js,css,html,ico,svg,woff,woff2}', 'apple-touch-icon.png'],
           globIgnores: [
             '**/assets/aistudio/**',
             '**/src/assets/**',
             '**/pwa-*.png',
             '**/kronos-apple-touch.png',
+            '**/kronos-icon-*.png',
+            '**/manifest.webmanifest',
             '**/*gabyt*',
             '**/*gaby_t*',
           ],
           runtimeCaching: [
+            {
+              urlPattern: /\.(?:jpg|jpeg|png|webp)$/i,
+              handler: 'CacheFirst',
+              options: {
+                cacheName: 'kronos-images-cache',
+                expiration: {
+                  maxEntries: 30,
+                  maxAgeSeconds: 60 * 60 * 24 * 90,
+                },
+                cacheableResponse: {
+                  statuses: [0, 200],
+                },
+              },
+            },
             {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
               handler: 'CacheFirst',

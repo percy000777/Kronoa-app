@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import {GoogleGenAI} from '@google/genai';
+import compression from 'compression';
 import express from 'express';
 import fs from 'fs';
 import http from 'http';
@@ -490,6 +491,7 @@ function writeIntegrations(store: IntegrationsStore) {
 
 async function startServer() {
   const app = express();
+  app.use(compression());
   app.use(express.json({limit: '8mb'}));
 
   const getApisPeruToken = (): string => {

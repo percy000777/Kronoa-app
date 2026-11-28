@@ -26,7 +26,6 @@ import {ConfirmationModal} from './components/ConfirmationModal';
 import {LegalModal, type LegalTab} from './components/LegalModal';
 import {ProviderContactCard} from './components/ProviderContactCard';
 import {PWAInstallButton} from './components/PWAInstallButton';
-import {RegisterTab} from './components/RegisterTab';
 import {SupportBotDrawer} from './components/SupportBotDrawer';
 import {useOnlineStatus} from './hooks/useOnlineStatus';
 import {usePWAInstall} from './hooks/usePWAInstall';
@@ -38,29 +37,16 @@ function lazyWithRetry<T extends React.ComponentType<any>>(
   return lazy(async () => {
     try {
       return await importer();
-    } catch (err) {
-      if (typeof navigator !== 'undefined' && navigator.onLine) {
-        const key = 'kronos_chunk_autoreload';
-        const last = Number(sessionStorage.getItem(key) || '0');
-        if (Date.now() - last > 15000) {
-          sessionStorage.setItem(key, String(Date.now()));
-          if ('serviceWorker' in navigator) {
-            const regs = await navigator.serviceWorker.getRegistrations().catch(() => []);
-            await Promise.all(regs.map((r) => r.unregister().catch(() => {})));
-          }
-          if ('caches' in window) {
-            const keys = await caches.keys().catch(() => []);
-            await Promise.all(keys.map((k) => caches.delete(k).catch(() => {})));
-          }
-          window.location.reload();
-          return new Promise<never>(() => {});
-        }
-      }
-      throw err;
+    } catch {
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      return importer();
     }
   });
 }
 
+const RegisterTab = lazyWithRetry(() =>
+  import('./components/RegisterTab').then((m) => ({default: m.RegisterTab}))
+);
 const MakeBotsTab = lazyWithRetry(() =>
   import('./components/MakeBotsTab').then((m) => ({default: m.MakeBotsTab}))
 );
@@ -109,7 +95,6 @@ import {
   subscribeSharedBuses,
   syncAllBusesToFirestore,
   syncBusToFirestore,
-  testFirestoreConnection,
   upsertAccessGrant,
   upsertMyAccessRequest,
   upsertOwnerDesignation,
@@ -143,7 +128,7 @@ import {
   putRosterMemberLocal,
   setMeta,
 } from './services/offlineDb';
-import {buildGaritaRows} from './services/pdfExport';
+import {buildGaritaRows} from './services/garitaRows';
 import type {
   AccessGrant,
   AccessPermissions,
@@ -581,12 +566,6 @@ export default function App() {
     }, 4500);
   }, []);
 
-  // Probar conexión a Firestore solo cuando el usuario haya iniciado sesión
-  useEffect(() => {
-    if (!user) return;
-    testFirestoreConnection();
-  }, [user]);
-
   // Cargar datos offline desde IndexedDB en 2 fases para arranque ultra rápido
   useEffect(() => {
     let mounted = true;
@@ -823,7 +802,7 @@ export default function App() {
       if (!cancelled) {
         setGrantResolved(true);
       }
-    }, 3500);
+    }, 1500);
 
     return () => {
       cancelled = true;
@@ -3362,41 +3341,6 @@ export default function App() {
               </div>
             ) : (
               <>
-                {activeTab === 'registro' && effectivePermissions.canScan && (
-                  <RegisterTab
-                    role={effectiveRole}
-                    canManageBuses={canCreateBus}
-                    canEditActiveBus={canEditBus(activeBus)}
-                    canQuickAdjustStatus={canEditRecordsInApp}
-                    isSingleBusScoped={isSingleBusScoped}
-                    busSelectionLocked={Boolean(
-                      isSingleBusScoped &&
-                        (isAuthenticatedDriver || unlockedPinLevel === 'chofer' || visibleBuses.length <= 1)
-                    )}
-                    buses={visibleBuses}
-                    activeBus={activeBus}
-                    sheetConfig={sheetConfig}
-                    onSelectBus={handleSelectBus}
-                    onOpenNewBus={() => {
-                      setEditingBus(null);
-                      setBusModalOpen(true);
-                    }}
-                    onOpenEditBus={(bus) => {
-                      setEditingBus(bus);
-                      setBusModalOpen(true);
-                    }}
-                    roster={roster}
-                    todayRecords={visibleRecords}
-                    todayStr={todayStr}
-                    isOnline={isOnline}
-                    onRecordAdded={handleRecordAdded}
-                    onQuickChangeStatus={handleQuickChangeStatus}
-                    onOpenGarita={() =>
-                      setActiveTab(effectivePermissions.canExportGarita ? 'garita' : 'control')
-                    }
-                  />
-                )}
-
                 <Suspense
                   fallback={
                     <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center text-xs font-semibold text-slate-500">
@@ -3404,6 +3348,41 @@ export default function App() {
                     </div>
                   }
                 >
+                  {activeTab === 'registro' && effectivePermissions.canScan && (
+                    <RegisterTab
+                      role={effectiveRole}
+                      canManageBuses={canCreateBus}
+                      canEditActiveBus={canEditBus(activeBus)}
+                      canQuickAdjustStatus={canEditRecordsInApp}
+                      isSingleBusScoped={isSingleBusScoped}
+                      busSelectionLocked={Boolean(
+                        isSingleBusScoped &&
+                          (isAuthenticatedDriver || unlockedPinLevel === 'chofer' || visibleBuses.length <= 1)
+                      )}
+                      buses={visibleBuses}
+                      activeBus={activeBus}
+                      sheetConfig={sheetConfig}
+                      onSelectBus={handleSelectBus}
+                      onOpenNewBus={() => {
+                        setEditingBus(null);
+                        setBusModalOpen(true);
+                      }}
+                      onOpenEditBus={(bus) => {
+                        setEditingBus(bus);
+                        setBusModalOpen(true);
+                      }}
+                      roster={roster}
+                      todayRecords={visibleRecords}
+                      todayStr={todayStr}
+                      isOnline={isOnline}
+                      onRecordAdded={handleRecordAdded}
+                      onQuickChangeStatus={handleQuickChangeStatus}
+                      onOpenGarita={() =>
+                        setActiveTab(effectivePermissions.canExportGarita ? 'garita' : 'control')
+                      }
+                    />
+                  )}
+
                   {activeTab === 'control' && effectivePermissions.canViewControl && (
                     <ControlTab
                       role={effectiveRole}
