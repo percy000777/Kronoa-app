@@ -1,4 +1,4 @@
-# Cómo obtener GABY.T como App Nativa (.apk Android, .exe Windows e iOS)
+# Cómo obtener KRONOS como App Nativa (.apk Android, .exe Windows e iOS)
 
 Este proyecto ya incluye toda la configuración nativa lista para compilar sin modificar código:
 - `capacitor.config.json` -> Proyecto nativo para **Android (.apk)** y **iPhone / iPad (iOS)**
@@ -12,11 +12,11 @@ Google AI Studio funciona en un navegador y no tiene compilador Android/Windows/
 
 1. En Google AI Studio (arriba a la derecha), haz clic en **Save to GitHub** (o descarga el ZIP y súbelo a un repositorio gratuito en tu cuenta de GitHub).
 2. Entra a tu repositorio en GitHub → pestaña **Actions**.
-3. Selecciona **"Compilar Apps Nativas GABY.T (Android APK, Windows EXE, iOS)"** y presiona **Run workflow** (o ya habrá iniciado solo al subirlo).
+3. Selecciona **"Compilar Apps Nativas KRONOS (Android APK, Windows EXE, iOS)"** y presiona **Run workflow** (o ya habrá iniciado solo al subirlo).
 4. Cuando termine (check verde), baja a la sección **Artifacts** y descarga:
-   - **`GABY.T-Android-APK`** → contiene el archivo `.apk` listo para enviarlo por WhatsApp a tus choferes e instalarlo directo en cualquier Android.
-   - **`GABY.T-Windows-EXE`** → contiene el instalador `Setup.exe` y el `Portable.exe` para Windows (funciona sin navegador y guarda datos offline en la PC).
-   - **`GABY.T-iOS-Xcode`** → contiene el proyecto iOS listo para abrir en Mac/Xcode o TestFlight y generar el `.ipa` firmado con cuenta Apple Developer (Apple exige certificado propio para instalar fuera del App Store).
+   - **`KRONOS-Android-APK`** → contiene el archivo `.apk` listo para enviarlo por WhatsApp a tus choferes e instalarlo directo en cualquier Android.
+   - **`KRONOS-Windows-EXE`** → contiene el instalador `Setup.exe` y el `Portable.exe` para Windows (funciona sin navegador y guarda datos offline en la PC).
+   - **`KRONOS-iOS-Xcode`** → contiene el proyecto iOS listo para abrir en Mac/Xcode o TestFlight y generar el `.ipa` firmado con cuenta Apple Developer (Apple exige certificado propio para instalar fuera del App Store).
 
 ---
 
