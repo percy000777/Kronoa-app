@@ -12,7 +12,6 @@ export default defineConfig(() => {
       tailwindcss(),
       VitePWA({
         registerType: 'autoUpdate',
-        useCredentials: true,
         includeAssets: [
           'favicon.ico',
           'icon.svg',

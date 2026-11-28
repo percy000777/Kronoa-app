@@ -80,13 +80,24 @@ export async function resolveDniZeroToken(
 
   // 4. Consultar servidor (/api/dni/:dni): verifica caché compartida del servidor primero y SOLO si es nuevo llama a ApisPeru
   try {
-    const idToken = await auth.currentUser?.getIdToken().catch(() => '');
-    const headers: Record<string, string> = {};
-    if (idToken) headers.Authorization = `Bearer ${idToken}`;
-    const res = await fetch(`/api/dni/${dni}`, {
-      headers,
-      signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(5500) : undefined,
-    });
+    const fetchWithToken = async (forceRefreshToken: boolean) => {
+      const idToken = await auth.currentUser?.getIdToken(forceRefreshToken).catch(() => '');
+      const headers: Record<string, string> = {};
+      if (idToken) headers.Authorization = `Bearer ${idToken}`;
+      return fetch(`/api/dni/${dni}`, {
+        headers,
+        signal:
+          typeof AbortSignal !== 'undefined' && AbortSignal.timeout
+            ? AbortSignal.timeout(20000)
+            : undefined,
+      });
+    };
+
+    let res = await fetchWithToken(false);
+    if (res.status === 401 && auth.currentUser) {
+      res = await fetchWithToken(true);
+    }
+
     const data = (await res.json()) as {
       found?: boolean;
       cached?: boolean;

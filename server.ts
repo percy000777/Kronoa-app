@@ -175,73 +175,110 @@ async function isAuthorizedKronosUser(
     isDriver = String(grantDoc.fields?.role?.stringValue || '') === 'chofer';
     companyIdToCheck = String(grantDoc.fields?.companyId?.stringValue || '').trim();
   } else {
-    // Check if user is a licensed Company Owner or listed in access_grants by email
+    // Check if user is a licensed Company Owner, company member, access grant holder, or assigned bus driver
     try {
-      const [companyRes, grantQueryRes] = await Promise.all([
-        fetch(`${baseUrl}:runQuery`, {
+      const runFirestoreQuery = async (structuredQuery: Record<string, unknown>) => {
+        const qRes = await fetch(`${baseUrl}:runQuery`, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
             Authorization: `Bearer ${idToken}`,
           },
-          body: JSON.stringify({
-            structuredQuery: {
-              from: [{collectionId: 'companies'}],
-              where: {
-                fieldFilter: {
-                  field: {fieldPath: 'ownerEmail'},
-                  op: 'EQUAL',
-                  value: {stringValue: verified.email},
-                },
-              },
-              limit: 1,
-            },
-          }),
+          body: JSON.stringify({structuredQuery}),
           signal: AbortSignal.timeout(6000),
-        }),
-        fetch(`${baseUrl}:runQuery`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${idToken}`,
-          },
-          body: JSON.stringify({
-            structuredQuery: {
-              from: [{collectionId: 'access_grants'}],
-              where: {
-                fieldFilter: {
-                  field: {fieldPath: 'email'},
-                  op: 'EQUAL',
-                  value: {stringValue: verified.email},
-                },
-              },
-              limit: 1,
-            },
-          }),
-          signal: AbortSignal.timeout(6000),
-        }),
-      ]);
-
-      if (companyRes.ok) {
-        const rows = (await companyRes.json()) as Array<{
-          document?: {fields?: Record<string, any>};
+        });
+        if (!qRes.ok) return [] as Array<{document?: {name?: string; fields?: Record<string, any>}}>;
+        const rows = (await qRes.json()) as Array<{
+          document?: {name?: string; fields?: Record<string, any>};
         }>;
-        const matchedCompany = Array.isArray(rows) ? rows.find((r) => Boolean(r.document)) : undefined;
-        if (matchedCompany?.document) {
-          allowed = isFirestoreCompanyActive(matchedCompany.document.fields);
+        return Array.isArray(rows) ? rows : [];
+      };
+
+      const [companyOwnerRows, companyMemberRows, grantRows, busDriverRows, busAllowedRows] =
+        await Promise.all([
+          runFirestoreQuery({
+            from: [{collectionId: 'companies'}],
+            where: {
+              fieldFilter: {
+                field: {fieldPath: 'ownerEmail'},
+                op: 'EQUAL',
+                value: {stringValue: verified.email},
+              },
+            },
+            limit: 1,
+          }),
+          runFirestoreQuery({
+            from: [{collectionId: 'companies'}],
+            where: {
+              fieldFilter: {
+                field: {fieldPath: 'memberEmails'},
+                op: 'ARRAY_CONTAINS',
+                value: {stringValue: verified.email},
+              },
+            },
+            limit: 1,
+          }),
+          runFirestoreQuery({
+            from: [{collectionId: 'access_grants'}],
+            where: {
+              fieldFilter: {
+                field: {fieldPath: 'email'},
+                op: 'EQUAL',
+                value: {stringValue: verified.email},
+              },
+            },
+            limit: 3,
+          }),
+          runFirestoreQuery({
+            from: [{collectionId: 'buses'}],
+            where: {
+              fieldFilter: {
+                field: {fieldPath: 'driverEmail'},
+                op: 'EQUAL',
+                value: {stringValue: verified.email},
+              },
+            },
+            limit: 1,
+          }),
+          runFirestoreQuery({
+            from: [{collectionId: 'buses'}],
+            where: {
+              fieldFilter: {
+                field: {fieldPath: 'allowedEmails'},
+                op: 'ARRAY_CONTAINS',
+                value: {stringValue: verified.email},
+              },
+            },
+            limit: 1,
+          }),
+        ]);
+
+      const matchedCompany =
+        companyOwnerRows.find((r) => Boolean(r.document)) ||
+        companyMemberRows.find((r) => Boolean(r.document));
+      if (matchedCompany?.document) {
+        allowed = isFirestoreCompanyActive(matchedCompany.document.fields);
+      }
+
+      if (!allowed) {
+        const activeGrant = grantRows.find(
+          (r) => r.document?.fields?.active?.booleanValue === true
+        );
+        if (activeGrant?.document?.fields) {
+          allowed = true;
+          isDriver = String(activeGrant.document.fields.role?.stringValue || '') === 'chofer';
+          companyIdToCheck = String(activeGrant.document.fields.companyId?.stringValue || '').trim();
         }
       }
-      if (!allowed && grantQueryRes.ok) {
-        const rows = (await grantQueryRes.json()) as Array<{
-          document?: {fields?: Record<string, any>};
-        }>;
-        const activeRow = Array.isArray(rows)
-          ? rows.find((r) => r.document?.fields?.active?.booleanValue === true)
-          : undefined;
-        if (activeRow?.document?.fields) {
+
+      if (!allowed) {
+        const matchedBus =
+          busDriverRows.find((r) => Boolean(r.document)) ||
+          busAllowedRows.find((r) => Boolean(r.document));
+        if (matchedBus?.document?.fields) {
           allowed = true;
-          isDriver = String(activeRow.document.fields.role?.stringValue || '') === 'chofer';
-          companyIdToCheck = String(activeRow.document.fields.companyId?.stringValue || '').trim();
+          isDriver = true;
+          companyIdToCheck = String(matchedBus.document.fields.companyId?.stringValue || '').trim();
         }
       }
     } catch {
@@ -454,6 +491,23 @@ async function startServer() {
   const app = express();
   app.use(express.json({limit: '8mb'}));
 
+  const getApisPeruToken = (): string => {
+    const candidates = [
+      process.env.APISPERU_TOKEN,
+      process.env.APIS_PERU_TOKEN,
+      process.env.TOKEN_APISPERU,
+      process.env.APISPERU_API_KEY,
+      process.env.VITE_APISPERU_TOKEN,
+    ];
+    for (const raw of candidates) {
+      const val = String(raw || '').trim();
+      if (val && val !== 'TU_TOKEN_DE_APISPERU_AQUI') {
+        return val;
+      }
+    }
+    return '';
+  };
+
   // Health & token status (never exposes actual token or API keys)
   app.get('/api/health', (_req, res) => {
     const cache = readDniCache();
@@ -476,9 +530,7 @@ async function startServer() {
     res.json({
       ok: true,
       app: 'KRONOS',
-      apisperuConfigured: Boolean(
-        process.env.APISPERU_TOKEN && process.env.APISPERU_TOKEN !== 'TU_TOKEN_DE_APISPERU_AQUI'
-      ),
+      apisperuConfigured: Boolean(getApisPeruToken()),
       geminiConfigured: Boolean(
         process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY !== 'MY_GEMINI_API_KEY'
       ),
@@ -615,15 +667,15 @@ async function startServer() {
       });
     }
 
-    const token = process.env.APISPERU_TOKEN?.trim();
-    if (!token || token === 'TU_TOKEN_DE_APISPERU_AQUI') {
+    const token = getApisPeruToken();
+    if (!token) {
       res.status(404).json({
         found: false,
         cached: false,
         tokenSpent: false,
         needsToken: true,
         error:
-          'APISPERU_TOKEN no configurado en el servidor. Puede registrar los nombres manualmente una sola vez para guardarlo en caché.',
+          'APISPERU_TOKEN no configurado en Render → Environment. Registra los nombres manualmente una vez para guardarlos en caché.',
       });
       return;
     }
