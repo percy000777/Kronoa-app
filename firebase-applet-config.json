@@ -1,12 +1,12 @@
 {
-  "projectId": "gen-lang-client-0425463088",
-  "appId": "1:1077733042773:web:d2fa9b1eba9427757842dc",
-  "apiKey": "AIzaSyCO0b4gyckSJQCK28cNucUi8P5cmSHndBU",
-  "authDomain": "gen-lang-client-0425463088.firebaseapp.com",
-  "firestoreDatabaseId": "ai-studio-servisgabycontro-ca6c60b7-0e27-4eb0-805d-bc45fd78ec4c",
-  "storageBucket": "gen-lang-client-0425463088.firebasestorage.app",
-  "messagingSenderId": "1077733042773",
+  "projectId": "kronos-flotas",
+  "appId": "1:593128564555:web:3886bfb42b4e1d5997eace",
+  "apiKey": "AIzaSyC9Z2E7b1GaoH6A3n0nQm7aWYTg2GqhUnk",
+  "authDomain": "kronos-flotas.firebaseapp.com",
+  "firestoreDatabaseId": "(default)",
+  "storageBucket": "kronos-flotas.firebasestorage.app",
+  "messagingSenderId": "593128564555",
   "measurementId": "",
-  "oAuthClientId": "1077733042773-k7i8j8fngo6kh8s32phsn3038h7a04rm.apps.googleusercontent.com",
+  "oAuthClientId": "",
   "recaptchaSiteKey": ""
 }
