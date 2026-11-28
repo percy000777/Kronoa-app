@@ -1,4 +1,4 @@
-name: Compilar Apps Nativas KRONOS (Android APK, Windows EXE, iOS)
+name: Compilar Apps Nativas KRONOS (Android APK, Windows EXE)
 
 on:
   workflow_dispatch:
@@ -17,7 +17,6 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '22'
-          cache: 'npm'
 
       - name: Instalar Java 17 (Android Gradle)
         uses: actions/setup-java@v4
@@ -27,7 +26,7 @@ jobs:
 
       - name: Compilar Web Bundle (dist)
         run: |
-          npm ci --legacy-peer-deps
+          npm install --legacy-peer-deps
           npm run build
 
       - name: Configurar Capacitor Android y Permisos de Camara/Linterna
@@ -73,11 +72,10 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '22'
-          cache: 'npm'
 
       - name: Compilar Frontend y Servidor Local para Windows
         run: |
-          npm ci --legacy-peer-deps
+          npm install --legacy-peer-deps
           npm run build
           npx esbuild server.ts --bundle --platform=node --format=cjs --outfile=electron/server.bundle.cjs --external:vite
 
@@ -92,35 +90,3 @@ jobs:
           name: KRONOS-Windows-EXE
           path: |
             release/*.exe
-
-  build-ios-xcode:
-    name: iPhone / iPad (Proyecto iOS Xcode)
-    runs-on: macos-latest
-    steps:
-      - name: Descargar codigo
-        uses: actions/checkout@v4
-
-      - name: Instalar Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-          cache: 'npm'
-
-      - name: Compilar Web Bundle y Agregar Proyecto iOS Capacitor
-        run: |
-          npm ci --legacy-peer-deps
-          npm run build
-          npm install --no-save @capacitor/core @capacitor/cli @capacitor/ios
-          npx cap add ios
-          /usr/libexec/PlistBuddy -c "Add :NSCameraUsageDescription string 'KRONOS usa la camara para escanear codigos de barras y QR de DNI.'" ios/App/App/Info.plist || true
-          npx cap sync ios
-
-      - name: Compilar App iOS (Sin firma Apple Developer)
-        working-directory: ios/App
-        run: xcodebuild -project App.xcodeproj -scheme App -configuration Release -sdk iphoneos CODE_SIGNING_ALLOWED=NO build
-
-      - name: Publicar Proyecto iOS Empaquetado
-        uses: actions/upload-artifact@v4
-        with:
-          name: KRONOS-iOS-Xcode
-          path: ios
