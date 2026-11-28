@@ -62,7 +62,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
   const publicUrl = getPublicShareUrl(sharedAppUrl, customPublicUrl);
   const needsExternalOpen = isInIframe || inAppBrowser;
   const usingAiStudioDomain = isAiStudioUrl(publicUrl || currentHref);
-  const cleanApkUrl = (apkDownloadUrl || '').trim();
+const cleanApkUrl = (apkDownloadUrl || 'https://github.com').trim();
 
   const handleCopyUrl = async () => {
     try {
