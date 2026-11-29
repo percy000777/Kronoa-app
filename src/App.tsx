@@ -432,40 +432,20 @@ export default function App() {
         d.companyOwnerEmail.toLowerCase() === ownerEm
     );
   }, [user, isCreator, activeCompany, driverInvites]);
-
   const visibleBuses = useMemo(() => {
-    if (!user || isCreator) return buses;
+    if (!user) return [];
+    if (isCreator) return buses;
     const userEmail = (user.email || '').toLowerCase();
-    if (isAdmin) {
-      if (!activeCompany) return [];
-      const companyOwner = activeCompany.ownerEmail.toLowerCase();
-      return buses.filter(
-        (b) =>
-          b.companyId === activeCompany.id ||
-          (b.companyOwnerEmail || '').toLowerCase() === companyOwner ||
-          (!b.companyId && (b.creatorEmail || '').toLowerCase() === userEmail)
-      );
-    }
-    if (!myGrant || !myGrant.active) return [];
-    const companyScoped = myGrant.companyId
-      ? buses.filter(
-          (b) =>
-            b.companyId === myGrant.companyId ||
-            (!b.companyId &&
-              Boolean(myGrant.companyOwnerEmail) &&
-              (b.companyOwnerEmail || '').toLowerCase() ===
-                myGrant.companyOwnerEmail!.toLowerCase())
-        )
-      : buses;
-    if (!myGrant.allowedBusIds || myGrant.allowedBusIds.length === 0) {
-      return companyScoped;
-    }
-    return companyScoped.filter(
+    return buses.filter(
       (b) =>
-        myGrant.allowedBusIds.includes(b.id) ||
-        (Boolean(userEmail) && (b.driverEmail || '').toLowerCase() === userEmail)
+        (Boolean(b.ownerUid) && b.ownerUid === user.uid) ||
+        (Boolean(userEmail) &&
+          ((b.driverEmail || '').toLowerCase() === userEmail ||
+            (b.creatorEmail || '').toLowerCase() === userEmail))
     );
-  }, [user, isCreator, isAdmin, activeCompany, myGrant, buses]);
+  }, [user, isCreator, buses]);
+
+ 
 
   const activeBus = useMemo(() => {
     const matched = visibleBuses.find((b) => b.id === activeBusId) || visibleBuses[0];
@@ -509,41 +489,27 @@ export default function App() {
       );
     });
   }, [user, isCreator, isAdmin, activeCompany, visibleBuses, records]);
-
   const isAuthenticatedDriver = useMemo(
-    () => Boolean(user && effectiveRole === 'chofer' && myGrant?.active),
-    [user, effectiveRole, myGrant?.active]
+    () => Boolean(user && !isCreator),
+    [user, isCreator]
   );
-
-  const canCreateBus = effectivePermissions.canManageBuses;
+  
+  const canCreateBus = Boolean(user);
 
   const canEditBus = useCallback(
     (bus: BusUnit) => {
-      if (effectivePermissions.canManageBuses) return true;
-      if (isAuthenticatedDriver || effectiveRole === 'chofer') {
-        return unlockedPinLevel === 'admin';
-      }
-      const userEmail = (user?.email || '').toLowerCase();
-      if (
-        user &&
-        myGrant?.active &&
-        userEmail &&
-        (bus.creatorEmail || '').toLowerCase() === userEmail
-      ) {
-        return true;
-      }
-      return false;
+      if (!user) return false;
+      if (isCreator) return true;
+      const userEmail = (user.email || '').toLowerCase();
+      return (
+        (Boolean(bus.ownerUid) && bus.ownerUid === user.uid) ||
+        (Boolean(userEmail) &&
+          ((bus.driverEmail || '').toLowerCase() === userEmail ||
+            (bus.creatorEmail || '').toLowerCase() === userEmail))
+      );
     },
-    [
-      effectivePermissions.canManageBuses,
-      isAuthenticatedDriver,
-      effectiveRole,
-      user,
-      myGrant,
-      unlockedPinLevel,
-    ]
+    [user, isCreator]
   );
-
   const showToast = useCallback((text: string, tone: 'ok' | 'err' | 'info' = 'info') => {
     setToast({text, tone});
     setTimeout(() => {
@@ -1478,7 +1444,6 @@ export default function App() {
       await setMeta('active_bus_id', taggedBus.id);
     }
   };
-
   const handleSaveBusModal = async (
     data: {
       clientCompany: string;
@@ -1500,13 +1465,8 @@ export default function App() {
   ) => {
     const existing = editingId ? buses.find((b) => b.id === editingId) : undefined;
     const currentUserEmail = (user?.email || '').trim().toLowerCase();
-    const resolvedCompanyId = existing?.companyId || activeCompany?.id || myGrant?.companyId;
-    const resolvedCompanyOwner =
-      existing?.companyOwnerEmail || activeCompany?.ownerEmail || myGrant?.companyOwnerEmail;
-    const newBusId =
-      resolvedCompanyId && !isCreator
-        ? `bus_${sanitizeId(resolvedCompanyId).slice(0, 24)}_${Date.now().toString(36)}`
-        : `bus_${Date.now()}`;
+    const resolvedDriverEmail = (data.driverEmail || currentUserEmail).trim().toLowerCase();
+    const newBusId = `bus_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
 
     const nextBus: BusUnit = {
       id: existing?.id || newBusId,
@@ -1515,10 +1475,8 @@ export default function App() {
       driverName: data.driverName,
       driverDni: data.driverDni ?? existing?.driverDni ?? '',
       driverLicense: data.driverLicense ?? existing?.driverLicense ?? '',
-      driverEmail: data.driverEmail,
+      driverEmail: resolvedDriverEmail,
       creatorEmail: existing?.creatorEmail || currentUserEmail || OWNER_ADMIN_EMAIL,
-      companyId: resolvedCompanyId,
-      companyOwnerEmail: resolvedCompanyOwner,
       ownerUid: existing?.ownerUid || user?.uid || '',
       route: data.route,
       clientCompany: data.clientCompany,
@@ -1533,7 +1491,7 @@ export default function App() {
       spreadsheetTitle: existing?.spreadsheetTitle || '',
       createdAt: existing?.createdAt || new Date().toISOString(),
     };
-
+    
     await persistBusUpdate(nextBus, true);
     showToast(`Bus ${nextBus.plate} guardado correctamente.`, 'ok');
   };
