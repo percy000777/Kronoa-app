@@ -27,6 +27,7 @@ import type {
   CompanyLicense,
   DailyRecord,
   DriverInvite,
+  DriverLicense,
   GaritaSignatures,
   LicenseStatusInfo,
   OwnerDesignation,
@@ -216,6 +217,255 @@ export function computeCompanyLicenseStatus(
     effectiveEndsAtMs,
     inTrial,
   };
+}
+
+export function computeDriverLicenseStatus(
+  license: DriverLicense | null | undefined,
+  nowMs = Date.now()
+): LicenseStatusInfo {
+  if (!license) {
+    return {
+      active: true,
+      status: 'TRIAL',
+      daysRemaining: 7,
+      effectiveEndsAtMs: nowMs + 7 * DAY_MS,
+      inTrial: true,
+    };
+  }
+
+  const effectiveEndsAtMs = Math.max(license.trialEndsAtMs || 0, license.subscriptionEndsAtMs || 0);
+  const diffMs = effectiveEndsAtMs - nowMs;
+  const daysRemaining = Math.max(0, Math.ceil(diffMs / DAY_MS));
+  const inTrial =
+    nowMs <= (license.trialEndsAtMs || 0) &&
+    (license.subscriptionEndsAtMs || 0) <= (license.trialEndsAtMs || 0);
+
+  if (license.manualSuspended) {
+    return {
+      active: false,
+      status: 'SUSPENDED',
+      daysRemaining: 0,
+      effectiveEndsAtMs,
+      inTrial,
+    };
+  }
+
+  if (diffMs <= 0) {
+    return {
+      active: false,
+      status: 'EXPIRED',
+      daysRemaining: 0,
+      effectiveEndsAtMs,
+      inTrial: false,
+    };
+  }
+
+  return {
+    active: true,
+    status: inTrial ? 'TRIAL' : 'ACTIVE',
+    daysRemaining,
+    effectiveEndsAtMs,
+    inTrial,
+  };
+}
+
+function mapDriverLicenseDoc(uid: string, d: Record<string, unknown>): DriverLicense {
+  return {
+    uid: String(d.uid || uid),
+    email: String(d.email || '').toLowerCase(),
+    displayName: String(d.displayName || 'Chofer'),
+    phone: d.phone ? String(d.phone) : undefined,
+    busName: d.busName ? String(d.busName) : undefined,
+    trialStartedAtMs: tsToMs(d.trialStartedAt),
+    trialEndsAtMs: tsToMs(d.trialEndsAt),
+    subscriptionEndsAtMs: tsToMs(d.subscriptionEndsAt),
+    manualSuspended: Boolean(d.manualSuspended),
+    suspensionReason: d.suspensionReason ? String(d.suspensionReason) : undefined,
+    createdAtMs: tsToMs(d.createdAt),
+    updatedAtMs: tsToMs(d.updatedAt),
+  };
+}
+
+export async function ensureDriverTrialOnLogin(
+  user: User,
+  trialDays = 7,
+  busName?: string
+): Promise<DriverLicense | null> {
+  const email = (user.email || '').trim().toLowerCase();
+  if (!email || !user.uid) return null;
+  if (email === OWNER_ADMIN_EMAIL) return null;
+
+  const safeUid = sanitizeId(user.uid);
+  const docRef = doc(db, 'driver_licenses', safeUid);
+
+  try {
+    const snap = await getDoc(docRef);
+    if (snap.exists()) {
+      return mapDriverLicenseDoc(snap.id, snap.data() as Record<string, unknown>);
+    }
+
+    const clampedDays = Math.max(1, Math.min(7, Math.round(Number(trialDays) || 7)));
+    const nowMs = Date.now();
+    const endMs = nowMs + clampedDays * DAY_MS;
+    const cleanName = clampStr(
+      user.displayName || email.split('@')[0] || 'Chofer',
+      80,
+      'Chofer'
+    );
+    const cleanBusName = clampStr(busName || '', 120);
+
+    const payload: Record<string, unknown> = {
+      uid: safeUid,
+      email,
+      displayName: cleanName,
+      trialStartedAt: serverTimestamp(),
+      trialEndsAt: Timestamp.fromMillis(endMs),
+      subscriptionEndsAt: Timestamp.fromMillis(endMs),
+      manualSuspended: false,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+    if (cleanBusName) payload.busName = cleanBusName;
+
+    await setDoc(docRef, payload);
+    return {
+      uid: safeUid,
+      email,
+      displayName: cleanName,
+      busName: cleanBusName || undefined,
+      trialStartedAtMs: nowMs,
+      trialEndsAtMs: endMs,
+      subscriptionEndsAtMs: endMs,
+      manualSuspended: false,
+      createdAtMs: nowMs,
+      updatedAtMs: nowMs,
+    };
+  } catch (error) {
+    console.warn('No se pudo inicializar driver_licenses:', error);
+    return null;
+  }
+}
+
+export function subscribeMyDriverLicense(
+  uid: string,
+  onUpdate: (license: DriverLicense | null) => void,
+  onError?: (err: Error) => void
+): () => void {
+  const safeUid = sanitizeId(uid);
+  const path = `driver_licenses/${safeUid}`;
+  return onSnapshot(
+    doc(db, 'driver_licenses', safeUid),
+    (snap) => {
+      if (!snap.exists()) {
+        onUpdate(null);
+        return;
+      }
+      onUpdate(mapDriverLicenseDoc(snap.id, snap.data() as Record<string, unknown>));
+    },
+    (error) => {
+      const code = (error as {code?: string})?.code;
+      if (code === 'permission-denied') {
+        onUpdate(null);
+        return;
+      }
+      if (onError) onError(error);
+      else handleFirestoreError(error, OperationType.GET, path);
+    }
+  );
+}
+
+export function subscribeAllDriverLicenses(
+  onUpdate: (licenses: DriverLicense[]) => void,
+  onError?: (err: Error) => void
+): () => void {
+  const path = 'driver_licenses';
+  return onSnapshot(
+    collection(db, path),
+    (snapshot) => {
+      const list = snapshot.docs.map((docSnap) =>
+        mapDriverLicenseDoc(docSnap.id, docSnap.data() as Record<string, unknown>)
+      );
+      list.sort((a, b) => (b.updatedAtMs || 0) - (a.updatedAtMs || 0));
+      onUpdate(list);
+    },
+    (error) => {
+      if (onError) onError(error);
+      else handleFirestoreError(error, OperationType.LIST, path);
+    }
+  );
+}
+
+export async function updateMyDriverProfile(
+  uid: string,
+  updates: {displayName?: string; phone?: string; busName?: string}
+): Promise<void> {
+  const safeUid = sanitizeId(uid);
+  const path = `driver_licenses/${safeUid}`;
+  const payload: Record<string, unknown> = {updatedAt: serverTimestamp()};
+  if (updates.displayName !== undefined) {
+    payload.displayName = clampStr(updates.displayName, 80, 'Chofer');
+  }
+  if (updates.phone !== undefined) {
+    payload.phone = clampStr(updates.phone, 24);
+  }
+  if (updates.busName !== undefined) {
+    payload.busName = clampStr(updates.busName, 120);
+  }
+  try {
+    await updateDoc(doc(db, 'driver_licenses', safeUid), payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function grantDriverLicenseDays(
+  license: DriverLicense,
+  extraDays: number
+): Promise<void> {
+  const safeUid = sanitizeId(license.uid);
+  const path = `driver_licenses/${safeUid}`;
+  const baseMs = Math.max(Date.now(), license.subscriptionEndsAtMs || 0, license.trialEndsAtMs || 0);
+  const nextEndMs = baseMs + Math.max(1, Math.round(extraDays)) * DAY_MS;
+  try {
+    await updateDoc(doc(db, 'driver_licenses', safeUid), {
+      subscriptionEndsAt: Timestamp.fromMillis(nextEndMs),
+      manualSuspended: false,
+      suspensionReason: '',
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function toggleDriverLicenseSuspension(
+  license: DriverLicense,
+  suspend: boolean,
+  reason?: string
+): Promise<void> {
+  const safeUid = sanitizeId(license.uid);
+  const path = `driver_licenses/${safeUid}`;
+  try {
+    await updateDoc(doc(db, 'driver_licenses', safeUid), {
+      manualSuspended: suspend,
+      suspensionReason: suspend
+        ? clampStr(reason || 'Cuenta pausada por el proveedor de KRONOS.', 200)
+        : '',
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteDriverLicense(uid: string): Promise<void> {
+  const safeUid = sanitizeId(uid);
+  const path = `driver_licenses/${safeUid}`;
+  try {
+    await deleteDoc(doc(db, 'driver_licenses', safeUid));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
 }
 
 export function computeAllowedEmailsForBus(

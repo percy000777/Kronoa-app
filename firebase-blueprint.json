@@ -827,6 +827,74 @@
         "updatedAt"
       ]
     },
+    "DriverLicense": {
+      "title": "DriverLicense",
+      "description": "Independent driver account with automatic 7-day free trial and Creator-managed renewal.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "email": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 120
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "phone": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "busName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "trialStartedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "trialEndsAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "subscriptionEndsAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "manualSuspended": {
+          "type": "boolean"
+        },
+        "suspensionReason": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "email",
+        "displayName",
+        "trialStartedAt",
+        "trialEndsAt",
+        "subscriptionEndsAt",
+        "manualSuspended",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
     "GaritaSignatureDoc": {
       "title": "GaritaSignatureDoc",
       "description": "Real-time Garita manifest signatures and printed return confirmation per bus and date.",
@@ -946,6 +1014,12 @@
         "$ref": "#/entities/PlatformSettings"
       },
       "description": "Global KRONOS Creator Yape/Plin receiver settings and monthly pricing."
+    },
+    "/driver_licenses/{uid}": {
+      "schema": {
+        "$ref": "#/entities/DriverLicense"
+      },
+      "description": "Independent driver accounts with 7-day automatic free trial and Creator-controlled renewals."
     },
     "/companies/{companyId}": {
       "schema": {

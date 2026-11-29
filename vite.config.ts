@@ -91,6 +91,12 @@ export default defineConfig(() => {
         '@': path.resolve(import.meta.dirname, '.'),
       },
     },
+    server: {
+      hmr: process.env.DISABLE_HMR !== 'true',
+      watch: {
+        ignored: ['**/node_modules/**', '**/dist/**'],
+      },
+    },
     build: {
       rollupOptions: {
         output: {

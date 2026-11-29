@@ -120,6 +120,21 @@ export interface LicenseStatusInfo {
   inTrial: boolean;
 }
 
+export interface DriverLicense {
+  uid: string;
+  email: string;
+  displayName: string;
+  phone?: string;
+  busName?: string;
+  trialStartedAtMs: number;
+  trialEndsAtMs: number;
+  subscriptionEndsAtMs: number;
+  manualSuspended: boolean;
+  suspensionReason?: string;
+  createdAtMs?: number;
+  updatedAtMs?: number;
+}
+
 export interface BusUnit {
   id: string;
   plate: string;

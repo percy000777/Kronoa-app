@@ -266,21 +266,29 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
           workerStatus === 'NUEVO'
             ? 'PERSONAL NUEVO DETECTADO Y REGISTRADO'
             : 'PERSONAL TRABAJANDO REGISTRADO';
-        subMessage = 'Guardado en padrón y caché permanente para no volver a gastar tokens.';
+        subMessage =
+          role === 'chofer'
+            ? 'Guardado en tu lista para próximos escaneos.'
+            : 'Guardado en padrón y caché permanente para no volver a gastar tokens.';
       }
     }
 
-    const tokenLabel = tokenSpent
-      ? 'Consulta única ApisPeru (1 token usado y guardado en caché para siempre)'
-      : `Desde ${
-          resolvedSource === 'roster'
-            ? 'Padrón KRONOS'
-            : resolvedSource === 'local_cache'
-            ? 'Caché Offline del teléfono'
-            : resolvedSource === 'server_cache'
-            ? 'Caché compartida del servidor'
-            : 'Registro manual'
-        } (0 tokens)`;
+    const tokenLabel =
+      role === 'chofer'
+        ? tokenSpent
+          ? 'Nombre encontrado y guardado en tu lista'
+          : 'Guardado en tu dispositivo y en la nube'
+        : tokenSpent
+        ? 'Consulta única ApisPeru (1 token usado y guardado en caché para siempre)'
+        : `Desde ${
+            resolvedSource === 'roster'
+              ? 'Padrón KRONOS'
+              : resolvedSource === 'local_cache'
+              ? 'Caché Offline del teléfono'
+              : resolvedSource === 'server_cache'
+              ? 'Caché compartida del servidor'
+              : 'Registro manual'
+          } (0 tokens)`;
 
     const recordId = `${todayStr}_${timeStr}_${dni}_${Math.random().toString(36).slice(2, 6)}`;
     const record: DailyRecord = {
@@ -347,7 +355,7 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
         fullName: 'CÓDIGO INVÁLIDO',
         message: 'No se detectó un DNI válido de 8 dígitos',
         subMessage: 'Verifica el código de barras/QR o digita los 8 números del DNI.',
-        tokenInfo: '0 tokens consumidos',
+        tokenInfo: role === 'chofer' ? 'Debe tener 8 dígitos' : '0 tokens consumidos',
         time: new Date().toTimeString().slice(0, 8),
       });
       return;
@@ -526,7 +534,7 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
                       : 'bg-emerald-500 text-zinc-950'
                   }`}
                 >
-                  {isDriverView ? 'Cabina Chofer' : 'Flota Empresa'}
+                  {isDriverView ? 'Mi Bus' : 'Flota Empresa'}
                 </span>
                 <span className="font-mono rounded-lg bg-zinc-100 px-2 py-0.5 text-xs font-extrabold tracking-wider text-zinc-950">
                   {activeBus.plate}
@@ -558,7 +566,7 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
                 className="min-h-[36px] inline-flex items-center gap-1.5 rounded-lg bg-amber-400 px-3 py-1 text-[11px] font-extrabold text-zinc-950 hover:bg-amber-300 transition-colors whitespace-nowrap"
               >
                 <FileText className="h-3.5 w-3.5" />
-                <span>Hoja Garita</span>
+                <span>Garita</span>
               </button>
             ) : (
               <span
@@ -587,10 +595,10 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
                     type="button"
                     onClick={() => onOpenEditBus(activeBus)}
                     className="min-h-[36px] inline-flex items-center gap-1 rounded-lg border border-zinc-700 bg-zinc-800/90 px-2.5 py-1 text-[11px] font-semibold text-zinc-200 hover:bg-zinc-700 transition-colors whitespace-nowrap"
-                    title="Editar datos del bus"
+                    title="Configurar nombre y datos del bus"
                   >
                     <Edit3 className="h-3.5 w-3.5" />
-                    <span className="hidden sm:inline">Editar</span>
+                    <span>{isDriverView ? 'Nombre' : 'Editar'}</span>
                   </button>
                 )}
               </>
@@ -598,8 +606,8 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
           </div>
         </div>
 
-        {/* Selector rápido de unidad (oculto para chofer asignado a un solo bus) */}
-        {!isDriverView && (buses.length > 1 || isSingleBusScoped) && (
+        {/* Selector rápido de unidad */}
+        {(buses.length > 1 || (!isDriverView && isSingleBusScoped)) && (
           <div className="flex items-center gap-2.5 border-t border-zinc-800 pt-2.5">
             <label htmlFor="active-bus-select" className="text-[11px] font-bold text-zinc-400 whitespace-nowrap">
               {isSingleBusScoped ? 'Unidad asignada:' : 'Cambiar bus:'}
@@ -654,7 +662,7 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
           })}
         </div>
 
-        {canQuickAdjustStatus && (
+        {canQuickAdjustStatus && !isDriverView && (
           <button
             type="button"
             onClick={() => setShowScanOptions((prev) => !prev)}
@@ -683,7 +691,7 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
       </div>
 
       {/* Opciones avanzadas plegadas por defecto para mantener limpia la pantalla */}
-      {canQuickAdjustStatus && showScanOptions && (
+      {canQuickAdjustStatus && !isDriverView && showScanOptions && (
         <div className="rounded-xl border border-zinc-300/80 bg-white/95 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2.5 shadow-xs">
           <span className="text-[11px] font-semibold text-zinc-600">
             Clasificación al escanear (opcional):
@@ -789,7 +797,7 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
             </div>
           )}
 
-          {(banner.status === 'NO_PERTENECE' || banner.status === 'CESADO') && (() => {
+          {!isDriverView && (banner.status === 'NO_PERTENECE' || banner.status === 'CESADO') && (() => {
             const alertText = encodeURIComponent(
               `*ALERTA CRÍTICA KRONOS*\nEmpresa: ${activeBus.clientCompany}\nEvento: ${banner.message}\nDNI: ${banner.dni}\nPersona: ${banner.fullName}\nHora: ${banner.time} (${todayStr})\nUnidad: ${activeBus.plate} · Chofer: ${activeBus.driverName}\nRuta: ${activeBus.route}\nDetalle: ${banner.subMessage}`
             );
@@ -836,7 +844,7 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
         </div>
       )}
 
-      {/* Modal inline de registro manual único (cuando ApisPeru no está disponible o sin red) */}
+      {/* Modal inline de registro manual único */}
       {manualPrompt && (
         <form
           onSubmit={handleManualSave}
@@ -848,8 +856,10 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
                 Registrar DNI {manualPrompt.dni} por primera vez
               </h3>
               <p className="text-xs text-slate-600">
-                {manualPrompt.errorHint ||
-                  'Ingresa los apellidos y nombres una sola vez; quedará guardado en caché para no gastar tokens nunca más.'}
+                {isDriverView
+                  ? 'Escribe los apellidos y nombres una sola vez para guardarlo en tu lista.'
+                  : manualPrompt.errorHint ||
+                    'Ingresa los apellidos y nombres una sola vez; quedará guardado en caché para no gastar tokens nunca más.'}
               </p>
             </div>
             <button
@@ -1131,6 +1141,7 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
       <ThunderAlertOverlay
         alert={thunderAlert}
         whatsappOwnerPhone={sheetConfig.whatsappOwnerPhone}
+        hideWhatsapp={isDriverView}
         onReplayThunder={() => {
           if (thunderAlert) {
             triggerScanFeedback(thunderAlert.status, 'salida_bus');

@@ -136,8 +136,8 @@ async function isAuthorizedKronosUser(
   verified: VerifiedFirebaseUser,
   idToken: string
 ): Promise<{allowed: boolean; isCreator: boolean; isDriver: boolean}> {
-  if (!verified.emailVerified) return {allowed: false, isCreator: false, isDriver: false};
   if (verified.email === CREATOR_ADMIN_EMAIL) {
+    if (!verified.emailVerified) return {allowed: false, isCreator: false, isDriver: false};
     return {allowed: true, isCreator: true, isDriver: false};
   }
 
@@ -153,96 +153,38 @@ async function isAuthorizedKronosUser(
     projectId
   )}/databases/${encodeURIComponent(firestoreDatabaseId)}/documents`;
 
-  const grantId = sanitizeFirestoreId(`grant_${verified.email}`);
-
-  const [adminDoc, ownerDoc, grantDoc] = await Promise.all([
+  const safeUid = sanitizeFirestoreId(verified.uid);
+  const [driverLicDoc, adminDoc, ownerDoc] = await Promise.all([
+    fetchFirestoreDocWithToken(baseUrl, `driver_licenses/${encodeURIComponent(safeUid)}`, idToken),
     fetchFirestoreDocWithToken(baseUrl, `admins/${encodeURIComponent(verified.uid)}`, idToken),
     fetchFirestoreDocWithToken(baseUrl, 'owner_designation/primary', idToken),
-    fetchFirestoreDocWithToken(baseUrl, `access_grants/${encodeURIComponent(grantId)}`, idToken),
   ]);
 
   let allowed = false;
   let isDriver = false;
-  let companyIdToCheck = '';
 
-  if (adminDoc.exists) {
+  if (adminDoc.exists && verified.emailVerified) {
     allowed = true;
   } else if (
+    verified.emailVerified &&
     ownerDoc.exists &&
     String(ownerDoc.fields?.ownerEmail?.stringValue || '').toLowerCase() === verified.email
   ) {
     allowed = true;
-  } else if (grantDoc.exists && grantDoc.fields?.active?.booleanValue === true) {
-    allowed = true;
-    isDriver = String(grantDoc.fields?.role?.stringValue || '') === 'chofer';
-    companyIdToCheck = String(grantDoc.fields?.companyId?.stringValue || '').trim();
+  } else if (driverLicDoc.exists) {
+    allowed = isFirestoreCompanyActive(driverLicDoc.fields);
+    isDriver = true;
   } else {
-    // Check if user is a licensed Company Owner, company member, access grant holder, or assigned bus driver
+    // Fallback for newly signed-in drivers with buses before driver_licenses doc finishes syncing
     try {
-      const runFirestoreQuery = async (structuredQuery: Record<string, unknown>) => {
-        const qRes = await fetch(`${baseUrl}:runQuery`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${idToken}`,
-          },
-          body: JSON.stringify({structuredQuery}),
-          signal: AbortSignal.timeout(6000),
-        });
-        if (!qRes.ok) return [] as Array<{document?: {name?: string; fields?: Record<string, any>}}>;
-        const rows = (await qRes.json()) as Array<{
-          document?: {name?: string; fields?: Record<string, any>};
-        }>;
-        return Array.isArray(rows) ? rows : [];
-      };
-
-      const [companyOwnerRows, companyMemberRows, grantRows, busDriverRows, busAllowedRows] =
-        await Promise.all([
-          runFirestoreQuery({
-            from: [{collectionId: 'companies'}],
-            where: {
-              fieldFilter: {
-                field: {fieldPath: 'ownerEmail'},
-                op: 'EQUAL',
-                value: {stringValue: verified.email},
-              },
-            },
-            limit: 1,
-          }),
-          runFirestoreQuery({
-            from: [{collectionId: 'companies'}],
-            where: {
-              fieldFilter: {
-                field: {fieldPath: 'memberEmails'},
-                op: 'ARRAY_CONTAINS',
-                value: {stringValue: verified.email},
-              },
-            },
-            limit: 1,
-          }),
-          runFirestoreQuery({
-            from: [{collectionId: 'access_grants'}],
-            where: {
-              fieldFilter: {
-                field: {fieldPath: 'email'},
-                op: 'EQUAL',
-                value: {stringValue: verified.email},
-              },
-            },
-            limit: 3,
-          }),
-          runFirestoreQuery({
-            from: [{collectionId: 'buses'}],
-            where: {
-              fieldFilter: {
-                field: {fieldPath: 'driverEmail'},
-                op: 'EQUAL',
-                value: {stringValue: verified.email},
-              },
-            },
-            limit: 1,
-          }),
-          runFirestoreQuery({
+      const qRes = await fetch(`${baseUrl}:runQuery`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
+        body: JSON.stringify({
+          structuredQuery: {
             from: [{collectionId: 'buses'}],
             where: {
               fieldFilter: {
@@ -252,51 +194,19 @@ async function isAuthorizedKronosUser(
               },
             },
             limit: 1,
-          }),
-        ]);
-
-      const matchedCompany =
-        companyOwnerRows.find((r) => Boolean(r.document)) ||
-        companyMemberRows.find((r) => Boolean(r.document));
-      if (matchedCompany?.document) {
-        allowed = isFirestoreCompanyActive(matchedCompany.document.fields);
-      }
-
-      if (!allowed) {
-        const activeGrant = grantRows.find(
-          (r) => r.document?.fields?.active?.booleanValue === true
-        );
-        if (activeGrant?.document?.fields) {
-          allowed = true;
-          isDriver = String(activeGrant.document.fields.role?.stringValue || '') === 'chofer';
-          companyIdToCheck = String(activeGrant.document.fields.companyId?.stringValue || '').trim();
-        }
-      }
-
-      if (!allowed) {
-        const matchedBus =
-          busDriverRows.find((r) => Boolean(r.document)) ||
-          busAllowedRows.find((r) => Boolean(r.document));
-        if (matchedBus?.document?.fields) {
+          },
+        }),
+        signal: AbortSignal.timeout(6000),
+      });
+      if (qRes.ok) {
+        const rows = (await qRes.json()) as Array<{document?: unknown}>;
+        if (Array.isArray(rows) && rows.some((r) => Boolean(r.document))) {
           allowed = true;
           isDriver = true;
-          companyIdToCheck = String(matchedBus.document.fields.companyId?.stringValue || '').trim();
         }
       }
     } catch {
       // ignore query failure
-    }
-  }
-
-  // Enforce active/non-suspended company license for drivers/supervisors too
-  if (allowed && companyIdToCheck) {
-    const compDoc = await fetchFirestoreDocWithToken(
-      baseUrl,
-      `companies/${encodeURIComponent(companyIdToCheck)}`,
-      idToken
-    );
-    if (compDoc.exists && !isFirestoreCompanyActive(compDoc.fields)) {
-      allowed = false;
     }
   }
 
@@ -494,6 +404,56 @@ async function startServer() {
   app.use(compression());
   app.use(express.json({limit: '8mb'}));
 
+  // CORS for Capacitor Android/iOS APK + Web origins
+  app.use((req, res, next) => {
+    const origin = String(req.headers.origin || '').trim();
+    const allowedOrigin =
+      !origin ||
+      origin === 'https://localhost' ||
+      origin === 'http://localhost' ||
+      origin.startsWith('http://localhost:') ||
+      origin.startsWith('https://localhost:') ||
+      origin.startsWith('http://127.0.0.1:') ||
+      origin === 'capacitor://localhost' ||
+      origin === 'ionic://localhost' ||
+      origin.endsWith('.onrender.com') ||
+      origin.endsWith('.run.app');
+    if (allowedOrigin && origin) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Vary', 'Origin');
+      res.setHeader('Access-Control-Allow-Methods', 'GET,POST,OPTIONS');
+      res.setHeader(
+        'Access-Control-Allow-Headers',
+        'Content-Type,Authorization,x-kronos-apikey,x-krono-apikey'
+      );
+    }
+    if (req.method === 'OPTIONS') {
+      res.status(204).end();
+      return;
+    }
+    next();
+  });
+
+  // Play Store TWA Digital Asset Links
+  app.get('/.well-known/assetlinks.json', (_req, res) => {
+    const pkg = String(process.env.ANDROID_TWA_PACKAGE || 'com.kronos.flotas').trim();
+    const rawFps = String(process.env.ANDROID_TWA_SHA256_FINGERPRINTS || '').trim();
+    const fingerprints = rawFps
+      ? rawFps.split(',').map((s) => s.trim()).filter(Boolean)
+      : [];
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.json([
+      {
+        relation: ['delegate_permission/common.handle_all_urls'],
+        target: {
+          namespace: 'android_app',
+          package_name: pkg,
+          sha256_cert_fingerprints: fingerprints,
+        },
+      },
+    ]);
+  });
+
   const getApisPeruToken = (): string => {
     const candidates = [
       process.env.APISPERU_TOKEN,
@@ -541,6 +501,7 @@ async function startServer() {
       sharedAppUrl,
       customPublicUrl: customDomainRaw,
       aiStudioUrl,
+      apkDownloadUrl: 'https://github.com/percy000777/Kronoa-app/releases/latest/download/KRONOS-Android.apk',
       isRenderHosted: Boolean(process.env.RENDER_EXTERNAL_URL || process.env.RENDER),
     });
   });

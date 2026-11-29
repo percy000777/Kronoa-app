@@ -29,6 +29,7 @@ import type {
   PlatformSettingsConfig,
 } from '../types';
 import {
+  apiUrl,
   getPublicShareUrl,
   getRoleShareUrl,
   isAiStudioUrl,

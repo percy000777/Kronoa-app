@@ -35,7 +35,7 @@ import type {
   SheetConfig,
   UserRole,
 } from '../types';
-import {getPublicShareUrl, getRoleShareUrl, isPrivateDevPreview} from '../utils/appUrls';
+import {apiUrl, getPublicShareUrl, getRoleShareUrl, isPrivateDevPreview} from '../utils/appUrls';
 import {AccessControlSection} from './AccessControlSection';
 import {CompanyLicensesPanel} from './CompanyLicensesPanel';
 import {KronosTourSimulator} from './KronosTourSimulator';
@@ -203,7 +203,7 @@ export const ConfigGuideTab: React.FC<ConfigGuideTabProps> = ({
   };
 
   useEffect(() => {
-    fetch('/api/health')
+    fetch(apiUrl('/api/health'))
       .then((r) => r.json())
       .then((d: {apisperuConfigured?: boolean; sharedAppUrl?: string; customPublicUrl?: string}) => {
         setApisPeruConfigured(Boolean(d.apisperuConfigured));
@@ -212,7 +212,7 @@ export const ConfigGuideTab: React.FC<ConfigGuideTabProps> = ({
       })
       .catch(() => setApisPeruConfigured(null));
 
-    fetch('/api/pin/meta')
+    fetch(apiUrl('/api/pin/meta'))
       .then((r) => r.json())
       .then((d: {configuredBusPinIds?: string[]}) => {
         if (Array.isArray(d.configuredBusPinIds)) {
@@ -263,7 +263,7 @@ export const ConfigGuideTab: React.FC<ConfigGuideTabProps> = ({
     setRoleUnlockErr(null);
     setVerifyingRolePin(true);
     try {
-      const res = await fetch('/api/pin/verify', {
+      const res = await fetch(apiUrl('/api/pin/verify'), {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({pin: roleUnlockPin, requiredLevel: 'admin'}),
@@ -295,7 +295,7 @@ export const ConfigGuideTab: React.FC<ConfigGuideTabProps> = ({
     e.preventDefault();
     setPinMsg(null);
     try {
-      const res = await fetch('/api/pin/update', {
+      const res = await fetch(apiUrl('/api/pin/update'), {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({
@@ -348,7 +348,7 @@ export const ConfigGuideTab: React.FC<ConfigGuideTabProps> = ({
       const idToken = await auth.currentUser?.getIdToken().catch(() => '');
       const headers: Record<string, string> = {};
       if (idToken) headers.Authorization = `Bearer ${idToken}`;
-      const res = await fetch(`/api/dni/${cleaned}?refresh=1`, {headers});
+      const res = await fetch(apiUrl(`/api/dni/${cleaned}?refresh=1`), {headers});
       const data = (await res.json()) as {
         found?: boolean;
         error?: string;

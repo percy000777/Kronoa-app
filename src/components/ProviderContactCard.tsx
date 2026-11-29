@@ -14,7 +14,7 @@ interface ProviderContactCardProps {
   platformSettings: PlatformSettingsConfig;
   userEmail?: string | null;
   companyName?: string | null;
-  context: 'expired' | 'pending' | 'expiring';
+  context: 'expired' | 'pending' | 'expiring' | 'upgrade';
   daysRemaining?: number;
   compact?: boolean;
 }
@@ -38,7 +38,7 @@ export const ProviderContactCard: React.FC<ProviderContactCardProps> = ({
 }) => {
   const [copied, setCopied] = useState(false);
 
-  const providerName = platformSettings.providerName?.trim() || 'Proveedor Oficial KRONOS';
+  const providerName = platformSettings.providerName?.trim() || 'Desarrollador KRONOS';
   const providerEmail = (platformSettings.providerEmail || OWNER_ADMIN_EMAIL).trim().toLowerCase();
   const waDigits = normalizeWaPhone(platformSettings.providerWhatsapp);
 
@@ -47,27 +47,31 @@ export const ProviderContactCard: React.FC<ProviderContactCardProps> = ({
 
   const messageText =
     context === 'expired'
-      ? `Hola ${providerName}, mi período de acceso en KRONOS${
+      ? `Hola ${providerName}, terminaron mis 7 días gratis en KRONOS${
           cleanCompany ? ` (${cleanCompany})` : ''
-        } ha finalizado. Solicito renovar mi acceso.\n\nCorreo Gmail: ${cleanEmail}`
+        }. Quiero actualizar mi plan para seguir usando la app.\n\nMi correo: ${cleanEmail}`
       : context === 'expiring'
-      ? `Hola ${providerName}, mi acceso en KRONOS${
+      ? `Hola ${providerName}, mi plan en KRONOS${
           cleanCompany ? ` (${cleanCompany})` : ''
-        } vence en ${daysRemaining} día(s). Deseo coordinar la renovación.\n\nCorreo Gmail: ${cleanEmail}`
-      : `Hola ${providerName}, acabo de iniciar sesión en KRONOS con mi Gmail (${cleanEmail})${
-          cleanCompany ? ` para la empresa ${cleanCompany}` : ''
-        }. Solicito autorización de acceso por 7 días.`;
+        } vence en ${daysRemaining} día(s). Quiero renovarlo.\n\nMi correo: ${cleanEmail}`
+      : context === 'upgrade'
+      ? `Hola ${providerName}, estoy usando KRONOS${
+          cleanCompany ? ` (${cleanCompany})` : ''
+        } y quiero actualizar mi plan.\n\nMi correo: ${cleanEmail}`
+      : `Hola ${providerName}, acabo de ingresar a KRONOS con mi correo (${cleanEmail})${
+          cleanCompany ? ` para el bus ${cleanCompany}` : ''
+        }.`;
 
   const whatsappHref = waDigits
     ? `https://wa.me/${waDigits}?text=${encodeURIComponent(messageText)}`
-    : `https://wa.me/?text=${encodeURIComponent(`${messageText}\nProveedor: ${providerEmail}`)}`;
+    : `https://wa.me/?text=${encodeURIComponent(`${messageText}\nDesarrollador: ${providerEmail}`)}`;
 
   const mailSubject =
     context === 'expired'
-      ? `KRONOS - Renovación de Acceso (${cleanCompany || cleanEmail})`
+      ? `KRONOS - Actualizar mi plan (${cleanCompany || cleanEmail})`
       : context === 'expiring'
-      ? `KRONOS - Renovar antes de vencer (${cleanCompany || cleanEmail})`
-      : `KRONOS - Solicitud de Acceso 7 Días (${cleanEmail})`;
+      ? `KRONOS - Renovar mi plan (${cleanCompany || cleanEmail})`
+      : `KRONOS - Consulta de plan (${cleanEmail})`;
 
   const mailtoHref = `mailto:${encodeURIComponent(providerEmail)}?subject=${encodeURIComponent(
     mailSubject
@@ -76,7 +80,7 @@ export const ProviderContactCard: React.FC<ProviderContactCardProps> = ({
   const handleCopy = async () => {
     try {
       await navigator.clipboard.writeText(
-        `${messageText}\nContacto Proveedor: ${providerEmail}${
+        `${messageText}\nContacto Desarrollador: ${providerEmail}${
           platformSettings.providerWhatsapp ? ` · WhatsApp: ${platformSettings.providerWhatsapp}` : ''
         }`
       );
@@ -94,24 +98,24 @@ export const ProviderContactCard: React.FC<ProviderContactCardProps> = ({
           href={whatsappHref}
           target="_blank"
           rel="noopener noreferrer"
-          className="min-h-[38px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-1.5 text-xs font-extrabold text-white hover:bg-emerald-700 whitespace-nowrap shrink-0"
+          className="min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-extrabold text-white hover:bg-emerald-700 whitespace-nowrap shrink-0"
         >
           <MessageCircle className="h-3.5 w-3.5 shrink-0" />
-          <span>WhatsApp Proveedor</span>
+          <span>WhatsApp al Desarrollador</span>
         </a>
         <a
           href={mailtoHref}
-          className="min-h-[38px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-zinc-300 bg-white px-3 py-1.5 text-xs font-bold text-zinc-900 hover:bg-zinc-100 whitespace-nowrap shrink-0"
+          className="min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-zinc-300 bg-white px-3.5 py-2 text-xs font-bold text-zinc-900 hover:bg-zinc-100 whitespace-nowrap shrink-0"
         >
           <Mail className="h-3.5 w-3.5 shrink-0" />
-          <span>Enviar Gmail</span>
+          <span>Escribir por Gmail</span>
         </a>
       </div>
     );
   }
 
   return (
-    <div className="rounded-2xl border border-emerald-200 bg-emerald-50/75 p-4 text-left space-y-3">
+    <div className="rounded-2xl border border-emerald-200 bg-emerald-50/80 p-4 text-left space-y-3">
       <div className="flex items-start justify-between gap-2">
         <div className="flex items-center gap-2.5 min-w-0">
           <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-600 text-white">
@@ -119,7 +123,7 @@ export const ProviderContactCard: React.FC<ProviderContactCardProps> = ({
           </div>
           <div className="min-w-0">
             <div className="text-xs font-extrabold text-zinc-950 truncate">
-              Comunicarse con el Proveedor
+              Hablar con el Desarrollador
             </div>
             <div className="text-[11px] text-zinc-700 truncate">
               {providerName} · <span className="font-mono">{providerEmail}</span>
@@ -128,7 +132,7 @@ export const ProviderContactCard: React.FC<ProviderContactCardProps> = ({
         </div>
         <span className="inline-flex items-center gap-1 rounded-md bg-white border border-emerald-200 px-2 py-0.5 text-[10px] font-bold text-emerald-800 shrink-0">
           <ShieldCheck className="h-3 w-3" />
-          <span>Soporte Directo</span>
+          <span>Atención Directa</span>
         </span>
       </div>
 
@@ -140,7 +144,7 @@ export const ProviderContactCard: React.FC<ProviderContactCardProps> = ({
           className="min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-xs font-extrabold text-white shadow-xs hover:bg-emerald-700 transition-colors whitespace-nowrap"
         >
           <MessageCircle className="h-4 w-4 shrink-0" />
-          <span>{waDigits ? 'WhatsApp al Proveedor' : 'Enviar por WhatsApp'}</span>
+          <span>{waDigits ? 'WhatsApp al Desarrollador' : 'Enviar por WhatsApp'}</span>
         </a>
 
         <a
@@ -164,7 +168,7 @@ export const ProviderContactCard: React.FC<ProviderContactCardProps> = ({
           className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-white px-2.5 py-1 text-[11px] font-bold text-emerald-900 hover:bg-emerald-100 whitespace-nowrap shrink-0"
         >
           {copied ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
-          <span>{copied ? 'Solicitud copiada' : 'Copiar mensaje'}</span>
+          <span>{copied ? 'Mensaje copiado' : 'Copiar mensaje'}</span>
         </button>
       </div>
     </div>

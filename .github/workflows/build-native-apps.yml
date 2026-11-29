@@ -11,6 +11,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       WEB_CLIENT_ID: 593128564555-tl68kft2vq9p88isglfddmnilfg7avai.apps.googleusercontent.com
+      VITE_KRONOS_API_BASE_URL: https://kronoa-app.onrender.com
     steps:
       - name: Descargar codigo
         uses: actions/checkout@v4
@@ -33,10 +34,10 @@ jobs:
           node -e "const fs=require('fs');const id=process.env.WEB_CLIENT_ID;let c=fs.existsSync('capacitor.config.json')?JSON.parse(fs.readFileSync('capacitor.config.json','utf8')):{};c.appId=c.appId||'com.kronos.flotas';c.appName=c.appName||'KRONOS';c.webDir='dist';c.plugins=c.plugins||{};c.plugins.GoogleAuth={scopes:['profile','email'],serverClientId:id,forceCodeForRefreshToken:true};fs.writeFileSync('capacitor.config.json',JSON.stringify(c,null,2));if(fs.existsSync('capacitor.config.ts'))fs.unlinkSync('capacitor.config.ts');"
           npm run build
 
-      - name: Configurar Capacitor Android, Permisos y Google Sign-In Nativo
+      - name: Configurar Capacitor Android, Permisos, Iconos y Google Sign-In Nativo
         run: |
           npx cap add android
-          node -e "const fs=require('fs');const mp='android/app/src/main/AndroidManifest.xml';let x=fs.readFileSync(mp,'utf8');['CAMERA','FLASHLIGHT','ACCESS_NETWORK_STATE'].forEach(p=>{const t='<uses-permission android:name=\"android.permission.'+p+'\" />';if(!x.includes(t))x=x.replace('<uses-permission android:name=\"android.permission.INTERNET\" />','<uses-permission android:name=\"android.permission.INTERNET\" />\n    '+t);});fs.writeFileSync(mp,x);const sp='android/app/src/main/res/values/strings.xml';if(fs.existsSync(sp)){let s=fs.readFileSync(sp,'utf8');if(!s.includes('server_client_id')){s=s.replace('</resources>','    <string name=\"server_client_id\">'+process.env.WEB_CLIENT_ID+'</string>\n</resources>');fs.writeFileSync(sp,s);}}"
+          node -e "const fs=require('fs'),path=require('path');const mp='android/app/src/main/AndroidManifest.xml';let x=fs.readFileSync(mp,'utf8');['CAMERA','FLASHLIGHT','RECORD_AUDIO','ACCESS_NETWORK_STATE'].forEach(p=>{const t='<uses-permission android:name=\"android.permission.'+p+'\" />';if(!x.includes(t))x=x.replace('<uses-permission android:name=\"android.permission.INTERNET\" />','<uses-permission android:name=\"android.permission.INTERNET\" />\n    '+t);});if(!x.includes('android.hardware.camera')){x=x.replace('<application','<uses-feature android:name=\"android.hardware.camera\" android:required=\"false\" />\n    <application');}fs.writeFileSync(mp,x);const sp='android/app/src/main/res/values/strings.xml';if(fs.existsSync(sp)){let s=fs.readFileSync(sp,'utf8');if(!s.includes('server_client_id')){s=s.replace('</resources>','    <string name=\"server_client_id\">'+process.env.WEB_CLIENT_ID+'</string>\n</resources>');fs.writeFileSync(sp,s);}}['mipmap-mdpi','mipmap-hdpi','mipmap-xhdpi','mipmap-xxhdpi','mipmap-xxxhdpi'].forEach(d=>{const dir='android/app/src/main/res/'+d;if(fs.existsSync(dir)){if(fs.existsSync('public/kronos-icon-192.png'))fs.copyFileSync('public/kronos-icon-192.png',path.join(dir,'ic_launcher.png'));if(fs.existsSync('public/kronos-icon-512.png'))fs.copyFileSync('public/kronos-icon-512.png',path.join(dir,'ic_launcher_foreground.png'));if(fs.existsSync('public/kronos-icon-maskable-192.png'))fs.copyFileSync('public/kronos-icon-maskable-192.png',path.join(dir,'ic_launcher_round.png'));}});"
           npx cap sync android
 
       - name: Compilar APK Instalable

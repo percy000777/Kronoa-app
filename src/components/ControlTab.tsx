@@ -21,6 +21,7 @@ import type {
   RosterMember,
   UserRole,
 } from '../types';
+import {apiUrl} from '../utils/appUrls';
 
 interface ControlTabProps {
   role: UserRole;
@@ -560,7 +561,7 @@ export const ControlTab: React.FC<ControlTabProps> = ({
                   <Lock className="h-3.5 w-3.5 text-amber-400" />
                   <span>Solo Bus {activeBus.plate}</span>
                 </span>
-              ) : (
+              ) : buses.length > 1 ? (
                 <div className="inline-flex rounded-xl bg-slate-100 p-1">
                   <button
                     type="button"
@@ -585,6 +586,10 @@ export const ControlTab: React.FC<ControlTabProps> = ({
                     Todos ({buses.length})
                   </button>
                 </div>
+              ) : (
+                <span className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-3 py-2 text-xs font-bold text-white">
+                  <span>Bus {activeBus.plate}</span>
+                </span>
               )
             )}
           </div>
@@ -760,6 +765,17 @@ export const ControlTab: React.FC<ControlTabProps> = ({
                 </button>
               </div>
             )
+          ) : isAuthenticatedDriver ? (
+            <div className="rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="flex items-center gap-2 text-emerald-950">
+                <span className="h-2 w-2 rounded-full bg-emerald-600 animate-pulse shrink-0" />
+                <span>
+                  <strong>{activeBus.clientCompany}</strong> · Bus{' '}
+                  <span className="font-mono font-bold">{activeBus.plate}</span> · Actualizado en
+                  tiempo real
+                </span>
+              </div>
+            </div>
           ) : (
             <div className="rounded-2xl border border-slate-200 bg-slate-50 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
               <div className="flex flex-wrap items-center gap-2">

@@ -16,6 +16,7 @@ export interface ThunderAlertData {
 interface ThunderAlertOverlayProps {
   alert: ThunderAlertData | null;
   whatsappOwnerPhone?: string;
+  hideWhatsapp?: boolean;
   onReplayThunder: () => void;
   onDismiss: () => void;
 }
@@ -23,6 +24,7 @@ interface ThunderAlertOverlayProps {
 export const ThunderAlertOverlay: React.FC<ThunderAlertOverlayProps> = ({
   alert,
   whatsappOwnerPhone,
+  hideWhatsapp = false,
   onReplayThunder,
   onDismiss,
 }) => {
@@ -135,16 +137,18 @@ export const ThunderAlertOverlay: React.FC<ThunderAlertOverlayProps> = ({
           <div className="text-xs text-red-200/90">Empresa: {alert.company}</div>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-          <a
-            href={waHref}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="min-h-[46px] inline-flex items-center justify-center gap-2 rounded-xl bg-white px-4 py-2.5 text-xs font-extrabold text-zinc-950 hover:bg-zinc-200 transition-colors"
-          >
-            <MessageCircle className="h-4 w-4 text-emerald-700 shrink-0" />
-            <span>Alertar al Dueño</span>
-          </a>
+        <div className={`grid grid-cols-1 gap-2.5 ${hideWhatsapp ? '' : 'sm:grid-cols-2'}`}>
+          {!hideWhatsapp && (
+            <a
+              href={waHref}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="min-h-[46px] inline-flex items-center justify-center gap-2 rounded-xl bg-white px-4 py-2.5 text-xs font-extrabold text-zinc-950 hover:bg-zinc-200 transition-colors"
+            >
+              <MessageCircle className="h-4 w-4 text-emerald-700 shrink-0" />
+              <span>Alertar al Dueño</span>
+            </a>
+          )}
 
           <button
             type="button"

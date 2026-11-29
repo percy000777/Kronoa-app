@@ -46,6 +46,7 @@ interface GaritaTabProps {
   signatures: GaritaSignatures;
   makeConfigured?: boolean;
   canEditBusDetails?: boolean;
+  isDriverSimple?: boolean;
   onUpdateGaritaPhone: (phone: string) => void;
   onUpdateBusDetails: (patch: Partial<BusUnit>) => Promise<void>;
   onSaveSignature: (party: 'driver' | 'garita', sig: GaritaPartySignature) => Promise<void>;
@@ -77,6 +78,7 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
   signatures,
   makeConfigured = false,
   canEditBusDetails = true,
+  isDriverSimple = false,
   onUpdateGaritaPhone,
   onUpdateBusDetails,
   onSaveSignature,
@@ -87,6 +89,9 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
   const [signingParty, setSigningParty] = useState<'driver' | 'garita' | null>(null);
   const [sendingMake, setSendingMake] = useState(false);
   const [showMetaEditor, setShowMetaEditor] = useState(false);
+  const [showReturnSection, setShowReturnSection] = useState(
+    !isDriverSimple || Boolean(signatures.returnReceipt)
+  );
   const [savingMeta, setSavingMeta] = useState(false);
 
   // Devolución y Conformidad de Garita (Hoja Impresa o Digital Firmada)
@@ -412,7 +417,9 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
 
     exportGaritaToPdf(garitaRows, trip, todayStr, signatures);
     onNotify?.(
-      'PDF descargado en tu dispositivo. Adjunta el archivo descargado en el chat de WhatsApp de Garita.',
+      isDriverSimple
+        ? 'PDF de Garita descargado en tu dispositivo.'
+        : 'PDF descargado en tu dispositivo. Adjunta el archivo descargado en el chat de WhatsApp de Garita.',
       'info'
     );
   };
@@ -443,7 +450,9 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
 
     exportGaritaToExcel(garitaRows, trip, todayStr, signatures);
     onNotify?.(
-      'Excel (.xls) descargado. Adjunta el archivo descargado en WhatsApp para enviarlo al Dueño o Garita.',
+      isDriverSimple
+        ? 'Excel (.xls) de Garita descargado en tu dispositivo.'
+        : 'Excel (.xls) descargado. Adjunta el archivo descargado en WhatsApp para enviarlo al Dueño o Garita.',
       'info'
     );
   };
@@ -476,7 +485,9 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
               Hoja de Garita Firmada
             </h2>
             <p className="text-xs text-slate-300">
-              Incluye Chofer (DNI/Licencia), RUC, Placa, Día/Hora, Ruta, Garita y Firmas Digitales.
+              {isDriverSimple
+                ? 'Lista de pasajeros lista para exportar en PDF, Excel, imprimir y firmar en garita.'
+                : 'Incluye Chofer (DNI/Licencia), RUC, Placa, Día/Hora, Ruta, Garita y Firmas Digitales.'}
             </p>
           </div>
 
@@ -721,66 +732,107 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
           )}
         </div>
 
-        {/* Bloque Envío Digital a Garita vía WhatsApp / Make */}
-        <div className="border-t border-slate-100 pt-3 grid grid-cols-1 gap-2.5 md:grid-cols-12 items-end">
-          <label className="md:col-span-4 block">
-            <span className="text-[11px] font-bold text-slate-600">
-              WhatsApp de Garita / Vigilancia (opcional)
-            </span>
-            <input
-              type="tel"
-              value={garitaPhone}
-              onChange={(e) => onUpdateGaritaPhone(e.target.value)}
-              placeholder="Ej. 987654321"
-              className="mt-1 min-h-[42px] w-full rounded-xl border border-slate-300 px-3 font-mono text-xs text-slate-900 focus:border-emerald-600 focus:outline-none"
-            />
-          </label>
-
-          <div className="md:col-span-8 grid grid-cols-1 gap-2 sm:grid-cols-3">
-            <a
-              href={garitaWaHref}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="min-h-[42px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-bold text-white hover:bg-emerald-700 transition-colors"
-            >
-              <MessageCircle className="h-4 w-4 shrink-0" />
-              <span>Enviar Lista WhatsApp</span>
-            </a>
-
-            <button
-              type="button"
-              onClick={handleSharePdfWhatsApp}
-              className="min-h-[42px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-emerald-600 bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-900 hover:bg-emerald-100 transition-colors"
-            >
-              <Send className="h-4 w-4 shrink-0" />
-              <span>Enviar PDF</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={handleShareExcelWhatsApp}
-              className="min-h-[42px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-teal-600 bg-teal-50 px-3 py-2 text-xs font-bold text-teal-900 hover:bg-teal-100 transition-colors"
-            >
-              <FileSpreadsheet className="h-4 w-4 shrink-0" />
-              <span>Enviar Excel</span>
-            </button>
-
-            {onSendGaritaToMake && makeConfigured && (
+        {/* Bloque Envío Digital a Garita vía WhatsApp / Make (solo Creador) o Compartir PDF/Excel (Chofer) */}
+        {isDriverSimple ? (
+          <div className="border-t border-slate-100 pt-3 flex flex-wrap items-center justify-between gap-2">
+            <div className="grid grid-cols-2 gap-2 w-full sm:w-auto sm:flex sm:items-center">
               <button
                 type="button"
-                onClick={handleTriggerMake}
-                disabled={sendingMake || !isOnline}
-                className="min-h-[42px] sm:col-span-3 inline-flex items-center justify-center gap-1.5 rounded-xl border border-blue-200 bg-blue-50 px-3 py-2 text-xs font-bold text-blue-900 hover:bg-blue-100 disabled:opacity-50 transition-colors"
-                title="Enviar manifiesto firmado a Make / Bot automático"
+                onClick={handleSharePdfWhatsApp}
+                className="min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-emerald-600 bg-emerald-50 px-3.5 py-2 text-xs font-bold text-emerald-900 hover:bg-emerald-100 transition-colors"
               >
-                <Webhook className="h-4 w-4 shrink-0" />
-                <span>{sendingMake ? 'Enviando...' : 'Enviar a Make'}</span>
+                <Send className="h-4 w-4 shrink-0" />
+                <span>Compartir PDF</span>
               </button>
-            )}
+
+              <button
+                type="button"
+                onClick={handleShareExcelWhatsApp}
+                className="min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-teal-600 bg-teal-50 px-3.5 py-2 text-xs font-bold text-teal-900 hover:bg-teal-100 transition-colors"
+              >
+                <FileSpreadsheet className="h-4 w-4 shrink-0" />
+                <span>Compartir Excel</span>
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setShowReturnSection((v) => !v)}
+              className="min-h-[40px] w-full sm:w-auto inline-flex items-center justify-between gap-2 rounded-xl border border-slate-300 bg-slate-50 px-3.5 py-2 text-xs font-bold text-slate-800 hover:bg-slate-100"
+            >
+              <span className="inline-flex items-center gap-1.5">
+                <FileCheck2 className="h-4 w-4 text-emerald-700" />
+                <span>Conformidad de Garita</span>
+              </span>
+              {showReturnSection ? (
+                <ChevronUp className="h-4 w-4 text-slate-500" />
+              ) : (
+                <ChevronDown className="h-4 w-4 text-slate-500" />
+              )}
+            </button>
           </div>
-        </div>
+        ) : (
+          <div className="border-t border-slate-100 pt-3 grid grid-cols-1 gap-2.5 md:grid-cols-12 items-end">
+            <label className="md:col-span-4 block">
+              <span className="text-[11px] font-bold text-slate-600">
+                WhatsApp de Garita / Vigilancia (opcional)
+              </span>
+              <input
+                type="tel"
+                value={garitaPhone}
+                onChange={(e) => onUpdateGaritaPhone(e.target.value)}
+                placeholder="Ej. 987654321"
+                className="mt-1 min-h-[42px] w-full rounded-xl border border-slate-300 px-3 font-mono text-xs text-slate-900 focus:border-emerald-600 focus:outline-none"
+              />
+            </label>
+
+            <div className="md:col-span-8 grid grid-cols-1 gap-2 sm:grid-cols-3">
+              <a
+                href={garitaWaHref}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="min-h-[42px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-bold text-white hover:bg-emerald-700 transition-colors"
+              >
+                <MessageCircle className="h-4 w-4 shrink-0" />
+                <span>Enviar Lista WhatsApp</span>
+              </a>
+
+              <button
+                type="button"
+                onClick={handleSharePdfWhatsApp}
+                className="min-h-[42px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-emerald-600 bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-900 hover:bg-emerald-100 transition-colors"
+              >
+                <Send className="h-4 w-4 shrink-0" />
+                <span>Enviar PDF</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleShareExcelWhatsApp}
+                className="min-h-[42px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-teal-600 bg-teal-50 px-3 py-2 text-xs font-bold text-teal-900 hover:bg-teal-100 transition-colors"
+              >
+                <FileSpreadsheet className="h-4 w-4 shrink-0" />
+                <span>Enviar Excel</span>
+              </button>
+
+              {onSendGaritaToMake && makeConfigured && (
+                <button
+                  type="button"
+                  onClick={handleTriggerMake}
+                  disabled={sendingMake || !isOnline}
+                  className="min-h-[42px] sm:col-span-3 inline-flex items-center justify-center gap-1.5 rounded-xl border border-blue-200 bg-blue-50 px-3 py-2 text-xs font-bold text-blue-900 hover:bg-blue-100 disabled:opacity-50 transition-colors"
+                  title="Enviar manifiesto firmado a Make / Bot automático"
+                >
+                  <Webhook className="h-4 w-4 shrink-0" />
+                  <span>{sendingMake ? 'Enviando...' : 'Enviar a Make'}</span>
+                </button>
+              )}
+            </div>
+          </div>
+        )}
 
         {/* Devolución y Conformidad del Responsable de Garita (Impresa o Digital Firmada) */}
+        {(!isDriverSimple || showReturnSection) && (
         <form
           onSubmit={handleSaveReturnSubmit}
           className="border-t border-slate-100 pt-3.5 space-y-3"
@@ -959,7 +1011,7 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
             )}
           </div>
 
-          {signatures.returnReceipt && (
+          {!isDriverSimple && signatures.returnReceipt && (
             <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-3 grid grid-cols-1 gap-2 md:grid-cols-12 items-center">
               <div className="md:col-span-5">
                 <label className="block">
@@ -997,6 +1049,7 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
             </div>
           )}
         </form>
+        )}
         </div>
       </div>
 

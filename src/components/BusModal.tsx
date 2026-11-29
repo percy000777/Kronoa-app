@@ -1,5 +1,5 @@
 import React, {useEffect, useState} from 'react';
-import {Bus, Trash2, X} from 'lucide-react';
+import {Bus, ChevronDown, ChevronUp, Trash2, X} from 'lucide-react';
 import type {BusUnit} from '../types';
 
 interface BusModalProps {
@@ -8,6 +8,8 @@ interface BusModalProps {
   currentUserEmail?: string;
   defaultCompanyName?: string;
   defaultCompanyRuc?: string;
+  defaultDriverName?: string;
+  isDriverSimple?: boolean;
   canDelete?: boolean;
   onDelete?: (bus: BusUnit) => void;
   onClose: () => void;
@@ -38,6 +40,8 @@ export const BusModal: React.FC<BusModalProps> = ({
   currentUserEmail = '',
   defaultCompanyName = '',
   defaultCompanyRuc = '',
+  defaultDriverName = '',
+  isDriverSimple = false,
   canDelete = false,
   onDelete,
   onClose,
@@ -57,6 +61,7 @@ export const BusModal: React.FC<BusModalProps> = ({
   const [garitaCheckpoint, setGaritaCheckpoint] = useState('');
   const [garitaDepartureTime, setGaritaDepartureTime] = useState('');
   const [shift, setShift] = useState<BusUnit['shift']>('MAÑANA');
+  const [showOptionalExtras, setShowOptionalExtras] = useState(false);
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
@@ -72,7 +77,7 @@ export const BusModal: React.FC<BusModalProps> = ({
       setDriverName(editingBus.driverName);
       setDriverDni(editingBus.driverDni || '');
       setDriverLicense(editingBus.driverLicense || '');
-      setDriverEmail(editingBus.driverEmail || '');
+      setDriverEmail(editingBus.driverEmail || currentUserEmail || '');
       setRoute(editingBus.route);
       setGaritaCheckpoint(editingBus.garitaCheckpoint || '');
       setGaritaDepartureTime(editingBus.garitaDepartureTime || '');
@@ -84,15 +89,16 @@ export const BusModal: React.FC<BusModalProps> = ({
       setServiceRuc('');
       setPlate('');
       setVehicleType('');
-      setDriverName('');
+      setDriverName(defaultDriverName || '');
       setDriverDni('');
       setDriverLicense('');
-      setDriverEmail('');
+      setDriverEmail(isDriverSimple ? currentUserEmail : '');
       setRoute('');
       setGaritaCheckpoint('');
       setGaritaDepartureTime('');
       setShift('MAÑANA');
     }
+    setShowOptionalExtras(false);
     setErr(null);
   }, [
     open,
@@ -100,6 +106,8 @@ export const BusModal: React.FC<BusModalProps> = ({
     currentUserEmail,
     defaultCompanyName,
     defaultCompanyRuc,
+    defaultDriverName,
+    isDriverSimple,
   ]);
 
   if (!open) return null;
@@ -112,15 +120,21 @@ export const BusModal: React.FC<BusModalProps> = ({
       driverName.trim().length < 2 ||
       route.trim().length < 2
     ) {
-      setErr('Completa Empresa Cliente, Placa, Chofer y Ruta (mínimo 2 caracteres cada uno).');
+      setErr('Completa el Nombre del Bus, Placa, Chofer y Ruta (mínimo 2 caracteres).');
       return;
     }
     setSaving(true);
     setErr(null);
     try {
-      const cleanedDriverEmail = driverEmail.trim().toLowerCase();
-      if (cleanedDriverEmail && (!cleanedDriverEmail.includes('@') || cleanedDriverEmail.length < 5)) {
-        setErr('El correo Google del chofer no es válido.');
+      const cleanedDriverEmail = (isDriverSimple ? currentUserEmail : driverEmail)
+        .trim()
+        .toLowerCase();
+      if (
+        !isDriverSimple &&
+        cleanedDriverEmail &&
+        (!cleanedDriverEmail.includes('@') || cleanedDriverEmail.length < 5)
+      ) {
+        setErr('El correo del chofer no es válido.');
         setSaving(false);
         return;
       }
@@ -161,10 +175,18 @@ export const BusModal: React.FC<BusModalProps> = ({
             </div>
             <div>
               <h3 className="text-base font-bold text-zinc-900">
-                {editingBus ? 'Editar Bus y Servicio' : 'Registrar Bus y Ruta'}
+                {editingBus
+                  ? isDriverSimple
+                    ? 'Configurar Nombre y Datos de tu Bus'
+                    : 'Editar Bus y Servicio'
+                  : isDriverSimple
+                  ? 'Agregar Nuevo Bus'
+                  : 'Registrar Bus y Ruta'}
               </h3>
               <p className="text-xs text-zinc-500">
-                Ingresa los datos de la unidad para habilitar el escáner y reportes en tiempo real.
+                {isDriverSimple
+                  ? 'Ponle el nombre que prefieras a tu bus para tus registros y hoja de garita.'
+                  : 'Ingresa los datos de la unidad para habilitar el escáner y reportes.'}
               </p>
             </div>
           </div>
@@ -179,31 +201,35 @@ export const BusModal: React.FC<BusModalProps> = ({
         </div>
 
         <form onSubmit={handleSubmit} className="mt-4 space-y-3.5">
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-            <label className="sm:col-span-2 block">
-              <span className="text-xs font-bold text-zinc-700">Empresa Cliente</span>
+          <div className={isDriverSimple ? 'block' : 'grid grid-cols-1 gap-3 sm:grid-cols-3'}>
+            <label className={isDriverSimple ? 'block' : 'sm:col-span-2 block'}>
+              <span className="text-xs font-bold text-zinc-700">
+                {isDriverSimple ? 'Nombre de tu Bus o Empresa' : 'Empresa Cliente'}
+              </span>
               <input
                 type="text"
                 required
                 minLength={2}
-                placeholder="Ej. Agroindustrial Beta"
+                placeholder={isDriverSimple ? 'Ej. Bus 01 · Turismo Norte' : 'Ej. Agroindustrial Beta'}
                 value={clientCompany}
                 onChange={(e) => setClientCompany(e.target.value)}
-                className="mt-1 w-full rounded-xl border border-zinc-300 px-3 py-2 text-sm text-zinc-900 focus:border-zinc-900 focus:outline-none"
+                className="mt-1 min-h-[42px] w-full rounded-xl border border-zinc-300 px-3 py-2 text-sm text-zinc-900 focus:border-zinc-900 focus:outline-none"
               />
             </label>
-            <label className="block">
-              <span className="text-xs font-bold text-zinc-700">RUC Cliente</span>
-              <input
-                type="text"
-                inputMode="numeric"
-                maxLength={15}
-                placeholder="20XXXXXXXXX"
-                value={companyRuc}
-                onChange={(e) => setCompanyRuc(e.target.value.replace(/\D/g, '').slice(0, 15))}
-                className="mt-1 w-full rounded-xl border border-zinc-300 px-3 py-2 font-mono text-sm text-zinc-900 focus:border-zinc-900 focus:outline-none"
-              />
-            </label>
+            {!isDriverSimple && (
+              <label className="block">
+                <span className="text-xs font-bold text-zinc-700">RUC Cliente</span>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={15}
+                  placeholder="20XXXXXXXXX"
+                  value={companyRuc}
+                  onChange={(e) => setCompanyRuc(e.target.value.replace(/\D/g, '').slice(0, 15))}
+                  className="mt-1 min-h-[42px] w-full rounded-xl border border-zinc-300 px-3 py-2 font-mono text-sm text-zinc-900 focus:border-zinc-900 focus:outline-none"
+                />
+              </label>
+            )}
           </div>
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -216,11 +242,13 @@ export const BusModal: React.FC<BusModalProps> = ({
                 placeholder="Ej. C4D-890"
                 value={plate}
                 onChange={(e) => setPlate(e.target.value.toUpperCase())}
-                className="mt-1 w-full rounded-xl border border-zinc-300 px-3 py-2 font-mono text-sm uppercase text-zinc-900 focus:border-zinc-900 focus:outline-none"
+                className="mt-1 min-h-[42px] w-full rounded-xl border border-zinc-300 px-3 py-2 font-mono text-sm uppercase text-zinc-900 focus:border-zinc-900 focus:outline-none"
               />
             </label>
             <label className="block">
-              <span className="text-xs font-bold text-zinc-700">Chofer Asignado</span>
+              <span className="text-xs font-bold text-zinc-700">
+                {isDriverSimple ? 'Tu Nombre (Chofer)' : 'Chofer Asignado'}
+              </span>
               <input
                 type="text"
                 required
@@ -228,27 +256,29 @@ export const BusModal: React.FC<BusModalProps> = ({
                 placeholder="Nombre del chofer"
                 value={driverName}
                 onChange={(e) => setDriverName(e.target.value)}
-                className="mt-1 w-full rounded-xl border border-zinc-300 px-3 py-2 text-sm text-zinc-900 focus:border-zinc-900 focus:outline-none"
+                className="mt-1 min-h-[42px] w-full rounded-xl border border-zinc-300 px-3 py-2 text-sm text-zinc-900 focus:border-zinc-900 focus:outline-none"
               />
             </label>
           </div>
 
-          <label className="block">
-            <span className="text-xs font-bold text-zinc-700">
-              Correo Google del Chofer (Opcional — solo acceso en app KRONOS)
-            </span>
-            <input
-              type="email"
-              placeholder="chofer@gmail.com"
-              value={driverEmail}
-              onChange={(e) => setDriverEmail(e.target.value)}
-              className="mt-1 w-full rounded-xl border border-zinc-300 px-3 py-2 text-sm text-zinc-900 focus:border-zinc-900 focus:outline-none"
-            />
-          </label>
+          {!isDriverSimple && (
+            <label className="block">
+              <span className="text-xs font-bold text-zinc-700">
+                Correo Google del Chofer (Opcional)
+              </span>
+              <input
+                type="email"
+                placeholder="chofer@gmail.com"
+                value={driverEmail}
+                onChange={(e) => setDriverEmail(e.target.value)}
+                className="mt-1 min-h-[42px] w-full rounded-xl border border-zinc-300 px-3 py-2 text-sm text-zinc-900 focus:border-zinc-900 focus:outline-none"
+              />
+            </label>
+          )}
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <label className="sm:col-span-2 block">
-              <span className="text-xs font-bold text-zinc-700">Ruta del Servicio</span>
+              <span className="text-xs font-bold text-zinc-700">Ruta</span>
               <input
                 type="text"
                 required
@@ -256,7 +286,7 @@ export const BusModal: React.FC<BusModalProps> = ({
                 placeholder="Ej. Piura - Fundo Norte"
                 value={route}
                 onChange={(e) => setRoute(e.target.value)}
-                className="mt-1 w-full rounded-xl border border-zinc-300 px-3 py-2 text-sm text-zinc-900 focus:border-zinc-900 focus:outline-none"
+                className="mt-1 min-h-[42px] w-full rounded-xl border border-zinc-300 px-3 py-2 text-sm text-zinc-900 focus:border-zinc-900 focus:outline-none"
               />
             </label>
             <label className="block">
@@ -264,7 +294,7 @@ export const BusModal: React.FC<BusModalProps> = ({
               <select
                 value={shift}
                 onChange={(e) => setShift(e.target.value as BusUnit['shift'])}
-                className="mt-1.5 w-full rounded-xl border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900 focus:border-zinc-900 focus:outline-none"
+                className="mt-1 min-h-[42px] w-full rounded-xl border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900 focus:border-zinc-900 focus:outline-none"
               >
                 <option value="MAÑANA">MAÑANA</option>
                 <option value="TARDE">TARDE</option>
@@ -273,91 +303,107 @@ export const BusModal: React.FC<BusModalProps> = ({
             </label>
           </div>
 
-          <div className="rounded-xl border border-zinc-200 bg-zinc-50 p-3 space-y-2.5">
-            <div className="text-xs font-bold text-zinc-800">
-              Datos de Control en Garita (Opcional)
-            </div>
-            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-              <label className="block">
-                <span className="text-[11px] font-semibold text-zinc-600">DNI Chofer</span>
-                <input
-                  type="text"
-                  inputMode="numeric"
-                  maxLength={12}
-                  placeholder="8 dígitos"
-                  value={driverDni}
-                  onChange={(e) => setDriverDni(e.target.value.replace(/\D/g, '').slice(0, 12))}
-                  className="mt-1 w-full rounded-lg border border-zinc-300 bg-white px-2.5 py-2 font-mono text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none"
-                />
-              </label>
-              <label className="block">
-                <span className="text-[11px] font-semibold text-zinc-600">Licencia / Brevete</span>
-                <input
-                  type="text"
-                  placeholder="Ej. Q44556677 (A-IIIb)"
-                  value={driverLicense}
-                  onChange={(e) => setDriverLicense(e.target.value.toUpperCase())}
-                  className="mt-1 w-full rounded-lg border border-zinc-300 bg-white px-2.5 py-2 font-mono text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none"
-                />
-              </label>
-              <label className="block">
-                <span className="text-[11px] font-semibold text-zinc-600">Unidad / Capacidad</span>
-                <input
-                  type="text"
-                  placeholder="Ej. Bus 45 pax"
-                  value={vehicleType}
-                  onChange={(e) => setVehicleType(e.target.value)}
-                  className="mt-1 w-full rounded-lg border border-zinc-300 bg-white px-2.5 py-2 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none"
-                />
-              </label>
-            </div>
+          <div className="rounded-xl border border-zinc-200 bg-zinc-50 overflow-hidden">
+            <button
+              type="button"
+              onClick={() => setShowOptionalExtras((v) => !v)}
+              className="w-full px-3.5 py-2.5 flex items-center justify-between text-xs font-bold text-zinc-800 hover:bg-zinc-100 transition-colors"
+            >
+              <span>Datos opcionales de Garita (DNI, Licencia, Puerta)</span>
+              {showOptionalExtras ? (
+                <ChevronUp className="h-4 w-4 text-zinc-500" />
+              ) : (
+                <ChevronDown className="h-4 w-4 text-zinc-500" />
+              )}
+            </button>
 
-            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-              <label className="block">
-                <span className="text-[11px] font-semibold text-zinc-600">Empresa Transportista</span>
-                <input
-                  type="text"
-                  placeholder="Ej. KRONOS Flotas"
-                  value={serviceCompany}
-                  onChange={(e) => setServiceCompany(e.target.value)}
-                  className="mt-1 w-full rounded-lg border border-zinc-300 bg-white px-2.5 py-2 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none"
-                />
-              </label>
-              <label className="block">
-                <span className="text-[11px] font-semibold text-zinc-600">RUC Transportista</span>
-                <input
-                  type="text"
-                  inputMode="numeric"
-                  maxLength={15}
-                  placeholder="20XXXXXXXXX / 10XXXXXXXXX"
-                  value={serviceRuc}
-                  onChange={(e) => setServiceRuc(e.target.value.replace(/\D/g, '').slice(0, 15))}
-                  className="mt-1 w-full rounded-lg border border-zinc-300 bg-white px-2.5 py-2 font-mono text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none"
-                />
-              </label>
-            </div>
+            {showOptionalExtras && (
+              <div className="border-t border-zinc-200 p-3 space-y-2.5">
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                  <label className="block">
+                    <span className="text-[11px] font-semibold text-zinc-600">DNI Chofer</span>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      maxLength={12}
+                      placeholder="8 dígitos"
+                      value={driverDni}
+                      onChange={(e) => setDriverDni(e.target.value.replace(/\D/g, '').slice(0, 12))}
+                      className="mt-1 w-full rounded-lg border border-zinc-300 bg-white px-2.5 py-2 font-mono text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none"
+                    />
+                  </label>
+                  <label className="block">
+                    <span className="text-[11px] font-semibold text-zinc-600">Licencia / Brevete</span>
+                    <input
+                      type="text"
+                      placeholder="Ej. Q44556677"
+                      value={driverLicense}
+                      onChange={(e) => setDriverLicense(e.target.value.toUpperCase())}
+                      className="mt-1 w-full rounded-lg border border-zinc-300 bg-white px-2.5 py-2 font-mono text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none"
+                    />
+                  </label>
+                  <label className="block">
+                    <span className="text-[11px] font-semibold text-zinc-600">Capacidad / Tipo</span>
+                    <input
+                      type="text"
+                      placeholder="Ej. Bus 45 pax"
+                      value={vehicleType}
+                      onChange={(e) => setVehicleType(e.target.value)}
+                      className="mt-1 w-full rounded-lg border border-zinc-300 bg-white px-2.5 py-2 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none"
+                    />
+                  </label>
+                </div>
 
-            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-              <label className="block">
-                <span className="text-[11px] font-semibold text-zinc-600">Puerta / Garita</span>
-                <input
-                  type="text"
-                  placeholder="Ej. Garita Principal / Puerta 1"
-                  value={garitaCheckpoint}
-                  onChange={(e) => setGaritaCheckpoint(e.target.value)}
-                  className="mt-1 w-full rounded-lg border border-zinc-300 bg-white px-2.5 py-2 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none"
-                />
-              </label>
-              <label className="block">
-                <span className="text-[11px] font-semibold text-zinc-600">Hora de Control Habitual</span>
-                <input
-                  type="time"
-                  value={garitaDepartureTime}
-                  onChange={(e) => setGaritaDepartureTime(e.target.value)}
-                  className="mt-1 w-full rounded-lg border border-zinc-300 bg-white px-2.5 py-2 font-mono text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none"
-                />
-              </label>
-            </div>
+                {!isDriverSimple && (
+                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                    <label className="block">
+                      <span className="text-[11px] font-semibold text-zinc-600">Empresa Transportista</span>
+                      <input
+                        type="text"
+                        placeholder="Ej. KRONOS Flotas"
+                        value={serviceCompany}
+                        onChange={(e) => setServiceCompany(e.target.value)}
+                        className="mt-1 w-full rounded-lg border border-zinc-300 bg-white px-2.5 py-2 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none"
+                      />
+                    </label>
+                    <label className="block">
+                      <span className="text-[11px] font-semibold text-zinc-600">RUC Transportista</span>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        maxLength={15}
+                        placeholder="20XXXXXXXXX"
+                        value={serviceRuc}
+                        onChange={(e) => setServiceRuc(e.target.value.replace(/\D/g, '').slice(0, 15))}
+                        className="mt-1 w-full rounded-lg border border-zinc-300 bg-white px-2.5 py-2 font-mono text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none"
+                      />
+                    </label>
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                  <label className="block">
+                    <span className="text-[11px] font-semibold text-zinc-600">Puerta / Garita</span>
+                    <input
+                      type="text"
+                      placeholder="Ej. Garita Principal"
+                      value={garitaCheckpoint}
+                      onChange={(e) => setGaritaCheckpoint(e.target.value)}
+                      className="mt-1 w-full rounded-lg border border-zinc-300 bg-white px-2.5 py-2 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none"
+                    />
+                  </label>
+                  <label className="block">
+                    <span className="text-[11px] font-semibold text-zinc-600">Hora Habitual</span>
+                    <input
+                      type="time"
+                      value={garitaDepartureTime}
+                      onChange={(e) => setGaritaDepartureTime(e.target.value)}
+                      className="mt-1 w-full rounded-lg border border-zinc-300 bg-white px-2.5 py-2 font-mono text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none"
+                    />
+                  </label>
+                </div>
+              </div>
+            )}
           </div>
 
           {err && (

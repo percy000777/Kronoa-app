@@ -1,6 +1,7 @@
 import React, {useRef, useState} from 'react';
 import {Bot, Send, WifiOff, X} from 'lucide-react';
 import type {UserRole} from '../types';
+import {apiUrl} from '../utils/appUrls';
 
 interface SupportMessage {
   id: string;
