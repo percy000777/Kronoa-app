@@ -155,23 +155,14 @@ type ActiveTab = 'registro' | 'control' | 'garita' | 'whatsapp' | 'empresas' | '
 type PortalMode = 'default' | 'empresa' | 'chofer';
 
 function getInitialPortalMode(): PortalMode {
-  if (typeof window === 'undefined') return 'default';
-  const raw = (new URLSearchParams(window.location.search).get('modo') || '').trim().toLowerCase();
-  if (raw === 'empresa' || raw === 'chofer') {
+  if (typeof window !== 'undefined') {
     try {
-      sessionStorage.setItem('kronos_portal_mode', raw);
+      sessionStorage.removeItem('kronos_portal_mode');
     } catch {
       // ignore
     }
-    return raw;
   }
-  try {
-    const saved = sessionStorage.getItem('kronos_portal_mode');
-    if (saved === 'empresa' || saved === 'chofer') return saved;
-  } catch {
-    // ignore
-  }
-  return 'default';
+  return 'chofer';
 }
 
 function getInitialTabFromUrl(): ActiveTab {
@@ -183,7 +174,6 @@ function getInitialTabFromUrl(): ActiveTab {
     param === 'control' ||
     param === 'garita' ||
     param === 'whatsapp' ||
-    param === 'empresas' ||
     param === 'config'
   ) {
     return param;
@@ -212,12 +202,7 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<ActiveTab>(getInitialTabFromUrl);
   const [legalModalTab, setLegalModalTab] = useState<LegalTab | null>(null);
   const [portalMode, setPortalMode] = useState<PortalMode>(getInitialPortalMode);
-  const [role, setRole] = useState<UserRole>('chofer');
-  const [buses, setBuses] = useState<BusUnit[]>([createDefaultBusUnit()]);
-  const [activeBusId, setActiveBusId] = useState<string>('bus_principal');
-  const [sheetConfig, setSheetConfig] = useState<SheetConfig>(DEFAULT_SHEET_CONFIG);
-
-  const [busModalOpen, setBusModalOpen] = useState(false);
+ const [busModalOpen, setBusModalOpen] = useState(false);
   const [editingBus, setEditingBus] = useState<BusUnit | null>(null);
 
   const [roster, setRoster] = useState<RosterMember[]>([]);
@@ -2522,35 +2507,7 @@ export default function App() {
                   : 'border-zinc-700/80 bg-zinc-950/90'
               }`}
             >
-              {/* Selector claro de Portal: Empresas vs Choferes */}
-              <div className="grid grid-cols-2 gap-1.5 rounded-xl border border-zinc-800 bg-zinc-900/90 p-1">
-                <button
-                  type="button"
-                  onClick={() => handleSelectPortalMode('empresa')}
-                  className={`min-h-[38px] inline-flex items-center justify-center gap-1.5 rounded-lg px-2 text-xs font-extrabold transition-colors ${
-                    portalMode === 'empresa'
-                      ? 'bg-emerald-500 text-zinc-950 shadow-xs'
-                      : 'text-zinc-300 hover:text-white'
-                  }`}
-                >
-                  <Building2 className="h-3.5 w-3.5" />
-                  <span>Soy Empresa</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleSelectPortalMode('chofer')}
-                  className={`min-h-[38px] inline-flex items-center justify-center gap-1.5 rounded-lg px-2 text-xs font-extrabold transition-colors ${
-                    portalMode === 'chofer'
-                      ? 'bg-amber-400 text-zinc-950 shadow-xs'
-                      : 'text-zinc-300 hover:text-white'
-                  }`}
-                >
-                  <Bus className="h-3.5 w-3.5" />
-                  <span>Soy Chofer</span>
-                </button>
-              </div>
-
-              <img
+             <img
                 src="/kronos-icon-192.png"
                 alt="KRONOS"
                 className={`mx-auto h-24 w-24 rounded-2xl border shadow-lg ${
