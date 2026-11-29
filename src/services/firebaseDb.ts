@@ -346,6 +346,26 @@ export async function ensureDriverTrialOnLogin(
   }
 }
 
+export async function refreshMyDriverLicenseFromServer(
+  uid: string
+): Promise<DriverLicense | null> {
+  const safeUid = sanitizeId(uid);
+  const docRef = doc(db, 'driver_licenses', safeUid);
+  try {
+    const snap = await getDocFromServer(docRef);
+    if (!snap.exists()) return null;
+    return mapDriverLicenseDoc(snap.id, snap.data() as Record<string, unknown>);
+  } catch {
+    try {
+      const snap = await getDoc(docRef);
+      if (!snap.exists()) return null;
+      return mapDriverLicenseDoc(snap.id, snap.data() as Record<string, unknown>);
+    } catch {
+      return null;
+    }
+  }
+}
+
 export function subscribeMyDriverLicense(
   uid: string,
   onUpdate: (license: DriverLicense | null) => void,

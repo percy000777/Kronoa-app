@@ -78,6 +78,7 @@ import {
   isOwnerAdminUser,
   pushDailyRecordToFirestore,
   pushGaritaSignaturesToFirestore,
+  refreshMyDriverLicenseFromServer,
   sanitizeId,
   subscribeAllDriverLicenses,
   subscribeDailyRecords,
@@ -557,7 +558,7 @@ export default function App() {
     }
   }, [isCreator]);
 
-  // Suscripción en tiempo real a configuración global, licencias de 7 días, buses, registros y firmas
+  // 1) Suscripción a configuración global y licencias de 7 días (sin carrera en primer login)
   useEffect(() => {
     if (!user || !user.email) {
       setMyDriverLicense(null);
@@ -565,8 +566,9 @@ export default function App() {
       return;
     }
 
+    let cancelled = false;
+    let trialBootstrapped = false;
     const unsubs: Array<() => void> = [];
-    const email = user.email.toLowerCase();
 
     unsubs.push(subscribePlatformSettings(setPlatformSettings, () => {}));
 
@@ -576,23 +578,55 @@ export default function App() {
     } else {
       ensureDriverTrialOnLogin(user, platformSettings.trialDays || 7)
         .then((lic) => {
+          if (cancelled) return;
+          trialBootstrapped = true;
           if (lic) setMyDriverLicense((prev) => prev || lic);
+          setDriverLicenseLoaded(true);
         })
-        .catch(() => {});
+        .catch(() => {
+          if (cancelled) return;
+          trialBootstrapped = true;
+          setDriverLicenseLoaded(true);
+        });
 
       unsubs.push(
         subscribeMyDriverLicense(
           user.uid,
           (lic) => {
-            setMyDriverLicense(lic);
-            setDriverLicenseLoaded(true);
+            if (cancelled) return;
+            if (lic) {
+              trialBootstrapped = true;
+              setMyDriverLicense(lic);
+              setDriverLicenseLoaded(true);
+            } else if (trialBootstrapped) {
+              setMyDriverLicense(null);
+              setDriverLicenseLoaded(true);
+            }
           },
           () => {
-            setDriverLicenseLoaded(true);
+            if (!cancelled && trialBootstrapped) {
+              setDriverLicenseLoaded(true);
+            }
           }
         )
       );
     }
+
+    return () => {
+      cancelled = true;
+      for (const u of unsubs) u();
+    };
+  }, [user, isCreator, platformSettings.trialDays]);
+
+  // 2) Suscripción en tiempo real a buses, registros y firmas (bloqueada automáticamente si vence la prueba)
+  useEffect(() => {
+    if (!user || !user.email) return;
+    if (!isCreator && (!driverLicenseLoaded || !driverLicenseStatus.active)) {
+      return;
+    }
+
+    const unsubs: Array<() => void> = [];
+    const email = user.email.toLowerCase();
 
     unsubs.push(
       subscribeDailyRecords(
@@ -676,7 +710,7 @@ export default function App() {
     return () => {
       for (const u of unsubs) u();
     };
-  }, [user, isCreator, todayStr, platformSettings.trialDays]);
+  }, [user, isCreator, driverLicenseLoaded, driverLicenseStatus.active, todayStr]);
 
   // Empujar buses locales iniciales a Firestore (aislando bus_principal para cada chofer independiente)
   useEffect(() => {
@@ -685,6 +719,7 @@ export default function App() {
       !cloudBusesLoaded ||
       !user ||
       !isOnline ||
+      (!isCreator && (!driverLicenseLoaded || !driverLicenseStatus.active)) ||
       buses.length === 0 ||
       initialBusCloudPushRef.current
     ) {
@@ -739,6 +774,8 @@ export default function App() {
     cloudBusesLoaded,
     user,
     isCreator,
+    driverLicenseLoaded,
+    driverLicenseStatus.active,
     isOnline,
     buses,
   ]);
@@ -900,14 +937,16 @@ export default function App() {
     if (!user || isCreator || !isOnline) return;
     setRefreshingLicense(true);
     try {
-      const lic = await ensureDriverTrialOnLogin(user, platformSettings.trialDays || 7);
+      const lic =
+        (await refreshMyDriverLicenseFromServer(user.uid)) ||
+        (await ensureDriverTrialOnLogin(user, platformSettings.trialDays || 7));
       if (lic) {
         setMyDriverLicense(lic);
         const st = computeDriverLicenseStatus(lic);
         if (st.active) {
           showToast(`Plan actualizado: ${st.daysRemaining} día(s) disponibles.`, 'ok');
         } else {
-          showToast('Tu plan aún figura pendiente de renovación.', 'info');
+          showToast('Tu licencia sigue vencida o pausada. Comunícate con el desarrollador.', 'info');
         }
       }
     } finally {
@@ -1603,8 +1642,8 @@ export default function App() {
     if (effectivePermissions.canScan) {
       items.push({
         id: 'registro',
-        label: 'Registro',
-        mobileLabel: 'Registro',
+        label: isDriverNav ? 'Escanear' : 'Registro',
+        mobileLabel: isDriverNav ? 'Escanear' : 'Registro',
         icon: <QrCode className="h-5 w-5" />,
       });
     }
@@ -1636,8 +1675,8 @@ export default function App() {
     if (isDriverNav) {
       items.push({
         id: 'plan',
-        label: 'Mi Plan',
-        mobileLabel: 'Mi Plan',
+        label: 'Renovar Licencia',
+        mobileLabel: 'Renovar',
         icon: <Clock className="h-5 w-5" />,
       });
     } else if (isCreator) {
@@ -1734,33 +1773,37 @@ export default function App() {
             />
             {!isBlocked && (
               <>
-                <button
-                  type="button"
-                  disabled={manualTransferring}
-                  onClick={handleActivateOnlineTransfer}
-                  className={`min-h-[34px] sm:min-h-[36px] inline-flex items-center gap-1 sm:gap-1.5 rounded-lg px-2 sm:px-3 py-1.5 text-[11px] sm:text-xs font-bold transition-all active:scale-[0.98] whitespace-nowrap shrink-0 ${
-                    pendingSyncCount > 0
-                      ? 'bg-emerald-500 text-zinc-950 hover:bg-emerald-400 shadow-xs'
-                      : 'border border-zinc-700 bg-zinc-900 text-zinc-100 hover:bg-zinc-800'
-                  }`}
-                  title="Activar transferencia en línea y sincronizar cola offline"
-                >
-                  <RefreshCw className={`h-3.5 w-3.5 shrink-0 ${manualTransferring ? 'animate-spin' : ''}`} />
-                  <span className="hidden sm:inline">
-                    {manualTransferring
-                      ? 'Transfiriendo...'
-                      : pendingSyncCount > 0
-                      ? `Transferir (${pendingSyncCount})`
-                      : 'Transferir'}
-                  </span>
-                  <span className="sm:hidden">
-                    {manualTransferring
-                      ? 'Sync...'
-                      : pendingSyncCount > 0
-                      ? `(${pendingSyncCount})`
-                      : 'Sync'}
-                  </span>
-                </button>
+                {(isCreator || pendingSyncCount > 0 || !isOnline) && (
+                  <button
+                    type="button"
+                    disabled={manualTransferring}
+                    onClick={handleActivateOnlineTransfer}
+                    className={`min-h-[34px] sm:min-h-[36px] inline-flex items-center gap-1 sm:gap-1.5 rounded-lg px-2 sm:px-3 py-1.5 text-[11px] sm:text-xs font-bold transition-all active:scale-[0.98] whitespace-nowrap shrink-0 ${
+                      pendingSyncCount > 0
+                        ? 'bg-emerald-500 text-zinc-950 hover:bg-emerald-400 shadow-xs'
+                        : 'border border-zinc-700 bg-zinc-900 text-zinc-100 hover:bg-zinc-800'
+                    }`}
+                    title="Sincronizar registros pendientes con la nube"
+                  >
+                    <RefreshCw className={`h-3.5 w-3.5 shrink-0 ${manualTransferring ? 'animate-spin' : ''}`} />
+                    <span className="hidden sm:inline">
+                      {manualTransferring
+                        ? 'Sincronizando...'
+                        : pendingSyncCount > 0
+                        ? `Subir (${pendingSyncCount})`
+                        : isCreator
+                        ? 'Transferir'
+                        : 'En espera'}
+                    </span>
+                    <span className="sm:hidden">
+                      {manualTransferring
+                        ? '...'
+                        : pendingSyncCount > 0
+                        ? `(${pendingSyncCount})`
+                        : 'Sync'}
+                    </span>
+                  </button>
+                )}
                 {user && (
                   <button
                     type="button"
@@ -1954,13 +1997,13 @@ export default function App() {
           <>
             {/* Barra / Panel Diferenciado por Rol: Creador vs Chofer */}
             {effectiveRole === 'chofer' ? (
-              <div className="no-print rounded-2xl border border-amber-500/40 bg-zinc-950/92 px-3.5 py-2.5 text-xs text-zinc-100 shadow-md backdrop-blur-md flex flex-wrap items-center justify-between gap-2">
-                <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 min-w-0">
+              <div className="no-print rounded-2xl border border-amber-500/35 bg-zinc-950/92 px-3.5 py-2 text-xs text-zinc-100 shadow-sm backdrop-blur-md flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2 min-w-0">
                   <span className="inline-flex items-center gap-1 rounded-md bg-amber-400 px-2 py-0.5 text-[10px] font-extrabold uppercase text-zinc-950 shrink-0">
                     <Bus className="h-3 w-3" />
-                    <span>{activeBus.clientCompany}</span>
+                    <span>{activeBus.plate}</span>
                   </span>
-                  <span className="font-mono font-extrabold text-amber-300">{activeBus.plate}</span>
+                  <span className="font-semibold text-zinc-200 truncate">{activeBus.clientCompany}</span>
                   <button
                     type="button"
                     onClick={() => {
@@ -1985,18 +2028,14 @@ export default function App() {
                     }`}
                   >
                     {driverLicenseStatus.inTrial
-                      ? `Prueba gratis: ${driverLicenseStatus.daysRemaining}d`
-                      : `Plan activo: ${driverLicenseStatus.daysRemaining}d`}
+                      ? `Prueba: ${driverLicenseStatus.daysRemaining}d · Renovar`
+                      : `Licencia: ${driverLicenseStatus.daysRemaining}d · Renovar`}
                   </button>
-                  <span
-                    className={`rounded-md px-2 py-0.5 font-bold ${
-                      isOnline
-                        ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
-                        : 'bg-amber-400/20 text-amber-300 border border-amber-400/30'
-                    }`}
-                  >
-                    {isOnline ? 'En Línea' : 'Sin Señal'}
-                  </span>
+                  {!isOnline && (
+                    <span className="rounded-md bg-amber-400/20 text-amber-300 border border-amber-400/30 px-2 py-0.5 font-bold">
+                      Sin Señal
+                    </span>
+                  )}
                 </div>
               </div>
             ) : (
@@ -2077,7 +2116,7 @@ export default function App() {
               </div>
             )}
 
-            {!isInstalled && (
+            {!isInstalled && isCreator && (
               <div className="no-print">
                 <PWAInstallButton
                   variant="card"
@@ -2114,7 +2153,7 @@ export default function App() {
                       role={effectiveRole}
                       canManageBuses={canCreateBus}
                       canEditActiveBus={canEditBus(activeBus)}
-                      canQuickAdjustStatus={canEditRecordsInApp}
+                      canQuickAdjustStatus={isCreator}
                       isSingleBusScoped={isSingleBusScoped}
                       busSelectionLocked={Boolean(
                         isSingleBusScoped &&
@@ -2403,14 +2442,16 @@ export default function App() {
         </nav>
       )}
 
-      {/* Bot de Soporte Técnico KRONOS (Online + Offline) */}
-      <SupportBotDrawer
-        role={effectiveRole}
-        isCreator={isCreator}
-        companyName={activeBus.clientCompany}
-        isOnline={isOnline}
-        isInstalled={isInstalled}
-      />
+      {/* Bot de Soporte Técnico KRONOS (solo Creador) */}
+      {isCreator && (
+        <SupportBotDrawer
+          role={effectiveRole}
+          isCreator={isCreator}
+          companyName={activeBus.clientCompany}
+          isOnline={isOnline}
+          isInstalled={isInstalled}
+        />
+      )}
 
       {/* Indicador de Modo Offline (PWA) */}
       {!isOnline && (

@@ -45,7 +45,7 @@ function getFirebaseConfig(): {apiKey: string; projectId: string; firestoreDatab
 }
 
 const CREATOR_ADMIN_EMAIL = 'acunaalachep@gmail.com';
-const AUTH_CACHE_TTL_MS = 60 * 1000;
+const AUTH_CACHE_TTL_MS = 20 * 1000;
 const MAX_DAILY_UNCACHED_LOOKUPS_PER_USER = 150;
 const authorizedUserCache = new Map<
   string,
@@ -123,12 +123,12 @@ function parseFirestoreTimestampMs(val: unknown): number {
 }
 
 function isFirestoreCompanyActive(fields: Record<string, any> | undefined): boolean {
-  if (!fields) return true;
+  if (!fields) return false;
   if (fields.manualSuspended?.booleanValue === true) return false;
   const trialEnd = parseFirestoreTimestampMs(fields.trialEndsAt);
   const subEnd = parseFirestoreTimestampMs(fields.subscriptionEndsAt);
   const effectiveEnd = Math.max(trialEnd, subEnd);
-  if (effectiveEnd > 0 && Date.now() > effectiveEnd) return false;
+  if (effectiveEnd <= 0 || Date.now() > effectiveEnd) return false;
   return true;
 }
 
@@ -247,7 +247,8 @@ async function requireAuthorizedKronosUser(
   const authz = await isAuthorizedKronosUser(verified, token);
   if (!authz.allowed) {
     res.status(403).json({
-      error: 'Tu cuenta o empresa no tiene licencia activa en KRONOS.',
+      error:
+        'Tu prueba gratis de 7 días terminó o tu cuenta está bloqueada. Renueva tu licencia con el desarrollador.',
     });
     return null;
   }

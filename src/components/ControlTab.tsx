@@ -520,7 +520,7 @@ export const ControlTab: React.FC<ControlTabProps> = ({
                   : 'text-slate-300 hover:text-white'
               }`}
             >
-              Control ({filteredRecords.length})
+              {isAuthenticatedDriver ? `Hoy / Por Día (${filteredRecords.length})` : `Control (${filteredRecords.length})`}
             </button>
             <button
               type="button"
@@ -532,7 +532,7 @@ export const ControlTab: React.FC<ControlTabProps> = ({
               }`}
             >
               <History className="h-3.5 w-3.5 shrink-0" />
-              <span>Histórico</span>
+              <span>{isAuthenticatedDriver ? 'Historial' : 'Histórico'}</span>
             </button>
             {(canEditRoster || isPadronUnlocked) && (
               <button
@@ -647,8 +647,8 @@ export const ControlTab: React.FC<ControlTabProps> = ({
           </div>
         </div>
 
-        {/* Scroll horizontal rápido de los últimos 15 días con registros */}
-        {effectiveSubTab === 'diario' && recentRegisteredDays.length > 0 && (
+        {/* Scroll horizontal rápido de los últimos 15 días con registros (solo Creador) */}
+        {!isAuthenticatedDriver && effectiveSubTab === 'diario' && recentRegisteredDays.length > 0 && (
           <div className="mt-3.5 border-t border-slate-100 pt-3">
             <div className="mb-2 flex items-center justify-between gap-2 text-[11px] font-bold text-slate-500">
               <span className="inline-flex items-center gap-1.5 uppercase tracking-wide">
@@ -708,18 +708,9 @@ export const ControlTab: React.FC<ControlTabProps> = ({
       {/* VISTA 1: CONTROL DIARIO */}
       {effectiveSubTab === 'diario' && (
         <div className="space-y-3">
-          {/* Barra de Clave Matriz (Dueño) / Estado Tiempo Real */}
-          {isSingleBusScoped ? (
-            isAuthenticatedDriver ? (
-              <div className="rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
-                <div className="flex items-center gap-2 text-emerald-950">
-                  <span className="h-2 w-2 rounded-full bg-emerald-600 animate-pulse shrink-0" />
-                  <span>
-                    <strong>Modo Chofer ({activeBus.plate} · Solo Lectura):</strong> ves únicamente la información de tu bus asignado en tiempo real, sin opción a editarla.
-                  </span>
-                </div>
-              </div>
-            ) : unlockedPinLevel === 'none' ? (
+          {/* Barra de Clave Matriz (solo vistas sin sesión de chofer o modo Creador) */}
+          {!isAuthenticatedDriver && (isSingleBusScoped ? (
+            unlockedPinLevel === 'none' ? (
               <form
                 onSubmit={(e) => handleVerifyPin(e, 'any')}
                 className="rounded-2xl border border-amber-200 bg-amber-50/80 px-4 py-3 flex flex-wrap items-center justify-between gap-3"
@@ -765,17 +756,6 @@ export const ControlTab: React.FC<ControlTabProps> = ({
                 </button>
               </div>
             )
-          ) : isAuthenticatedDriver ? (
-            <div className="rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
-              <div className="flex items-center gap-2 text-emerald-950">
-                <span className="h-2 w-2 rounded-full bg-emerald-600 animate-pulse shrink-0" />
-                <span>
-                  <strong>{activeBus.clientCompany}</strong> · Bus{' '}
-                  <span className="font-mono font-bold">{activeBus.plate}</span> · Actualizado en
-                  tiempo real
-                </span>
-              </div>
-            </div>
           ) : (
             <div className="rounded-2xl border border-slate-200 bg-slate-50 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
               <div className="flex flex-wrap items-center gap-2">
@@ -788,7 +768,7 @@ export const ControlTab: React.FC<ControlTabProps> = ({
                 </span>
               </div>
             </div>
-          )}
+          ))}
 
           <div className="rounded-2xl border border-slate-200 bg-white overflow-hidden">
             {filteredRecords.length === 0 ? (
@@ -857,7 +837,7 @@ export const ControlTab: React.FC<ControlTabProps> = ({
                           </span>
                           <span aria-hidden="true"> · </span>
                           <span className="font-mono font-semibold">{rec.plate}</span>
-                          {rec.busId && !activeBusIdSet.has(rec.busId) && (
+                          {!isAuthenticatedDriver && rec.busId && !activeBusIdSet.has(rec.busId) && (
                             <span className="ml-1.5 inline-block rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-900">
                               Bus eliminado (Histórico)
                             </span>
@@ -872,15 +852,17 @@ export const ControlTab: React.FC<ControlTabProps> = ({
                         </div>
 
                         <div className="flex items-center gap-2 shrink-0">
-                          <span
-                            className={
-                              rec.syncedToCloud
-                                ? 'font-semibold text-emerald-700'
-                                : 'font-semibold text-amber-700'
-                            }
-                          >
-                            {rec.syncedToCloud ? 'Nube OK' : 'Local'}
-                          </span>
+                          {!isAuthenticatedDriver && (
+                            <span
+                              className={
+                                rec.syncedToCloud
+                                  ? 'font-semibold text-emerald-700'
+                                  : 'font-semibold text-amber-700'
+                              }
+                            >
+                              {rec.syncedToCloud ? 'Nube OK' : 'Local'}
+                            </span>
+                          )}
                           {canEditDailyRecords && (
                             <button
                               type="button"
@@ -913,10 +895,10 @@ export const ControlTab: React.FC<ControlTabProps> = ({
                         <th className="px-4 py-3">Hora</th>
                         <th className="px-4 py-3">DNI</th>
                         <th className="px-4 py-3">Nombres Completos</th>
-                        <th className="px-4 py-3">Estado (Nuevo / Trabajando)</th>
-                        <th className="px-4 py-3">Modo / Nota</th>
+                        <th className="px-4 py-3">Estado</th>
+                        <th className="px-4 py-3">Modo</th>
                         <th className="px-4 py-3">Empresa / Bus / Ruta</th>
-                        <th className="px-4 py-3 text-right">Sync</th>
+                        {!isAuthenticatedDriver && <th className="px-4 py-3 text-right">Sync</th>}
                         {canEditDailyRecords && (
                           <th className="px-4 py-3 text-right">Acción</th>
                         )}
@@ -977,24 +959,26 @@ export const ControlTab: React.FC<ControlTabProps> = ({
                             <div className="flex items-center gap-1.5">
                               <span className="font-mono font-semibold">{rec.plate}</span>
                               <span>· {rec.route}</span>
-                              {rec.busId && !activeBusIdSet.has(rec.busId) && (
+                              {!isAuthenticatedDriver && rec.busId && !activeBusIdSet.has(rec.busId) && (
                                 <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-900">
                                   Bus eliminado
                                 </span>
                               )}
                             </div>
                           </td>
-                          <td className="px-4 py-3 text-right text-xs whitespace-nowrap">
-                            <span
-                              className={
-                                rec.syncedToCloud
-                                  ? 'font-semibold text-emerald-700'
-                                  : 'font-semibold text-amber-700'
-                              }
-                            >
-                              {rec.syncedToCloud ? 'Nube OK' : 'Local'}
-                            </span>
-                          </td>
+                          {!isAuthenticatedDriver && (
+                            <td className="px-4 py-3 text-right text-xs whitespace-nowrap">
+                              <span
+                                className={
+                                  rec.syncedToCloud
+                                    ? 'font-semibold text-emerald-700'
+                                    : 'font-semibold text-amber-700'
+                                }
+                              >
+                                {rec.syncedToCloud ? 'Nube OK' : 'Local'}
+                              </span>
+                            </td>
+                          )}
                           {canEditDailyRecords && (
                             <td className="px-4 py-3 text-right">
                               <button
@@ -1034,15 +1018,18 @@ export const ControlTab: React.FC<ControlTabProps> = ({
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h3 className="text-sm font-bold text-slate-900">
-                  Histórico de Asistencia ({effectiveHistoryFrom} al {effectiveHistoryTo})
+                  {isAuthenticatedDriver
+                    ? `Historial de Pasajeros (${effectiveHistoryFrom} al ${effectiveHistoryTo})`
+                    : `Histórico de Asistencia (${effectiveHistoryFrom} al ${effectiveHistoryTo})`}
                 </h3>
-                <p className="text-xs text-slate-500">
-                  Desliza los días ya registrados (hasta 15 días) o filtra por cualquier rango de fechas hasta 1 año atrás ({oneYearAgoStr}).
-                </p>
+                {!isAuthenticatedDriver && (
+                  <p className="text-xs text-slate-500">
+                    Desliza los días ya registrados (hasta 15 días) o filtra por cualquier rango de fechas hasta 1 año atrás ({oneYearAgoStr}).
+                  </p>
+                )}
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
-
                 <button
                   type="button"
                   onClick={handleExportHistoryExcel}
@@ -1053,28 +1040,35 @@ export const ControlTab: React.FC<ControlTabProps> = ({
                   <span>Descargar Excel</span>
                 </button>
 
-                <button
-                  type="button"
-                  onClick={handleShareHistoryExcel}
-                  disabled={filteredHistoryRecords.length === 0}
-                  className="min-h-[38px] inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
-                >
-                  <Send className="h-3.5 w-3.5" />
-                  <span>Enviar Excel</span>
-                </button>
+                {!isAuthenticatedDriver && (
+                  <button
+                    type="button"
+                    onClick={handleShareHistoryExcel}
+                    disabled={filteredHistoryRecords.length === 0}
+                    className="min-h-[38px] inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
+                  >
+                    <Send className="h-3.5 w-3.5" />
+                    <span>Enviar Excel</span>
+                  </button>
+                )}
               </div>
             </div>
 
-            {/* Botones rápidos de rango hasta 1 año */}
+            {/* Botones rápidos de rango */}
             <div className="flex flex-wrap items-center gap-1.5">
-              {(
-                [
-                  {id: '15d', label: 'Últimos 15 días'},
-                  {id: '30d', label: '30 días'},
-                  {id: '90d', label: '3 meses'},
-                  {id: '180d', label: '6 meses'},
-                  {id: '365d', label: '1 Año (365 días)'},
-                ] as const
+              {(isAuthenticatedDriver
+                ? ([
+                    {id: '15d', label: '15 días'},
+                    {id: '30d', label: '30 días'},
+                    {id: '365d', label: 'Todo (1 año)'},
+                  ] as const)
+                : ([
+                    {id: '15d', label: 'Últimos 15 días'},
+                    {id: '30d', label: '30 días'},
+                    {id: '90d', label: '3 meses'},
+                    {id: '180d', label: '6 meses'},
+                    {id: '365d', label: '1 Año (365 días)'},
+                  ] as const)
               ).map((p) => (
                 <button
                   key={p.id}
@@ -1095,7 +1089,7 @@ export const ControlTab: React.FC<ControlTabProps> = ({
                   onClick={() => setSpotlightDate(null)}
                   className="min-h-[34px] rounded-lg border border-amber-300 bg-amber-50 px-3 py-1 text-xs font-bold text-amber-900 hover:bg-amber-100"
                 >
-                  Viendo solo {spotlightDate} · Mostrar todo el rango
+                  Viendo solo {spotlightDate} · Mostrar todo
                 </button>
               )}
             </div>
@@ -1154,66 +1148,68 @@ export const ControlTab: React.FC<ControlTabProps> = ({
               </div>
             </div>
 
-            {/* Scroll horizontal de tarjetas de los últimos 15 días registrados */}
-            <div className="border-t border-slate-100 pt-3">
-              <div className="mb-2 flex items-center justify-between text-[11px] font-bold text-slate-600">
-                <span className="inline-flex items-center gap-1.5">
-                  <Calendar className="h-3.5 w-3.5 text-blue-700" />
-                  <span>Scroll de Días Registrados (hasta 15 días recientes)</span>
-                </span>
-                <span className="text-slate-400">Toca un día para enfocarlo</span>
-              </div>
-              <div className="flex items-stretch gap-2.5 overflow-x-auto pb-2 snap-x">
-                {recentRegisteredDays.map((d) => {
-                  const isSpot = spotlightDate === d.date;
-                  const {top, bottom} = formatDayChip(d.date, todayStr);
-                  return (
-                    <button
-                      key={d.date}
-                      type="button"
-                      onClick={() => setSpotlightDate((prev) => (prev === d.date ? null : d.date))}
-                      className={`snap-start shrink-0 min-w-[128px] rounded-xl border p-2.5 text-left transition-all ${
-                        isSpot
-                          ? 'border-blue-700 bg-blue-700 text-white shadow-sm'
-                          : 'border-slate-200 bg-slate-50 text-slate-800 hover:border-blue-300 hover:bg-blue-50/40'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-xs font-extrabold uppercase">{top}</span>
-                        <span
-                          className={`rounded-md px-1.5 py-0.5 font-mono text-[10px] font-bold tabular-nums ${
-                            isSpot
-                              ? 'bg-white/20 text-white'
-                              : 'bg-white text-slate-900 border border-slate-200'
+            {/* Scroll horizontal de tarjetas de los últimos 15 días registrados (solo Creador) */}
+            {!isAuthenticatedDriver && (
+              <div className="border-t border-slate-100 pt-3">
+                <div className="mb-2 flex items-center justify-between text-[11px] font-bold text-slate-600">
+                  <span className="inline-flex items-center gap-1.5">
+                    <Calendar className="h-3.5 w-3.5 text-blue-700" />
+                    <span>Scroll de Días Registrados (hasta 15 días recientes)</span>
+                  </span>
+                  <span className="text-slate-400">Toca un día para enfocarlo</span>
+                </div>
+                <div className="flex items-stretch gap-2.5 overflow-x-auto pb-2 snap-x">
+                  {recentRegisteredDays.map((d) => {
+                    const isSpot = spotlightDate === d.date;
+                    const {top, bottom} = formatDayChip(d.date, todayStr);
+                    return (
+                      <button
+                        key={d.date}
+                        type="button"
+                        onClick={() => setSpotlightDate((prev) => (prev === d.date ? null : d.date))}
+                        className={`snap-start shrink-0 min-w-[128px] rounded-xl border p-2.5 text-left transition-all ${
+                          isSpot
+                            ? 'border-blue-700 bg-blue-700 text-white shadow-sm'
+                            : 'border-slate-200 bg-slate-50 text-slate-800 hover:border-blue-300 hover:bg-blue-50/40'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-extrabold uppercase">{top}</span>
+                          <span
+                            className={`rounded-md px-1.5 py-0.5 font-mono text-[10px] font-bold tabular-nums ${
+                              isSpot
+                                ? 'bg-white/20 text-white'
+                                : 'bg-white text-slate-900 border border-slate-200'
+                            }`}
+                          >
+                            {d.total} reg.
+                          </span>
+                        </div>
+                        <div
+                          className={`mt-0.5 text-[11px] font-semibold ${
+                            isSpot ? 'text-blue-100' : 'text-slate-500'
                           }`}
                         >
-                          {d.total} reg.
-                        </span>
-                      </div>
-                      <div
-                        className={`mt-0.5 text-[11px] font-semibold ${
-                          isSpot ? 'text-blue-100' : 'text-slate-500'
-                        }`}
-                      >
-                        {bottom}
-                      </div>
-                      <div
-                        className={`mt-1.5 flex items-center gap-2 text-[10px] font-bold ${
-                          isSpot ? 'text-blue-50' : 'text-slate-600'
-                        }`}
-                      >
-                        <span>{d.uniqueCount} pax</span>
-                        {d.nuevos > 0 && (
-                          <span className={isSpot ? 'text-amber-200' : 'text-amber-700'}>
-                            · {d.nuevos} nuevo(s)
-                          </span>
-                        )}
-                      </div>
-                    </button>
-                  );
-                })}
+                          {bottom}
+                        </div>
+                        <div
+                          className={`mt-1.5 flex items-center gap-2 text-[10px] font-bold ${
+                            isSpot ? 'text-blue-50' : 'text-slate-600'
+                          }`}
+                        >
+                          <span>{d.uniqueCount} pax</span>
+                          {d.nuevos > 0 && (
+                            <span className={isSpot ? 'text-amber-200' : 'text-amber-700'}>
+                              · {d.nuevos} nuevo(s)
+                            </span>
+                          )}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
-            </div>
+            )}
           </div>
 
           {/* Lista Histórica Scrolleable agrupada por día */}
@@ -1330,13 +1326,15 @@ export const ControlTab: React.FC<ControlTabProps> = ({
                                   </span>
                                 )}
 
-                                <span
-                                  className={`text-[11px] font-semibold ${
-                                    rec.syncedToCloud ? 'text-emerald-700' : 'text-amber-700'
-                                  }`}
-                                >
-                                  {rec.syncedToCloud ? 'Nube' : 'Local'}
-                                </span>
+                                {!isAuthenticatedDriver && (
+                                  <span
+                                    className={`text-[11px] font-semibold ${
+                                      rec.syncedToCloud ? 'text-emerald-700' : 'text-amber-700'
+                                    }`}
+                                  >
+                                    {rec.syncedToCloud ? 'Nube' : 'Local'}
+                                  </span>
+                                )}
 
                                 {canEditDailyRecords && (
                                   <button

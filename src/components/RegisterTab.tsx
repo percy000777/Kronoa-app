@@ -518,13 +518,13 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
       >
         <div className="flex flex-wrap items-center justify-between gap-2.5 sm:gap-3">
           <div className="flex items-center gap-3 min-w-0 flex-1">
-            <img
-              src="/kronos-icon-192.png"
-              alt="KRONOS"
-              className={`h-11 w-11 shrink-0 rounded-xl border bg-zinc-900 object-cover shadow-xs ${
-                isDriverView ? 'border-amber-500/60' : 'border-emerald-500/50'
-              }`}
-            />
+            {!isDriverView && (
+              <img
+                src="/kronos-icon-192.png"
+                alt="KRONOS"
+                className="h-11 w-11 shrink-0 rounded-xl border border-emerald-500/50 bg-zinc-900 object-cover shadow-xs"
+              />
+            )}
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                 <span
@@ -544,7 +544,7 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
                 </h1>
               </div>
               <p className="text-xs text-zinc-400 truncate mt-1">
-                {activeBus.route} · {activeBus.driverName} · {activeBus.shift} · {todayStr}
+                {activeBus.route} · {activeBus.driverName} · {activeBus.shift}
               </p>
             </div>
           </div>
@@ -559,16 +559,7 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
               </span>
             </div>
 
-            {isDriverView ? (
-              <button
-                type="button"
-                onClick={onOpenGarita}
-                className="min-h-[36px] inline-flex items-center gap-1.5 rounded-lg bg-amber-400 px-3 py-1 text-[11px] font-extrabold text-zinc-950 hover:bg-amber-300 transition-colors whitespace-nowrap"
-              >
-                <FileText className="h-3.5 w-3.5" />
-                <span>Garita</span>
-              </button>
-            ) : (
+            {!isDriverView && (
               <span
                 className="min-h-[36px] inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/30 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-bold text-emerald-300"
                 title="Sincronización automática en tiempo real con la nube KRONOS"
@@ -587,7 +578,7 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
                     className="min-h-[36px] inline-flex items-center gap-1 rounded-lg bg-white px-2.5 py-1 text-[11px] font-extrabold text-zinc-950 hover:bg-zinc-200 transition-colors whitespace-nowrap"
                   >
                     <Plus className="h-3.5 w-3.5" />
-                    <span>Bus</span>
+                    <span>{isDriverView ? 'Nuevo Bus' : 'Bus'}</span>
                   </button>
                 )}
                 {canEditActiveBus && (
@@ -598,7 +589,7 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
                     title="Configurar nombre y datos del bus"
                   >
                     <Edit3 className="h-3.5 w-3.5" />
-                    <span>{isDriverView ? 'Nombre' : 'Editar'}</span>
+                    <span>{isDriverView ? 'Editar Bus' : 'Editar'}</span>
                   </button>
                 )}
               </>
@@ -656,7 +647,13 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
                 }`}
               >
                 {modeIcon}
-                <span className="truncate">{info.label}</span>
+                <span className="truncate">
+                  {isDriverView
+                    ? m === 'ingreso_manana'
+                      ? 'Ingreso (Subida)'
+                      : 'Salida (Retorno)'
+                    : info.label}
+                </span>
               </button>
             );
           })}
@@ -753,10 +750,12 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
                 <p className="mt-0.5 font-mono text-sm font-semibold">DNI: {banner.dni}</p>
                 <p className={`mt-2 text-sm font-bold ${bannerStyles.sub}`}>{banner.message}</p>
                 <p className={`text-xs ${bannerStyles.sub}`}>{banner.subMessage}</p>
-                <div className={`mt-2 inline-flex items-center gap-1.5 text-[11px] font-medium ${bannerStyles.sub}`}>
-                  <Database className="h-3.5 w-3.5" />
-                  <span>{banner.tokenInfo}</span>
-                </div>
+                {!isDriverView && (
+                  <div className={`mt-2 inline-flex items-center gap-1.5 text-[11px] font-medium ${bannerStyles.sub}`}>
+                    <Database className="h-3.5 w-3.5" />
+                    <span>{banner.tokenInfo}</span>
+                  </div>
+                )}
               </div>
             </div>
 
@@ -928,10 +927,12 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
             <div className="flex items-start justify-between gap-2">
               <div>
                 <h3 className="text-sm font-bold text-zinc-900">
-                  Ingreso de DNI (Manual, USB o Voz)
+                  {isDriverView ? 'Digitar o dictar DNI' : 'Ingreso de DNI (Manual, USB o Voz)'}
                 </h3>
                 <p className="text-[11px] text-zinc-500">
-                  Digita 8 dígitos, usa lector USB o dicta el DNI por micrófono
+                  {isDriverView
+                    ? 'Escribe los 8 números del DNI o usa el micrófono'
+                    : 'Digita 8 dígitos, usa lector USB o dicta el DNI por micrófono'}
                 </p>
               </div>
               <VoiceMicButton
@@ -1105,7 +1106,8 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
                   </div>
 
                   <div className="flex items-center gap-2 shrink-0">
-                    {(rec.workerStatus === 'NUEVO' || rec.workerStatus === 'LABORANDO') && (
+                    {canQuickAdjustStatus &&
+                      (rec.workerStatus === 'NUEVO' || rec.workerStatus === 'LABORANDO') && (
                       <button
                         type="button"
                         onClick={() =>
@@ -1125,9 +1127,11 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
                       <div className="font-mono text-xs font-semibold tabular-nums text-slate-700">
                         {rec.time}
                       </div>
-                      <div className="text-[11px] text-slate-400">
-                        {rec.syncedToCloud ? 'En Nube' : 'Local'}
-                      </div>
+                      {!isDriverView && (
+                        <div className="text-[11px] text-slate-400">
+                          {rec.syncedToCloud ? 'En Nube' : 'Local'}
+                        </div>
+                      )}
                     </div>
                   </div>
                 </div>

@@ -71,27 +71,27 @@ export const DriverPlanTab: React.FC<DriverPlanTabProps> = ({
 
   const statusConfig = !licenseStatus.active
     ? {
-        badge: licenseStatus.status === 'SUSPENDED' ? 'CUENTA PAUSADA' : 'PRUEBA FINALIZADA',
+        badge: licenseStatus.status === 'SUSPENDED' ? 'CUENTA PAUSADA' : 'ACCESO BLOQUEADO · 7 DÍAS',
         badgeCls: 'bg-red-600 text-white',
         title:
           licenseStatus.status === 'SUSPENDED'
             ? 'Tu cuenta fue pausada temporalmente'
-            : 'Tus 7 días de acceso gratis terminaron',
+            : 'Tu prueba gratis de 7 días terminó',
         desc:
           license?.suspensionReason ||
-          'Para seguir usando KRONOS con tus buses y registros, actualiza tu plan hablando directamente con el desarrollador.',
+          `El acceso para tu correo (${driverEmail}) está bloqueado hasta renovar tu licencia. Comunícate con el desarrollador para reactivar Escanear, Control y Garita.`,
       }
     : licenseStatus.inTrial
     ? {
         badge: `PRUEBA GRATIS · ${licenseStatus.daysRemaining} DÍA${licenseStatus.daysRemaining === 1 ? '' : 'S'}`,
         badgeCls: licenseStatus.daysRemaining <= 2 ? 'bg-amber-400 text-zinc-950' : 'bg-emerald-500 text-zinc-950',
         title: `Tienes ${licenseStatus.daysRemaining} día${licenseStatus.daysRemaining === 1 ? '' : 's'} gratis restantes`,
-        desc: `Tu acceso gratuito termina el ${endsDateStr}. Si deseas ampliar tu plan sin cortes, escribe al desarrollador.`,
+        desc: `Tu acceso gratuito vence el ${endsDateStr}. Al terminar los 7 días el correo se bloqueará hasta que renueves tu licencia con el desarrollador.`,
       }
     : {
-        badge: `PLAN ACTIVO · ${licenseStatus.daysRemaining} DÍA${licenseStatus.daysRemaining === 1 ? '' : 'S'}`,
+        badge: `LICENCIA ACTIVA · ${licenseStatus.daysRemaining} DÍA${licenseStatus.daysRemaining === 1 ? '' : 'S'}`,
         badgeCls: 'bg-emerald-500 text-zinc-950',
-        title: `Plan activo por ${licenseStatus.daysRemaining} día${licenseStatus.daysRemaining === 1 ? '' : 's'}`,
+        title: `Licencia activa por ${licenseStatus.daysRemaining} día${licenseStatus.daysRemaining === 1 ? '' : 's'}`,
         desc: `Vence el ${endsDateStr}. Puedes renovar o ampliar tu tiempo directamente con el desarrollador.`,
       };
 
@@ -156,7 +156,7 @@ export const DriverPlanTab: React.FC<DriverPlanTabProps> = ({
           <ShieldCheck className="h-5 w-5 text-emerald-600 shrink-0" />
           <div>
             <h2 className="text-sm font-extrabold text-zinc-950">
-              {isExpiredGate ? 'Actualizar Plan para Continuar' : 'Actualizar o Renovar mi Plan'}
+              {isExpiredGate ? 'Renovar Licencia para Desbloquear' : 'Renovar o Ampliar Licencia'}
             </h2>
             <p className="text-xs text-zinc-600">
               Comunícate directo con el desarrollador indicando tu correo para activar más días.
@@ -186,7 +186,7 @@ export const DriverPlanTab: React.FC<DriverPlanTabProps> = ({
             className="min-h-[42px] flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl bg-zinc-900 px-4 py-2 text-xs font-extrabold text-white hover:bg-zinc-800 disabled:opacity-50"
           >
             <RefreshCw className={`h-4 w-4 ${refreshing ? 'animate-spin' : ''}`} />
-            <span>{refreshing ? 'Verificando...' : 'Ya pagué / Verificar Plan'}</span>
+            <span>{refreshing ? 'Verificando...' : 'Ya renové / Verificar acceso'}</span>
           </button>
 
           {isExpiredGate && (
