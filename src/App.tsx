@@ -202,8 +202,10 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<ActiveTab>(getInitialTabFromUrl);
   const [legalModalTab, setLegalModalTab] = useState<LegalTab | null>(null);
     const [portalMode, setPortalMode] = useState<PortalMode>(getInitialPortalMode);
+  const [role, setRole] = useState<UserRole>('chofer');
   const [buses, setBuses] = useState<BusUnit[]>([]);
   const [activeBusId, setActiveBusId] = useState<string>('');
+  const [sheetConfig, setSheetConfig] = useState<SheetConfig>(DEFAULT_SHEET_CONFIG);
   const [busModalOpen, setBusModalOpen] = useState(false);
   const [editingBus, setEditingBus] = useState<BusUnit | null>(null);
   const [roster, setRoster] = useState<RosterMember[]>([]);
