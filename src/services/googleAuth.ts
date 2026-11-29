@@ -24,7 +24,25 @@ export const initAuth = (
   onAuthSuccess?: (user: User) => void,
   onAuthFailure?: () => void
 ) => {
-  return onAuthStateChanged(auth, (user: User | null) => {
+  let settled = false;
+  const fallbackTimer =
+    typeof window !== 'undefined'
+      ? window.setTimeout(() => {
+          if (settled) return;
+          settled = true;
+          if (auth.currentUser) {
+            onAuthSuccess?.(auth.currentUser);
+          } else {
+            onAuthFailure?.();
+          }
+        }, 5000)
+      : undefined;
+
+  const unsub = onAuthStateChanged(auth, (user: User | null) => {
+    settled = true;
+    if (fallbackTimer !== undefined) {
+      window.clearTimeout(fallbackTimer);
+    }
     if (user) {
       if (!isSigningIn) {
         onAuthSuccess?.(user);
@@ -33,6 +51,13 @@ export const initAuth = (
       onAuthFailure?.();
     }
   });
+
+  return () => {
+    if (fallbackTimer !== undefined) {
+      window.clearTimeout(fallbackTimer);
+    }
+    unsub();
+  };
 };
 
 export const emailSignIn = async (

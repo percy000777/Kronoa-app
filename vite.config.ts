@@ -56,15 +56,7 @@ export default defineConfig(() => {
       kronosVersionManifestPlugin(),
       VitePWA({
         registerType: 'autoUpdate',
-        includeAssets: [
-          'favicon.ico',
-          'apple-touch-icon.png',
-          'icon.svg',
-          'kronos-icon-192.png',
-          'kronos-icon-512.png',
-          'kronos-icon-maskable-192.png',
-          'kronos-icon-maskable-512.png',
-        ],
+        includeAssets: [],
         manifest: {
           id: '/',
           lang: 'es-PE',
@@ -141,19 +133,22 @@ export default defineConfig(() => {
           skipWaiting: true,
           clientsClaim: true,
           cleanupOutdatedCaches: true,
-          navigateFallback: '/index.html',
-          navigateFallbackDenylist: [
-            /^\/api\//,
-            /^\/version\.json/,
-            /^\/privacidad/,
-            /^\/terminos/,
-            /^\/\.well-known\//,
-            /^\/__/,
-          ],
+          navigateFallback: null,
           runtimeCaching: [
             {
               urlPattern: /\/(version\.json|api\/.*)/i,
               handler: 'NetworkOnly',
+            },
+            {
+              urlPattern: ({request}) => request.mode === 'navigate',
+              handler: 'NetworkFirst',
+              options: {
+                cacheName: 'kronos-pages-v1',
+                networkTimeoutSeconds: 4,
+                cacheableResponse: {
+                  statuses: [200],
+                },
+              },
             },
           ],
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],

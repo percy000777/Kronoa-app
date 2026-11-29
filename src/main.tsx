@@ -47,3 +47,7 @@ createRoot(document.getElementById('root')!).render(
     <App />
   </ErrorBoundary>
 );
+
+if (typeof window !== 'undefined') {
+  (window as unknown as {__kronosBooted?: boolean}).__kronosBooted = true;
+}

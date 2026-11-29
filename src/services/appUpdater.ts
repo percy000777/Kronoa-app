@@ -119,14 +119,35 @@ export async function applyPendingPwaUpdate(remoteBuildKey?: string): Promise<vo
       await swUpdateFn(true);
       return;
     }
+    // Unregister Service Workers BEFORE wiping caches so an active SW never reads a wiped precache
+    if ('serviceWorker' in navigator) {
+      const regs = await navigator.serviceWorker.getRegistrations().catch(() => []);
+      await Promise.all(regs.map((r) => r.unregister().catch(() => false)));
+    }
     if ('caches' in window) {
-      const keys = await caches.keys();
-      await Promise.all(keys.map((key) => caches.delete(key)));
+      const keys = await caches.keys().catch(() => []);
+      await Promise.all(keys.map((key) => caches.delete(key).catch(() => false)));
     }
   } catch {
     // fallback to direct reload
   }
   window.location.reload();
+}
+
+function fetchWithTimeout(url: string, timeoutMs: number): Promise<Response> {
+  if (typeof AbortController !== 'undefined') {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+    return fetch(url, {
+      cache: 'no-store',
+      headers: {'Cache-Control': 'no-cache'},
+      signal: ctrl.signal,
+    }).finally(() => clearTimeout(timer));
+  }
+  return fetch(url, {
+    cache: 'no-store',
+    headers: {'Cache-Control': 'no-cache'},
+  });
 }
 
 async function fetchRemoteVersionInfo(isNative: boolean): Promise<RemoteVersionPayload | null> {
@@ -139,11 +160,7 @@ async function fetchRemoteVersionInfo(isNative: boolean): Promise<RemoteVersionP
 
   for (const url of candidates) {
     try {
-      const res = await fetch(url, {
-        cache: 'no-store',
-        headers: {'Cache-Control': 'no-cache'},
-        signal: AbortSignal.timeout(6000),
-      });
+      const res = await fetchWithTimeout(url, 6000);
       if (!res.ok) continue;
       const ct = res.headers.get('content-type') || '';
       if (!ct.includes('application/json')) continue;
@@ -166,7 +183,8 @@ export async function checkForAppUpdate(options?: {forceReloadIfNew?: boolean}):
     const isNative = isNativeCapacitorApp();
     try {
       if (!isNative && 'serviceWorker' in navigator) {
-        const reg = swRegistration || (await navigator.serviceWorker.getRegistration().catch(() => undefined));
+        const reg =
+          swRegistration || (await navigator.serviceWorker.getRegistration().catch(() => undefined));
         if (reg) {
           swRegistration = reg;
           await reg.update().catch(() => {});

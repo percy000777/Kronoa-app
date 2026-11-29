@@ -11,7 +11,11 @@ import {
   X,
 } from 'lucide-react';
 import {usePWAInstall} from '../hooks/usePWAInstall';
-import {getPublicShareUrl, isEmbeddedInAppBrowser} from '../utils/appUrls';
+import {
+  getPublicShareUrl,
+  isEmbeddedInAppBrowser,
+  isPrivateDevPreview,
+} from '../utils/appUrls';
 
 interface PWAInstallButtonProps {
   sharedAppUrl?: string;
@@ -82,8 +86,9 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
 
   const isInIframe = typeof window !== 'undefined' && window.self !== window.top;
   const inAppBrowser = isEmbeddedInAppBrowser();
+  const onPrivateDev = isPrivateDevPreview();
   const publicUrl = getPublicShareUrl(sharedAppUrl, customPublicUrl);
-  const needsExternalOpen = isInIframe || inAppBrowser;
+  const needsExternalOpen = isInIframe || inAppBrowser || onPrivateDev;
 
   const cleanApkUrl =
     apkDownloadUrl && apkDownloadUrl.includes('/releases/')
@@ -280,12 +285,14 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
             </div>
 
             {needsExternalOpen && publicUrl ? (
-              <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 space-y-2.5">
-                <p className="text-xs text-amber-950 leading-relaxed">
-                  Estás viendo la app dentro de {inAppBrowser ? 'WhatsApp / Messenger' : 'una vista previa'}.
-                  Para que se cree el <strong>ícono KRONOS en tu pantalla</strong> y se actualice solo, ábrela en tu navegador:
-                </p>
-                <div className="flex flex-col gap-2">
+              <div className="space-y-2.5">
+                <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 space-y-2.5">
+                  <p className="text-xs text-amber-950 leading-relaxed">
+                    {inAppBrowser
+                      ? 'Abriste KRONOS dentro de WhatsApp / Messenger.'
+                      : 'Estás viendo KRONOS dentro de una vista previa.'}{' '}
+                    Para crear el <strong>ícono KRONOS sin pantalla blanca</strong> y con actualización automática, ábrelo en tu navegador público:
+                  </p>
                   <a
                     href={isAndroid ? chromeIntentUrl : publicUrl}
                     target="_blank"
@@ -296,6 +303,18 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
                     <span>{isAndroid ? 'Abrir en Chrome' : 'Abrir en Navegador'}</span>
                   </a>
                 </div>
+                {isMobileDevice && !isIOS && (
+                  <a
+                    href={cleanApkUrl}
+                    download="KRONOS-Android.apk"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="flex min-h-[40px] w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-extrabold text-white hover:bg-emerald-700 transition-colors"
+                  >
+                    <Smartphone className="h-4 w-4 shrink-0" />
+                    <span>O descargar Android (.apk)</span>
+                  </a>
+                )}
               </div>
             ) : isIOS ? (
               <div className="rounded-xl border border-zinc-200 bg-zinc-50 p-3 text-xs text-zinc-800 space-y-2 leading-relaxed">
