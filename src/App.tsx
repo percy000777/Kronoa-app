@@ -2167,7 +2167,7 @@ export default function App() {
                     />
                   )}
 
-                  {activeTab === 'control' && effectivePermissions.canViewControl && (
+                                    {activeTab === 'control' && effectivePermissions.canViewControl && (
                     <ControlTab
                       role={effectiveRole}
                       isAuthenticatedDriver={isAuthenticatedDriver}
@@ -2254,3 +2254,215 @@ export default function App() {
                       creatorEmail={OWNER_ADMIN_EMAIL}
                       platformSettings={effectivePlatformSettings}
                       companies={companies}
+                      accessRequests={accessRequests}
+                      buses={buses}
+                      records={records}
+                      todayStr={todayStr}
+                      isOnline={isOnline}
+                      sharedAppUrl={sharedAppUrl}
+                      onNotify={showToast}
+                    />
+                  )}
+
+                  {activeTab === 'make' && isCreator && (
+                    <MakeBotsTab
+                      buses={visibleBuses}
+                      todayStr={todayStr}
+                      isOnline={isOnline}
+                      makeStatus={makeStatus}
+                      onSaveMakeConfig={handleSaveMakeConfig}
+                      onDispatchMake={dispatchToMake}
+                    />
+                  )}
+
+                  {activeTab === 'config' && (
+                    <ConfigGuideTab
+                      role={effectiveRole}
+                      canSwitchRole={isCreator}
+                      onChangeRole={handleRoleChange}
+                      user={user}
+                      isAdmin={isAdmin}
+                      isCreator={isCreator}
+                      isCreatorOrOwner={isCreatorOrOwner}
+                      adminEmail={OWNER_ADMIN_EMAIL}
+                      ownerDesignation={null}
+                      onSaveOwnerDesignation={async () => {}}
+                      onClearOwnerDesignation={async () => {}}
+                      canManageBuses={true}
+                      canCreateBus={canCreateBus}
+                      canEditBus={canEditBus}
+                      isSingleBusScoped={false}
+                      unlockedPinLevel={unlockedPinLevel}
+                      onPinUnlockChange={setUnlockedPinLevel}
+                      accessGrants={[]}
+                      driverInvites={[]}
+                      myGrant={null}
+                      onSaveGrant={async () => {}}
+                      onDeleteGrant={() => {}}
+                      onCreateDriverInvite={async () => {
+                        throw new Error('No disponible');
+                      }}
+                      onDeleteDriverInvite={async () => {}}
+                      isOnline={isOnline}
+                      onGoogleSignIn={handleGoogleSignIn}
+                      onGoogleSignOut={handleGoogleSignOut}
+                      buses={visibleBuses}
+                      activeBus={activeBus}
+                      onSelectBus={handleSelectBus}
+                      onOpenNewBus={() => {
+                        setEditingBus(null);
+                        setBusModalOpen(true);
+                      }}
+                      onOpenEditBus={(bus) => {
+                        setEditingBus(bus);
+                        setBusModalOpen(true);
+                      }}
+                      onDeleteBus={handleDeleteBus}
+                      sheetConfig={sheetConfig}
+                      onUpdateSheetConfig={handleSheetConfigUpdate}
+                      onActivateOnlineTransfer={handleActivateOnlineTransfer}
+                      onExportOfflineBackup={handleExportOfflineBackup}
+                      onImportOfflineBackup={handleImportOfflineBackup}
+                      sharedAppUrl={sharedAppUrl}
+                      cachedDniCount={cachedDniCount}
+                      pendingSyncCount={pendingSyncCount}
+                      totalRecordsCount={visibleRecords.length}
+                      companies={[]}
+                      activeCompany={null}
+                      licenseStatus={activeLicenseStatus}
+                      platformSettings={effectivePlatformSettings}
+                      onNotify={showToast}
+                    />
+                  )}
+                </Suspense>
+              </>
+            )}
+          </>
+        )}
+
+        {/* Pie legal discreto (Política de Privacidad y Términos) */}
+        <footer className="no-print pt-3 pb-2 text-center text-[11px] text-zinc-300 flex flex-wrap items-center justify-center gap-x-3 gap-y-1">
+          <span>KRONOS Control de Flotas</span>
+          <span aria-hidden="true">·</span>
+          <button
+            type="button"
+            onClick={() => setLegalModalTab('privacidad')}
+            className="font-semibold text-zinc-200 hover:text-white underline underline-offset-2"
+          >
+            Política de Privacidad
+          </button>
+          <span aria-hidden="true">·</span>
+          <button
+            type="button"
+            onClick={() => setLegalModalTab('terminos')}
+            className="font-semibold text-zinc-200 hover:text-white underline underline-offset-2"
+          >
+            Términos y Condiciones
+          </button>
+        </footer>
+      </main>
+
+      {/* Mobile Bottom Tab Bar (Thumb-Zone Ergonomics) */}
+      {!isBlocked && (
+        <nav
+          aria-label="Navegación principal móvil"
+          className="no-print md:hidden fixed bottom-0 left-0 right-0 z-40 border-t border-zinc-800/90 bg-zinc-950/95 text-zinc-400 backdrop-blur-md pb-safe"
+        >
+          <div
+            className="grid items-center h-16 px-1"
+            style={{gridTemplateColumns: `repeat(${navItems.length}, minmax(0, 1fr))`}}
+          >
+            {navItems.map((item) => {
+              const active = activeTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setActiveTab(item.id)}
+                  className={`relative flex flex-col items-center justify-center min-h-[44px] min-w-0 py-1 px-0.5 transition-colors ${
+                    active ? 'text-white font-extrabold' : 'text-zinc-500 hover:text-zinc-200'
+                  }`}
+                >
+                  {active && (                  {active && (
+                    <span className="absolute top-0 h-0.5 w-8 rounded-full bg-zinc-100" />
+                  )}
+                  {item.icon}
+                  <span className="mt-0.5 truncate max-w-full px-0.5 text-[10px] tracking-tight">
+                    {item.mobileLabel}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </nav>
+      )}
+
+      {/* Bot de Soporte Técnico KRONOS (Online + Offline) */}
+      <SupportBotDrawer
+        role={effectiveRole}
+        isCreator={isCreator}
+        companyName={activeBus.clientCompany}
+        isOnline={isOnline}
+        isInstalled={isInstalled}
+      />
+
+      {/* Indicador de Modo Offline (PWA) */}
+      {!isOnline && (
+        <div className="no-print fixed bottom-20 left-3 z-40 md:bottom-5 flex items-center gap-2 rounded-xl bg-amber-500 px-3.5 py-2 text-xs font-bold text-slate-950 shadow-lg">
+          <WifiOff className="h-4 w-4 shrink-0" />
+          <span>Modo Offline — Guardando en caché local</span>
+        </div>
+      )}
+
+      {/* Toast de feedback */}
+      {toast && (
+        <div
+          className={`no-print fixed top-16 right-4 z-50 max-w-sm rounded-xl px-4 py-3 text-xs font-semibold shadow-xl ${
+            toast.tone === 'ok'
+              ? 'bg-emerald-600 text-white'
+              : toast.tone === 'err'
+              ? 'bg-red-600 text-white'
+              : 'bg-slate-900 text-white'
+          }`}
+        >
+          {toast.text}
+        </div>
+      )}
+
+      {/* Modal para Agregar / Editar Bus */}
+      {busModalOpen && (
+        <BusModal
+          open={busModalOpen}
+          editingBus={editingBus}
+          canDelete={Boolean(
+            editingBus &&
+              (isCreator ? buses.length > 1 : visibleBuses.length > 1)
+          )}
+          onDelete={handleDeleteBus}
+          currentUserEmail={user?.email || ''}
+          defaultCompanyName=""
+          defaultCompanyRuc=""
+          onClose={() => {
+            setBusModalOpen(false);
+            setEditingBus(null);
+          }}
+          onSave={handleSaveBusModal}
+        />
+      )}
+
+      {/* Modal de Confirmación para operaciones destructivas */}
+      <ConfirmationModal
+        confirmation={pendingConfirm}
+        onClose={() => setPendingConfirm(null)}
+      />
+
+      {/* Modal de Política de Privacidad y Términos y Condiciones */}
+      <LegalModal
+        tab={legalModalTab}
+        onChangeTab={setLegalModalTab}
+        onClose={() => setLegalModalTab(null)}
+      />
+    </div>
+  );
+}
+
