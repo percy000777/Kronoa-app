@@ -62,7 +62,11 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
   const publicUrl = getPublicShareUrl(sharedAppUrl, customPublicUrl);
   const needsExternalOpen = isInIframe || inAppBrowser;
   const usingAiStudioDomain = isAiStudioUrl(publicUrl || currentHref);
-const cleanApkUrl = (apkDownloadUrl || 'https://github.com/percy000777/Kronoa-app/releases/download/v1.1/KRONOS-v1.1.apk').trim();
+  const GITHUB_REPO_PATH = 'percy000777/Kronoa-app';
+  const LATEST_DOWNLOAD_BASE = `https://github.com{GITHUB_REPO_PATH}/releases/latest/download`;
+
+  const cleanApkUrl = (apkDownloadUrl || `${LATEST_DOWNLOAD_BASE}/KRONOS-Android.apk`).trim();
+  const cleanExeUrl = `${LATEST_DOWNLOAD_BASE}/KRONOS-Windows-Setup.exe`;
 
   const handleCopyUrl = async () => {
     try {
@@ -100,6 +104,7 @@ const cleanApkUrl = (apkDownloadUrl || 'https://github.com/percy000777/Kronoa-ap
       void install();
       return;
     }
+
     setSwCheckMsg(
       updated
         ? 'Motor PWA activo. Si Chrome no abre la ventana automática (porque antes se cerró o hay otro acceso), usa el menú ⋮ arriba a la derecha → "Agregar a la pantalla principal" → "Instalar aplicación".'
@@ -327,12 +332,20 @@ const cleanApkUrl = (apkDownloadUrl || 'https://github.com/percy000777/Kronoa-ap
                   de KRONOS directamente en tu celular:
                 </p>
                 <a
-                  href={cleanApkUrl}
-                  download="KRONOS-v1.1.apk"
+                                    href={cleanApkUrl}
+                  download="KRONOS-Android.apk"
                   className="inline-flex min-h-[40px] w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-extrabold text-white hover:bg-emerald-700"
                 >
                   <Download className="h-4 w-4" />
-                  <span>Descargar KRONOS.apk</span>
+                  <span>Descargar Android (.apk)</span>
+                </a>
+                <a
+                  href={cleanExeUrl}
+                  download="KRONOS-Windows-Setup.exe"
+                  className="mt-2 inline-flex min-h-[40px] w-full items-center justify-center gap-2 rounded-xl bg-slate-900 px-3 py-2 text-xs font-extrabold text-white hover:bg-slate-800"
+                >
+                  <Download className="h-4 w-4" />
+                  <span>Descargar Windows (.exe)</span>
                 </a>
               </div>
             )}
