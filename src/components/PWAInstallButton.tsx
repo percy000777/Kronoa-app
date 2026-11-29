@@ -263,4 +263,41 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
             ) : (
               <div className="space-y-2">
                 <a
-                  href={cleanExeUrl}
+                   href={cleanExeUrl}
+                  download="KRONOS-Windows-Setup.exe"
+                  className="flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl bg-zinc-900 px-4 py-2 text-xs font-extrabold text-white hover:bg-zinc-800 transition-colors"
+                >
+                  <Monitor className="h-4 w-4 shrink-0" />
+                  <span>Descargar Windows (.exe)</span>
+                </a>
+                <p className="text-[11px] text-zinc-500 text-center">
+                  Ejecuta el instalador para abrir KRONOS en tu escritorio.
+                </p>
+              </div>
+            )}
+
+            {publicUrl && (
+              <button
+                type="button"
+                onClick={handleShareWebLink}
+                className="flex min-h-[34px] w-full items-center justify-center gap-1.5 rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-1 text-[11px] font-semibold text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900 transition-colors"
+              >
+                {copiedUrl ? (
+                  <>
+                    <Check className="h-3.5 w-3.5 text-emerald-600" />
+                    <span className="text-emerald-700">Enlace copiado</span>
+                  </>
+                ) : (
+                  <>
+                    <Share2 className="h-3.5 w-3.5 text-zinc-500" />
+                    <span>Compartir enlace web</span>
+                  </>
+                )}
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+    </>
+  );
+};
