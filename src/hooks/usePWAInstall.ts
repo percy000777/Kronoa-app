@@ -1,9 +1,20 @@
 import {useCallback, useEffect, useState} from 'react';
+import {checkForAppUpdate} from '../services/appUpdater';
 import {isNativeCapacitorApp} from '../utils/appUrls';
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
   userChoice: Promise<{outcome: 'accepted' | 'dismissed'; platform: string}>;
+}
+
+function isStandaloneDisplayMode(native: boolean): boolean {
+  if (native || typeof window === 'undefined') return native;
+  return (
+    window.matchMedia('(display-mode: fullscreen)').matches ||
+    window.matchMedia('(display-mode: standalone)').matches ||
+    window.matchMedia('(display-mode: minimal-ui)').matches ||
+    (window.navigator as unknown as {standalone?: boolean}).standalone === true
+  );
 }
 
 export function usePWAInstall() {
@@ -16,11 +27,21 @@ export function usePWAInstall() {
   });
   const [isInstalled, setIsInstalled] = useState(() => {
     if (typeof window === 'undefined') return false;
+    const native = isNativeCapacitorApp();
+    if (isStandaloneDisplayMode(native)) return true;
+    const hasPrompt = Boolean(
+      (window as unknown as {__kronosInstallPrompt?: BeforeInstallPromptEvent}).__kronosInstallPrompt
+    );
+    if (hasPrompt) return false;
     try {
       return localStorage.getItem('kronos_pwa_installed') === '1';
     } catch {
       return false;
     }
+  });
+  const [isStandalone, setIsStandalone] = useState(() => {
+    if (typeof window === 'undefined') return false;
+    return isStandaloneDisplayMode(isNativeCapacitorApp());
   });
   const [isNativeApp, setIsNativeApp] = useState(false);
   const [isIOS, setIsIOS] = useState(false);
@@ -42,28 +63,57 @@ export function usePWAInstall() {
       }
     };
 
+    const clearInstalledPersisted = () => {
+      try {
+        localStorage.removeItem('kronos_pwa_installed');
+      } catch {
+        // ignore storage errors
+      }
+    };
+
     const checkStandalone = () => {
-      const persisted = (() => {
-        try {
-          return localStorage.getItem('kronos_pwa_installed') === '1';
-        } catch {
-          return false;
-        }
-      })();
-      const standalone =
-        native ||
-        window.matchMedia('(display-mode: fullscreen)').matches ||
-        window.matchMedia('(display-mode: standalone)').matches ||
-        window.matchMedia('(display-mode: minimal-ui)').matches ||
-        (window.navigator as unknown as {standalone?: boolean}).standalone === true;
+      const standalone = isStandaloneDisplayMode(native);
+      setIsStandalone(standalone);
       if (standalone) {
         markInstalledPersisted();
+        return true;
       }
-      return standalone || persisted;
+      const hasPrompt = Boolean(
+        (window as unknown as {__kronosInstallPrompt?: BeforeInstallPromptEvent})
+          .__kronosInstallPrompt
+      );
+      if (hasPrompt) {
+        clearInstalledPersisted();
+        return false;
+      }
+      try {
+        return localStorage.getItem('kronos_pwa_installed') === '1';
+      } catch {
+        return false;
+      }
     };
 
     const updateInstalledState = () => setIsInstalled(checkStandalone());
     updateInstalledState();
+
+    // Verify via getInstalledRelatedApps if supported by Chromium when running inside browser tab
+    const navWithApps = window.navigator as Navigator & {
+      getInstalledRelatedApps?: () => Promise<Array<{platform?: string; url?: string}>>;
+    };
+    if (!native && !isStandaloneDisplayMode(false) && typeof navWithApps.getInstalledRelatedApps === 'function') {
+      void navWithApps
+        .getInstalledRelatedApps()
+        .then((apps) => {
+          if (Array.isArray(apps) && apps.length === 0) {
+            clearInstalledPersisted();
+            setIsInstalled(false);
+          } else if (Array.isArray(apps) && apps.length > 0) {
+            markInstalledPersisted();
+            setIsInstalled(true);
+          }
+        })
+        .catch(() => {});
+    }
 
     const mqStandalone = window.matchMedia('(display-mode: standalone)');
     const mqFullscreen = window.matchMedia('(display-mode: fullscreen)');
@@ -97,7 +147,9 @@ export function usePWAInstall() {
     const early = (window as unknown as {__kronosInstallPrompt?: BeforeInstallPromptEvent})
       .__kronosInstallPrompt;
     if (early) {
+      clearInstalledPersisted();
       setDeferredPrompt(early);
+      setIsInstalled(isStandaloneDisplayMode(native));
     }
 
     const handleBeforeInstallPrompt = (e: Event) => {
@@ -105,13 +157,19 @@ export function usePWAInstall() {
       const promptEvent = e as BeforeInstallPromptEvent;
       (window as unknown as {__kronosInstallPrompt?: BeforeInstallPromptEvent}).__kronosInstallPrompt =
         promptEvent;
+      clearInstalledPersisted();
       setDeferredPrompt(promptEvent);
+      setIsInstalled(isStandaloneDisplayMode(native));
     };
 
     const handleReady = () => {
       const captured = (window as unknown as {__kronosInstallPrompt?: BeforeInstallPromptEvent})
         .__kronosInstallPrompt;
-      if (captured) setDeferredPrompt(captured);
+      if (captured) {
+        clearInstalledPersisted();
+        setDeferredPrompt(captured);
+        setIsInstalled(isStandaloneDisplayMode(native));
+      }
     };
 
     const handleSwReady = () => {
@@ -164,26 +222,17 @@ export function usePWAInstall() {
   };
 
   const refreshServiceWorker = useCallback(async (): Promise<boolean> => {
-    if (!('serviceWorker' in navigator)) return false;
-    try {
-      const reg = await navigator.serviceWorker.getRegistration();
-      if (reg) {
-        await reg.update();
-        if (reg.waiting) {
-          reg.waiting.postMessage({type: 'SKIP_WAITING'});
-        }
-        setSwReady(true);
-        return true;
-      }
-      return false;
-    } catch {
-      return false;
+    const updated = await checkForAppUpdate({forceReloadIfNew: true});
+    if ('serviceWorker' in navigator) {
+      setSwReady(true);
     }
+    return updated;
   }, []);
 
   return {
     isInstallable: Boolean(deferredPrompt),
     isInstalled,
+    isStandalone,
     isNativeApp,
     isIOS,
     isAndroid,

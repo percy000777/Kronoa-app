@@ -2,7 +2,10 @@ import React, {useState} from 'react';
 import {
   Check,
   Download,
+  ExternalLink,
   Monitor,
+  MoreVertical,
+  RefreshCw,
   Share2,
   Smartphone,
   X,
@@ -33,6 +36,18 @@ const REPO_URL = [
 const DEFAULT_APK_URL = REPO_URL + '/KRONOS-Android.apk';
 const DEFAULT_EXE_URL = REPO_URL + '/KRONOS-Windows-Setup.exe';
 
+function buildAndroidChromeIntentUrl(rawUrl: string): string {
+  try {
+    const parsed = new URL(rawUrl);
+    return `intent://${parsed.host}${parsed.pathname}${parsed.search}#Intent;scheme=${parsed.protocol.replace(
+      ':',
+      ''
+    )};package=com.android.chrome;end`;
+  } catch {
+    return rawUrl;
+  }
+}
+
 export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
   sharedAppUrl,
   customPublicUrl,
@@ -43,9 +58,11 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
   variant = 'button',
   dismissible = false,
 }) => {
-  const {isInstallable, isInstalled, isIOS, isAndroid, install} = usePWAInstall();
+  const {isInstallable, isInstalled, isStandalone, isNativeApp, isIOS, isAndroid, install} =
+    usePWAInstall();
   const [showGuide, setShowGuide] = useState(false);
   const [copiedUrl, setCopiedUrl] = useState(false);
+  const [installingNow, setInstallingNow] = useState(false);
   const [dismissed, setDismissed] = useState(() => {
     if (!dismissible || typeof localStorage === 'undefined') return false;
     try {
@@ -55,20 +72,13 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
     }
   });
 
-  const isNativeOrStandalone =
-    isInstalled ||
-    (typeof window !== 'undefined' &&
-      (Boolean(
-        (window as unknown as {Capacitor?: {isNativePlatform?: () => boolean}}).Capacitor?.isNativePlatform?.()
-      ) ||
-        window.matchMedia?.('(display-mode: standalone)').matches ||
-        window.matchMedia?.('(display-mode: fullscreen)').matches ||
-        Boolean((window.navigator as unknown as {standalone?: boolean}).standalone)));
+  const isNativeOrStandalone = isNativeApp || isStandalone || isInstalled;
 
   const isMobileDevice =
     isAndroid ||
     isIOS ||
-    (typeof navigator !== 'undefined' && /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent));
+    (typeof navigator !== 'undefined' &&
+      /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent));
 
   const isInIframe = typeof window !== 'undefined' && window.self !== window.top;
   const inAppBrowser = isEmbeddedInAppBrowser();
@@ -87,7 +97,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
       if (typeof navigator !== 'undefined' && navigator.share) {
         await navigator.share({
           title: 'KRONOS · Control de Flotas',
-          text: 'Descarga o abre KRONOS para el control de pasajeros de tu unidad:',
+          text: 'Abre en Chrome o Safari y crea el ícono de KRONOS en tu celular (se actualiza solo):',
           url: publicUrl,
         });
         return;
@@ -107,26 +117,17 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
 
   const readyDirectInstall = isInstallable && !needsExternalOpen;
 
-  const triggerAutoDownload = (href: string, filename: string) => {
-    if (typeof document === 'undefined') return;
-    const link = document.createElement('a');
-    link.href = href;
-    link.download = filename;
-    link.rel = 'noopener noreferrer';
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-  };
-
   const triggerInstall = async () => {
     if (readyDirectInstall) {
-      const accepted = await install();
-      if (accepted) {
-        return;
+      setInstallingNow(true);
+      try {
+        const accepted = await install();
+        if (accepted) {
+          return;
+        }
+      } finally {
+        setInstallingNow(false);
       }
-    }
-    if (isMobileDevice && !isIOS) {
-      triggerAutoDownload(cleanApkUrl, 'KRONOS-Android.apk');
     }
     setShowGuide(true);
   };
@@ -140,11 +141,14 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
     }
   };
 
+  const chromeIntentUrl =
+    isAndroid && publicUrl ? buildAndroidChromeIntentUrl(publicUrl) : publicUrl;
+
   const shareBar =
     variant === 'card' && publicUrl ? (
       <div className="flex items-center justify-between gap-2 rounded-xl border border-zinc-800/90 bg-zinc-950/90 px-3 py-1.5 text-xs text-zinc-300">
         <span className="truncate text-[11px] text-zinc-400">
-          Compartir app con otro conductor
+          Compartir app con otro chofer
         </span>
         <button
           type="button"
@@ -174,33 +178,38 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
     <>
       {variant === 'card' ? (
         <div className="space-y-2">
-          <div className="rounded-2xl border border-zinc-800 bg-zinc-950/95 p-3 text-left shadow-sm">
+          <div className="rounded-2xl border border-emerald-500/35 bg-zinc-950/95 p-3 text-left shadow-sm">
             <div className="flex items-center justify-between gap-2.5">
               <div className="flex items-center gap-2.5 min-w-0">
                 <img
                   src="/kronos-icon-192.png"
-                  alt="App KRONOS"
-                  className="h-9 w-9 rounded-xl border border-zinc-800 shrink-0"
+                  alt="Icono KRONOS"
+                  className="h-10 w-10 rounded-xl border border-emerald-500/40 shrink-0 shadow-xs"
                 />
                 <div className="min-w-0">
-                  <div className="text-xs font-bold text-white truncate">
-                    Instalar KRONOS
+                  <div className="text-xs font-extrabold text-white truncate">
+                    Crear Ícono KRONOS en Pantalla
                   </div>
                   <p className="text-[11px] text-zinc-400 truncate">
-                    {isMobileDevice
-                      ? 'Descarga directa para tu celular'
-                      : 'Descarga directa para tu computadora'}
+                    {readyDirectInstall
+                      ? 'Instala en 1 toque · Se actualiza solo'
+                      : isIOS
+                      ? 'iPhone: Safari → Agregar a inicio'
+                      : isMobileDevice
+                      ? 'Ícono con actualización automática o APK'
+                      : 'App de escritorio con actualización automática'}
                   </p>
                 </div>
               </div>
               <div className="flex items-center gap-1.5 shrink-0">
                 <button
                   type="button"
+                  disabled={installingNow}
                   onClick={triggerInstall}
-                  className="min-h-[36px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-500 px-3.5 py-1.5 text-xs font-extrabold text-zinc-950 hover:bg-emerald-400 transition-colors whitespace-nowrap"
+                  className="min-h-[36px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-500 px-3.5 py-1.5 text-xs font-extrabold text-zinc-950 hover:bg-emerald-400 transition-colors whitespace-nowrap disabled:opacity-60"
                 >
                   <Download className="h-3.5 w-3.5 shrink-0" />
-                  <span>Instalar</span>
+                  <span>{readyDirectInstall ? 'Crear Ícono' : 'Instalar'}</span>
                 </button>
                 {dismissible && (
                   <button
@@ -220,6 +229,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
       ) : (
         <button
           type="button"
+          disabled={installingNow}
           onClick={triggerInstall}
           className={`inline-flex items-center justify-center gap-1.5 rounded-xl font-extrabold transition-all active:scale-[0.98] ${
             fullWidth
@@ -232,7 +242,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
             <span>{label}</span>
           ) : (
             <>
-              <span className={compactMobile ? 'hidden sm:inline' : ''}>Instalar App</span>
+              <span className={compactMobile ? 'hidden sm:inline' : ''}>Instalar Ícono</span>
               {compactMobile && <span className="sm:hidden">App</span>}
             </>
           )}
@@ -240,19 +250,22 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
       )}
 
       {showGuide && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-zinc-950/75 p-4 backdrop-blur-xs text-left">
-          <div className="w-full max-w-xs rounded-2xl border border-zinc-200 bg-white p-4 shadow-2xl text-zinc-900 space-y-3">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-zinc-950/80 p-4 backdrop-blur-xs text-left">
+          <div className="w-full max-w-sm rounded-2xl border border-zinc-200 bg-white p-4 shadow-2xl text-zinc-900 space-y-3.5">
             <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2.5">
                 <img
                   src="/kronos-icon-192.png"
                   alt="Icono KRONOS"
-                  className="h-9 w-9 rounded-xl border border-zinc-200 shrink-0"
+                  className="h-11 w-11 rounded-xl border border-zinc-200 shadow-xs shrink-0"
                 />
                 <div>
-                  <h3 className="text-sm font-extrabold text-zinc-900">Instalar KRONOS</h3>
-                  <p className="text-[11px] text-zinc-500">
-                    {isMobileDevice ? 'Versión para Celular' : 'Versión para PC'}
+                  <h3 className="text-sm font-extrabold text-zinc-900">
+                    Instalar Ícono KRONOS
+                  </h3>
+                  <p className="text-[11px] text-emerald-700 font-semibold flex items-center gap-1">
+                    <RefreshCw className="h-3 w-3 shrink-0" />
+                    <span>Actualización automática en cada mejora</span>
                   </p>
                 </div>
               </div>
@@ -266,28 +279,78 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
               </button>
             </div>
 
-            {isIOS ? (
-              <p className="rounded-xl border border-zinc-200 bg-zinc-50 p-3 text-xs text-zinc-700 leading-relaxed">
-                En Safari toca <strong>Compartir (□↑)</strong> →{' '}
-                <strong>Agregar a inicio</strong> para instalar KRONOS en tu pantalla.
-              </p>
+            {needsExternalOpen && publicUrl ? (
+              <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 space-y-2.5">
+                <p className="text-xs text-amber-950 leading-relaxed">
+                  Estás viendo la app dentro de {inAppBrowser ? 'WhatsApp / Messenger' : 'una vista previa'}.
+                  Para que se cree el <strong>ícono KRONOS en tu pantalla</strong> y se actualice solo, ábrela en tu navegador:
+                </p>
+                <div className="flex flex-col gap-2">
+                  <a
+                    href={isAndroid ? chromeIntentUrl : publicUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl bg-zinc-900 px-4 py-2 text-xs font-extrabold text-white hover:bg-zinc-800"
+                  >
+                    <ExternalLink className="h-4 w-4 shrink-0" />
+                    <span>{isAndroid ? 'Abrir en Chrome' : 'Abrir en Navegador'}</span>
+                  </a>
+                </div>
+              </div>
+            ) : isIOS ? (
+              <div className="rounded-xl border border-zinc-200 bg-zinc-50 p-3 text-xs text-zinc-800 space-y-2 leading-relaxed">
+                <div className="font-bold text-zinc-950">Pasos en iPhone / iPad (Safari):</div>
+                <ol className="list-decimal pl-4 space-y-1">
+                  <li>
+                    Toca el botón <strong>Compartir (□↑)</strong> en la barra inferior de Safari.
+                  </li>
+                  <li>
+                    Elige <strong>“Agregar a inicio”</strong>.
+                  </li>
+                  <li>
+                    Se creará el ícono oficial de <strong>KRONOS</strong> y se actualizará solo cada vez que lo abras.
+                  </li>
+                </ol>
+              </div>
             ) : isMobileDevice ? (
-              <div className="space-y-2">
-                <a
-                  href={cleanApkUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-extrabold text-white hover:bg-emerald-700 transition-colors"
-                >
-                  <Smartphone className="h-4 w-4 shrink-0" />
-                  <span>Descargar Android (.apk)</span>
-                </a>
-                <p className="text-[11px] text-zinc-500 text-center">
-                  Abre el archivo descargado para instalar la app.
-                   </p>
+              <div className="space-y-2.5">
+                <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-950 space-y-1.5">
+                  <div className="font-extrabold flex items-center gap-1.5">
+                    <MoreVertical className="h-3.5 w-3.5 text-emerald-700 shrink-0" />
+                    <span>Opción 1 (Recomendada): Ícono Web Auto-Actualizable</span>
+                  </div>
+                  <p className="leading-relaxed text-[11px] text-emerald-900">
+                    En Chrome toca el menú <strong>⋮</strong> (arriba a la derecha) →{' '}
+                    <strong>“Agregar a la pantalla principal”</strong> →{' '}
+                    <strong>“Instalar aplicación”</strong>. Así tendrás el ícono KRONOS y cada mejora nueva se descargará automáticamente sin volver a instalar nada.
+                  </p>
+                </div>
+
+                <div className="rounded-xl border border-zinc-200 bg-zinc-50 p-3 space-y-2">
+                  <div className="text-[11px] font-bold text-zinc-700">
+                    Opción 2: Descargar Archivo Android (.apk)
+                  </div>
+                  <a
+                    href={cleanApkUrl}
+                    download="KRONOS-Android.apk"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-extrabold text-white hover:bg-emerald-700 transition-colors"
+                  >
+                    <Smartphone className="h-4 w-4 shrink-0" />
+                    <span>Descargar Android (.apk)</span>
+                  </a>
+                  <p className="text-[10px] text-zinc-500 text-center">
+                    Instala el ícono KRONOS en tu celular y te avisará cuando exista una nueva versión.
+                  </p>
+                </div>
               </div>
             ) : (
-              <div className="space-y-2">
+              <div className="space-y-2.5">
+                <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-950">
+                  <strong>En Chrome o Edge (PC):</strong> haz clic en el ícono de{' '}
+                  <strong>Instalar</strong> en la barra de direcciones (arriba a la derecha) para crear el acceso directo KRONOS auto-actualizable.
+                </div>
                 <a
                   href={cleanExeUrl}
                   target="_blank"
@@ -297,9 +360,6 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
                   <Monitor className="h-4 w-4 shrink-0" />
                   <span>Descargar Windows (.exe)</span>
                 </a>
-                <p className="text-[11px] text-zinc-500 text-center">
-                  Ejecuta el instalador para abrir KRONOS en tu escritorio.
-                </p>
               </div>
             )}
 
@@ -307,7 +367,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
               <button
                 type="button"
                 onClick={handleShareWebLink}
-                className="flex min-h-[34px] w-full items-center justify-center gap-1.5 rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-1 text-[11px] font-semibold text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900 transition-colors"
+                className="flex min-h-[36px] w-full items-center justify-center gap-1.5 rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-1 text-[11px] font-semibold text-zinc-700 hover:bg-zinc-100 hover:text-zinc-950 transition-colors"
               >
                 {copiedUrl ? (
                   <>
@@ -317,7 +377,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
                 ) : (
                   <>
                     <Share2 className="h-3.5 w-3.5 text-zinc-500" />
-                    <span>Compartir enlace web</span>
+                    <span>Copiar o compartir enlace para instalar</span>
                   </>
                 )}
               </button>

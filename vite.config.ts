@@ -1,14 +1,59 @@
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
+import fs from 'fs';
 import path from 'path';
-import {defineConfig} from 'vite';
+import {defineConfig, type Plugin} from 'vite';
 import {VitePWA} from 'vite-plugin-pwa';
+
+const packageJsonPath = path.resolve(import.meta.dirname, 'package.json');
+const pkg = JSON.parse(fs.readFileSync(packageJsonPath, 'utf-8')) as {version?: string};
+const APP_VERSION = String(pkg.version || '1.0.0').trim();
+const BUILD_TIMESTAMP = new Date().toISOString();
+const BUILD_ID = `${APP_VERSION}-${BUILD_TIMESTAMP.replace(/[-:.TZ]/g, '').slice(0, 14)}`;
+
+function kronosVersionManifestPlugin(): Plugin {
+  const payload = JSON.stringify(
+    {
+      app: 'KRONOS',
+      version: APP_VERSION,
+      buildId: BUILD_ID,
+      builtAt: BUILD_TIMESTAMP,
+      apkDownloadUrl:
+        'https://github.com/percy000777/Kronoa-app/releases/latest/download/KRONOS-Android.apk',
+    },
+    null,
+    2
+  );
+
+  return {
+    name: 'kronos-version-manifest',
+    configureServer(server) {
+      server.middlewares.use('/version.json', (_req, res) => {
+        res.statusCode = 200;
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+        res.end(payload);
+      });
+    },
+    closeBundle() {
+      const distDir = path.resolve(import.meta.dirname, 'dist');
+      if (fs.existsSync(distDir)) {
+        fs.writeFileSync(path.join(distDir, 'version.json'), payload, 'utf-8');
+      }
+    },
+  };
+}
 
 export default defineConfig(() => {
   return {
+    define: {
+      __KRONOS_APP_VERSION__: JSON.stringify(APP_VERSION),
+      __KRONOS_BUILD_ID__: JSON.stringify(BUILD_ID),
+    },
     plugins: [
       react(),
       tailwindcss(),
+      kronosVersionManifestPlugin(),
       VitePWA({
         registerType: 'autoUpdate',
         includeAssets: [
@@ -62,6 +107,34 @@ export default defineConfig(() => {
               purpose: 'maskable',
             },
           ],
+          shortcuts: [
+            {
+              name: 'Escanear DNI',
+              short_name: 'Escanear',
+              description: 'Abrir escáner y registro diario de pasajeros',
+              url: '/?tab=registro',
+              icons: [
+                {
+                  src: '/kronos-icon-192.png',
+                  sizes: '192x192',
+                  type: 'image/png',
+                },
+              ],
+            },
+            {
+              name: 'Hoja de Garita',
+              short_name: 'Garita',
+              description: 'Ver hoja de garita y exportar PDF del día',
+              url: '/?tab=garita',
+              icons: [
+                {
+                  src: '/kronos-icon-192.png',
+                  sizes: '192x192',
+                  type: 'image/png',
+                },
+              ],
+            },
+          ],
         },
         workbox: {
           maximumFileSizeToCacheInBytes: 3 * 1024 * 1024,
@@ -69,9 +142,23 @@ export default defineConfig(() => {
           clientsClaim: true,
           cleanupOutdatedCaches: true,
           navigateFallback: '/index.html',
-          navigateFallbackDenylist: [/^\/api\//, /^\/privacidad/, /^\/terminos/, /^\/\.well-known\//, /^\/__/],
+          navigateFallbackDenylist: [
+            /^\/api\//,
+            /^\/version\.json/,
+            /^\/privacidad/,
+            /^\/terminos/,
+            /^\/\.well-known\//,
+            /^\/__/,
+          ],
+          runtimeCaching: [
+            {
+              urlPattern: /\/(version\.json|api\/.*)/i,
+              handler: 'NetworkOnly',
+            },
+          ],
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
           globIgnores: [
+            '**/version.json',
             '**/assets/aistudio/**',
             '**/src/assets/**',
             '**/kronos-titan-backdrop.jpg',

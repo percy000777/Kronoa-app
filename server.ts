@@ -518,9 +518,42 @@ async function startServer() {
     const aiStudioUrl = aiStudioRaw.startsWith('https://ais-dev-')
       ? aiStudioRaw.replace('https://ais-dev-', 'https://ais-pre-')
       : aiStudioRaw;
+
+    let appVersion = '1.0.0';
+    let buildId = '';
+    let builtAt = '';
+    try {
+      const distDir = process.env.KRONOS_DIST_DIR || process.env.KRONO_DIST_DIR || process.env.GABY_DIST_DIR
+        ? path.resolve(String(process.env.KRONOS_DIST_DIR || process.env.KRONO_DIST_DIR || process.env.GABY_DIST_DIR))
+        : path.resolve(__dirname, 'dist');
+      const versionFile = path.join(distDir, 'version.json');
+      if (fs.existsSync(versionFile)) {
+        const parsed = JSON.parse(fs.readFileSync(versionFile, 'utf-8')) as {
+          version?: string;
+          buildId?: string;
+          builtAt?: string;
+        };
+        appVersion = String(parsed.version || appVersion);
+        buildId = String(parsed.buildId || '');
+        builtAt = String(parsed.builtAt || '');
+      } else {
+        const pkgFile = path.resolve(__dirname, 'package.json');
+        if (fs.existsSync(pkgFile)) {
+          const pkg = JSON.parse(fs.readFileSync(pkgFile, 'utf-8')) as {version?: string};
+          appVersion = String(pkg.version || appVersion);
+        }
+      }
+    } catch {
+      // ignore version metadata read errors
+    }
+
+    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
     res.json({
       ok: true,
       app: 'KRONOS',
+      appVersion,
+      buildId,
+      builtAt,
       apisperuConfigured: Boolean(getApisPeruToken()),
       geminiConfigured: Boolean(
         process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY !== 'MY_GEMINI_API_KEY'
@@ -1251,9 +1284,19 @@ async function startServer() {
           const base = path.basename(filePath);
           if (base === 'manifest.webmanifest') {
             res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
-            res.setHeader('Cache-Control', 'public, max-age=300, must-revalidate');
-          } else if (base === 'index.html' || base === 'sw.js' || base === 'registerSW.js') {
-            res.setHeader('Cache-Control', 'no-cache, must-revalidate');
+            res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+            res.setHeader('Pragma', 'no-cache');
+            res.setHeader('Expires', '0');
+          } else if (
+            base === 'index.html' ||
+            base === 'sw.js' ||
+            base === 'registerSW.js' ||
+            base === 'version.json' ||
+            /^workbox-.*\.js$/i.test(base)
+          ) {
+            res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+            res.setHeader('Pragma', 'no-cache');
+            res.setHeader('Expires', '0');
           } else if (filePath.includes(`${path.sep}assets${path.sep}`)) {
             res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
           }
@@ -1269,7 +1312,9 @@ async function startServer() {
         res.status(404).type('text/plain').send('Archivo no encontrado');
         return;
       }
-      res.setHeader('Cache-Control', 'no-cache, must-revalidate');
+      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+      res.setHeader('Pragma', 'no-cache');
+      res.setHeader('Expires', '0');
       res.sendFile(path.join(distDir, 'index.html'));
     });
   }

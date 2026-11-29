@@ -2,6 +2,7 @@ import {createRoot} from 'react-dom/client';
 import {registerSW} from 'virtual:pwa-register';
 import App from './App.tsx';
 import {ErrorBoundary} from './components/ErrorBoundary.tsx';
+import {registerSwHandle, startAutoUpdateEngine} from './services/appUpdater.ts';
 import './index.css';
 
 if (typeof window !== 'undefined') {
@@ -13,13 +14,17 @@ if (typeof window !== 'undefined') {
 
   if (!isNative) {
     try {
-      registerSW({
+      const updateSW = registerSW({
         immediate: true,
         onRegisteredSW(_swUrl, registration) {
           if (registration) {
+            registerSwHandle(registration, updateSW);
             (window as unknown as {__kronosSwReady?: boolean}).__kronosSwReady = true;
             window.dispatchEvent(new Event('kronos-sw-ready'));
           }
+        },
+        onNeedRefresh() {
+          void updateSW(true);
         },
         onOfflineReady() {
           (window as unknown as {__kronosSwReady?: boolean}).__kronosSwReady = true;
@@ -33,6 +38,8 @@ if (typeof window !== 'undefined') {
       // non-fatal SW registration safeguard
     }
   }
+
+  startAutoUpdateEngine();
 }
 
 createRoot(document.getElementById('root')!).render(

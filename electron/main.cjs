@@ -52,7 +52,7 @@ async function createMainWindow(port) {
     callback(allowed.includes(permission));
   });
 
-  const iconPath = path.join(__dirname, '..', 'public', 'pwa-512x512.png');
+  const iconPath = path.join(__dirname, '..', 'public', 'kronos-icon-512.png');
   mainWindow = new BrowserWindow({
     width: 1280,
     height: 820,

@@ -5,6 +5,9 @@ on:
   push:
     branches: [main, master]
 
+permissions:
+  contents: write
+
 jobs:
   build-android-apk:
     name: Android APK (.apk)
@@ -34,25 +37,78 @@ jobs:
           node -e "const fs=require('fs');const id=process.env.WEB_CLIENT_ID;let c=fs.existsSync('capacitor.config.json')?JSON.parse(fs.readFileSync('capacitor.config.json','utf8')):{};c.appId=c.appId||'com.kronos.flotas';c.appName=c.appName||'KRONOS';c.webDir='dist';c.plugins=c.plugins||{};c.plugins.GoogleAuth={scopes:['profile','email'],serverClientId:id,forceCodeForRefreshToken:true};fs.writeFileSync('capacitor.config.json',JSON.stringify(c,null,2));if(fs.existsSync('capacitor.config.ts'))fs.unlinkSync('capacitor.config.ts');"
           npm run build
 
-      - name: Configurar Capacitor Android, Permisos, Iconos y Google Sign-In Nativo
+      - name: Configurar Capacitor Android, Permisos, Iconos Adaptativos KRONOS y Google Sign-In Nativo
         run: |
           npx cap add android
-          node -e "const fs=require('fs'),path=require('path');const mp='android/app/src/main/AndroidManifest.xml';let x=fs.readFileSync(mp,'utf8');['CAMERA','FLASHLIGHT','RECORD_AUDIO','ACCESS_NETWORK_STATE'].forEach(p=>{const t='<uses-permission android:name=\"android.permission.'+p+'\" />';if(!x.includes(t))x=x.replace('<uses-permission android:name=\"android.permission.INTERNET\" />','<uses-permission android:name=\"android.permission.INTERNET\" />\n    '+t);});if(!x.includes('android.hardware.camera')){x=x.replace('<application','<uses-feature android:name=\"android.hardware.camera\" android:required=\"false\" />\n    <application');}fs.writeFileSync(mp,x);const sp='android/app/src/main/res/values/strings.xml';if(fs.existsSync(sp)){let s=fs.readFileSync(sp,'utf8');if(!s.includes('server_client_id')){s=s.replace('</resources>','    <string name=\"server_client_id\">'+process.env.WEB_CLIENT_ID+'</string>\n</resources>');fs.writeFileSync(sp,s);}}['mipmap-mdpi','mipmap-hdpi','mipmap-xhdpi','mipmap-xxhdpi','mipmap-xxxhdpi'].forEach(d=>{const dir='android/app/src/main/res/'+d;if(fs.existsSync(dir)){if(fs.existsSync('public/kronos-icon-192.png'))fs.copyFileSync('public/kronos-icon-192.png',path.join(dir,'ic_launcher.png'));if(fs.existsSync('public/kronos-icon-512.png'))fs.copyFileSync('public/kronos-icon-512.png',path.join(dir,'ic_launcher_foreground.png'));if(fs.existsSync('public/kronos-icon-maskable-192.png'))fs.copyFileSync('public/kronos-icon-maskable-192.png',path.join(dir,'ic_launcher_round.png'));}});"
+          node -e "
+          const fs = require('fs'), path = require('path');
+          const mp = 'android/app/src/main/AndroidManifest.xml';
+          let x = fs.readFileSync(mp, 'utf8');
+          ['CAMERA', 'FLASHLIGHT', 'RECORD_AUDIO', 'ACCESS_NETWORK_STATE'].forEach(p => {
+            const t = '<uses-permission android:name=\"android.permission.' + p + '\" />';
+            if (!x.includes(t)) {
+              x = x.replace('<uses-permission android:name=\"android.permission.INTERNET\" />', '<uses-permission android:name=\"android.permission.INTERNET\" />\n    ' + t);
+            }
+          });
+          if (!x.includes('android.hardware.camera')) {
+            x = x.replace('<application', '<uses-feature android:name=\"android.hardware.camera\" android:required=\"false\" />\n    <application');
+          }
+          fs.writeFileSync(mp, x);
+
+          const sp = 'android/app/src/main/res/values/strings.xml';
+          if (fs.existsSync(sp)) {
+            let s = fs.readFileSync(sp, 'utf8');
+            s = s.replace(/<string name=\"app_name\">.*?<\/string>/, '<string name=\"app_name\">KRONOS<\/string>');
+            s = s.replace(/<string name=\"title_activity_main\">.*?<\/string>/, '<string name=\"title_activity_main\">KRONOS<\/string>');
+            if (!s.includes('server_client_id')) {
+              s = s.replace('</resources>', '    <string name=\"server_client_id\">' + process.env.WEB_CLIENT_ID + '</string>\n</resources>');
+            }
+            fs.writeFileSync(sp, s);
+          }
+
+          const bgXml = 'android/app/src/main/res/values/ic_launcher_background.xml';
+          fs.mkdirSync(path.dirname(bgXml), {recursive: true});
+          fs.writeFileSync(bgXml, '<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<resources>\n    <color name=\"ic_launcher_background\">#09090B</color>\n</resources>\n');
+
+          ['mipmap-mdpi', 'mipmap-hdpi', 'mipmap-xhdpi', 'mipmap-xxhdpi', 'mipmap-xxxhdpi'].forEach(d => {
+            const dir = 'android/app/src/main/res/' + d;
+            if (fs.existsSync(dir)) {
+              if (fs.existsSync('public/kronos-icon-512.png')) fs.copyFileSync('public/kronos-icon-512.png', path.join(dir, 'ic_launcher.png'));
+              if (fs.existsSync('public/kronos-icon-maskable-512.png')) {
+                fs.copyFileSync('public/kronos-icon-maskable-512.png', path.join(dir, 'ic_launcher_foreground.png'));
+                fs.copyFileSync('public/kronos-icon-maskable-512.png', path.join(dir, 'ic_launcher_round.png'));
+              }
+            }
+          });
+          "
           npx cap sync android
 
       - name: Compilar APK Instalable
         working-directory: android
-        run: ./gradlew assembleDebug
+        run: |
+          ./gradlew assembleDebug
+          cp app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/KRONOS-Android.apk
 
-      - name: Publicar KRONOS-Android.apk
+      - name: Subir artefacto KRONOS-Android.apk
         uses: actions/upload-artifact@v4
         with:
           name: KRONOS-Android-APK
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          path: android/app/build/outputs/apk/debug/KRONOS-Android.apk
+
+      - name: Publicar Release Latest para descarga directa
+        if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: KRONOS Última Versión Instalable
+          make_latest: true
+          files: |
+            android/app/build/outputs/apk/debug/KRONOS-Android.apk
 
   build-windows-exe:
     name: Windows Instalador (.exe)
     runs-on: windows-latest
+    needs: build-android-apk
     steps:
       - name: Descargar codigo
         uses: actions/checkout@v4
@@ -72,6 +128,7 @@ jobs:
         run: |
           npm install --no-save electron electron-builder
           npx electron-builder --win --x64 --config electron-builder.json --publish never
+          if (Test-Path release) { Get-ChildItem release/*Setup*.exe | Select-Object -First 1 | ForEach-Object { Copy-Item $_.FullName release/KRONOS-Windows-Setup.exe -Force } }
 
       - name: Publicar Instaladores Windows (.exe)
         uses: actions/upload-artifact@v4
@@ -79,3 +136,12 @@ jobs:
           name: KRONOS-Windows-EXE
           path: |
             release/*.exe
+
+      - name: Adjuntar Windows EXE al Release Latest
+        if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          make_latest: true
+          files: |
+            release/KRONOS-Windows-Setup.exe

@@ -27,6 +27,12 @@ import {SupportBotDrawer} from './components/SupportBotDrawer';
 import {useOnlineStatus} from './hooks/useOnlineStatus';
 import {usePWAInstall} from './hooks/usePWAInstall';
 import {
+  CURRENT_APP_VERSION,
+  getAppUpdateState,
+  subscribeAppUpdates,
+  type AppUpdateState,
+} from './services/appUpdater';
+import {
   DEFAULT_APK_BACKEND_URL,
   apiUrl,
   isEmbeddedInAppBrowser,
@@ -252,6 +258,7 @@ export default function App() {
   const [sharedAppUrl, setSharedAppUrl] = useState<string>('');
   const [serverCustomDomain, setServerCustomDomain] = useState<string>('');
   const [apkDownloadUrl, setApkDownloadUrl] = useState<string>('');
+  const [appUpdateState, setAppUpdateState] = useState<AppUpdateState>(getAppUpdateState);
   const isInAppBrowser = useMemo(() => isEmbeddedInAppBrowser(), []);
   const isCloudFlushingRef = useRef(false);
   const initialBusCloudPushRef = useRef(false);
@@ -1974,6 +1981,10 @@ export default function App() {
 
   const {isInstalled} = usePWAInstall();
 
+  useEffect(() => {
+    return subscribeAppUpdates(setAppUpdateState);
+  }, []);
+
   // Puerta de acceso KRONOS: abierta para Choferes (7 días gratis) y Creador
   const isUnauthenticated = authInitialized && !user;
   const isWaitingAuth = !authInitialized;
@@ -2093,6 +2104,35 @@ export default function App() {
 
            {/* Main Content Container */}
       <main className="mx-auto w-full max-w-7xl overflow-x-hidden px-2.5 py-3 sm:px-6 sm:py-5 space-y-3 sm:space-y-4">
+        {appUpdateState.updatingNow && (
+          <div className="no-print flex items-center justify-center gap-2 rounded-xl border border-emerald-500/40 bg-emerald-950/90 px-3.5 py-2 text-xs font-bold text-emerald-200 shadow-sm">
+            <RefreshCw className="h-3.5 w-3.5 animate-spin shrink-0 text-emerald-400" />
+            <span>Actualizando KRONOS a la última versión...</span>
+          </div>
+        )}
+
+        {appUpdateState.hasNativeUpdate && (
+          <div className="no-print flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-emerald-500/45 bg-zinc-950/95 px-3.5 py-2.5 text-xs text-white shadow-md">
+            <div className="min-w-0">
+              <div className="font-extrabold text-emerald-300">
+                Nueva actualización KRONOS disponible
+              </div>
+              <div className="text-[11px] text-zinc-400 truncate">
+                Descarga la última versión para mantener el ícono y tus funciones al día.
+              </div>
+            </div>
+            <a
+              href={apkDownloadUrl || appUpdateState.apkDownloadUrl}
+              download="KRONOS-Android.apk"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="min-h-[36px] inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-3.5 py-1.5 text-xs font-extrabold text-zinc-950 hover:bg-emerald-400 transition-colors shrink-0"
+            >
+              <RefreshCw className="h-3.5 w-3.5 shrink-0" />
+              <span>Actualizar App</span>
+            </a>
+          </div>
+        )}
         {isBlocked ? (
           isWaitingAuth ? (
             <div className="mx-auto max-w-md rounded-2xl border border-zinc-800/90 bg-zinc-950/92 p-7 text-center text-white shadow-2xl backdrop-blur-md space-y-4 mt-8">
@@ -2288,6 +2328,17 @@ export default function App() {
                 <div className="rounded-xl border border-amber-400/50 bg-amber-500/15 px-3.5 py-2 text-left text-[11px] text-amber-200">
                   <strong>Sin señal de internet:</strong> solo el primer ingreso necesita red.
                   Luego podrás abrir y escanear incluso sin señal.
+                </div>
+              )}
+
+              {!isInstalled && (
+                <div className="pt-1">
+                  <PWAInstallButton
+                    variant="card"
+                    apkDownloadUrl={apkDownloadUrl}
+                    sharedAppUrl={sharedAppUrl}
+                    customPublicUrl={effectiveCustomDomain}
+                  />
                 </div>
               )}
             </div>
@@ -2728,7 +2779,7 @@ export default function App() {
 
         {/* Pie legal discreto (Política de Privacidad y Términos) */}
         <footer className="no-print pt-3 pb-2 text-center text-[11px] text-zinc-300 flex flex-wrap items-center justify-center gap-x-3 gap-y-1">
-          <span>KRONOS Control de Flotas</span>
+          <span>KRONOS Control de Flotas · v{CURRENT_APP_VERSION}</span>
           <span aria-hidden="true">·</span>
           <button
             type="button"
