@@ -1982,7 +1982,7 @@ export default function App() {
 
               <PWAInstallButton
                 variant="card"
-                sharedAppUrl={sharedAppUrl}
+               sharedAppUrl={sharedAppUrl}
                 customPublicUrl={effectiveCustomDomain}
               />
 
@@ -1990,10 +1990,6 @@ export default function App() {
                 Regístrate o inicia sesión para administrar tu unidad y sincronizar tus registros en la nube.
               </p>
             </div>
-          ) : null
-        ) : (
-
-                            </div>
           ) : null
         ) : (
           <>
