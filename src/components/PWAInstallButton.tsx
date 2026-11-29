@@ -21,6 +21,18 @@ interface PWAInstallButtonProps {
   dismissible?: boolean;
 }
 
+const REPO_URL = [
+  'https://github.com',
+  'percy000777',
+  'Kronoa-app',
+  'releases',
+  'download',
+  'v1.0',
+].join('/');
+
+const DEFAULT_APK_URL = REPO_URL + '/KRONOS-Android.apk';
+const DEFAULT_EXE_URL = REPO_URL + '/KRONOS-Windows-Setup.exe';
+
 export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
   sharedAppUrl,
   customPublicUrl,
@@ -62,12 +74,11 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
   const publicUrl = getPublicShareUrl(sharedAppUrl, customPublicUrl);
   const needsExternalOpen = isInIframe || inAppBrowser;
 
-  const cleanApkUrl = (
-    apkDownloadUrl ||
-    'https://github.com'
-  ).trim();
-  const cleanExeUrl =
-    'https://github.com';
+  const cleanApkUrl =
+    apkDownloadUrl && apkDownloadUrl.includes('/releases/')
+      ? apkDownloadUrl.trim()
+      : DEFAULT_APK_URL;
+  const cleanExeUrl = DEFAULT_EXE_URL;
 
   const handleShareWebLink = async () => {
     if (!publicUrl) return;
@@ -250,7 +261,8 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
               <div className="space-y-2">
                 <a
                   href={cleanApkUrl}
-                  download="KRONOS-Android.apk"
+                  target="_blank"
+                  rel="noopener noreferrer"
                   className="flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-extrabold text-white hover:bg-emerald-700 transition-colors"
                 >
                   <Smartphone className="h-4 w-4 shrink-0" />
@@ -258,13 +270,14 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
                 </a>
                 <p className="text-[11px] text-zinc-500 text-center">
                   Abre el archivo descargado para instalar la app.
-                </p>
+                   </p>
               </div>
             ) : (
               <div className="space-y-2">
                 <a
-                   href={cleanExeUrl}
-                  download="KRONOS-Windows-Setup.exe"
+                  href={cleanExeUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
                   className="flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl bg-zinc-900 px-4 py-2 text-xs font-extrabold text-white hover:bg-zinc-800 transition-colors"
                 >
                   <Monitor className="h-4 w-4 shrink-0" />
