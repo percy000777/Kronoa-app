@@ -17,6 +17,9 @@ interface ProviderContactCardProps {
   context: 'expired' | 'pending' | 'expiring' | 'upgrade';
   daysRemaining?: number;
   compact?: boolean;
+  onRequestPlanRenewal?: () => Promise<void>;
+  renewalRequestedAtMs?: number;
+  requestingRenewal?: boolean;
 }
 
 function normalizeWaPhone(raw?: string): string {
@@ -35,6 +38,9 @@ export const ProviderContactCard: React.FC<ProviderContactCardProps> = ({
   context,
   daysRemaining = 0,
   compact = false,
+  onRequestPlanRenewal,
+  renewalRequestedAtMs,
+  requestingRenewal = false,
 }) => {
   const [copied, setCopied] = useState(false);
 
@@ -94,6 +100,23 @@ export const ProviderContactCard: React.FC<ProviderContactCardProps> = ({
   if (compact) {
     return (
       <div className="flex flex-wrap items-center gap-2">
+        {onRequestPlanRenewal && (
+          <button
+            type="button"
+            disabled={requestingRenewal}
+            onClick={() => void onRequestPlanRenewal()}
+            className="min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-amber-400 px-3.5 py-2 text-xs font-extrabold text-zinc-950 hover:bg-amber-300 disabled:opacity-50 whitespace-nowrap shrink-0"
+          >
+            <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
+            <span>
+              {requestingRenewal
+                ? 'Enviando solicitud...'
+                : renewalRequestedAtMs
+                ? 'Solicitud enviada (Volver a enviar)'
+                : 'Solicitar Renovación'}
+            </span>
+          </button>
+        )}
         <a
           href={whatsappHref}
           target="_blank"
@@ -113,6 +136,16 @@ export const ProviderContactCard: React.FC<ProviderContactCardProps> = ({
       </div>
     );
   }
+
+  const requestedDateStr =
+    renewalRequestedAtMs && renewalRequestedAtMs > 0
+      ? new Date(renewalRequestedAtMs).toLocaleString('es-PE', {
+          day: '2-digit',
+          month: 'short',
+          hour: '2-digit',
+          minute: '2-digit',
+        })
+      : '';
 
   return (
     <div className="rounded-2xl border border-emerald-200 bg-emerald-50/80 p-4 text-left space-y-3">
@@ -135,6 +168,30 @@ export const ProviderContactCard: React.FC<ProviderContactCardProps> = ({
           <span>Atención Directa</span>
         </span>
       </div>
+
+      {onRequestPlanRenewal && (
+        <div className="space-y-1.5">
+          <button
+            type="button"
+            disabled={requestingRenewal}
+            onClick={() => void onRequestPlanRenewal()}
+            className="min-h-[44px] w-full inline-flex items-center justify-center gap-2 rounded-xl bg-zinc-950 px-4 py-2.5 text-xs font-extrabold text-amber-300 shadow-xs hover:bg-zinc-900 disabled:opacity-60 transition-colors"
+          >
+            <ShieldCheck className="h-4 w-4 shrink-0" />
+            <span>
+              {requestingRenewal
+                ? 'Enviando solicitud al desarrollador...'
+                : 'Solicitar Actualización de Plan en el Sistema'}
+            </span>
+          </button>
+          {requestedDateStr && (
+            <div className="flex items-center justify-center gap-1.5 rounded-lg border border-emerald-300 bg-white px-2.5 py-1.5 text-[11px] font-bold text-emerald-800">
+              <Check className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
+              <span>Solicitud registrada el {requestedDateStr}. También puedes escribir por WhatsApp:</span>
+            </div>
+          )}
+        </div>
+      )}
 
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
         <a

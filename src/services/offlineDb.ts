@@ -249,20 +249,22 @@ export async function deleteDailyRecordLocal(id: string): Promise<void> {
 }
 
 // --- GARITA DIGITAL SIGNATURES (Offline-ready) ---
-export function signatureStoreKey(busId: string, date: string): string {
-  return `${busId}__${date}`;
+export function signatureStoreKey(busId: string, date: string, tripNumber = 1): string {
+  const trip = Math.max(1, Math.round(Number(tripNumber) || 1));
+  return trip > 1 ? `${busId}__${date}__v${trip}` : `${busId}__${date}`;
 }
 
 export async function getGaritaSignaturesLocal(
   busId: string,
-  date: string
+  date: string,
+  tripNumber = 1
 ): Promise<GaritaSignatures | undefined> {
-  const key = signatureStoreKey(busId, date);
+  const key = signatureStoreKey(busId, date, tripNumber);
   return txPromise<GaritaSignatures | undefined>(STORE_SIGNATURES, 'readonly', (s) => s.get(key));
 }
 
 export async function putGaritaSignaturesLocal(sig: GaritaSignatures): Promise<void> {
-  const key = sig.key || signatureStoreKey(sig.busId, sig.date);
+  const key = sig.key || signatureStoreKey(sig.busId, sig.date, sig.tripNumber || 1);
   await txPromise(STORE_SIGNATURES, 'readwrite', (s) => s.put({...sig, key}));
 }
 

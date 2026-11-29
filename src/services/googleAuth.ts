@@ -6,6 +6,7 @@ import {
   onAuthStateChanged,
   signInWithEmailAndPassword,
   signInWithPopup,
+  updateProfile,
   type User,
 } from 'firebase/auth';
 import firebaseConfig from '../../firebase-applet-config.json';
@@ -37,7 +38,8 @@ export const initAuth = (
 export const emailSignIn = async (
   email: string,
   password: string,
-  isRegister = false
+  isRegister = false,
+  displayName?: string
 ): Promise<{user: User}> => {
   try {
     isSigningIn = true;
@@ -45,6 +47,10 @@ export const emailSignIn = async (
     const result = isRegister
       ? await createUserWithEmailAndPassword(auth, cleanEmail, password)
       : await signInWithEmailAndPassword(auth, cleanEmail, password);
+    const cleanName = (displayName || '').replace(/\s+/g, ' ').trim();
+    if (isRegister && cleanName) {
+      await updateProfile(result.user, {displayName: cleanName}).catch(() => {});
+    }
     return {user: result.user};
   } catch (error: unknown) {
     const code = (error as {code?: string})?.code || '';

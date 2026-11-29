@@ -11,16 +11,20 @@ export function buildGaritaRows(
   records: DailyRecord[],
   dateStr: string,
   activeBusId?: string,
-  activePlate?: string
+  activePlate?: string,
+  tripNumber?: number
 ): GaritaPassengerRow[] {
   const seen = new Set<string>();
   const rows: GaritaPassengerRow[] = [];
 
-  // Orden cronológico de embarque para la hoja de garita del bus activo
+  // Orden cronológico de embarque para la hoja de garita del bus activo (y viaje específico si tripNumber > 0)
   const ordered = [...records]
     .filter((r) => {
       if (r.date !== dateStr || r.mode !== 'ingreso_manana') return false;
       if (r.workerStatus === 'NO_PERTENECE' || r.workerStatus === 'CESADO') return false;
+      if (typeof tripNumber === 'number' && tripNumber > 0) {
+        if ((r.tripNumber ?? 1) !== tripNumber) return false;
+      }
       if (activeBusId && r.busId) {
         return r.busId === activeBusId;
       }

@@ -26,8 +26,8 @@ const REPO_URL = [
   'percy000777',
   'Kronoa-app',
   'releases',
+  'latest',
   'download',
-  'v1.0',
 ].join('/');
 
 const DEFAULT_APK_URL = REPO_URL + '/KRONOS-Android.apk';
@@ -47,9 +47,9 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
   const [showGuide, setShowGuide] = useState(false);
   const [copiedUrl, setCopiedUrl] = useState(false);
   const [dismissed, setDismissed] = useState(() => {
-    if (!dismissible || typeof sessionStorage === 'undefined') return false;
+    if (!dismissible || typeof localStorage === 'undefined') return false;
     try {
-      return sessionStorage.getItem('kronos_install_banner_dismissed') === '1';
+      return localStorage.getItem('kronos_install_banner_dismissed') === '1';
     } catch {
       return false;
     }
@@ -62,6 +62,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
         (window as unknown as {Capacitor?: {isNativePlatform?: () => boolean}}).Capacitor?.isNativePlatform?.()
       ) ||
         window.matchMedia?.('(display-mode: standalone)').matches ||
+        window.matchMedia?.('(display-mode: fullscreen)').matches ||
         Boolean((window.navigator as unknown as {standalone?: boolean}).standalone)));
 
   const isMobileDevice =
@@ -106,21 +107,34 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
 
   const readyDirectInstall = isInstallable && !needsExternalOpen;
 
+  const triggerAutoDownload = (href: string, filename: string) => {
+    if (typeof document === 'undefined') return;
+    const link = document.createElement('a');
+    link.href = href;
+    link.download = filename;
+    link.rel = 'noopener noreferrer';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+  };
+
   const triggerInstall = async () => {
     if (readyDirectInstall) {
       const accepted = await install();
-      if (!accepted) {
-        setShowGuide(true);
+      if (accepted) {
+        return;
       }
-    } else {
-      setShowGuide(true);
     }
+    if (isMobileDevice && !isIOS) {
+      triggerAutoDownload(cleanApkUrl, 'KRONOS-Android.apk');
+    }
+    setShowGuide(true);
   };
 
   const handleDismiss = () => {
     setDismissed(true);
     try {
-      sessionStorage.setItem('kronos_install_banner_dismissed', '1');
+      localStorage.setItem('kronos_install_banner_dismissed', '1');
     } catch {
       // ignore
     }
@@ -153,7 +167,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
     ) : null;
 
   if (isNativeOrStandalone || (dismissible && dismissed)) {
-    return shareBar;
+    return null;
   }
 
   return (

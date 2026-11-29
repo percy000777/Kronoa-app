@@ -127,6 +127,7 @@ export const ControlTab: React.FC<ControlTabProps> = ({
   const [dateFilter, setDateFilter] = useState(todayStr);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('TODOS');
+  const [tripFilter, setTripFilter] = useState<'ALL' | number>('ALL');
 
   // Rango histórico (por defecto últimos 15 días, configurable hasta 1 año / 365 días)
   const oneYearAgoStr = useMemo(() => addDaysToYmd(todayStr, -365), [todayStr]);
@@ -168,6 +169,16 @@ export const ControlTab: React.FC<ControlTabProps> = ({
       return true;
     });
   }, [records, effectiveFleetScope, activeBus]);
+
+  const availableTrips = useMemo(() => {
+    const nums = new Set<number>([1]);
+    for (const r of scopedByBusRecords) {
+      if (r.tripNumber && r.tripNumber >= 1) {
+        nums.add(r.tripNumber);
+      }
+    }
+    return [...nums].sort((a, b) => a - b);
+  }, [scopedByBusRecords]);
 
   // Hasta 15 días recientes que ya tienen registros (más Hoy para acceso rápido)
   const recentRegisteredDays = useMemo(() => {
@@ -229,6 +240,7 @@ export const ControlTab: React.FC<ControlTabProps> = ({
     const q = search.trim().toLowerCase();
     return scopedByBusRecords.filter((r) => {
       if (dateFilter && r.date !== dateFilter) return false;
+      if (tripFilter !== 'ALL' && (r.tripNumber ?? 1) !== tripFilter) return false;
       if (statusFilter !== 'TODOS' && r.workerStatus !== statusFilter) {
         return false;
       }
@@ -237,7 +249,7 @@ export const ControlTab: React.FC<ControlTabProps> = ({
       }
       return true;
     });
-  }, [scopedByBusRecords, dateFilter, statusFilter, search]);
+  }, [scopedByBusRecords, dateFilter, tripFilter, statusFilter, search]);
 
   const effectiveHistoryFrom = historyFrom < oneYearAgoStr ? oneYearAgoStr : historyFrom;
   const effectiveHistoryTo = historyTo > todayStr ? todayStr : historyTo;
@@ -254,6 +266,7 @@ export const ControlTab: React.FC<ControlTabProps> = ({
       } else {
         if (r.date < minD || r.date > maxD) return false;
       }
+      if (tripFilter !== 'ALL' && (r.tripNumber ?? 1) !== tripFilter) return false;
       if (statusFilter !== 'TODOS' && r.workerStatus !== statusFilter) {
         return false;
       }
@@ -267,6 +280,7 @@ export const ControlTab: React.FC<ControlTabProps> = ({
     effectiveHistoryFrom,
     effectiveHistoryTo,
     spotlightDate,
+    tripFilter,
     statusFilter,
     search,
   ]);
@@ -597,7 +611,7 @@ export const ControlTab: React.FC<ControlTabProps> = ({
 
         {/* Buscador y Filtros */}
         <div className="mt-4 grid grid-cols-1 gap-2.5 sm:grid-cols-12">
-          <div className={effectiveSubTab === 'diario' ? 'relative sm:col-span-5' : 'relative sm:col-span-7'}>
+          <div className={effectiveSubTab === 'diario' ? 'relative sm:col-span-4' : 'relative sm:col-span-5'}>
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
             <input
               type="text"
@@ -630,7 +644,35 @@ export const ControlTab: React.FC<ControlTabProps> = ({
             </div>
           )}
 
-          <div className={effectiveSubTab === 'diario' ? 'sm:col-span-4' : 'sm:col-span-5'}>
+          {effectiveSubTab !== 'padron' && (
+            <div className={effectiveSubTab === 'diario' ? 'sm:col-span-2' : 'sm:col-span-3'}>
+              <select
+                value={tripFilter === 'ALL' ? 'ALL' : String(tripFilter)}
+                onChange={(e) =>
+                  setTripFilter(e.target.value === 'ALL' ? 'ALL' : Number(e.target.value))
+                }
+                aria-label="Filtrar por viaje del día"
+                className="min-h-[42px] w-full rounded-xl border border-slate-300 bg-white px-3 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+              >
+                <option value="ALL">Todos los viajes</option>
+                {availableTrips.map((t) => (
+                  <option key={t} value={t}>
+                    Viaje {t}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          <div
+            className={
+              effectiveSubTab === 'diario'
+                ? 'sm:col-span-3'
+                : effectiveSubTab === 'historico'
+                ? 'sm:col-span-4'
+                : 'sm:col-span-7'
+            }
+          >
             <select
               value={statusFilter}
               onChange={(e) => setStatusFilter(e.target.value)}
@@ -836,6 +878,11 @@ export const ControlTab: React.FC<ControlTabProps> = ({
                             {modeLabel(rec.mode)}
                           </span>
                           <span aria-hidden="true"> · </span>
+                          <span className="font-mono font-semibold text-slate-800">
+                            Viaje {rec.tripNumber ?? 1}
+                            {rec.tripLabel ? ` (${rec.tripLabel})` : ''}
+                          </span>
+                          <span aria-hidden="true"> · </span>
                           <span className="font-mono font-semibold">{rec.plate}</span>
                           {!isAuthenticatedDriver && rec.busId && !activeBusIdSet.has(rec.busId) && (
                             <span className="ml-1.5 inline-block rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-900">
@@ -949,6 +996,10 @@ export const ControlTab: React.FC<ControlTabProps> = ({
                           <td className="px-4 py-3 text-xs text-slate-700">
                             <div className="font-semibold">
                               {modeLabel(rec.mode)}
+                            </div>
+                            <div className="text-[11px] font-semibold text-slate-600">
+                              Viaje {rec.tripNumber ?? 1}
+                              {rec.tripLabel ? ` · ${rec.tripLabel}` : ''}
                             </div>
                             {rec.supervisorNote && (
                               <div className="text-[11px] text-slate-500">{rec.supervisorNote}</div>
@@ -1284,6 +1335,11 @@ export const ControlTab: React.FC<ControlTabProps> = ({
                                 <div className="text-[11px] text-slate-600">
                                   <span className="font-semibold text-slate-800">
                                     {modeLabel(rec.mode)}
+                                  </span>
+                                  {' · '}
+                                  <span className="font-semibold text-slate-800">
+                                    Viaje {rec.tripNumber ?? 1}
+                                    {rec.tripLabel ? ` (${rec.tripLabel})` : ''}
                                   </span>
                                   {' · '}
                                   <span className="font-mono font-semibold">{rec.plate}</span>

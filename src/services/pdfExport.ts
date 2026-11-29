@@ -17,7 +17,8 @@ export function getGaritaPdfFilename(trip: TripConfig, dateStr: string): string 
   const safeDate = dateStr.replace(/[^0-9-]/g, '');
   const safePlate = (trip.plate || 'UNIDAD').replace(/[^a-zA-Z0-9-]/g, '');
   const safeComp = (trip.company || 'KRONOS').replace(/[^a-zA-Z0-9]/g, '').slice(0, 16);
-  return `Garita_KRONOS_${safeComp}_${safeDate}_${safePlate}.pdf`;
+  const tripSuffix = trip.tripNumber && trip.tripNumber > 1 ? `_V${trip.tripNumber}` : '';
+  return `Garita_KRONOS_${safeComp}_${safeDate}_${safePlate}${tripSuffix}.pdf`;
 }
 
 export function exportGaritaToPdf(
@@ -36,6 +37,10 @@ export function exportGaritaToPdf(
   const dayLabel = trip.garitaDayLabel || getSpanishDayLabel(dateStr);
   const serviceName = trip.serviceCompany?.trim() || 'KRONOS Flotas';
   const timeStr = trip.garitaTime?.trim() || new Date().toTimeString().slice(0, 5);
+  const tripText =
+    trip.tripNumber && trip.tripNumber >= 1
+      ? `Viaje ${trip.tripNumber}${trip.tripLabel ? ` (${trip.tripLabel})` : ''}`
+      : trip.tripLabel || '';
   const driverExtra = [
     trip.driverDni ? `DNI: ${trip.driverDni}` : '',
     trip.driverLicense ? `Lic: ${trip.driverLicense}` : '',
@@ -49,13 +54,19 @@ export function exportGaritaToPdf(
   doc.setTextColor(255, 255, 255);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(13.5);
-  doc.text('KRONOS — MANIFIESTO DE CONTROL PARA GARITA', 19, 20.5);
+  doc.text(
+    `KRONOS — MANIFIESTO DE CONTROL PARA GARITA${
+      trip.tripNumber ? ` · VIAJE ${trip.tripNumber}` : ''
+    }`,
+    19,
+    20.5
+  );
   doc.setFontSize(8.5);
   doc.setFont('helvetica', 'normal');
   doc.text(
     `Transportista: ${serviceName}${trip.serviceRuc ? ` · RUC ${trip.serviceRuc}` : ''}   |   ${
       dayLabel ? `${dayLabel} ` : ''
-    }${dateStr} · Hora: ${timeStr} · Turno: ${trip.shift}`,
+    }${dateStr} · Hora: ${timeStr} · Turno: ${trip.shift}${tripText ? ` · ${tripText}` : ''}`,
     19,
     27
   );
@@ -105,13 +116,15 @@ export function exportGaritaToPdf(
   doc.text((trip.route || '-').slice(0, 46), 30, 54.5);
   doc.text((trip.garitaCheckpoint || 'Garita Principal').slice(0, 28), 140, 54.5);
 
-  // Fila 4 (Día / Hora / Transportista)
+  // Fila 4 (Día / Hora / Viaje / Transportista)
   doc.setFont('helvetica', 'bold');
   doc.text('Día y Hora:', 18, 61.5);
   doc.text('Transportista:', 112, 61.5);
   doc.setFont('helvetica', 'normal');
   doc.text(
-    `${dayLabel ? `${dayLabel} ` : ''}${dateStr} · ${timeStr} (${trip.shift})`,
+    `${dayLabel ? `${dayLabel} ` : ''}${dateStr} · ${timeStr} (${trip.shift})${
+      tripText ? ` · ${tripText}` : ''
+    }`.slice(0, 48),
     38,
     61.5
   );
@@ -253,6 +266,10 @@ export function exportGaritaToCsv(
   const dayLabel = trip.garitaDayLabel || getSpanishDayLabel(dateStr);
   const timeStr = trip.garitaTime?.trim() || new Date().toTimeString().slice(0, 5);
   const esc = (val: string) => `"${String(val || '').replace(/"/g, '""')}"`;
+  const tripText =
+    trip.tripNumber && trip.tripNumber >= 1
+      ? `Viaje ${trip.tripNumber}${trip.tripLabel ? ` (${trip.tripLabel})` : ''}`
+      : trip.tripLabel || 'Día completo';
   const lines: string[] = [
     [esc('KRONOS - HOJA DE CONTROL PARA GARITA'), '', '', ''].join(','),
     [
@@ -269,7 +286,7 @@ export function exportGaritaToCsv(
     ].join(','),
     [
       esc('Día y Fecha'),
-      esc(`${dayLabel ? `${dayLabel} ` : ''}${dateStr}`),
+      esc(`${dayLabel ? `${dayLabel} ` : ''}${dateStr} · ${tripText}`),
       esc('Hora / Turno'),
       esc(`${timeStr} (${trip.shift})`),
     ].join(','),
@@ -304,8 +321,9 @@ export function exportGaritaToCsv(
   const safeDate = dateStr.replace(/[^0-9-]/g, '');
   const safePlate = (trip.plate || 'UNIDAD').replace(/[^a-zA-Z0-9-]/g, '');
   const safeComp = (trip.company || 'KRONOS').replace(/[^a-zA-Z0-9]/g, '').slice(0, 16);
+  const tripSuffix = trip.tripNumber && trip.tripNumber > 1 ? `_V${trip.tripNumber}` : '';
   link.href = url;
-  link.download = `Garita_KRONOS_${safeComp}_${safeDate}_${safePlate}.csv`;
+  link.download = `Garita_KRONOS_${safeComp}_${safeDate}_${safePlate}${tripSuffix}.csv`;
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);
@@ -338,7 +356,8 @@ export function getGaritaExcelFilename(trip: TripConfig, dateStr: string): strin
   const safeDate = dateStr.replace(/[^0-9-]/g, '');
   const safePlate = (trip.plate || 'UNIDAD').replace(/[^a-zA-Z0-9-]/g, '');
   const safeComp = (trip.company || 'KRONOS').replace(/[^a-zA-Z0-9]/g, '').slice(0, 16);
-  return `Garita_KRONOS_${safeComp}_${safeDate}_${safePlate}.xls`;
+  const tripSuffix = trip.tripNumber && trip.tripNumber > 1 ? `_V${trip.tripNumber}` : '';
+  return `Garita_KRONOS_${safeComp}_${safeDate}_${safePlate}${tripSuffix}.xls`;
 }
 
 export function exportGaritaToExcel(
@@ -350,15 +369,19 @@ export function exportGaritaToExcel(
 ): Blob | void {
   const dayLabel = trip.garitaDayLabel || getSpanishDayLabel(dateStr);
   const timeStr = trip.garitaTime?.trim() || new Date().toTimeString().slice(0, 5);
+  const tripText =
+    trip.tripNumber && trip.tripNumber >= 1
+      ? `Viaje ${trip.tripNumber}${trip.tripLabel ? ` (${trip.tripLabel})` : ''}`
+      : trip.tripLabel || 'Día completo';
   const cell = (v: string | number, styleId = 'Default') =>
     `<Cell ss:StyleID="${styleId}"><Data ss:Type="String">${escapeXml(v)}</Data></Cell>`;
   const numCell = (v: number, styleId = 'Center') =>
     `<Cell ss:StyleID="${styleId}"><Data ss:Type="Number">${v}</Data></Cell>`;
 
   const infoRows = [
-    `<Row ss:Height="24"><Cell ss:MergeAcross="3" ss:StyleID="Title"><Data ss:Type="String">KRONOS — HOJA DE CONTROL PARA GARITA</Data></Cell></Row>`,
+    `<Row ss:Height="24"><Cell ss:MergeAcross="3" ss:StyleID="Title"><Data ss:Type="String">KRONOS — HOJA DE CONTROL PARA GARITA${escapeXml(trip.tripNumber ? ` (VIAJE ${trip.tripNumber})` : '')}</Data></Cell></Row>`,
     `<Row>${cell('Empresa Cliente:', 'Label')}${cell(`${trip.company || 'KRONOS'}${trip.companyRuc ? ` (RUC ${trip.companyRuc})` : ''}`)}${cell('Transportista:', 'Label')}${cell(`${trip.serviceCompany || 'KRONOS Flotas'}${trip.serviceRuc ? ` (RUC ${trip.serviceRuc})` : ''}`)}</Row>`,
-    `<Row>${cell('Día / Fecha:', 'Label')}${cell(`${dayLabel ? `${dayLabel} ` : ''}${dateStr}`)}${cell('Hora / Turno:', 'Label')}${cell(`${timeStr} (${trip.shift})`)}</Row>`,
+    `<Row>${cell('Día / Fecha:', 'Label')}${cell(`${dayLabel ? `${dayLabel} ` : ''}${dateStr} · ${tripText}`)}${cell('Hora / Turno:', 'Label')}${cell(`${timeStr} (${trip.shift})`)}</Row>`,
     `<Row>${cell('Chofer:', 'Label')}${cell(`${trip.driverName || '-'}${trip.driverDni ? ` · DNI ${trip.driverDni}` : ''}${trip.driverLicense ? ` · Lic ${trip.driverLicense}` : ''}`)}${cell('Placa / Unidad:', 'Label')}${cell(`${trip.plate || '-'}${trip.vehicleType ? ` · ${trip.vehicleType}` : ''}`)}</Row>`,
     `<Row>${cell('Ruta:', 'Label')}${cell(trip.route || '-')}${cell('Garita / Pax:', 'Label')}${cell(`${trip.garitaCheckpoint || 'Garita Principal'} · ${rows.length} pax`)}</Row>`,
     ...(trip.garitaNotes?.trim()
@@ -434,6 +457,7 @@ export function exportHistoryToExcel(
   const headerRow = [
     'Fecha',
     'Hora',
+    'Viaje',
     'DNI',
     'Nombres Completos',
     'Estado Personal',
@@ -450,7 +474,8 @@ export function exportHistoryToExcel(
 
   const bodyRows = records.map((r) => {
     const statusTxt = r.workerStatus === 'LABORANDO' ? 'TRABAJANDO' : r.workerStatus;
-    return `<Row>${cell(r.date)}${cell(r.time)}${cell(r.dni, 'CellBold')}${cell(r.fullName)}${cell(statusTxt)}${cell(modeTxt(r.mode))}${cell(r.plate)}${cell(r.company)}${cell(r.route)}${cell(r.driverName)}${cell(r.supervisorNote || '')}${cell(r.syncedToCloud ? 'SINCRONIZADO' : 'LOCAL')}</Row>`;
+    const tripTxt = `Viaje ${r.tripNumber ?? 1}${r.tripLabel ? ` (${r.tripLabel})` : ''}`;
+    return `<Row>${cell(r.date)}${cell(r.time)}${cell(tripTxt)}${cell(r.dni, 'CellBold')}${cell(r.fullName)}${cell(statusTxt)}${cell(modeTxt(r.mode))}${cell(r.plate)}${cell(r.company)}${cell(r.route)}${cell(r.driverName)}${cell(r.supervisorNote || '')}${cell(r.syncedToCloud ? 'SINCRONIZADO' : 'LOCAL')}</Row>`;
   });
 
   const xml = `<?xml version="1.0" encoding="UTF-8"?>
@@ -468,6 +493,7 @@ export function exportHistoryToExcel(
   <Table>
    <Column ss:Width="75"/>
    <Column ss:Width="65"/>
+   <Column ss:Width="95"/>
    <Column ss:Width="75"/>
    <Column ss:Width="210"/>
    <Column ss:Width="105"/>
@@ -478,7 +504,7 @@ export function exportHistoryToExcel(
    <Column ss:Width="130"/>
    <Column ss:Width="140"/>
    <Column ss:Width="95"/>
-   <Row ss:Height="24"><Cell ss:MergeAcross="11" ss:StyleID="Title"><Data ss:Type="String">KRONOS — CONTROL HISTÓRICO (${escapeXml(scopeLabel)} · ${escapeXml(fromDate)} al ${escapeXml(toDate)})</Data></Cell></Row>
+   <Row ss:Height="24"><Cell ss:MergeAcross="12" ss:StyleID="Title"><Data ss:Type="String">KRONOS — CONTROL HISTÓRICO (${escapeXml(scopeLabel)} · ${escapeXml(fromDate)} al ${escapeXml(toDate)})</Data></Cell></Row>
    <Row ss:Height="8"></Row>
    <Row ss:Height="20">${headerRow}</Row>
    ${bodyRows.join('\n   ')}

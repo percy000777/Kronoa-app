@@ -69,8 +69,9 @@ export function isEmbeddedInAppBrowser(): boolean {
   return /WhatsApp|FBAN|FBAV|Instagram|Line\/|wv\)/i.test(ua);
 }
 
-const DEFAULT_APK_BACKEND_URL = 'https://kronoa-app.onrender.com';
+export const DEFAULT_APK_BACKEND_URL = 'https://kronoa-app.onrender.com';
 const SERVER_URL_STORAGE_KEY = 'kronos_server_url';
+const REMOTE_FALLBACK_URL_KEY = 'kronos_remote_api_fallback';
 
 export function isNativeCapacitorApp(): boolean {
   if (typeof window === 'undefined') return false;
@@ -108,6 +109,34 @@ export function setBackendBaseUrl(rawUrl: string): void {
   }
 }
 
+export function setRemoteApiFallbackUrl(rawUrl: string): void {
+  if (typeof localStorage === 'undefined') return;
+  const cleaned = (rawUrl || '').trim().replace(/\/+$/, '');
+  try {
+    if (cleaned && /^https?:\/\//i.test(cleaned)) {
+      localStorage.setItem(REMOTE_FALLBACK_URL_KEY, cleaned);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function getRemoteApiFallbackUrl(): string {
+  try {
+    const saved = typeof localStorage !== 'undefined' ? localStorage.getItem(REMOTE_FALLBACK_URL_KEY)?.trim() : '';
+    if (saved && /^https?:\/\//i.test(saved)) {
+      return saved.replace(/\/+$/, '');
+    }
+  } catch {
+    // ignore
+  }
+  const envBase = (import.meta.env?.VITE_KRONOS_API_BASE_URL || '').trim();
+  if (envBase && /^https?:\/\//i.test(envBase)) {
+    return envBase.replace(/\/+$/, '');
+  }
+  return DEFAULT_APK_BACKEND_URL;
+}
+
 export function getBackendBaseUrl(): string {
   if (!isNativeCapacitorApp()) return '';
   try {
@@ -129,5 +158,11 @@ export function apiUrl(path: string): string {
   const cleanPath = path.startsWith('/') ? path : `/${path}`;
   const base = getBackendBaseUrl();
   return base ? `${base}${cleanPath}` : cleanPath;
+}
+
+export function remoteFallbackApiUrl(path: string): string {
+  const cleanPath = path.startsWith('/') ? path : `/${path}`;
+  const base = getRemoteApiFallbackUrl();
+  return `${base}${cleanPath}`;
 }
 

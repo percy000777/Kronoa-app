@@ -1,5 +1,5 @@
 import type {CachedDniRecord, RosterMember} from '../types';
-import {apiUrl} from '../utils/appUrls';
+import {apiUrl, remoteFallbackApiUrl} from '../utils/appUrls';
 import {auth} from './googleAuth';
 import {getCachedDniLocal, putCachedDniLocal} from './offlineDb';
 
@@ -27,6 +27,50 @@ export interface DniLookupResult {
   tokenSpent: boolean;
   needsToken?: boolean;
   error?: string;
+}
+
+async function fetchDniJsonFromUrl(url: string): Promise<{
+  ok: boolean;
+  status: number;
+  data: {
+    found?: boolean;
+    cached?: boolean;
+    tokenSpent?: boolean;
+    needsToken?: boolean;
+    error?: string;
+    record?: CachedDniRecord;
+  } | null;
+}> {
+  const doFetch = async (forceRefreshToken: boolean) => {
+    const idToken = await auth.currentUser?.getIdToken(forceRefreshToken).catch(() => '');
+    const headers: Record<string, string> = {};
+    if (idToken) headers.Authorization = `Bearer ${idToken}`;
+    return fetch(url, {
+      headers,
+      signal:
+        typeof AbortSignal !== 'undefined' && AbortSignal.timeout
+          ? AbortSignal.timeout(20000)
+          : undefined,
+    });
+  };
+
+  let res = await doFetch(false);
+  if (res.status === 401 && auth.currentUser) {
+    res = await doFetch(true);
+  }
+  const contentType = (res.headers.get('content-type') || '').toLowerCase();
+  if (!contentType.includes('application/json')) {
+    return {ok: false, status: res.status, data: null};
+  }
+  const data = (await res.json().catch(() => null)) as {
+    found?: boolean;
+    cached?: boolean;
+    tokenSpent?: boolean;
+    needsToken?: boolean;
+    error?: string;
+    record?: CachedDniRecord;
+  } | null;
+  return {ok: res.ok, status: res.status, data};
 }
 
 export async function resolveDniZeroToken(
@@ -79,88 +123,115 @@ export async function resolveDniZeroToken(
     };
   }
 
-  // 4. Consultar servidor (/api/dni/:dni): verifica caché compartida del servidor primero y SOLO si es nuevo llama a ApisPeru
+  // 4. Consultar servidor (/api/dni/:dni): verifica caché compartida primero y SOLO si es nuevo llama a ApisPeru
+  const path = `/api/dni/${dni}`;
+  const primaryUrl = apiUrl(path);
+  const fallbackUrl = remoteFallbackApiUrl(path);
+  const currentOrigin = typeof window !== 'undefined' ? window.location.origin.replace(/\/+$/, '') : '';
+  const hasDistinctFallback =
+    Boolean(fallbackUrl) &&
+    fallbackUrl !== primaryUrl &&
+    (!primaryUrl.startsWith('/') || `${currentOrigin}${primaryUrl}` !== fallbackUrl);
+
+  let lastResult: Awaited<ReturnType<typeof fetchDniJsonFromUrl>> | null = null;
   try {
-    const fetchWithToken = async (forceRefreshToken: boolean) => {
-      const idToken = await auth.currentUser?.getIdToken(forceRefreshToken).catch(() => '');
-      const headers: Record<string, string> = {};
-      if (idToken) headers.Authorization = `Bearer ${idToken}`;
-      return fetch(apiUrl(`/api/dni/${dni}`), {
-        headers,
-        signal:
-          typeof AbortSignal !== 'undefined' && AbortSignal.timeout
-            ? AbortSignal.timeout(20000)
-            : undefined,
-      });
-    };
-
-    let res = await fetchWithToken(false);
-    if (res.status === 401 && auth.currentUser) {
-      res = await fetchWithToken(true);
-    }
-
-    const data = (await res.json()) as {
-      found?: boolean;
-      cached?: boolean;
-      tokenSpent?: boolean;
-      needsToken?: boolean;
-      error?: string;
-      record?: CachedDniRecord;
-    };
-
-    if (res.ok && data.found && data.record) {
-      // Guardar en IndexedDB del teléfono para no volver a consultar nunca
-      await putCachedDniLocal(data.record);
-      return {
-        found: true,
-        dni,
-        fullName: data.record.fullName,
-        nombres: data.record.nombres,
-        apellidoPaterno: data.record.apellidoPaterno,
-        apellidoMaterno: data.record.apellidoMaterno,
-        source: data.cached ? 'server_cache' : 'apisperu',
-        tokenSpent: Boolean(data.tokenSpent),
-      };
-    }
-
-    return {
-      found: false,
-      dni,
-      fullName: '',
-      nombres: '',
-      apellidoPaterno: '',
-      apellidoMaterno: '',
-      source: 'not_found',
-      tokenSpent: Boolean(data.tokenSpent),
-      needsToken: Boolean(data.needsToken),
-      error: data.error || 'No se pudo obtener datos del DNI.',
-    };
+    lastResult = await fetchDniJsonFromUrl(primaryUrl);
   } catch {
+    lastResult = null;
+  }
+
+  const shouldTryFallback =
+    hasDistinctFallback &&
+    (!lastResult ||
+      !lastResult.data ||
+      lastResult.data.needsToken ||
+      (!lastResult.ok && !lastResult.data.found));
+
+  if (shouldTryFallback) {
+    try {
+      const fb = await fetchDniJsonFromUrl(fallbackUrl);
+      if (fb.data && (fb.ok || fb.data.found || !lastResult?.data)) {
+        lastResult = fb;
+      }
+    } catch {
+      // mantener resultado anterior si falla respaldo
+    }
+  }
+
+  if (lastResult?.ok && lastResult.data?.found && lastResult.data.record) {
+    const rec = lastResult.data.record;
+    await putCachedDniLocal(rec);
     return {
-      found: false,
+      found: true,
       dni,
-      fullName: '',
-      nombres: '',
-      apellidoPaterno: '',
-      apellidoMaterno: '',
-      source: 'not_found',
-      tokenSpent: false,
-      error: 'Sin respuesta rápida de red. Regístralo manualmente una sola vez para guardarlo offline.',
+      fullName: rec.fullName,
+      nombres: rec.nombres,
+      apellidoPaterno: rec.apellidoPaterno,
+      apellidoMaterno: rec.apellidoMaterno,
+      source: lastResult.data.cached ? 'server_cache' : 'apisperu',
+      tokenSpent: Boolean(lastResult.data.tokenSpent),
     };
   }
+
+  if (lastResult?.data) {
+    return {
+      found: false,
+      dni,
+      fullName: '',
+      nombres: '',
+      apellidoPaterno: '',
+      apellidoMaterno: '',
+      source: 'not_found',
+      tokenSpent: Boolean(lastResult.data.tokenSpent),
+      needsToken: Boolean(lastResult.data.needsToken),
+      error: lastResult.data.error || 'No se pudo obtener datos del DNI.',
+    };
+  }
+
+  return {
+    found: false,
+    dni,
+    fullName: '',
+    nombres: '',
+    apellidoPaterno: '',
+    apellidoMaterno: '',
+    source: 'not_found',
+    tokenSpent: false,
+    error: 'Sin respuesta rápida de red. Regístralo manualmente una sola vez para guardarlo offline.',
+  };
 }
 
 export async function saveDniEverywhere(record: CachedDniRecord, isOnline: boolean) {
   await putCachedDniLocal(record);
-  if (isOnline) {
-    const idToken = await auth.currentUser?.getIdToken().catch(() => '');
-    const headers: Record<string, string> = {'Content-Type': 'application/json'};
-    if (idToken) headers.Authorization = `Bearer ${idToken}`;
-    fetch(apiUrl('/api/cache/dni'), {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({record}),
-      signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(5500) : undefined,
-    }).catch(() => {});
-  }
+  if (!isOnline) return;
+
+  const idToken = await auth.currentUser?.getIdToken().catch(() => '');
+  const headers: Record<string, string> = {'Content-Type': 'application/json'};
+  if (idToken) headers.Authorization = `Bearer ${idToken}`;
+  const body = JSON.stringify({record});
+  const primaryUrl = apiUrl('/api/cache/dni');
+  const fallbackUrl = remoteFallbackApiUrl('/api/cache/dni');
+  const currentOrigin = typeof window !== 'undefined' ? window.location.origin.replace(/\/+$/, '') : '';
+  const hasDistinctFallback =
+    Boolean(fallbackUrl) &&
+    fallbackUrl !== primaryUrl &&
+    (!primaryUrl.startsWith('/') || `${currentOrigin}${primaryUrl}` !== fallbackUrl);
+
+  fetch(primaryUrl, {
+    method: 'POST',
+    headers,
+    body,
+    signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(5500) : undefined,
+  })
+    .then((res) => {
+      if (!res.ok && hasDistinctFallback) {
+        return fetch(fallbackUrl, {method: 'POST', headers, body});
+      }
+      return undefined;
+    })
+    .catch(() => {
+      if (hasDistinctFallback) {
+        fetch(fallbackUrl, {method: 'POST', headers, body}).catch(() => {});
+      }
+    });
 }

@@ -26,7 +26,13 @@ import {PWAInstallButton} from './components/PWAInstallButton';
 import {SupportBotDrawer} from './components/SupportBotDrawer';
 import {useOnlineStatus} from './hooks/useOnlineStatus';
 import {usePWAInstall} from './hooks/usePWAInstall';
-import {apiUrl, isEmbeddedInAppBrowser} from './utils/appUrls';
+import {
+  DEFAULT_APK_BACKEND_URL,
+  apiUrl,
+  isEmbeddedInAppBrowser,
+  remoteFallbackApiUrl,
+  setRemoteApiFallbackUrl,
+} from './utils/appUrls';
 
 function lazyWithRetry<T extends React.ComponentType<any>>(
   importer: () => Promise<{default: T}>
@@ -79,6 +85,7 @@ import {
   pushDailyRecordToFirestore,
   pushGaritaSignaturesToFirestore,
   refreshMyDriverLicenseFromServer,
+  requestDriverLicenseRenewal,
   sanitizeId,
   subscribeAllDriverLicenses,
   subscribeDailyRecords,
@@ -210,6 +217,9 @@ export default function App() {
   const [authGateError, setAuthGateError] = useState<string | null>(null);
   const [authEmail, setAuthEmail] = useState('');
   const [authPassword, setAuthPassword] = useState('');
+  const [authDisplayName, setAuthDisplayName] = useState('');
+  const [authBusName, setAuthBusName] = useState('');
+  const [authBusPlate, setAuthBusPlate] = useState('');
   const [isRegisterMode, setIsRegisterMode] = useState(false);
   const [isDelegatedAdmin, setIsDelegatedAdmin] = useState(false);
 
@@ -220,26 +230,39 @@ export default function App() {
   const [myDriverLicense, setMyDriverLicense] = useState<DriverLicense | null>(null);
   const [driverLicenseLoaded, setDriverLicenseLoaded] = useState(false);
   const [refreshingLicense, setRefreshingLicense] = useState(false);
+  const [requestingRenewal, setRequestingRenewal] = useState(false);
   const [cloudBusesLoaded, setCloudBusesLoaded] = useState(false);
 
   const [toast, setToast] = useState<{text: string; tone: 'ok' | 'err' | 'info'} | null>(null);
   const [pendingConfirm, setPendingConfirm] = useState<PendingConfirmation | null>(null);
   const [apisperuOk, setApisPeruOk] = useState<boolean | null>(null);
   const [unlockedPinLevel, setUnlockedPinLevel] = useState<'none' | 'chofer' | 'admin'>('none');
+  const [activeTripNumber, setActiveTripNumber] = useState<number>(1);
+  const [tripLabelsByBusDate, setTripLabelsByBusDate] = useState<
+    Record<string, Record<number, string>>
+  >({});
+  const [extraTripsByBusDate, setExtraTripsByBusDate] = useState<Record<string, number[]>>({});
   const [garitaSignatures, setGaritaSignatures] = useState<GaritaSignatures>({
     busId: 'bus_principal',
     date: todayStr,
+    tripNumber: 1,
   });
   const [makeStatus, setMakeStatus] = useState<MakeIntegrationStatus | null>(null);
   const [manualTransferring, setManualTransferring] = useState(false);
   const [sharedAppUrl, setSharedAppUrl] = useState<string>('');
   const [serverCustomDomain, setServerCustomDomain] = useState<string>('');
+  const [apkDownloadUrl, setApkDownloadUrl] = useState<string>('');
   const isInAppBrowser = useMemo(() => isEmbeddedInAppBrowser(), []);
   const isCloudFlushingRef = useRef(false);
   const initialBusCloudPushRef = useRef(false);
   const creatorDefaultTabRef = useRef(false);
+  const pendingSignupBusRef = useRef<{driverName?: string; busName?: string; plate?: string} | null>(
+    null
+  );
   const activeBusIdRef = useRef(activeBusId);
   activeBusIdRef.current = activeBusId;
+  const activeTripNumberRef = useRef(activeTripNumber);
+  activeTripNumberRef.current = activeTripNumber;
 
   const isCreator = useMemo(() => isOwnerAdminUser(user), [user]);
 
@@ -340,6 +363,7 @@ export default function App() {
     (bus: BusUnit) => {
       if (!user) return false;
       if (isCreator) return true;
+      if (bus.id === 'placeholder_empty' || bus.id === 'bus_principal') return true;
       const userEmail = (user.email || '').toLowerCase();
       return (
         (Boolean(bus.ownerUid) && bus.ownerUid === user.uid) ||
@@ -363,13 +387,15 @@ export default function App() {
     let mounted = true;
     async function loadInitial() {
       try {
-        const [savedRole, savedTrip, savedSheet, savedBuses, savedActiveBusId] = await Promise.all([
-          getMeta<UserRole>('user_role', 'chofer'),
-          getMeta<TripConfig>('trip_config', DEFAULT_TRIP_CONFIG),
-          getMeta<SheetConfig>('sheet_config', DEFAULT_SHEET_CONFIG),
-          getAllBusesLocal(),
-          getMeta<string>('active_bus_id', ''),
-        ]);
+        const [savedRole, savedTrip, savedSheet, savedBuses, savedActiveBusId, savedTripLabels] =
+          await Promise.all([
+            getMeta<UserRole>('user_role', 'chofer'),
+            getMeta<TripConfig>('trip_config', DEFAULT_TRIP_CONFIG),
+            getMeta<SheetConfig>('sheet_config', DEFAULT_SHEET_CONFIG),
+            getAllBusesLocal(),
+            getMeta<string>('active_bus_id', ''),
+            getMeta<Record<string, Record<number, string>>>('trip_labels_by_bus_date', {}),
+          ]);
 
         if (!mounted) return;
 
@@ -389,6 +415,9 @@ export default function App() {
         setBuses(effectiveBuses);
         setActiveBusId(effectiveActiveId);
         setSheetConfig(savedSheet);
+        if (savedTripLabels && typeof savedTripLabels === 'object') {
+          setTripLabelsByBusDate(savedTripLabels);
+        }
         if (mounted) setLoadingLocal(false);
 
         // Hidratación secundaria en segundo plano sin bloquear el primer pintado
@@ -414,16 +443,17 @@ export default function App() {
     };
   }, []);
 
-  // Cargar firmas digitales de Garita para el bus activo y fecha actual
+  // Cargar firmas digitales de Garita para el bus, fecha y viaje activos
   useEffect(() => {
     let mounted = true;
-    getGaritaSignaturesLocal(activeBus.id, todayStr)
+    getGaritaSignaturesLocal(activeBus.id, todayStr, activeTripNumber)
       .then((saved) => {
         if (!mounted) return;
         setGaritaSignatures(
           saved || {
             busId: activeBus.id,
             date: todayStr,
+            tripNumber: activeTripNumber,
           }
         );
       })
@@ -431,32 +461,72 @@ export default function App() {
     return () => {
       mounted = false;
     };
-  }, [activeBus.id, todayStr]);
+  }, [activeBus.id, todayStr, activeTripNumber]);
 
   // Verificar conexión inicial a Firestore
   useEffect(() => {
     testFirestoreConnection().catch(() => {});
   }, []);
 
-  // Estado ligero del servidor (URL compartible, dominio Render e icono PWA) cuando hay red
+  // Mantener actualizado el backend remoto de respaldo (para APKs, PWAs y Firebase Hosting)
+  useEffect(() => {
+    const candidate =
+      platformSettings.publicAppUrl ||
+      serverCustomDomain ||
+      sharedAppUrl ||
+      DEFAULT_APK_BACKEND_URL;
+    setRemoteApiFallbackUrl(candidate);
+  }, [platformSettings.publicAppUrl, serverCustomDomain, sharedAppUrl]);
+
+  // Estado ligero del servidor (URL compartible, dominio Render, APK y ApisPeru) cuando hay red
   useEffect(() => {
     if (!isOnline) return;
-    const timer = setTimeout(() => {
-      fetch(apiUrl('/api/health'), {signal: AbortSignal.timeout(4500)})
-        .then((r) => r.json())
-        .then((d: {apisperuConfigured?: boolean; sharedAppUrl?: string; customPublicUrl?: string}) => {
-          setApisPeruOk(Boolean(d.apisperuConfigured));
-          if (d.sharedAppUrl) setSharedAppUrl(d.sharedAppUrl);
-          if (d.customPublicUrl) setServerCustomDomain(d.customPublicUrl);
-        })
-        .catch(() => {});
+    let cancelled = false;
+    const applyHealth = (d: {
+      apisperuConfigured?: boolean;
+      sharedAppUrl?: string;
+      customPublicUrl?: string;
+      apkDownloadUrl?: string;
+    }) => {
+      if (cancelled) return;
+      setApisPeruOk(Boolean(d.apisperuConfigured));
+      if (d.sharedAppUrl) setSharedAppUrl(d.sharedAppUrl);
+      if (d.customPublicUrl) setServerCustomDomain(d.customPublicUrl);
+      if (d.apkDownloadUrl) setApkDownloadUrl(d.apkDownloadUrl);
+      const fallbackUrl = d.customPublicUrl || d.sharedAppUrl;
+      if (fallbackUrl) setRemoteApiFallbackUrl(fallbackUrl);
+    };
+
+    const timer = setTimeout(async () => {
+      const candidates = [apiUrl('/api/health')];
+      const fallbackHealth = remoteFallbackApiUrl('/api/health');
+      if (fallbackHealth && !candidates.includes(fallbackHealth)) {
+        candidates.push(fallbackHealth);
+      }
+      for (const endpoint of candidates) {
+        try {
+          const r = await fetch(endpoint, {signal: AbortSignal.timeout(4500)});
+          const ctype = (r.headers.get('content-type') || '').toLowerCase();
+          if (r.ok && ctype.includes('application/json')) {
+            const d = await r.json();
+            applyHealth(d);
+            break;
+          }
+        } catch {
+          // try fallback
+        }
+      }
     }, 100);
-    return () => clearTimeout(timer);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
   }, [isOnline]);
 
-  // Pre-sincronizar caché DNI para todo chofer logueado y Make (solo Creador)
+  // Pre-sincronizar caché DNI (con respaldo automático a Render) y Make (solo Creador)
   useEffect(() => {
-    if (!isOnline || !user || isLicenseBlocked) return;
+    if (!isOnline || !user) return;
+    if (!isCreator && (!driverLicenseLoaded || !driverLicenseStatus.active)) return;
 
     let cancelled = false;
     const timer = setTimeout(async () => {
@@ -465,25 +535,41 @@ export default function App() {
         if (cancelled) return;
         const authHeaders = {Authorization: `Bearer ${idToken}`};
 
-        fetch(apiUrl('/api/cache/dni'), {
-          headers: authHeaders,
-          signal: AbortSignal.timeout(4500),
-        })
-          .then((r) => (r.ok ? r.json() : null))
-          .then(async (data: {records?: CachedDniRecord[]} | null) => {
+        const cacheCandidates = [apiUrl('/api/cache/dni')];
+        const fallbackCache = remoteFallbackApiUrl('/api/cache/dni');
+        if (fallbackCache && !cacheCandidates.includes(fallbackCache)) {
+          cacheCandidates.push(fallbackCache);
+        }
+
+        for (const endpoint of cacheCandidates) {
+          if (cancelled) break;
+          try {
+            const r = await fetch(endpoint, {
+              headers: authHeaders,
+              signal: AbortSignal.timeout(5500),
+            });
+            const ctype = (r.headers.get('content-type') || '').toLowerCase();
+            if (!r.ok || !ctype.includes('application/json')) continue;
+            const data = (await r.json()) as {records?: CachedDniRecord[]};
             if (!cancelled && data?.records && data.records.length > 0) {
               await bulkPutCachedDnisLocal(data.records);
               const allLocal = await getAllCachedDnisLocal();
               if (!cancelled) setCachedDniCount(allLocal.length);
             }
-          })
-          .catch(() => {});
+            break;
+          } catch {
+            // intenta el siguiente endpoint
+          }
+        }
 
         if (isCreator) {
           fetch(apiUrl('/api/integrations/make'), {signal: AbortSignal.timeout(4500)})
-            .then((r) => r.json())
-            .then((data: MakeIntegrationStatus) => {
-              if (!cancelled) setMakeStatus(data);
+            .then((r) => {
+              const ctype = (r.headers.get('content-type') || '').toLowerCase();
+              return r.ok && ctype.includes('application/json') ? r.json() : null;
+            })
+            .then((data: MakeIntegrationStatus | null) => {
+              if (!cancelled && data) setMakeStatus(data);
             })
             .catch(() => {});
         }
@@ -496,7 +582,7 @@ export default function App() {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [isOnline, user, isLicenseBlocked, isCreator]);
+  }, [isOnline, user, isCreator, driverLicenseLoaded, driverLicenseStatus.active]);
 
   // Inicializar Firebase Auth listener + aislamiento al cambiar de cuenta
   useEffect(() => {
@@ -576,7 +662,12 @@ export default function App() {
       setDriverLicenseLoaded(true);
       unsubs.push(subscribeAllDriverLicenses(setDriverLicenses, () => {}));
     } else {
-      ensureDriverTrialOnLogin(user, platformSettings.trialDays || 7)
+      const pendingBusName = pendingSignupBusRef.current?.busName
+        ? `${pendingSignupBusRef.current.busName}${
+            pendingSignupBusRef.current.plate ? ` (${pendingSignupBusRef.current.plate})` : ''
+          }`
+        : undefined;
+      ensureDriverTrialOnLogin(user, platformSettings.trialDays || 7, pendingBusName)
         .then((lic) => {
           if (cancelled) return;
           trialBootstrapped = true;
@@ -660,16 +751,24 @@ export default function App() {
         isCreator,
         async (cloudSigs) => {
           for (const sig of cloudSigs) {
-            const local = await getGaritaSignaturesLocal(sig.busId, sig.date).catch(() => undefined);
+            const sigTrip = sig.tripNumber ?? 1;
+            const local = await getGaritaSignaturesLocal(sig.busId, sig.date, sigTrip).catch(
+              () => undefined
+            );
             const mergedSig: GaritaSignatures = {
               ...(local || {}),
               ...sig,
+              tripNumber: sigTrip,
               driver: sig.driver || local?.driver,
               garita: sig.garita || local?.garita,
               returnReceipt: sig.returnReceipt || local?.returnReceipt,
             };
             await putGaritaSignaturesLocal(mergedSig).catch(() => {});
-            if (sig.busId === activeBusIdRef.current && sig.date === todayStr) {
+            if (
+              sig.busId === activeBusIdRef.current &&
+              sig.date === todayStr &&
+              sigTrip === activeTripNumberRef.current
+            ) {
               setGaritaSignatures(mergedSig);
             }
           }
@@ -712,7 +811,51 @@ export default function App() {
     };
   }, [user, isCreator, driverLicenseLoaded, driverLicenseStatus.active, todayStr]);
 
-  // Empujar buses locales iniciales a Firestore (aislando bus_principal para cada chofer independiente)
+  // Garantizar de inmediato (incluso offline o antes de Firestore) que todo chofer tenga su propio bus editable
+  useEffect(() => {
+    if (loadingLocal || !user || isCreator) return;
+    const email = (user.email || '').trim().toLowerCase();
+    const scopedId = `bus_${sanitizeId(user.uid).slice(0, 20)}_01`;
+    const signupDefaults = pendingSignupBusRef.current;
+
+    const alreadyHasOwned = buses.some(
+      (b) =>
+        (b.ownerUid && b.ownerUid === user.uid) ||
+        (email &&
+          ((b.driverEmail || '').toLowerCase() === email ||
+            (b.creatorEmail || '').toLowerCase() === email))
+    );
+    if (alreadyHasOwned) return;
+
+    const baseBus = buses.find((b) => b.id === 'bus_principal' && !b.ownerUid) || buses[0];
+    if (!baseBus && !cloudBusesLoaded) return;
+
+    const ownedBus: BusUnit = {
+      ...(baseBus || createDefaultBusUnit()),
+      id: scopedId,
+      driverName: signupDefaults?.driverName || user.displayName || baseBus?.driverName || 'Chofer KRONOS',
+      clientCompany: signupDefaults?.busName || baseBus?.clientCompany || 'Mi Bus',
+      plate: (signupDefaults?.plate || baseBus?.plate || 'MI-BUS-01').toUpperCase(),
+      driverEmail: email,
+      creatorEmail: email || OWNER_ADMIN_EMAIL,
+      ownerUid: user.uid,
+    };
+    pendingSignupBusRef.current = null;
+    (async () => {
+      if (baseBus?.id === 'bus_principal') {
+        await deleteBusLocal('bus_principal').catch(() => {});
+      }
+      await putBusLocal(ownedBus).catch(() => {});
+      await setMeta('active_bus_id', scopedId).catch(() => {});
+      setBuses((prev) => {
+        const cleaned = prev.filter((b) => b.id !== 'bus_principal' && b.id !== scopedId);
+        return [ownedBus, ...cleaned];
+      });
+      setActiveBusId(scopedId);
+    })();
+  }, [loadingLocal, user, isCreator, buses, cloudBusesLoaded]);
+
+  // Empujar buses locales iniciales a Firestore (aislando cada chofer independiente)
   useEffect(() => {
     if (
       loadingLocal ||
@@ -729,35 +872,14 @@ export default function App() {
     const email = (user.email || '').trim().toLowerCase();
     (async () => {
       try {
-        let busesToPush = buses;
-        if (!isCreator) {
-          const needsMigration =
-            buses.length === 1 && buses[0].id === 'bus_principal' && !buses[0].ownerUid;
-          if (needsMigration) {
-            const scopedId = `bus_${sanitizeId(user.uid).slice(0, 20)}_01`;
-            const migratedBus: BusUnit = {
-              ...buses[0],
-              id: scopedId,
-              driverName: user.displayName || buses[0].driverName || 'Chofer KRONOS',
-              driverEmail: email,
-              creatorEmail: email || OWNER_ADMIN_EMAIL,
-              ownerUid: user.uid,
-            };
-            await deleteBusLocal('bus_principal').catch(() => {});
-            await putBusLocal(migratedBus);
-            await setMeta('active_bus_id', scopedId);
-            setBuses([migratedBus]);
-            setActiveBusId(scopedId);
-            busesToPush = [migratedBus];
-          } else {
-            busesToPush = buses.map((b) => ({
+        const busesToPush = isCreator
+          ? buses
+          : buses.map((b) => ({
               ...b,
               driverEmail: (b.driverEmail || email).toLowerCase(),
               creatorEmail: (b.creatorEmail || email || OWNER_ADMIN_EMAIL).toLowerCase(),
               ownerUid: b.ownerUid || user.uid,
             }));
-          }
-        }
         if (busesToPush.length === 0) return;
         await syncAllBusesToFirestore(
           busesToPush,
@@ -892,14 +1014,33 @@ export default function App() {
     setSigningInGate(true);
     setAuthGateError(null);
     try {
-      const res = await emailSignIn(authEmail, authPassword, isRegisterMode);
+      const cleanName = authDisplayName.trim();
+      const cleanBus = authBusName.trim();
+      const cleanPlate = authBusPlate.trim().toUpperCase();
+      if (isRegisterMode && (cleanName || cleanBus || cleanPlate)) {
+        pendingSignupBusRef.current = {
+          driverName: cleanName || undefined,
+          busName: cleanBus || undefined,
+          plate: cleanPlate || undefined,
+        };
+      }
+      const res = await emailSignIn(
+        authEmail,
+        authPassword,
+        isRegisterMode,
+        isRegisterMode ? cleanName : undefined
+      );
       setUser(res.user);
       setAuthPassword('');
+      setAuthDisplayName('');
+      setAuthBusName('');
+      setAuthBusPlate('');
       showToast(
-        isRegisterMode ? 'Cuenta de chofer creada con éxito' : 'Sesión iniciada correctamente',
+        isRegisterMode ? 'Cuenta de chofer creada con éxito (7 días gratis)' : 'Sesión iniciada correctamente',
         'ok'
       );
     } catch (err) {
+      pendingSignupBusRef.current = null;
       const msg =
         err instanceof Error ? err.message : 'No se pudo iniciar sesión con correo y contraseña.';
       setAuthGateError(msg);
@@ -926,10 +1067,14 @@ export default function App() {
     setAuthGateError(null);
     setAuthEmail('');
     setAuthPassword('');
+    setAuthDisplayName('');
+    setAuthBusName('');
+    setAuthBusPlate('');
     setIsRegisterMode(false);
     setCloudBusesLoaded(false);
     creatorDefaultTabRef.current = false;
     initialBusCloudPushRef.current = false;
+    pendingSignupBusRef.current = null;
     showToast('Sesión cerrada', 'info');
   };
 
@@ -951,6 +1096,43 @@ export default function App() {
       }
     } finally {
       setRefreshingLicense(false);
+    }
+  };
+
+  const handleRequestPlanRenewal = async () => {
+    if (!user || isCreator) return;
+    if (!isOnline) {
+      showToast('Conéctate a internet para enviar la solicitud en el sistema o usa WhatsApp.', 'info');
+      return;
+    }
+    setRequestingRenewal(true);
+    try {
+      const busText = `${activeBus.clientCompany} (${activeBus.plate})`;
+      await requestDriverLicenseRenewal(
+        user.uid,
+        busText,
+        `Solicita renovar o actualizar plan desde ${activeBus.plate} (${user.email || ''}).`
+      );
+      setMyDriverLicense((prev) =>
+        prev
+          ? {
+              ...prev,
+              renewalRequestedAtMs: Date.now(),
+              renewalNote: `Solicita renovar o actualizar plan desde ${activeBus.plate}.`,
+            }
+          : prev
+      );
+      showToast(
+        'Solicitud enviada al desarrollador. También puedes escribirle directo por WhatsApp.',
+        'ok'
+      );
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : 'No se pudo enviar la solicitud al sistema.',
+        'err'
+      );
+    } finally {
+      setRequestingRenewal(false);
     }
   };
 
@@ -1006,10 +1188,19 @@ export default function App() {
     },
     editingId?: string
   ) => {
-    const existing = editingId ? buses.find((b) => b.id === editingId) : undefined;
+    const realEditingId =
+      editingId && editingId !== 'placeholder_empty' ? editingId : undefined;
+    const existing = realEditingId ? buses.find((b) => b.id === realEditingId) : undefined;
     const currentUserEmail = (user?.email || '').trim().toLowerCase();
     const resolvedDriverEmail = (data.driverEmail || currentUserEmail).trim().toLowerCase();
-    const newBusId = `bus_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const scopedFallbackId =
+      user && !isCreator
+        ? `bus_${sanitizeId(user.uid).slice(0, 20)}_01`
+        : `bus_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const newBusId =
+      editingId === 'placeholder_empty'
+        ? scopedFallbackId
+        : `bus_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
 
     const nextBus: BusUnit = {
       id: existing?.id || newBusId,
@@ -1265,10 +1456,15 @@ export default function App() {
     party: 'driver' | 'garita',
     sig: GaritaPartySignature
   ) => {
+    const activeTripLabel = (
+      tripLabelsByBusDate[`${activeBus.id}__${todayStr}`]?.[activeTripNumber] || ''
+    ).trim();
     const updated: GaritaSignatures = {
       ...garitaSignatures,
       busId: activeBus.id,
       date: todayStr,
+      tripNumber: activeTripNumber,
+      tripLabel: activeTripLabel || garitaSignatures.tripLabel,
       [party]: sig,
     };
     await putGaritaSignaturesLocal(updated);
@@ -1313,7 +1509,13 @@ export default function App() {
       updated.driver &&
       updated.garita
     ) {
-      const garitaRows = buildGaritaRows(records, todayStr, activeBus.id, activeBus.plate);
+      const garitaRows = buildGaritaRows(
+        records,
+        todayStr,
+        activeBus.id,
+        activeBus.plate,
+        activeTripNumber
+      );
       dispatchToMake('garita_signed', {
         busId: activeBus.id,
         plate: activeBus.plate,
@@ -1321,6 +1523,7 @@ export default function App() {
         route: activeBus.route,
         driverName: activeBus.driverName,
         date: todayStr,
+        tripNumber: activeTripNumber,
         totalPassengers: garitaRows.length,
         driverSignature: {
           signerName: updated.driver.signerName,
@@ -1336,10 +1539,15 @@ export default function App() {
   };
 
   const handleSaveReturnReceipt = async (receipt: GaritaReturnReceipt | undefined) => {
+    const activeTripLabel = (
+      tripLabelsByBusDate[`${activeBus.id}__${todayStr}`]?.[activeTripNumber] || ''
+    ).trim();
     const updated: GaritaSignatures = {
       ...garitaSignatures,
       busId: activeBus.id,
       date: todayStr,
+      tripNumber: activeTripNumber,
+      tripLabel: activeTripLabel || garitaSignatures.tripLabel,
       returnReceipt: receipt,
     };
     await putGaritaSignaturesLocal(updated);
@@ -1376,8 +1584,7 @@ export default function App() {
           syncedToSheets: false,
           tokenSpent: false,
         },
-
-             activeBus,
+        activeBus,
         [],
         actorEmail
       );
@@ -1385,7 +1592,13 @@ export default function App() {
     }
 
     if (receipt && isOnline && makeStatus?.configured && makeStatus.autoSendGarita) {
-      const garitaRows = buildGaritaRows(records, todayStr, activeBus.id, activeBus.plate);
+      const garitaRows = buildGaritaRows(
+        records,
+        todayStr,
+        activeBus.id,
+        activeBus.plate,
+        activeTripNumber
+      );
       dispatchToMake('garita_returned', {
         busId: activeBus.id,
         plate: activeBus.plate,
@@ -1393,6 +1606,7 @@ export default function App() {
         route: activeBus.route,
         driverName: activeBus.driverName,
         date: todayStr,
+        tripNumber: activeTripNumber,
         totalPassengers: garitaRows.length,
         returnReceipt: {
           status: receipt.status,
@@ -1411,7 +1625,13 @@ export default function App() {
       if (isCreator) setActiveTab('make');
       return;
     }
-    const garitaRows = buildGaritaRows(records, todayStr, activeBus.id, activeBus.plate);
+    const garitaRows = buildGaritaRows(
+      records,
+      todayStr,
+      activeBus.id,
+      activeBus.plate,
+      activeTripNumber
+    );
     const result = await dispatchToMake('garita_signed', {
       busId: activeBus.id,
       plate: activeBus.plate,
@@ -1419,6 +1639,7 @@ export default function App() {
       route: activeBus.route,
       driverName: activeBus.driverName,
       date: todayStr,
+      tripNumber: activeTripNumber,
       totalPassengers: garitaRows.length,
       driverSignature: garitaSignatures.driver
         ? {
@@ -1617,6 +1838,60 @@ export default function App() {
     [visibleRecords]
   );
 
+  const activeBusDateKey = `${activeBus.id}__${todayStr}`;
+  const activeTripLabels = useMemo(
+    () => tripLabelsByBusDate[activeBusDateKey] || {},
+    [tripLabelsByBusDate, activeBusDateKey]
+  );
+
+  const availableTrips = useMemo(() => {
+    const nums = new Set<number>([1]);
+    for (const r of visibleRecords) {
+      if (r.date !== todayStr) continue;
+      const sameBus = r.busId
+        ? r.busId === activeBus.id
+        : r.plate.toUpperCase() === activeBus.plate.toUpperCase();
+      if (sameBus && r.tripNumber && r.tripNumber >= 1) {
+        nums.add(r.tripNumber);
+      }
+    }
+    for (const k of Object.keys(activeTripLabels)) {
+      const n = Number(k);
+      if (Number.isFinite(n) && n >= 1) nums.add(n);
+    }
+    for (const n of extraTripsByBusDate[activeBusDateKey] || []) {
+      if (Number.isFinite(n) && n >= 1) nums.add(n);
+    }
+    return [...nums].sort((a, b) => a - b);
+  }, [visibleRecords, todayStr, activeBus.id, activeBus.plate, activeTripLabels, extraTripsByBusDate, activeBusDateKey]);
+
+  const handleCreateTrip = () => {
+    const nextTrip = Math.max(1, ...availableTrips) + 1;
+    setExtraTripsByBusDate((prev) => ({
+      ...prev,
+      [activeBusDateKey]: [...(prev[activeBusDateKey] || []), nextTrip],
+    }));
+    setActiveTripNumber(nextTrip);
+    showToast(
+      `Viaje ${nextTrip} iniciado en ${activeBus.plate}. Sus escaneos y Hoja de Garita irán en un reporte propio.`,
+      'ok'
+    );
+  };
+
+  const handleUpdateTripLabel = (tripNum: number, label: string) => {
+    setTripLabelsByBusDate((prev) => {
+      const updated = {
+        ...prev,
+        [activeBusDateKey]: {
+          ...(prev[activeBusDateKey] || {}),
+          [tripNum]: label,
+        },
+      };
+      setMeta('trip_labels_by_bus_date', updated).catch(() => {});
+      return updated;
+    });
+  };
+
   const effectiveCustomDomain = platformSettings.publicAppUrl || serverCustomDomain;
   const effectivePlatformSettings = useMemo(
     () =>
@@ -1766,11 +2041,6 @@ export default function App() {
           )}
 
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-            <PWAInstallButton
-              compactMobile
-              sharedAppUrl={sharedAppUrl}
-              customPublicUrl={effectiveCustomDomain}
-            />
             {!isBlocked && (
               <>
                 {(isCreator || pendingSyncCount > 0 || !isOnline) && (
@@ -1893,7 +2163,81 @@ export default function App() {
                 <div className="flex-grow border-t border-zinc-700" />
               </div>
 
+              <div className="grid grid-cols-2 rounded-xl border border-zinc-800 bg-zinc-900 p-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsRegisterMode(false);
+                    setAuthGateError(null);
+                  }}
+                  className={`min-h-[38px] rounded-lg text-xs font-extrabold transition-colors ${
+                    !isRegisterMode
+                      ? 'bg-amber-400 text-zinc-950 shadow-xs'
+                      : 'text-zinc-400 hover:text-white'
+                  }`}
+                >
+                  Ya Tengo Cuenta
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsRegisterMode(true);
+                    setAuthGateError(null);
+                  }}
+                  className={`min-h-[38px] rounded-lg text-xs font-extrabold transition-colors ${
+                    isRegisterMode
+                      ? 'bg-emerald-500 text-zinc-950 shadow-xs'
+                      : 'text-zinc-400 hover:text-white'
+                  }`}
+                >
+                  Crear Cuenta (7d Gratis)
+                </button>
+              </div>
+
               <form onSubmit={handleEmailAuth} className="space-y-3 text-left">
+                {isRegisterMode && (
+                  <>
+                    <div>
+                      <label className="block text-[11px] font-bold text-zinc-300 mb-1">
+                        Tu Nombre Completo
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={authDisplayName}
+                        onChange={(e) => setAuthDisplayName(e.target.value)}
+                        placeholder="Ej. Juan Pérez"
+                        className="w-full min-h-[42px] rounded-xl border border-zinc-700 bg-zinc-900 px-3.5 py-2 text-sm text-white placeholder-zinc-500 focus:border-emerald-400 focus:outline-none"
+                      />
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <div>
+                        <label className="block text-[11px] font-bold text-zinc-300 mb-1">
+                          Nombre de tu Bus / Empresa
+                        </label>
+                        <input
+                          type="text"
+                          value={authBusName}
+                          onChange={(e) => setAuthBusName(e.target.value)}
+                          placeholder="Ej. Bus Turismo 01"
+                          className="w-full min-h-[42px] rounded-xl border border-zinc-700 bg-zinc-900 px-3 py-2 text-sm text-white placeholder-zinc-500 focus:border-emerald-400 focus:outline-none"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-bold text-zinc-300 mb-1">
+                          Placa del Bus
+                        </label>
+                        <input
+                          type="text"
+                          value={authBusPlate}
+                          onChange={(e) => setAuthBusPlate(e.target.value.toUpperCase())}
+                          placeholder="Ej. ABC-123"
+                          className="w-full min-h-[42px] rounded-xl border border-zinc-700 bg-zinc-900 px-3 py-2 font-mono text-sm uppercase text-white placeholder-zinc-500 focus:border-emerald-400 focus:outline-none"
+                        />
+                      </div>
+                    </div>
+                  </>
+                )}
                 <div>
                   <label className="block text-[11px] font-bold text-zinc-300 mb-1">
                     Correo electrónico
@@ -1935,20 +2279,8 @@ export default function App() {
                   {signingInGate
                     ? 'Procesando...'
                     : isRegisterMode
-                    ? 'Crear Cuenta Gratis (7 Días)'
+                    ? 'Crear Mi Usuario y Bus (7 Días Gratis)'
                     : 'Entrar con Correo y Contraseña'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setIsRegisterMode((prev) => !prev);
-                    setAuthGateError(null);
-                  }}
-                  className="w-full text-center text-xs font-bold text-amber-300 hover:underline pt-1"
-                >
-                  {isRegisterMode
-                    ? '¿Ya tienes cuenta? Inicia sesión aquí'
-                    : '¿Eres chofer nuevo? Regístrate gratis 7 días'}
                 </button>
               </form>
 
@@ -1958,12 +2290,6 @@ export default function App() {
                   Luego podrás abrir y escanear incluso sin señal.
                 </div>
               )}
-
-              <PWAInstallButton
-                variant="card"
-                sharedAppUrl={sharedAppUrl}
-                customPublicUrl={effectiveCustomDomain}
-              />
             </div>
           ) : isLicenseBlocked ? (
             <Suspense
@@ -1984,11 +2310,13 @@ export default function App() {
                 isOnline={isOnline}
                 isExpiredGate
                 refreshing={refreshingLicense}
+                requestingRenewal={requestingRenewal}
                 onSelectBus={handleSelectBus}
                 onOpenNewBus={() => {}}
                 onOpenEditBus={() => {}}
                 onSyncNow={handleActivateOnlineTransfer}
                 onRefreshStatus={handleRefreshDriverLicense}
+                onRequestPlanRenewal={handleRequestPlanRenewal}
                 onSignOut={handleGoogleSignOut}
               />
             </Suspense>
@@ -2116,11 +2444,12 @@ export default function App() {
               </div>
             )}
 
-            {!isInstalled && isCreator && (
+            {!isInstalled && (
               <div className="no-print">
                 <PWAInstallButton
                   variant="card"
                   dismissible
+                  apkDownloadUrl={apkDownloadUrl}
                   sharedAppUrl={sharedAppUrl}
                   customPublicUrl={effectiveCustomDomain}
                 />
@@ -2162,6 +2491,12 @@ export default function App() {
                       buses={visibleBuses}
                       activeBus={activeBus}
                       sheetConfig={sheetConfig}
+                      activeTripNumber={activeTripNumber}
+                      availableTrips={availableTrips}
+                      tripLabels={activeTripLabels}
+                      onSelectTrip={setActiveTripNumber}
+                      onCreateTrip={handleCreateTrip}
+                      onUpdateTripLabel={handleUpdateTripLabel}
                       onSelectBus={handleSelectBus}
                       onOpenNewBus={() => {
                         setEditingBus(null);
@@ -2227,6 +2562,10 @@ export default function App() {
                         sheetConfig.whatsappOwnerPhone || sheetConfig.whatsappAdminPhone || ''
                       }
                       signatures={garitaSignatures}
+                      activeTripNumber={activeTripNumber}
+                      availableTrips={availableTrips}
+                      tripLabels={activeTripLabels}
+                      onSelectTrip={setActiveTripNumber}
                       makeConfigured={isCreator && Boolean(makeStatus?.configured)}
                       onUpdateGaritaPhone={(phone) =>
                         handleSheetConfigUpdate({
@@ -2261,6 +2600,7 @@ export default function App() {
                       isOnline={isOnline}
                       syncing={manualTransferring}
                       refreshing={refreshingLicense}
+                      requestingRenewal={requestingRenewal}
                       onSelectBus={handleSelectBus}
                       onOpenNewBus={() => {
                         setEditingBus(null);
@@ -2272,6 +2612,7 @@ export default function App() {
                       }}
                       onSyncNow={handleActivateOnlineTransfer}
                       onRefreshStatus={handleRefreshDriverLicense}
+                      onRequestPlanRenewal={handleRequestPlanRenewal}
                       onSignOut={handleGoogleSignOut}
                     />
                   )}

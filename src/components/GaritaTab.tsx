@@ -44,6 +44,10 @@ interface GaritaTabProps {
   garitaPhone: string;
   ownerPhone?: string;
   signatures: GaritaSignatures;
+  activeTripNumber: number;
+  availableTrips: number[];
+  tripLabels?: Record<number, string>;
+  onSelectTrip: (trip: number) => void;
   makeConfigured?: boolean;
   canEditBusDetails?: boolean;
   isDriverSimple?: boolean;
@@ -76,6 +80,10 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
   garitaPhone,
   ownerPhone = '',
   signatures,
+  activeTripNumber,
+  availableTrips,
+  tripLabels = {},
+  onSelectTrip,
   makeConfigured = false,
   canEditBusDetails = true,
   isDriverSimple = false,
@@ -89,6 +97,7 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
   const [signingParty, setSigningParty] = useState<'driver' | 'garita' | null>(null);
   const [sendingMake, setSendingMake] = useState(false);
   const [showMetaEditor, setShowMetaEditor] = useState(false);
+  const [viewAllDay, setViewAllDay] = useState(false);
   const [showReturnSection, setShowReturnSection] = useState(
     !isDriverSimple || Boolean(signatures.returnReceipt)
   );
@@ -168,6 +177,10 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
 
   const dayLabel = useMemo(() => getSpanishDayLabel(todayStr), [todayStr]);
 
+  const effectiveTripNumber = viewAllDay ? 0 : activeTripNumber;
+  const activeTripLabel =
+    effectiveTripNumber > 0 ? (tripLabels[effectiveTripNumber] || '').trim() : '';
+
   const trip: TripConfig = useMemo(
     () => ({
       driverName: driverName.trim() || activeBus.driverName,
@@ -185,6 +198,8 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
       garitaDayLabel: dayLabel,
       garitaNotes: garitaNotes.trim(),
       shift: activeBus.shift,
+      tripNumber: effectiveTripNumber,
+      tripLabel: activeTripLabel || (viewAllDay ? 'Todo el día' : undefined),
     }),
     [
       activeBus.driverName,
@@ -206,12 +221,15 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
       garitaTime,
       dayLabel,
       garitaNotes,
+      effectiveTripNumber,
+      activeTripLabel,
+      viewAllDay,
     ]
   );
 
   const garitaRows = useMemo(
-    () => buildGaritaRows(records, todayStr, activeBus.id, activeBus.plate),
-    [records, todayStr, activeBus.id, activeBus.plate]
+    () => buildGaritaRows(records, todayStr, activeBus.id, activeBus.plate, effectiveTripNumber),
+    [records, todayStr, activeBus.id, activeBus.plate, effectiveTripNumber]
   );
 
   const garitaWa = formatWaPhone(garitaPhone);
@@ -240,6 +258,11 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
         trip.companyRuc ? ` (RUC ${trip.companyRuc})` : ''
       }`,
       `Día / Fecha / Hora: ${dayLabel ? `${dayLabel} ` : ''}${todayStr} · ${trip.garitaTime} (${trip.shift})`,
+      `Viaje: ${
+        effectiveTripNumber > 0
+          ? `Viaje ${effectiveTripNumber}${activeTripLabel ? ` (${activeTripLabel})` : ''}`
+          : 'Todos los viajes del día'
+      }`,
       `Placa: *${trip.plate}*${trip.vehicleType ? ` · ${trip.vehicleType}` : ''}`,
       `Chofer: ${trip.driverName}${driverExtra ? ` (${driverExtra})` : ''}`,
       `Ruta: ${trip.route}`,
@@ -467,6 +490,28 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
     }
   };
 
+  const handlePrint = () => {
+    const isCapacitorNative =
+      typeof window !== 'undefined' &&
+      Boolean(
+        (window as unknown as {Capacitor?: {isNativePlatform?: () => boolean}}).Capacitor?.isNativePlatform?.()
+      );
+    if (isCapacitorNative || typeof window.print !== 'function') {
+      exportGaritaToPdf(garitaRows, trip, todayStr, signatures);
+      onNotify?.(
+        'En celular se generó el PDF de este viaje listo para imprimir o compartir.',
+        'info'
+      );
+      return;
+    }
+    try {
+      window.print();
+    } catch {
+      exportGaritaToPdf(garitaRows, trip, todayStr, signatures);
+      onNotify?.('PDF de Garita descargado para imprimir.', 'info');
+    }
+  };
+
   return (
     <div className="space-y-4 min-w-0 overflow-hidden">
       {/* Barra de Acciones e Impresión / Envío a Garita */}
@@ -477,6 +522,11 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
               <span className="rounded-lg border border-emerald-400/35 bg-emerald-500/15 px-2.5 py-0.5 font-mono text-xs font-black tracking-wider text-emerald-300">
                 {trip.plate}
               </span>
+              <span className="rounded-md bg-amber-400 px-2 py-0.5 text-[10px] font-extrabold uppercase text-zinc-950">
+                {effectiveTripNumber > 0
+                  ? `Viaje ${effectiveTripNumber}${activeTripLabel ? ` · ${activeTripLabel}` : ''}`
+                  : 'Todo el día'}
+              </span>
               <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
                 {garitaRows.length} pasajeros
               </span>
@@ -486,7 +536,7 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
             </h2>
             <p className="text-xs text-slate-300">
               {isDriverSimple
-                ? 'Lista de pasajeros lista para exportar en PDF, Excel, imprimir y firmar en garita.'
+                ? 'Lista de pasajeros por viaje para exportar en PDF, Excel, imprimir y firmar en garita.'
                 : 'Incluye Chofer (DNI/Licencia), RUC, Placa, Día/Hora, Ruta, Garita y Firmas Digitales.'}
             </p>
           </div>
@@ -512,13 +562,57 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
 
             <button
               type="button"
-              onClick={() => window.print()}
+              onClick={handlePrint}
               className="min-h-[42px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-white/15 bg-white/10 px-3 py-2 text-xs font-bold text-white hover:bg-white/20 transition-colors whitespace-nowrap shrink-0 sm:px-4"
             >
               <Printer className="h-4 w-4 shrink-0" />
               <span>Imprimir</span>
             </button>
           </div>
+        </div>
+
+        {/* Selector de Reporte por Viaje del Día */}
+        <div className="border-b border-slate-100 bg-slate-50 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-[11px] font-bold text-slate-600 mr-1">
+              Reporte por viaje:
+            </span>
+            {availableTrips.map((t) => {
+              const selected = !viewAllDay && t === activeTripNumber;
+              const lbl = (tripLabels[t] || '').trim();
+              return (
+                <button
+                  key={t}
+                  type="button"
+                  onClick={() => {
+                    setViewAllDay(false);
+                    onSelectTrip(t);
+                  }}
+                  className={`min-h-[32px] rounded-lg px-2.5 py-1 text-[11px] font-extrabold transition-colors ${
+                    selected
+                      ? 'bg-slate-900 text-amber-300'
+                      : 'border border-slate-300 bg-white text-slate-700 hover:bg-slate-100'
+                  }`}
+                >
+                  Viaje {t}{lbl ? ` · ${lbl}` : ''}
+                </button>
+              );
+            })}
+            <button
+              type="button"
+              onClick={() => setViewAllDay(true)}
+              className={`min-h-[32px] rounded-lg px-2.5 py-1 text-[11px] font-bold transition-colors ${
+                viewAllDay
+                  ? 'bg-emerald-600 text-white'
+                  : 'border border-slate-300 bg-white text-slate-700 hover:bg-slate-100'
+              }`}
+            >
+              Todo el día
+            </button>
+          </div>
+          <span className="text-[11px] text-slate-500">
+            Cada viaje genera PDF y Excel propio
+          </span>
         </div>
 
         <div className="p-4 space-y-3.5">
@@ -1072,7 +1166,11 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
                 {todayStr} · {trip.garitaTime}
               </div>
               <div className="text-xs font-semibold text-slate-600">
-                TURNO: {trip.shift} · {garitaRows.length} PASAJEROS
+                TURNO: {trip.shift} ·{' '}
+                {effectiveTripNumber > 0
+                  ? `VIAJE ${effectiveTripNumber}${activeTripLabel ? ` (${activeTripLabel})` : ''}`
+                  : 'TODO EL DÍA'}{' '}
+                · {garitaRows.length} PASAJEROS
               </div>
             </div>
           </div>

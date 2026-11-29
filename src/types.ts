@@ -131,6 +131,8 @@ export interface DriverLicense {
   subscriptionEndsAtMs: number;
   manualSuspended: boolean;
   suspensionReason?: string;
+  renewalRequestedAtMs?: number;
+  renewalNote?: string;
   createdAtMs?: number;
   updatedAtMs?: number;
 }
@@ -195,6 +197,8 @@ export interface DailyRecord {
   busId?: string;
   date: string; // YYYY-MM-DD
   time: string; // HH:mm:ss
+  tripNumber?: number; // 1, 2, 3... para múltiples viajes del mismo bus en el día
+  tripLabel?: string; // Ej. "Entrada 06:00 - Salida 14:00" o "Viaje 2 (09:00 - 17:00)"
   mode: ScanMode;
   dni: string;
   fullName: string;
@@ -225,6 +229,8 @@ export interface TripConfig {
   garitaTime?: string;
   garitaDayLabel?: string;
   garitaNotes?: string;
+  tripNumber?: number;
+  tripLabel?: string;
   shift: 'MAÑANA' | 'TARDE' | 'NOCHE';
 }
 
@@ -259,6 +265,8 @@ export interface GaritaSignatures {
   companyOwnerEmail?: string;
   busId: string;
   date: string;
+  tripNumber?: number;
+  tripLabel?: string;
   driver?: GaritaPartySignature;
   garita?: GaritaPartySignature;
   returnReceipt?: GaritaReturnReceipt;

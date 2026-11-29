@@ -281,6 +281,8 @@ function mapDriverLicenseDoc(uid: string, d: Record<string, unknown>): DriverLic
     subscriptionEndsAtMs: tsToMs(d.subscriptionEndsAt),
     manualSuspended: Boolean(d.manualSuspended),
     suspensionReason: d.suspensionReason ? String(d.suspensionReason) : undefined,
+    renewalRequestedAtMs: tsToMs(d.renewalRequestedAt) || undefined,
+    renewalNote: d.renewalNote ? String(d.renewalNote) : undefined,
     createdAtMs: tsToMs(d.createdAt),
     updatedAtMs: tsToMs(d.updatedAt),
   };
@@ -438,6 +440,28 @@ export async function updateMyDriverProfile(
   }
 }
 
+export async function requestDriverLicenseRenewal(
+  uid: string,
+  busName?: string,
+  note?: string
+): Promise<void> {
+  const safeUid = sanitizeId(uid);
+  const path = `driver_licenses/${safeUid}`;
+  const payload: Record<string, unknown> = {
+    renewalRequestedAt: serverTimestamp(),
+    renewalNote: clampStr(note || 'Solicitud de renovación de plan enviada desde KRONOS.', 200),
+    updatedAt: serverTimestamp(),
+  };
+  if (busName !== undefined && busName.trim()) {
+    payload.busName = clampStr(busName, 120);
+  }
+  try {
+    await updateDoc(doc(db, 'driver_licenses', safeUid), payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
 export async function grantDriverLicenseDays(
   license: DriverLicense,
   extraDays: number
@@ -451,6 +475,7 @@ export async function grantDriverLicenseDays(
       subscriptionEndsAt: Timestamp.fromMillis(nextEndMs),
       manualSuspended: false,
       suspensionReason: '',
+      renewalNote: '',
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
@@ -2081,10 +2106,13 @@ export async function pushDailyRecordToFirestore(
     : new Date().toISOString().slice(0, 10);
   const safeTime = clampStr(record.time, 12, '00:00:00');
   const safeDni = clampStr(record.dni, 12, '00000000').padStart(8, '0').slice(0, 12);
+  const tripNumber = Math.max(1, Math.min(20, Math.round(Number(record.tripNumber || 1))));
+  const cleanTripLabel = record.tripLabel ? clampStr(record.tripLabel, 60) : '';
 
   try {
     const existingSnap = await getDoc(docRef);
-    const optFields: Record<string, string> = {};
+    const optFields: Record<string, string | number> = {tripNumber};
+    if (cleanTripLabel) optFields.tripLabel = cleanTripLabel;
     if (record.companyId) optFields.companyId = clampStr(record.companyId, 128);
     if (record.companyOwnerEmail) {
       optFields.companyOwnerEmail = clampStr(record.companyOwnerEmail.toLowerCase(), 120);
@@ -2174,6 +2202,8 @@ export function subscribeDailyRecords(
           busId: String(data.busId || 'bus_principal'),
           date: String(data.date || ''),
           time: String(data.time || ''),
+          tripNumber: data.tripNumber ? Math.max(1, Math.min(20, Number(data.tripNumber))) : 1,
+          tripLabel: data.tripLabel ? String(data.tripLabel) : undefined,
           mode: (data.mode as ScanMode) || 'ingreso_manana',
           dni: String(data.dni || ''),
           fullName: String(data.fullName || ''),
@@ -2206,7 +2236,10 @@ export async function pushGaritaSignaturesToFirestore(
   actorUid: string,
   allowedEmails: string[]
 ): Promise<void> {
-  const sigId = sanitizeId(`${sig.busId}__${sig.date}`);
+  const tripNumber = Math.max(1, Math.min(20, Math.round(Number(sig.tripNumber || 1))));
+  const sigId = sanitizeId(
+    tripNumber > 1 ? `${sig.busId}__${sig.date}__v${tripNumber}` : `${sig.busId}__${sig.date}`
+  );
   const path = `garita_signatures/${sigId}`;
   const docRef = doc(db, 'garita_signatures', sigId);
   const safeEmails = Array.from(new Set([OWNER_ADMIN_EMAIL, ...allowedEmails])).slice(0, 50);
@@ -2214,11 +2247,13 @@ export async function pushGaritaSignaturesToFirestore(
   const payload: Record<string, unknown> = {
     busId: clampStr(sig.busId, 128),
     date: /^\d{4}-\d{2}-\d{2}$/.test(sig.date) ? sig.date : new Date().toISOString().slice(0, 10),
+    tripNumber,
     allowedEmails: safeEmails,
     updatedByUid: sanitizeId(actorUid),
     updatedAt: serverTimestamp(),
   };
 
+  if (sig.tripLabel) payload.tripLabel = clampStr(sig.tripLabel, 60);
   if (sig.companyId) payload.companyId = clampStr(sig.companyId, 128);
   if (sig.companyOwnerEmail) {
     payload.companyOwnerEmail = clampStr(sig.companyOwnerEmail.toLowerCase(), 120);
@@ -2281,14 +2316,17 @@ export function subscribeGaritaSignatures(
         const data = d.data();
         const busId = String(data.busId || '');
         const date = String(data.date || '');
+        const tripNumber = data.tripNumber ? Math.max(1, Math.min(20, Number(data.tripNumber))) : 1;
         const item: GaritaSignatures = {
-          key: `${busId}__${date}`,
+          key: tripNumber > 1 ? `${busId}__${date}__v${tripNumber}` : `${busId}__${date}`,
           companyId: data.companyId ? String(data.companyId) : undefined,
           companyOwnerEmail: data.companyOwnerEmail
             ? String(data.companyOwnerEmail).toLowerCase()
             : undefined,
           busId,
           date,
+          tripNumber,
+          tripLabel: data.tripLabel ? String(data.tripLabel) : undefined,
         };
         if (data.driverDataUrl && data.driverSignerName) {
           item.driver = {

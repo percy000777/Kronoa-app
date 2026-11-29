@@ -741,6 +741,15 @@
           "minLength": 5,
           "maxLength": 12
         },
+        "tripNumber": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 20
+        },
+        "tripLabel": {
+          "type": "string",
+          "maxLength": 60
+        },
         "mode": {
           "type": "string",
           "enum": ["ingreso_manana", "salida_bus", "permiso", "abandono"]
@@ -874,6 +883,14 @@
           "type": "string",
           "maxLength": 200
         },
+        "renewalRequestedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "renewalNote": {
+          "type": "string",
+          "maxLength": 200
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
@@ -917,6 +934,15 @@
           "type": "string",
           "minLength": 10,
           "maxLength": 10
+        },
+        "tripNumber": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 20
+        },
+        "tripLabel": {
+          "type": "string",
+          "maxLength": 60
         },
         "driverSignerName": {
           "type": "string",

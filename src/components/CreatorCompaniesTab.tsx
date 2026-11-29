@@ -161,22 +161,24 @@ export const CreatorCompaniesTab: React.FC<CreatorCompaniesTabProps> = ({
 
   const filteredDrivers = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return driverLicenses.filter((lic) => {
-      const st = computeDriverLicenseStatus(lic);
-      if (statusFilter === 'TRIAL' && (!st.active || !st.inTrial)) return false;
-      if (statusFilter === 'ACTIVE' && !st.active) return false;
-      if (statusFilter === 'EXPIRING' && (!st.active || st.daysRemaining > alertDays)) return false;
-      if (statusFilter === 'BLOCKED' && st.active) return false;
-      if (q) {
-        const analytics = driverAnalytics.get(lic.uid);
-        const busText = (analytics?.buses || [])
-          .map((b) => `${b.clientCompany} ${b.plate} ${b.route}`)
-          .join(' ');
-        const hay = `${lic.displayName} ${lic.email} ${lic.busName || ''} ${busText}`.toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
-      return true;
-    });
+    return driverLicenses
+      .filter((lic) => {
+        const st = computeDriverLicenseStatus(lic);
+        if (statusFilter === 'TRIAL' && (!st.active || !st.inTrial)) return false;
+        if (statusFilter === 'ACTIVE' && !st.active) return false;
+        if (statusFilter === 'EXPIRING' && (!st.active || st.daysRemaining > alertDays)) return false;
+        if (statusFilter === 'BLOCKED' && st.active) return false;
+        if (q) {
+          const analytics = driverAnalytics.get(lic.uid);
+          const busText = (analytics?.buses || [])
+            .map((b) => `${b.clientCompany} ${b.plate} ${b.route}`)
+            .join(' ');
+          const hay = `${lic.displayName} ${lic.email} ${lic.busName || ''} ${lic.renewalNote || ''} ${busText}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      })
+      .sort((a, b) => (b.renewalRequestedAtMs || 0) - (a.renewalRequestedAtMs || 0));
   }, [driverLicenses, statusFilter, search, alertDays, driverAnalytics]);
 
   const handleGrantDays = async (lic: DriverLicense, days: number) => {
@@ -483,6 +485,11 @@ export const CreatorCompaniesTab: React.FC<CreatorCompaniesTabProps> = ({
                       >
                         {statusBadge.label}
                       </span>
+                      {lic.renewalRequestedAtMs && lic.renewalRequestedAtMs > 0 && (
+                        <span className="rounded-md bg-amber-400 px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wide text-zinc-950 animate-pulse">
+                          SOLICITA RENOVACIÓN
+                        </span>
+                      )}
                     </div>
 
                     <div className="text-xs text-zinc-600 flex flex-wrap items-center gap-x-3 gap-y-0.5">
@@ -497,6 +504,12 @@ export const CreatorCompaniesTab: React.FC<CreatorCompaniesTabProps> = ({
                       <Bus className="h-3.5 w-3.5 text-amber-600 shrink-0" />
                       <span>{busSummaryText}</span>
                     </div>
+
+                    {lic.renewalRequestedAtMs && lic.renewalRequestedAtMs > 0 && (
+                      <div className="mt-1 rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1.5 text-[11px] font-semibold text-amber-950">
+                        {lic.renewalNote || 'El chofer solicitó actualización o renovación de su plan.'}
+                      </div>
+                    )}
                   </div>
 
                   <div className="flex items-center gap-3 text-right text-xs shrink-0">

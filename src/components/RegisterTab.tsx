@@ -48,6 +48,12 @@ interface RegisterTabProps {
   buses: BusUnit[];
   activeBus: BusUnit;
   sheetConfig: SheetConfig;
+  activeTripNumber: number;
+  availableTrips: number[];
+  tripLabels?: Record<number, string>;
+  onSelectTrip: (trip: number) => void;
+  onCreateTrip: () => void;
+  onUpdateTripLabel?: (trip: number, label: string) => void;
   onSelectBus: (busId: string) => void;
   onOpenNewBus: () => void;
   onOpenEditBus: (bus: BusUnit) => void;
@@ -99,6 +105,12 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
   buses,
   activeBus,
   sheetConfig,
+  activeTripNumber,
+  availableTrips,
+  tripLabels = {},
+  onSelectTrip,
+  onCreateTrip,
+  onUpdateTripLabel,
   onSelectBus,
   onOpenNewBus,
   onOpenEditBus,
@@ -134,13 +146,18 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
     []
   );
 
+  const activeTripLabel = (tripLabels[activeTripNumber] || '').trim();
+
   const busRecordsToday = useMemo(() => {
     return todayRecords.filter((r) => {
       if (r.date !== todayStr) return false;
-      if (r.busId) return r.busId === activeBus.id;
-      return r.plate.toUpperCase() === activeBus.plate.toUpperCase();
+      const sameBus = r.busId
+        ? r.busId === activeBus.id
+        : r.plate.toUpperCase() === activeBus.plate.toUpperCase();
+      if (!sameBus) return false;
+      return (r.tripNumber ?? 1) === activeTripNumber;
     });
-  }, [todayRecords, todayStr, activeBus]);
+  }, [todayRecords, todayStr, activeBus, activeTripNumber]);
 
   const stats = useMemo(() => {
     const uniqueBoarded = new Set(
@@ -190,7 +207,8 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
           r.dni === dni &&
           r.mode === 'ingreso_manana' &&
           r.workerStatus !== 'NO_PERTENECE' &&
-          r.workerStatus !== 'CESADO'
+          r.workerStatus !== 'CESADO' &&
+          (r.tripNumber ?? 1) === activeTripNumber
       );
 
       if (!rosterEntry && !boardedToday) {
@@ -305,6 +323,8 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
       driverName: activeBus.driverName,
       company: activeBus.clientCompany,
       supervisorNote: effectiveNote,
+      tripNumber: activeTripNumber,
+      tripLabel: activeTripLabel || undefined,
       syncedToSheets: false,
       tokenSpent,
     };
@@ -618,6 +638,55 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
             </select>
           </div>
         )}
+
+        {/* Selector de Viaje del Día (Múltiples viajes por bus/día para reportes separados) */}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-zinc-800 pt-2.5">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="inline-flex items-center gap-1 text-[11px] font-bold text-zinc-400 mr-1">
+              <Clock className="h-3.5 w-3.5 text-amber-400" />
+              <span>Viaje de hoy:</span>
+            </span>
+            {availableTrips.map((t) => {
+              const selected = t === activeTripNumber;
+              const lbl = (tripLabels[t] || '').trim();
+              return (
+                <button
+                  key={t}
+                  type="button"
+                  onClick={() => onSelectTrip(t)}
+                  className={`min-h-[32px] rounded-lg px-2.5 py-1 text-[11px] font-extrabold transition-colors ${
+                    selected
+                      ? 'bg-amber-400 text-zinc-950 shadow-xs'
+                      : 'border border-zinc-700 bg-zinc-900 text-zinc-300 hover:bg-zinc-800 hover:text-white'
+                  }`}
+                >
+                  Viaje {t}{lbl ? ` · ${lbl}` : ''}
+                </button>
+              );
+            })}
+            <button
+              type="button"
+              onClick={onCreateTrip}
+              className="min-h-[32px] inline-flex items-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-extrabold text-emerald-300 hover:bg-emerald-500/25"
+              title="Crear otro viaje en el mismo día con su propia Hoja de Garita y reporte"
+            >
+              <Plus className="h-3 w-3" />
+              <span>Nuevo Viaje</span>
+            </button>
+          </div>
+
+          {onUpdateTripLabel && (
+            <input
+              type="text"
+              maxLength={40}
+              value={tripLabels[activeTripNumber] || ''}
+              onChange={(e) => onUpdateTripLabel(activeTripNumber, e.target.value)}
+              placeholder={`Horario Viaje ${activeTripNumber} (ej. 06:00 - 14:00)`}
+              aria-label={`Horario o nombre del Viaje ${activeTripNumber}`}
+              className="min-h-[32px] w-full sm:w-56 rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 text-[11px] text-white placeholder:text-zinc-500 focus:border-amber-400 focus:outline-none"
+            />
+          )}
+        </div>
       </div>
 
       {/* Selector Intuitivo de Modo Operativo con Iconos + Ajuste Manual Plegable */}
@@ -991,10 +1060,13 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
             </div>
           </form>
 
-          {/* Resumen compacto del día por Bus */}
+          {/* Resumen compacto del día por Bus y Viaje */}
           <div className="rounded-2xl border border-zinc-300/80 bg-white/95 p-3.5 shadow-xs space-y-2.5">
             <div className="flex items-center justify-between text-[11px] font-bold text-zinc-500">
-              <span>Resumen Hoy · {activeBus.plate}</span>
+              <span>
+                Resumen Hoy · {activeBus.plate} · Viaje {activeTripNumber}
+                {activeTripLabel ? ` (${activeTripLabel})` : ''}
+              </span>
               {stats.alertas > 0 && (
                 <span className="text-red-600 tabular-nums">
                   {stats.alertas} Alerta{stats.alertas > 1 ? 's' : ''}
@@ -1028,7 +1100,9 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
               className="min-h-[40px] w-full inline-flex items-center justify-center gap-2 rounded-xl border border-zinc-300 bg-zinc-50 px-3 py-1.5 text-xs font-bold text-zinc-800 hover:bg-zinc-100 transition-colors"
             >
               <FileText className="h-3.5 w-3.5 text-zinc-700" />
-              <span>Hoja de Garita ({stats.totalBoarded}) · PDF / Excel</span>
+              <span>
+                Hoja de Garita Viaje {activeTripNumber} ({stats.totalBoarded}) · PDF / Excel
+              </span>
             </button>
           </div>
         </div>
@@ -1038,10 +1112,10 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
       <div className="rounded-2xl border border-zinc-300/80 bg-white/95 p-3.5 sm:p-4 shadow-xs">
         <div className="flex items-center justify-between mb-2.5">
           <h3 className="text-xs sm:text-sm font-bold text-zinc-900">
-            Últimos Escaneos · {activeBus.plate}
+            Últimos Escaneos · {activeBus.plate} · Viaje {activeTripNumber}
           </h3>
           <span className="text-[11px] font-medium text-zinc-500 tabular-nums">
-            {recentToday.length} hoy
+            {recentToday.length} en este viaje
           </span>
         </div>
 

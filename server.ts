@@ -405,9 +405,33 @@ async function startServer() {
   app.use(compression());
   app.use(express.json({limit: '8mb'}));
 
-  // CORS for Capacitor Android/iOS APK + Web origins
+  // CORS for Capacitor Android/iOS APK, Firebase Hosting, Render, and Web origins
   app.use((req, res, next) => {
     const origin = String(req.headers.origin || '').trim();
+    const dynamicOrigins = new Set<string>();
+    const rawOriginCandidates = [
+      process.env.KRONOS_PUBLIC_URL,
+      process.env.RENDER_EXTERNAL_URL,
+      process.env.SHARED_APP_URL,
+      process.env.APP_URL,
+      readSettings().publicAppUrl,
+    ];
+    for (const candidate of rawOriginCandidates) {
+      const clean = String(candidate || '').trim();
+      if (!clean) continue;
+      try {
+        const parsed = new URL(clean);
+        dynamicOrigins.add(parsed.origin);
+        if (parsed.hostname.startsWith('ais-dev-')) {
+          dynamicOrigins.add(`${parsed.protocol}//${parsed.hostname.replace(/^ais-dev-/, 'ais-pre-')}${parsed.port ? `:${parsed.port}` : ''}`);
+        } else if (parsed.hostname.startsWith('ais-pre-')) {
+          dynamicOrigins.add(`${parsed.protocol}//${parsed.hostname.replace(/^ais-pre-/, 'ais-dev-')}${parsed.port ? `:${parsed.port}` : ''}`);
+        }
+      } catch {
+        // ignore invalid URL candidate
+      }
+    }
+
     const allowedOrigin =
       !origin ||
       origin === 'https://localhost' ||
@@ -418,7 +442,10 @@ async function startServer() {
       origin === 'capacitor://localhost' ||
       origin === 'ionic://localhost' ||
       origin.endsWith('.onrender.com') ||
-      origin.endsWith('.run.app');
+      origin.endsWith('.run.app') ||
+      origin.endsWith('.web.app') ||
+      origin.endsWith('.firebaseapp.com') ||
+      dynamicOrigins.has(origin);
     if (allowedOrigin && origin) {
       res.setHeader('Access-Control-Allow-Origin', origin);
       res.setHeader('Vary', 'Origin');

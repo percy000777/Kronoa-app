@@ -78,6 +78,10 @@ service cloud.firestore {
       return !(key in data) || (data[key] is number && data[key] >= 0);
     }
 
+    function optInt(data, key, minVal, maxVal) {
+      return !(key in data) || (data[key] is int && data[key] >= minVal && data[key] <= maxVal);
+    }
+
     function optTimestamp(data, key) {
       return !(key in data) || data[key] is timestamp;
     }
@@ -163,6 +167,8 @@ service cloud.firestore {
           'subscriptionEndsAt',
           'manualSuspended',
           'suspensionReason',
+          'renewalRequestedAt',
+          'renewalNote',
           'createdAt',
           'updatedAt'
         ]) &&
@@ -176,6 +182,8 @@ service cloud.firestore {
         data.subscriptionEndsAt is timestamp &&
         data.manualSuspended is bool &&
         optStr(data, 'suspensionReason', 200) &&
+        optTimestamp(data, 'renewalRequestedAt') &&
+        optStr(data, 'renewalNote', 200) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -277,6 +285,8 @@ service cloud.firestore {
           'busId',
           'date',
           'time',
+          'tripNumber',
+          'tripLabel',
           'mode',
           'dni',
           'fullName',
@@ -299,6 +309,8 @@ service cloud.firestore {
         data.busId is string && data.busId.size() >= 1 && data.busId.size() <= 128 &&
         data.date is string && data.date.size() == 10 &&
         data.time is string && data.time.size() >= 5 && data.time.size() <= 12 &&
+        optInt(data, 'tripNumber', 1, 20) &&
+        optStr(data, 'tripLabel', 60) &&
         data.mode in ['ingreso_manana', 'salida_bus', 'permiso', 'abandono'] &&
         data.dni is string && data.dni.size() >= 8 && data.dni.size() <= 12 &&
         data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 140 &&
@@ -332,6 +344,8 @@ service cloud.firestore {
           'companyOwnerEmail',
           'busId',
           'date',
+          'tripNumber',
+          'tripLabel',
           'driverSignerName',
           'driverSignerDni',
           'driverDataUrl',
@@ -355,6 +369,8 @@ service cloud.firestore {
         optStr(data, 'companyOwnerEmail', 120) &&
         data.busId is string && data.busId.size() >= 1 && data.busId.size() <= 128 &&
         data.date is string && data.date.size() == 10 &&
+        optInt(data, 'tripNumber', 1, 20) &&
+        optStr(data, 'tripLabel', 60) &&
         optStr(data, 'driverSignerName', 100) &&
         optStr(data, 'driverSignerDni', 16) &&
         optStr(data, 'driverDataUrl', 350000) &&
@@ -419,7 +435,14 @@ service cloud.firestore {
         incoming().updatedAt == request.time &&
         (isOwnerAdminEmail() ||
           (request.auth.uid == uid &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'phone', 'busName', 'updatedAt'])));
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName',
+              'phone',
+              'busName',
+              'renewalRequestedAt',
+              'renewalNote',
+              'updatedAt'
+            ])));
       allow delete: if isValidId(uid) && isOwnerAdminEmail();
     }
 
@@ -571,6 +594,8 @@ service cloud.firestore {
         incoming().diff(existing()).affectedKeys().hasOnly([
           'companyId',
           'companyOwnerEmail',
+          'tripNumber',
+          'tripLabel',
           'driverSignerName',
           'driverSignerDni',
           'driverDataUrl',

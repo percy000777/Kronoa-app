@@ -14,7 +14,14 @@ export function usePWAInstall() {
       null
     );
   });
-  const [isInstalled, setIsInstalled] = useState(false);
+  const [isInstalled, setIsInstalled] = useState(() => {
+    if (typeof window === 'undefined') return false;
+    try {
+      return localStorage.getItem('kronos_pwa_installed') === '1';
+    } catch {
+      return false;
+    }
+  });
   const [isNativeApp, setIsNativeApp] = useState(false);
   const [isIOS, setIsIOS] = useState(false);
   const [isAndroid, setIsAndroid] = useState(false);
@@ -27,12 +34,33 @@ export function usePWAInstall() {
     const native = isNativeCapacitorApp();
     setIsNativeApp(native);
 
-    const checkStandalone = () =>
-      native ||
-      window.matchMedia('(display-mode: fullscreen)').matches ||
-      window.matchMedia('(display-mode: standalone)').matches ||
-      window.matchMedia('(display-mode: minimal-ui)').matches ||
-      (window.navigator as unknown as {standalone?: boolean}).standalone === true;
+    const markInstalledPersisted = () => {
+      try {
+        localStorage.setItem('kronos_pwa_installed', '1');
+      } catch {
+        // ignore storage errors
+      }
+    };
+
+    const checkStandalone = () => {
+      const persisted = (() => {
+        try {
+          return localStorage.getItem('kronos_pwa_installed') === '1';
+        } catch {
+          return false;
+        }
+      })();
+      const standalone =
+        native ||
+        window.matchMedia('(display-mode: fullscreen)').matches ||
+        window.matchMedia('(display-mode: standalone)').matches ||
+        window.matchMedia('(display-mode: minimal-ui)').matches ||
+        (window.navigator as unknown as {standalone?: boolean}).standalone === true;
+      if (standalone) {
+        markInstalledPersisted();
+      }
+      return standalone || persisted;
+    };
 
     const updateInstalledState = () => setIsInstalled(checkStandalone());
     updateInstalledState();
@@ -91,6 +119,7 @@ export function usePWAInstall() {
     };
 
     const handleAppInstalled = () => {
+      markInstalledPersisted();
       setIsInstalled(true);
       setDeferredPrompt(null);
       (window as unknown as {__kronosInstallPrompt?: BeforeInstallPromptEvent}).__kronosInstallPrompt =
@@ -120,6 +149,11 @@ export function usePWAInstall() {
     await deferredPrompt.prompt();
     const {outcome} = await deferredPrompt.userChoice;
     if (outcome === 'accepted') {
+      try {
+        localStorage.setItem('kronos_pwa_installed', '1');
+      } catch {
+        // ignore
+      }
       setIsInstalled(true);
       setDeferredPrompt(null);
       (window as unknown as {__kronosInstallPrompt?: BeforeInstallPromptEvent}).__kronosInstallPrompt =

@@ -31,11 +31,13 @@ interface DriverPlanTabProps {
   isExpiredGate?: boolean;
   syncing?: boolean;
   refreshing?: boolean;
+  requestingRenewal?: boolean;
   onSelectBus: (busId: string) => void;
   onOpenNewBus: () => void;
   onOpenEditBus: (bus: BusUnit) => void;
   onSyncNow: () => Promise<void>;
   onRefreshStatus: () => Promise<void>;
+  onRequestPlanRenewal?: () => Promise<void>;
   onSignOut: () => Promise<void>;
 }
 
@@ -51,11 +53,13 @@ export const DriverPlanTab: React.FC<DriverPlanTabProps> = ({
   isExpiredGate = false,
   syncing = false,
   refreshing = false,
+  requestingRenewal = false,
   onSelectBus,
   onOpenNewBus,
   onOpenEditBus,
   onSyncNow,
   onRefreshStatus,
+  onRequestPlanRenewal,
   onSignOut,
 }) => {
   const driverEmail = user?.email || license?.email || '';
@@ -176,6 +180,9 @@ export const DriverPlanTab: React.FC<DriverPlanTabProps> = ({
               : 'upgrade'
           }
           daysRemaining={licenseStatus.daysRemaining}
+          onRequestPlanRenewal={onRequestPlanRenewal}
+          renewalRequestedAtMs={license?.renewalRequestedAtMs}
+          requestingRenewal={requestingRenewal}
         />
 
         <div className="flex flex-wrap items-center gap-2 pt-1">
