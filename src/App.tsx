@@ -2040,7 +2040,7 @@ export default function App() {
                     ·
                   </span>
 
-                  <button
+                                  <button
                     type="button"
                     onClick={async () => {
                       const nextVal = !sheetConfig.autoSyncOnScan;
@@ -2193,3 +2193,64 @@ export default function App() {
                       onDeleteRecord={handleDeleteRecord}
                       onQuickChangeStatus={handleQuickChangeStatus}
                       onSaveRosterMember={handleSaveRosterMember}
+                      onDeleteRosterMember={handleDeleteRosterMember}
+                      onRequestConfirm={setPendingConfirm}
+                    />
+                  )}
+
+                  {activeTab === 'garita' && effectivePermissions.canExportGarita && (
+                    <GaritaTab
+                      records={visibleRecords}
+                      activeBus={activeBus}
+                      todayStr={todayStr}
+                      isOnline={isOnline}
+                      canEditBusDetails={canEditBus(activeBus)}
+                      garitaPhone={sheetConfig.whatsappGaritaPhone || ''}
+                      ownerPhone={
+                        sheetConfig.whatsappOwnerPhone || sheetConfig.whatsappAdminPhone || ''
+                      }
+                      signatures={garitaSignatures}
+                      makeConfigured={isCreator && Boolean(makeStatus?.configured)}
+                      onUpdateGaritaPhone={(phone) =>
+                        handleSheetConfigUpdate({
+                          ...sheetConfig,
+                          whatsappGaritaPhone: phone,
+                        })
+                      }
+                      onUpdateBusDetails={async (patch) => {
+                        const updatedBus: BusUnit = {
+                          ...activeBus,
+                          ...patch,
+                        };
+                        await persistBusUpdate(updatedBus, false);
+                        showToast('Datos de Garita guardados en el bus.', 'ok');
+                      }}
+                      onSaveSignature={handleSaveSignature}
+                      onSaveReturnReceipt={handleSaveReturnReceipt}
+                      onSendGaritaToMake={handleSendGaritaToMake}
+                      onNotify={showToast}
+                    />
+                  )}
+
+                  {activeTab === 'whatsapp' && effectivePermissions.canSendWhatsapp && (
+                    <WhatsAppTab
+                      records={visibleRecords}
+                      activeBus={activeBus}
+                      sheetConfig={sheetConfig}
+                      todayStr={todayStr}
+                      allowAllBusesToggle={!isSingleBusScoped}
+                      onUpdatePhones={(owner, admin) =>
+                        handleSheetConfigUpdate({
+                          ...sheetConfig,
+                          whatsappOwnerPhone: owner,
+                          whatsappAdminPhone: admin,
+                        })
+                      }
+                    />
+                  )}
+
+                  {activeTab === 'empresas' && isCreator && user && (
+                    <CreatorCompaniesTab
+                      creatorEmail={OWNER_ADMIN_EMAIL}
+                      platformSettings={effectivePlatformSettings}
+                      companies={companies}
