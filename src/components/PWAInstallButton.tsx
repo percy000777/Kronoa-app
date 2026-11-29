@@ -62,11 +62,8 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
   const publicUrl = getPublicShareUrl(sharedAppUrl, customPublicUrl);
   const needsExternalOpen = isInIframe || inAppBrowser;
   const usingAiStudioDomain = isAiStudioUrl(publicUrl || currentHref);
-  const GITHUB_REPO_PATH = 'percy000777/Kronoa-app';
-  const LATEST_DOWNLOAD_BASE = `https://github.com{GITHUB_REPO_PATH}/releases/latest/download`;
-
-  const cleanApkUrl = (apkDownloadUrl || `${LATEST_DOWNLOAD_BASE}/KRONOS-Android.apk`).trim();
-  const cleanExeUrl = `${LATEST_DOWNLOAD_BASE}/KRONOS-Windows-Setup.exe`;
+    const cleanApkUrl = (apkDownloadUrl || 'https://github.com').trim();
+  const cleanExeUrl = 'https://github.com';
 
   const handleCopyUrl = async () => {
     try {
@@ -81,6 +78,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
   if (isInstalled || (dismissible && dismissed)) {
     return null;
   }
+
 
   const readyDirectInstall = isInstallable && !needsExternalOpen;
 
@@ -309,117 +307,307 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
                     <ExternalLink className="h-3.5 w-3.5" />
                     <span>{isInIframe ? 'Abrir fuera de AI Studio' : 'Abrir enlace'}</span>
                   </a>
-                  <button
-                    type="button"
-                    onClick={handleCopyUrl}
-                    className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl border border-zinc-300 bg-white px-3 py-1.5 text-xs font-bold text-zinc-900 hover:bg-zinc-100"
-                  >
-                    {copiedUrl ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
-                    <span>{copiedUrl ? 'Copiado' : 'Copiar'}</span>
-                  </button>
+                 import React, {useState} from 'react';
+import {
+  Check,
+  Download,
+  Monitor,
+  Share2,
+  Smartphone,
+  X,
+} from 'lucide-react';
+import {usePWAInstall} from '../hooks/usePWAInstall';
+import {getPublicShareUrl, isEmbeddedInAppBrowser} from '../utils/appUrls';
+
+interface PWAInstallButtonProps {
+  sharedAppUrl?: string;
+  customPublicUrl?: string;
+  apkDownloadUrl?: string;
+  compactMobile?: boolean;
+  fullWidth?: boolean;
+  label?: string;
+  variant?: 'button' | 'card';
+  dismissible?: boolean;
+}
+
+export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
+  sharedAppUrl,
+  customPublicUrl,
+  apkDownloadUrl,
+  compactMobile = false,
+  fullWidth = false,
+  label,
+  variant = 'button',
+  dismissible = false,
+}) => {
+  const {isInstallable, isInstalled, isIOS, isAndroid, install} = usePWAInstall();
+  const [showGuide, setShowGuide] = useState(false);
+  const [copiedUrl, setCopiedUrl] = useState(false);
+  const [dismissed, setDismissed] = useState(() => {
+    if (!dismissible || typeof sessionStorage === 'undefined') return false;
+    try {
+      return sessionStorage.getItem('kronos_install_banner_dismissed') === '1';
+    } catch {
+      return false;
+    }
+  });
+
+  // Detecta si ya está instalada como App nativa (Capacitor APK) o PWA en pantalla
+  const isNativeOrStandalone =
+    isInstalled ||
+    (typeof window !== 'undefined' &&
+      (Boolean(
+        (window as unknown as {Capacitor?: {isNativePlatform?: () => boolean}}).Capacitor?.isNativePlatform?.()
+      ) ||
+        window.matchMedia?.('(display-mode: standalone)').matches ||
+        Boolean((window.navigator as unknown as {standalone?: boolean}).standalone)));
+
+  // Detecta si es dispositivo móvil o PC
+  const isMobileDevice =
+    isAndroid ||
+    isIOS ||
+    (typeof navigator !== 'undefined' && /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent));
+
+  const isInIframe = typeof window !== 'undefined' && window.self !== window.top;
+  const inAppBrowser = isEmbeddedInAppBrowser();
+  const publicUrl = getPublicShareUrl(sharedAppUrl, customPublicUrl);
+  const needsExternalOpen = isInIframe || inAppBrowser;
+
+  const cleanApkUrl = (
+    apkDownloadUrl ||
+    'https://github.com'
+  ).trim();
+  const cleanExeUrl =
+    'https://github.com';
+
+  const handleShareWebLink = async () => {
+    if (!publicUrl) return;
+    try {
+      if (typeof navigator !== 'undefined' && navigator.share) {
+        await navigator.share({
+          title: 'KRONOS · Control de Flotas',
+          text: 'Descarga o abre KRONOS para el control de pasajeros de tu unidad:',
+          url: publicUrl,
+        });
+        return;
+      }
+    } catch {
+      // Si cancela el diálogo nativo, copia el enlace al portapapeles
+    }
+
+    try {
+      await navigator.clipboard.writeText(publicUrl);
+      setCopiedUrl(true);
+      setTimeout(() => setCopiedUrl(false), 2200);
+    } catch {
+      // ignore
+    }
+  };
+
+  const readyDirectInstall = isInstallable && !needsExternalOpen;
+
+  const triggerInstall = async () => {
+    if (readyDirectInstall) {
+      const accepted = await install();
+      if (!accepted) {
+        setShowGuide(true);
+      }
+    } else {
+      setShowGuide(true);
+    }
+  };
+
+  const handleDismiss = () => {
+    setDismissed(true);
+    try {
+      sessionStorage.setItem('kronos_install_banner_dismissed', '1');
+    } catch {
+      // ignore
+    }
+  };
+
+  // Barra pequeña y sobria para compartir enlace web
+  const shareBar =
+    variant === 'card' && publicUrl ? (
+      <div className="flex items-center justify-between gap-2 rounded-xl border border-zinc-800/90 bg-zinc-950/90 px-3 py-1.5 text-xs text-zinc-300">
+        <span className="truncate text-[11px] text-zinc-400">
+          Compartir app con otro conductor
+        </span>
+        <button
+          type="button"
+          onClick={handleShareWebLink}
+          className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-700/90 bg-zinc-900 px-2.5 py-1 text-[11px] font-semibold text-zinc-100 hover:bg-zinc-800 hover:text-white transition-colors shrink-0"
+        >
+          {copiedUrl ? (
+            <>
+              <Check className="h-3 w-3 text-emerald-400" />
+              <span className="text-emerald-300">Enlace copiado</span>
+            </>
+          ) : (
+            <>
+              <Share2 className="h-3 w-3 text-zinc-300" />
+              <span>Compartir enlace web</span>
+            </>
+          )}
+        </button>
+      </div>
+    ) : null;
+
+  // Una vez instalada la app (o cerrada la tarjeta), oculta el botón de instalar y deja solo la barra sobria
+  if (isNativeOrStandalone || (dismissible && dismissed)) {
+    return shareBar;
+  }
+
+  return (
+    <>
+      {variant === 'card' ? (
+        <div className="space-y-2">
+          <div className="rounded-2xl border border-zinc-800 bg-zinc-950/95 p-3 text-left shadow-sm">
+            <div className="flex items-center justify-between gap-2.5">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <img
+                  src="/kronos-icon-192.png"
+                  alt="App KRONOS"
+                  className="h-9 w-9 rounded-xl border border-zinc-800 shrink-0"
+                />
+                <div className="min-w-0">
+                  <div className="text-xs font-bold text-white truncate">
+                    Instalar KRONOS
+                  </div>
+                  <p className="text-[11px] text-zinc-400 truncate">
+                    {isMobileDevice
+                      ? 'Descarga directa para tu celular'
+                      : 'Descarga directa para tu computadora'}
+                  </p>
                 </div>
               </div>
-            )}
-
-            {cleanApkUrl && isAndroid && (
-              <div className="mt-3 rounded-xl border border-emerald-300 bg-emerald-50 p-3 space-y-2 text-xs text-emerald-950">
-                <div className="font-extrabold flex items-center gap-1.5">
-                  <Smartphone className="h-4 w-4 text-emerald-700" />
-                  <span>Instalador Directo Android (.APK)</span>
-                </div>
-                <p className="leading-relaxed text-emerald-900">
-                  Si Chrome no te muestra &ldquo;Instalar aplicación&rdquo;, descarga e instala el APK oficial
-                  de KRONOS directamente en tu celular:
-                </p>
-                <a
-                                    href={cleanApkUrl}
-                  download="KRONOS-Android.apk"
-                  className="inline-flex min-h-[40px] w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-extrabold text-white hover:bg-emerald-700"
-                >
-                  <Download className="h-4 w-4" />
-                  <span>Descargar Android (.apk)</span>
-                </a>
-                <a
-                  href={cleanExeUrl}
-                  download="KRONOS-Windows-Setup.exe"
-                  className="mt-2 inline-flex min-h-[40px] w-full items-center justify-center gap-2 rounded-xl bg-slate-900 px-3 py-2 text-xs font-extrabold text-white hover:bg-slate-800"
-                >
-                  <Download className="h-4 w-4" />
-                  <span>Descargar Windows (.exe)</span>
-                </a>
-              </div>
-            )}
-
-            {isIOS ? (
-              <div className="mt-3 rounded-xl border border-zinc-200 bg-zinc-50 p-3 text-xs text-zinc-700 space-y-1">
-                <div className="font-bold text-zinc-900">iPhone / iPad (Safari):</div>
-                <p>1. Abre este enlace en <strong>Safari</strong> (no dentro de WhatsApp).</p>
-                <p>2. Toca <strong>Compartir (□↑)</strong> → <strong>Agregar a inicio</strong> → <strong>Agregar</strong>.</p>
-                <p>3. Ábrelo desde el ícono KRONOS en tu pantalla (ya abre sin barra de Safari).</p>
-              </div>
-            ) : (
-              <div className="mt-3 rounded-xl border border-zinc-200 bg-zinc-50 p-3 text-xs text-zinc-700 space-y-1.5">
-                <div className="font-bold text-zinc-900 flex items-center gap-1.5">
-                  <MonitorSmartphone className="h-4 w-4 text-emerald-700" />
-                  <span>Cómo instalar desde Chrome (Android y PC):</span>
-                </div>
-                <p>
-                  1. Si instalaste antes un acceso directo viejo, bórralo primero de tu pantalla.
-                </p>
-                <p>
-                  2. Toca el menú <strong>⋮</strong> de Chrome (arriba a la derecha, junto a la barra de
-                  direcciones) → <strong>Agregar a la pantalla principal</strong> →{' '}
-                  <strong>Instalar aplicación</strong>.
-                </p>
-                <p>
-                  3. En <strong>PC</strong>: haz clic en el ícono de instalar en la barra superior derecha
-                  o <strong>⋮ → Guardar y compartir → Instalar página como aplicación</strong>.
-                </p>
-                <p className="text-[11px] text-zinc-500 pt-1 border-t border-zinc-200">
-                  Nota: Chrome oculta el botón automático por seguridad si la invitación se cerró antes; desde
-                  el menú <strong>⋮ → Instalar aplicación</strong> siempre instala directo con el ícono KRONOS.
-                </p>
-              </div>
-            )}
-
-            {swCheckMsg && (
-              <div className="mt-3 rounded-xl border border-sky-200 bg-sky-50 p-3 text-xs text-sky-950 leading-relaxed">
-                {swCheckMsg}
-              </div>
-            )}
-
-            <div className="mt-4 flex flex-col sm:flex-row gap-2">
-              {!needsExternalOpen && !isIOS && (
+              <div className="flex items-center gap-1.5 shrink-0">
                 <button
                   type="button"
-                  disabled={checkingSw}
-                  onClick={() => {
-                    if (readyDirectInstall) {
-                      void install();
-                    } else {
-                      void handleCheckPwa();
-                    }
-                  }}
-                  className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 py-2.5 px-3 text-xs font-extrabold text-white hover:bg-emerald-700 disabled:opacity-60"
+                  onClick={triggerInstall}
+                  className="min-h-[36px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-500 px-3.5 py-1.5 text-xs font-extrabold text-zinc-950 hover:bg-emerald-400 transition-colors whitespace-nowrap"
                 >
-                  <RefreshCw className={`h-3.5 w-3.5 ${checkingSw ? 'animate-spin' : ''}`} />
-                  <span>
-                    {readyDirectInstall
-                      ? 'Instalar Ahora en Pantalla'
-                      : checkingSw
-                      ? 'Verificando...'
-                      : 'Verificar Motor PWA'}
-                  </span>
+                  <Download className="h-3.5 w-3.5 shrink-0" />
+                  <span>Instalar</span>
                 </button>
-              )}
+                {dismissible && (
+                  <button
+                    type="button"
+                    onClick={handleDismiss}
+                    aria-label="Ocultar aviso de instalación"
+                    className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-xl border border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-white hover:bg-zinc-800"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+          {shareBar}
+        </div>
+      ) : (
+        <button
+          type="button"
+          onClick={triggerInstall}
+          className={`inline-flex items-center justify-center gap-1.5 rounded-xl font-extrabold transition-all active:scale-[0.98] ${
+            fullWidth
+              ? 'w-full min-h-[42px] px-4 py-2 text-xs sm:text-sm bg-emerald-500 text-zinc-950 hover:bg-emerald-400'
+              : 'px-2.5 sm:px-3 py-1.5 text-[11px] sm:text-xs whitespace-nowrap shrink-0 min-h-[34px] sm:min-h-[36px] rounded-lg bg-emerald-500/20 border border-emerald-400/50 text-emerald-200 hover:bg-emerald-500/30'
+          }`}
+        >
+          <Download className="h-3.5 w-3.5 shrink-0" />
+          {label ? (
+            <span>{label}</span>
+          ) : (
+            <>
+              <span className={compactMobile ? 'hidden sm:inline' : ''}>Instalar App</span>
+              {compactMobile && <span className="sm:hidden">App</span>}
+            </>
+          )}
+        </button>
+      )}
+
+      {showGuide && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-zinc-950/75 p-4 backdrop-blur-xs text-left">
+          <div className="w-full max-w-xs rounded-2xl border border-zinc-200 bg-white p-4 shadow-2xl text-zinc-900 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <img
+                  src="/kronos-icon-192.png"
+                  alt="Icono KRONOS"
+                  className="h-9 w-9 rounded-xl border border-zinc-200 shrink-0"
+                />
+                <div>
+                  <h3 className="text-sm font-extrabold text-zinc-900">Instalar KRONOS</h3>
+                  <p className="text-[11px] text-zinc-500">
+                    {isMobileDevice ? 'Versión para Celular' : 'Versión para PC'}
+                  </p>
+                </div>
+              </div>
               <button
                 type="button"
                 onClick={() => setShowGuide(false)}
-                className="flex-1 rounded-xl bg-zinc-900 py-2.5 px-3 text-xs font-bold text-white hover:bg-zinc-800"
+                className="rounded-lg p-1 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-800"
+                aria-label="Cerrar"
               >
-                Entendido
+                <X className="h-4 w-4" />
               </button>
             </div>
+
+            {isIOS ? (
+              <p className="rounded-xl border border-zinc-200 bg-zinc-50 p-3 text-xs text-zinc-700 leading-relaxed">
+                En Safari toca <strong>Compartir (□↑)</strong> →{' '}
+                <strong>Agregar a inicio</strong> para instalar KRONOS en tu pantalla.
+              </p>
+            ) : isMobileDevice ? (
+              <div className="space-y-2">
+                <a
+                  href={cleanApkUrl}
+                  download="KRONOS-Android.apk"
+                  className="flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-extrabold text-white hover:bg-emerald-700 transition-colors"
+                >
+ <Smartphone className="h-4 w-4 shrink-0" />
+                  <span>Descargar Android (.apk)</span>
+                </a>
+                <p className="text-[11px] text-zinc-500 text-center">
+                  Abre el archivo descargado para instalar la app.
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-2">
+                <a
+                  href={cleanExeUrl}
+                  download="KRONOS-Windows-Setup.exe"
+                  className="flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl bg-zinc-900 px-4 py-2 text-xs font-extrabold text-white hover:bg-zinc-800 transition-colors"
+                >
+                  <Monitor className="h-4 w-4 shrink-0" />
+                  <span>Descargar Windows (.exe)</span>
+                </a>
+                <p className="text-[11px] text-zinc-500 text-center">
+                  Ejecuta el instalador para abrir KRONOS en tu escritorio.
+                </p>
+              </div>
+            )}
+
+            {publicUrl && (
+              <button
+                type="button"
+                onClick={handleShareWebLink}
+                className="flex min-h-[34px] w-full items-center justify-center gap-1.5 rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-1 text-[11px] font-semibold text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900 transition-colors"
+              >
+                {copiedUrl ? (
+                  <>
+                    <Check className="h-3.5 w-3.5 text-emerald-600" />
+                    <span className="text-emerald-700">Enlace copiado</span>
+                  </>
+                ) : (
+                  <>
+                    <Share2 className="h-3.5 w-3.5 text-zinc-500" />
+                    <span>Compartir enlace web</span>
+                  </>
+                )}
+              </button>
+            )}
           </div>
         </div>
       )}
