@@ -2383,7 +2383,7 @@ export default function App() {
                     active ? 'text-white font-extrabold' : 'text-zinc-500 hover:text-zinc-200'
                   }`}
                 >
-                  {active && (                  {active && (
+                   {active && (
                     <span className="absolute top-0 h-0.5 w-8 rounded-full bg-zinc-100" />
                   )}
                   {item.icon}
