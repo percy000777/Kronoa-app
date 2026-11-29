@@ -24,8 +24,9 @@ service cloud.firestore {
       return request.auth != null;
     }
 
+    // Permite acceso tanto con Google (Gmail) como con Correo y Contraseña (Web + APK)
     function isVerified() {
-      return isSignedIn() && request.auth.token.email_verified == true;
+      return isSignedIn() && request.auth.token.email != null;
     }
 
     function tokenEmailLower() {
@@ -58,36 +59,6 @@ service cloud.firestore {
       return isOwnerAdminEmail() ||
         isDesignatedOwner() ||
         (isVerified() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
-    }
-
-    function isCompanyOwnerById(companyId) {
-      return isVerified() &&
-        companyId is string &&
-        companyId.size() >= 1 &&
-        companyId.size() <= 128 &&
-        exists(/databases/$(database)/documents/companies/$(companyId)) &&
-        isSameCallerEmail(get(/databases/$(database)/documents/companies/$(companyId)).data.ownerEmail);
-    }
-
-    function callerGrantDocId() {
-      return ('grant_' + tokenEmailLower()).replace('[^a-zA-Z0-9_-]', '_');
-    }
-
-    function isCompanyBusManager(companyId) {
-      return isVerified() &&
-        companyId is string &&
-        companyId.size() >= 1 &&
-        companyId.size() <= 128 &&
-        exists(/databases/$(database)/documents/access_grants/$(callerGrantDocId())) &&
-        get(/databases/$(database)/documents/access_grants/$(callerGrantDocId())).data.active == true &&
-        get(/databases/$(database)/documents/access_grants/$(callerGrantDocId())).data.canManageBuses == true &&
-        get(/databases/$(database)/documents/access_grants/$(callerGrantDocId())).data.companyId == companyId;
-    }
-
-    function isCallerChofer() {
-      return isVerified() &&
-        exists(/databases/$(database)/documents/access_grants/$(callerGrantDocId())) &&
-        get(/databases/$(database)/documents/access_grants/$(callerGrantDocId())).data.role == 'chofer';
     }
 
     function optStr(data, key, maxLen) {
@@ -159,275 +130,6 @@ service cloud.firestore {
         data.updatedByEmail is string && data.updatedByEmail.size() >= 5 && data.updatedByEmail.size() <= 120 &&
         data.updatedAt is timestamp;
     }
-
-    function isValidAccessRequest(data) {
-      return data.keys().hasAll(['uid', 'email', 'displayName', 'status', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly([
-          'uid',
-          'email',
-          'displayName',
-          'companyName',
-          'phone',
-          'notes',
-          'status',
-          'grantedDays',
-          'companyId',
-          'grantedByEmail',
-          'grantedAt',
-          'createdAt',
-          'updatedAt'
-        ]) &&
-        data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
-        data.email is string && data.email.size() >= 5 && data.email.size() <= 120 &&
-        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
-        optStr(data, 'companyName', 120) &&
-        optStr(data, 'phone', 24) &&
-        optStr(data, 'notes', 240) &&
-        data.status in ['PENDING', 'APPROVED', 'REJECTED'] &&
-        optNum(data, 'grantedDays') &&
-        optStr(data, 'companyId', 128) &&
-        optStr(data, 'grantedByEmail', 120) &&
-        optTimestamp(data, 'grantedAt') &&
-        data.createdAt is timestamp &&
-        data.updatedAt is timestamp;
-    }
-
-    function isValidCompany(data) {
-      return data.keys().hasAll([
-          'companyName',
-          'ownerEmail',
-          'ownerName',
-          'monthlyFeePen',
-          'trialStartedAt',
-          'trialEndsAt',
-          'subscriptionEndsAt',
-          'manualSuspended',
-          'memberEmails',
-          'createdByEmail',
-          'createdAt',
-          'updatedAt'
-        ]) &&
-        data.keys().hasOnly([
-          'companyName',
-          'ruc',
-          'ownerEmail',
-          'ownerName',
-          'ownerPhone',
-          'activationCode',
-          'buyerConfirmed',
-          'buyerConfirmedEmail',
-          'buyerConfirmedAt',
-          'monthlyFeePen',
-          'trialStartedAt',
-          'trialEndsAt',
-          'subscriptionEndsAt',
-          'manualSuspended',
-          'suspensionReason',
-          'lastPaymentClaimId',
-          'lastPaymentAmount',
-          'lastPaymentAt',
-          'lastDriverInviteCode',
-          'memberEmails',
-          'createdByEmail',
-          'createdAt',
-          'updatedAt'
-        ]) &&
-        data.companyName is string && data.companyName.size() >= 2 && data.companyName.size() <= 120 &&
-        optStr(data, 'ruc', 20) &&
-        data.ownerEmail is string && data.ownerEmail.size() <= 120 &&
-        (data.ownerEmail == '' || data.ownerEmail.size() >= 5) &&
-        data.ownerName is string && data.ownerName.size() >= 1 && data.ownerName.size() <= 80 &&
-        optStr(data, 'ownerPhone', 24) &&
-        optStr(data, 'activationCode', 24) &&
-        optBool(data, 'buyerConfirmed') &&
-        optStr(data, 'buyerConfirmedEmail', 120) &&
-        optTimestamp(data, 'buyerConfirmedAt') &&
-        data.monthlyFeePen is number && data.monthlyFeePen >= 1 && data.monthlyFeePen <= 10000 &&
-        data.trialStartedAt is timestamp &&
-        data.trialEndsAt is timestamp &&
-        data.subscriptionEndsAt is timestamp &&
-        data.manualSuspended is bool &&
-        optStr(data, 'suspensionReason', 200) &&
-        optStr(data, 'lastPaymentClaimId', 128) &&
-        optNum(data, 'lastPaymentAmount') &&
-        optTimestamp(data, 'lastPaymentAt') &&
-        optStr(data, 'lastDriverInviteCode', 32) &&
-        data.memberEmails is list && data.memberEmails.size() <= 50 &&
-        (data.memberEmails.size() == 0 || data.memberEmails[0] is string) &&
-        data.createdByEmail is string && data.createdByEmail.size() >= 5 && data.createdByEmail.size() <= 120 &&
-        data.createdAt is timestamp &&
-        data.updatedAt is timestamp;
-    }
-
-    function isValidActivationInvite(data) {
-      return data.keys().hasAll(['companyId', 'companyName', 'status', 'createdByEmail', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly([
-          'companyId',
-          'companyName',
-          'status',
-          'expectedEmail',
-          'claimedByEmail',
-          'createdByEmail',
-          'createdAt',
-          'updatedAt'
-        ]) &&
-        data.companyId is string && data.companyId.size() >= 1 && data.companyId.size() <= 128 &&
-        data.companyName is string && data.companyName.size() >= 2 && data.companyName.size() <= 120 &&
-        data.status in ['PENDING', 'CLAIMED'] &&
-        optStr(data, 'expectedEmail', 120) &&
-        optStr(data, 'claimedByEmail', 120) &&
-        data.createdByEmail is string && data.createdByEmail.size() >= 5 && data.createdByEmail.size() <= 120 &&
-        data.createdAt is timestamp &&
-        data.updatedAt is timestamp;
-    }
-
-    function isValidDriverInvite(data) {
-      return data.keys().hasAll([
-          'inviteCode',
-          'companyId',
-          'companyOwnerEmail',
-          'companyName',
-          'busId',
-          'busPlate',
-          'driverName',
-          'status',
-          'ownerUid',
-          'createdAt',
-          'updatedAt'
-        ]) &&
-        data.keys().hasOnly([
-          'inviteCode',
-          'companyId',
-          'companyOwnerEmail',
-          'companyName',
-          'busId',
-          'busPlate',
-          'driverName',
-          'expectedEmail',
-          'status',
-          'claimedByEmail',
-          'ownerUid',
-          'createdAt',
-          'updatedAt'
-        ]) &&
-        data.inviteCode is string && data.inviteCode.size() >= 6 && data.inviteCode.size() <= 32 &&
-        data.companyId is string && data.companyId.size() >= 1 && data.companyId.size() <= 128 &&
-        data.companyOwnerEmail is string && data.companyOwnerEmail.size() >= 5 && data.companyOwnerEmail.size() <= 120 &&
-        data.companyName is string && data.companyName.size() >= 2 && data.companyName.size() <= 120 &&
-        data.busId is string && data.busId.size() >= 1 && data.busId.size() <= 128 &&
-        data.busPlate is string && data.busPlate.size() >= 2 && data.busPlate.size() <= 20 &&
-        data.driverName is string && data.driverName.size() >= 1 && data.driverName.size() <= 80 &&
-        optStr(data, 'expectedEmail', 120) &&
-        data.status in ['PENDING', 'CLAIMED'] &&
-        optStr(data, 'claimedByEmail', 120) &&
-        data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
-        data.createdAt is timestamp &&
-        data.updatedAt is timestamp;
-    }
-
-    function isValidPaymentClaim(data) {
-      return data.keys().hasAll([
-          'companyId',
-          'companyName',
-          'payerEmail',
-          'provider',
-          'amount',
-          'currency',
-          'operationCode',
-          'verificationSignature',
-          'status',
-          'monthsGranted',
-          'createdAt'
-        ]) &&
-        data.keys().hasOnly([
-          'companyId',
-          'companyName',
-          'payerEmail',
-          'provider',
-          'amount',
-          'currency',
-          'operationCode',
-          'senderName',
-          'recipientDetected',
-          'paymentDateText',
-          'verificationSignature',
-          'status',
-          'monthsGranted',
-          'createdAt'
-        ]) &&
-        data.companyId is string && data.companyId.size() >= 1 && data.companyId.size() <= 128 &&
-        data.companyName is string && data.companyName.size() >= 1 && data.companyName.size() <= 120 &&
-        data.payerEmail is string && data.payerEmail.size() >= 5 && data.payerEmail.size() <= 120 &&
-        data.provider in ['YAPE', 'PLIN'] &&
-        data.amount is number && data.amount > 0 && data.amount <= 50000 &&
-        data.currency == 'PEN' &&
-        data.operationCode is string && data.operationCode.size() >= 3 && data.operationCode.size() <= 64 &&
-        optStr(data, 'senderName', 100) &&
-        optStr(data, 'recipientDetected', 100) &&
-        optStr(data, 'paymentDateText', 64) &&
-        data.verificationSignature is string &&
-        data.verificationSignature.matches('^[a-f0-9]{64}$') &&
-        data.status == 'VERIFIED' &&
-        data.monthsGranted is number && data.monthsGranted >= 1 && data.monthsGranted <= 24 &&
-        data.createdAt is timestamp;
-    }
-
-    function isValidAccessGrant(data) {
-      return data.keys().hasAll([
-          'email',
-          'displayName',
-          'role',
-          'active',
-          'canScan',
-          'canViewControl',
-          'canExportGarita',
-          'canSendWhatsapp',
-          'canEditRoster',
-          'canManageBuses',
-          'allowedBusIds',
-          'ownerUid',
-          'createdAt',
-          'updatedAt'
-        ]) &&
-        data.keys().hasOnly([
-          'email',
-          'displayName',
-          'role',
-          'active',
-          'canScan',
-          'canViewControl',
-          'canExportGarita',
-          'canSendWhatsapp',
-          'canEditRoster',
-          'canManageBuses',
-          'allowedBusIds',
-          'companyId',
-          'companyOwnerEmail',
-          'driverInviteCode',
-          'ownerUid',
-          'createdAt',
-          'updatedAt'
-        ]) &&
-        data.email is string && data.email.size() >= 5 && data.email.size() <= 120 &&
-        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
-        data.role in ['chofer', 'supervisor', 'duena'] &&
-        data.active is bool &&
-        data.canScan is bool &&
-        data.canViewControl is bool &&
-        data.canExportGarita is bool &&
-        data.canSendWhatsapp is bool &&
-        data.canEditRoster is bool &&
-        data.canManageBuses is bool &&
-        data.allowedBusIds is list && data.allowedBusIds.size() <= 30 &&
-        (data.allowedBusIds.size() == 0 || data.allowedBusIds[0] is string) &&
-        optStr(data, 'companyId', 128) &&
-        optStr(data, 'companyOwnerEmail', 120) &&
-        optStr(data, 'driverInviteCode', 32) &&
-        data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
-        data.createdAt is timestamp &&
-        data.updatedAt is timestamp;
-    }
-
     function isValidBus(data) {
       return data.keys().hasAll([
           'plate',
@@ -639,245 +341,7 @@ service cloud.firestore {
         incoming().updatedAt == request.time;
       allow delete: if isValidId(docId) && docId == 'yape_plin' && isOwnerAdminEmail();
     }
-
-    // Access requests from verified Gmail users awaiting 7-day provider authorization
-    match /access_requests/{requestId} {
-      allow get: if isValidId(requestId) && isVerified() &&
-        (isOwnerAdminEmail() || request.auth.uid == requestId);
-      allow list: if isVerified() &&
-        (isOwnerAdminEmail() || resource.data.uid == request.auth.uid);
-      allow create: if isValidId(requestId) && isVerified() &&
-        request.auth.uid == requestId &&
-        isValidAccessRequest(incoming()) &&
-        incoming().uid == request.auth.uid &&
-        isSameCallerEmail(incoming().email) &&
-        incoming().status == 'PENDING' &&
-        (!('grantedDays' in incoming()) || incoming().grantedDays == 0) &&
-        (!('companyId' in incoming()) || incoming().companyId == '') &&
-        incoming().createdAt == request.time &&
-        incoming().updatedAt == request.time;
-      allow update: if isValidId(requestId) && isVerified() &&
-        isValidAccessRequest(incoming()) &&
-        incoming().uid == existing().uid &&
-        incoming().email == existing().email &&
-        incoming().createdAt == existing().createdAt &&
-        incoming().updatedAt == request.time &&
-        (isOwnerAdminEmail() ||
-          (request.auth.uid == requestId &&
-            existing().status == 'PENDING' &&
-            incoming().status == 'PENDING' &&
-            incoming().diff(existing()).affectedKeys().hasOnly([
-              'displayName',
-              'companyName',
-              'phone',
-              'notes',
-              'updatedAt'
-            ])));
-      allow delete: if isValidId(requestId) && isOwnerAdminEmail();
-    }
-
-    // Client transport companies (7-day provider-granted trial, buyer confirmation, 1-click Creator suspension)
-    match /companies/{companyId} {
-      allow get: if isValidId(companyId) && isVerified() &&
-        (isOwnerAdminEmail() ||
-          resource == null ||
-          isSameCallerEmail(existing().ownerEmail) ||
-          isCallerInEmailList(existing().memberEmails));
-      allow list: if isVerified() &&
-        (isOwnerAdminEmail() ||
-          resource.data.ownerEmail == request.auth.token.email ||
-          resource.data.ownerEmail == request.auth.token.email.lower() ||
-          request.auth.token.email in resource.data.memberEmails ||
-          request.auth.token.email.lower() in resource.data.memberEmails);
-      allow create: if isValidId(companyId) && isOwnerAdminEmail() &&
-        isValidCompany(incoming()) &&
-        isSameCallerEmail(incoming().createdByEmail) &&
-        ((incoming().ownerEmail == '' && incoming().memberEmails.size() == 0) ||
-          (incoming().ownerEmail.size() >= 5 && incoming().ownerEmail in incoming().memberEmails)) &&
-        incoming().createdAt == request.time &&
-        incoming().updatedAt == request.time;
-      allow update: if isValidId(companyId) && isVerified() &&
-        isValidCompany(incoming()) &&
-        incoming().createdByEmail == existing().createdByEmail &&
-        incoming().createdAt == existing().createdAt &&
-        incoming().updatedAt == request.time &&
-        (isOwnerAdminEmail()
-          ? (incoming().ownerEmail == '' || incoming().ownerEmail in incoming().memberEmails)
-          : (incoming().ownerEmail.size() >= 5 &&
-              incoming().ownerEmail in incoming().memberEmails &&
-              incoming().companyName == existing().companyName &&
-              incoming().monthlyFeePen == existing().monthlyFeePen &&
-              incoming().trialStartedAt == existing().trialStartedAt &&
-              incoming().trialEndsAt == existing().trialEndsAt &&
-              (
-                // Case 1: Phone-first Buyer claiming & confirming purchase atomically via secret activation_invites/{code}
-                (existing().ownerEmail == '' &&
-                  existing().buyerConfirmed == false &&
-                  ('activationCode' in existing()) &&
-                  existing().activationCode is string &&
-                  existing().activationCode.size() >= 6 &&
-                  incoming().activationCode == existing().activationCode &&
-                  incoming().buyerConfirmed == true &&
-                  isSameCallerEmail(incoming().buyerConfirmedEmail) &&
-                  isSameCallerEmail(incoming().ownerEmail) &&
-                  incoming().manualSuspended == existing().manualSuspended &&
-                  incoming().subscriptionEndsAt == existing().subscriptionEndsAt &&
-                  incoming().diff(existing()).affectedKeys().hasOnly([
-                    'ownerEmail',
-                    'memberEmails',
-                    'buyerConfirmed',
-                    'buyerConfirmedEmail',
-                    'buyerConfirmedAt',
-                    'updatedAt'
-                  ]) &&
-                  existsAfter(/databases/$(database)/documents/activation_invites/$(incoming().activationCode)) &&
-                  getAfter(/databases/$(database)/documents/activation_invites/$(incoming().activationCode)).data.companyId == companyId &&
-                  isSameCallerEmail(getAfter(/databases/$(database)/documents/activation_invites/$(incoming().activationCode)).data.claimedByEmail)) ||
-                // Case 2+: Existing Company Owner (email pre-assigned by Creator)
-                (isSameCallerEmail(existing().ownerEmail) &&
-                  incoming().ownerEmail == existing().ownerEmail &&
-                  (
-                    // Confirming purchase with Creator-issued code
-                    (existing().buyerConfirmed == false &&
-                      incoming().buyerConfirmed == true &&
-                      isSameCallerEmail(incoming().buyerConfirmedEmail) &&
-                      (!('activationCode' in existing()) ||
-                        existing().activationCode == '' ||
-                        incoming().activationCode == existing().activationCode) &&
-                      incoming().diff(existing()).affectedKeys().hasOnly([
-                        'buyerConfirmed',
-                        'buyerConfirmedEmail',
-                        'buyerConfirmedAt',
-                        'updatedAt'
-                      ])) ||
-                    // Updating driver memberEmails list without changing license status
-                    (incoming().diff(existing()).affectedKeys().hasOnly(['memberEmails', 'updatedAt'])) ||
-                    // Atomic Yape/Plin renewal/unlock backed by verified payment_claims write in same batch
-                    (incoming().lastPaymentClaimId is string &&
-                      incoming().lastPaymentClaimId.size() >= 1 &&
-                      incoming().manualSuspended == false &&
-                      incoming().diff(existing()).affectedKeys().hasOnly([
-                        'subscriptionEndsAt',
-                        'manualSuspended',
-                        'suspensionReason',
-                        'lastPaymentClaimId',
-                        'lastPaymentAmount',
-                        'lastPaymentAt',
-                        'updatedAt'
-                      ]) &&
-                      existsAfter(/databases/$(database)/documents/payment_claims/$(incoming().lastPaymentClaimId)) &&
-                      getAfter(/databases/$(database)/documents/payment_claims/$(incoming().lastPaymentClaimId)).data.companyId == companyId &&
-                      isSameCallerEmail(getAfter(/databases/$(database)/documents/payment_claims/$(incoming().lastPaymentClaimId)).data.payerEmail) &&
-                      getAfter(/databases/$(database)/documents/payment_claims/$(incoming().lastPaymentClaimId)).data.status == 'VERIFIED' &&
-                      getAfter(/databases/$(database)/documents/payment_claims/$(incoming().lastPaymentClaimId)).data.amount >= existing().monthlyFeePen)
-                  )) ||
-                // Case 3: Driver atomically claiming a pending driver_invites/{code} adds their own email to memberEmails
-                (('lastDriverInviteCode' in incoming()) &&
-                  incoming().lastDriverInviteCode is string &&
-                  incoming().lastDriverInviteCode.size() >= 6 &&
-                  incoming().ownerEmail == existing().ownerEmail &&
-                  incoming().manualSuspended == existing().manualSuspended &&
-                  incoming().subscriptionEndsAt == existing().subscriptionEndsAt &&
-                  incoming().buyerConfirmed == existing().buyerConfirmed &&
-                  incoming().diff(existing()).affectedKeys().hasOnly(['memberEmails', 'lastDriverInviteCode', 'updatedAt']) &&
-                  incoming().memberEmails.hasAll(existing().memberEmails) &&
-                  isCallerInEmailList(incoming().memberEmails) &&
-                  exists(/databases/$(database)/documents/driver_invites/$(incoming().lastDriverInviteCode)) &&
-                  get(/databases/$(database)/documents/driver_invites/$(incoming().lastDriverInviteCode)).data.companyId == companyId &&
-                  get(/databases/$(database)/documents/driver_invites/$(incoming().lastDriverInviteCode)).data.status == 'PENDING' &&
-                  existsAfter(/databases/$(database)/documents/driver_invites/$(incoming().lastDriverInviteCode)) &&
-                  getAfter(/databases/$(database)/documents/driver_invites/$(incoming().lastDriverInviteCode)).data.companyId == companyId &&
-                  getAfter(/databases/$(database)/documents/driver_invites/$(incoming().lastDriverInviteCode)).data.status == 'CLAIMED' &&
-                  isSameCallerEmail(getAfter(/databases/$(database)/documents/driver_invites/$(incoming().lastDriverInviteCode)).data.claimedByEmail))
-              )));
-      allow delete: if isValidId(companyId) && isOwnerAdminEmail();
-    }
-
-    // One-time purchase confirmation invites (non-listable by non-creator, get requires exact code ID)
-    match /activation_invites/{inviteCode} {
-      allow get: if isValidId(inviteCode) && isVerified();
-      allow list: if isOwnerAdminEmail();
-      allow create: if isValidId(inviteCode) && isOwnerAdminEmail() &&
-        isValidActivationInvite(incoming()) &&
-        isSameCallerEmail(incoming().createdByEmail) &&
-        incoming().createdAt == request.time &&
-        incoming().updatedAt == request.time;
-      allow update: if isValidId(inviteCode) && isVerified() &&
-        isValidActivationInvite(incoming()) &&
-        incoming().companyId == existing().companyId &&
-        incoming().companyName == existing().companyName &&
-        incoming().createdByEmail == existing().createdByEmail &&
-        incoming().createdAt == existing().createdAt &&
-        incoming().updatedAt == request.time &&
-        (isOwnerAdminEmail() ||
-          (existing().status == 'PENDING' &&
-            incoming().status == 'CLAIMED' &&
-            (!('expectedEmail' in existing()) ||
-              existing().expectedEmail == '' ||
-              isSameCallerEmail(existing().expectedEmail)) &&
-            isSameCallerEmail(incoming().claimedByEmail) &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'claimedByEmail', 'updatedAt'])));
-      allow delete: if isValidId(inviteCode) && isOwnerAdminEmail();
-    }
-
-    // Per-bus driver keys issued by Company Owner or Creator (strictly 1 bus per invite)
-    match /driver_invites/{inviteCode} {
-      allow get: if isValidId(inviteCode) && isVerified();
-      allow list: if isVerified() &&
-        (isOwnerAdminEmail() ||
-          resource.data.companyOwnerEmail == request.auth.token.email ||
-          resource.data.companyOwnerEmail == request.auth.token.email.lower() ||
-          resource.data.ownerUid == request.auth.uid);
-      allow create: if isValidId(inviteCode) && isVerified() &&
-        isValidDriverInvite(incoming()) &&
-        incoming().inviteCode == inviteCode &&
-        incoming().ownerUid == request.auth.uid &&
-        incoming().status == 'PENDING' &&
-        incoming().createdAt == request.time &&
-        incoming().updatedAt == request.time &&
-        (isAdmin() ||
-          (isCompanyOwnerById(incoming().companyId) &&
-            isSameCallerEmail(incoming().companyOwnerEmail)));
-      allow update: if isValidId(inviteCode) && isVerified() &&
-        isValidDriverInvite(incoming()) &&
-        incoming().inviteCode == existing().inviteCode &&
-        incoming().companyId == existing().companyId &&
-        incoming().companyOwnerEmail == existing().companyOwnerEmail &&
-        incoming().busId == existing().busId &&
-        incoming().ownerUid == existing().ownerUid &&
-        incoming().createdAt == existing().createdAt &&
-        incoming().updatedAt == request.time &&
-        (isAdmin() ||
-          isCompanyOwnerById(existing().companyId) ||
-          (existing().status == 'PENDING' &&
-            incoming().status == 'CLAIMED' &&
-            (!('expectedEmail' in existing()) ||
-              existing().expectedEmail == '' ||
-              isSameCallerEmail(existing().expectedEmail)) &&
-            isSameCallerEmail(incoming().claimedByEmail) &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'claimedByEmail', 'updatedAt'])));
-      allow delete: if isValidId(inviteCode) &&
-        (isAdmin() || isCompanyOwnerById(existing().companyId));
-    }
-
-    // Verified Yape/Plin payment claims (immutable after creation by Owner or Creator)
-    match /payment_claims/{claimId} {
-      allow get: if isValidId(claimId) && isVerified() &&
-        (isOwnerAdminEmail() || isSameCallerEmail(existing().payerEmail));
-      allow list: if isVerified() &&
-        (isOwnerAdminEmail() ||
-          resource.data.payerEmail == request.auth.token.email ||
-          resource.data.payerEmail == request.auth.token.email.lower());
-      allow create: if isValidId(claimId) && isVerified() &&
-        isValidPaymentClaim(incoming()) &&
-        incoming().createdAt == request.time &&
-        (isOwnerAdminEmail() ||
-          (isSameCallerEmail(incoming().payerEmail) &&
-            isCompanyOwnerById(incoming().companyId)));
-      allow update, delete: if isValidId(claimId) && isOwnerAdminEmail();
-    }
-
-    // Delegated admins collection
+   // Delegated admins collection
     match /admins/{uid} {
       allow get: if isValidId(uid) && (isAdmin() || (isVerified() && request.auth.uid == uid));
       allow list: if isOwnerAdminEmail();
@@ -909,122 +373,17 @@ service cloud.firestore {
         incoming().diff(existing()).affectedKeys().hasOnly(['ownerEmail', 'ownerName', 'updatedAt']);
       allow delete: if isValidId(docId) && docId == 'primary' && isOwnerAdminEmail();
     }
-
-    // Per-user limited access grants managed by Creator or Company Owner (zero get/exists in allow list)
-    match /access_grants/{grantId} {
-      allow get: if isValidId(grantId) && isVerified() &&
-        (isAdmin() ||
-          resource == null ||
-          isSameCallerEmail(existing().email) ||
-          isSameCallerEmail(existing().companyOwnerEmail) ||
-          existing().ownerUid == request.auth.uid);
-      allow list: if isVerified() &&
-        (isOwnerAdminEmail() ||
-          resource.data.companyOwnerEmail == request.auth.token.email ||
-          resource.data.companyOwnerEmail == request.auth.token.email.lower() ||
-          resource.data.ownerUid == request.auth.uid ||
-          resource.data.email == request.auth.token.email ||
-          resource.data.email == request.auth.token.email.lower());
-      allow create: if isValidId(grantId) && isVerified() &&
-        isValidAccessGrant(incoming()) &&
-        incoming().ownerUid == request.auth.uid &&
-        incoming().createdAt == request.time &&
-        incoming().updatedAt == request.time &&
-        (isAdmin() ||
-          ('companyId' in incoming() &&
-            isCompanyOwnerById(incoming().companyId) &&
-            isSameCallerEmail(incoming().companyOwnerEmail) &&
-            incoming().role in ['chofer', 'supervisor']) ||
-          ('driverInviteCode' in incoming() &&
-            incoming().driverInviteCode is string &&
-            incoming().driverInviteCode.size() >= 6 &&
-            exists(/databases/$(database)/documents/driver_invites/$(incoming().driverInviteCode)) &&
-            get(/databases/$(database)/documents/driver_invites/$(incoming().driverInviteCode)).data.status == 'PENDING' &&
-            existsAfter(/databases/$(database)/documents/driver_invites/$(incoming().driverInviteCode)) &&
-            getAfter(/databases/$(database)/documents/driver_invites/$(incoming().driverInviteCode)).data.status == 'CLAIMED' &&
-            isSameCallerEmail(getAfter(/databases/$(database)/documents/driver_invites/$(incoming().driverInviteCode)).data.claimedByEmail) &&
-            isSameCallerEmail(incoming().email) &&
-            incoming().role == 'chofer' &&
-            incoming().active == true &&
-            incoming().canScan == true &&
-            incoming().canViewControl == true &&
-            incoming().canExportGarita == true &&
-            incoming().canSendWhatsapp == false &&
-            incoming().canEditRoster == false &&
-            incoming().canManageBuses == false &&
-            incoming().allowedBusIds.size() == 1 &&
-            incoming().allowedBusIds[0] == get(/databases/$(database)/documents/driver_invites/$(incoming().driverInviteCode)).data.busId &&
-            incoming().companyId == get(/databases/$(database)/documents/driver_invites/$(incoming().driverInviteCode)).data.companyId &&
-            incoming().companyOwnerEmail == get(/databases/$(database)/documents/driver_invites/$(incoming().driverInviteCode)).data.companyOwnerEmail));
-      allow update: if isValidId(grantId) && isVerified() &&
-        isValidAccessGrant(incoming()) &&
-        incoming().ownerUid == existing().ownerUid &&
-        incoming().createdAt == existing().createdAt &&
-        incoming().updatedAt == request.time &&
-        incoming().diff(existing()).affectedKeys().hasOnly([
-          'email',
-          'displayName',
-          'role',
-          'active',
-          'canScan',
-          'canViewControl',
-          'canExportGarita',
-          'canSendWhatsapp',
-          'canEditRoster',
-          'canManageBuses',
-          'allowedBusIds',
-          'companyId',
-          'companyOwnerEmail',
-          'driverInviteCode',
-          'updatedAt'
-        ]) &&
-        (isAdmin() ||
-          (('companyId' in existing()) &&
-            isCompanyOwnerById(existing().companyId) &&
-            incoming().companyId == existing().companyId &&
-            incoming().companyOwnerEmail == existing().companyOwnerEmail &&
-            incoming().role in ['chofer', 'supervisor']) ||
-          (isSameCallerEmail(existing().email) &&
-            isSameCallerEmail(incoming().email) &&
-            'driverInviteCode' in incoming() &&
-            incoming().driverInviteCode is string &&
-            incoming().driverInviteCode.size() >= 6 &&
-            exists(/databases/$(database)/documents/driver_invites/$(incoming().driverInviteCode)) &&
-            get(/databases/$(database)/documents/driver_invites/$(incoming().driverInviteCode)).data.status == 'PENDING' &&
-            existsAfter(/databases/$(database)/documents/driver_invites/$(incoming().driverInviteCode)) &&
-            getAfter(/databases/$(database)/documents/driver_invites/$(incoming().driverInviteCode)).data.status == 'CLAIMED' &&
-            isSameCallerEmail(getAfter(/databases/$(database)/documents/driver_invites/$(incoming().driverInviteCode)).data.claimedByEmail) &&
-            incoming().role == 'chofer' &&
-            incoming().active == true &&
-            incoming().canScan == true &&
-            incoming().canViewControl == true &&
-            incoming().canExportGarita == true &&
-            incoming().canSendWhatsapp == false &&
-            incoming().canEditRoster == false &&
-            incoming().canManageBuses == false &&
-            incoming().allowedBusIds.size() == 1 &&
-            incoming().allowedBusIds[0] == get(/databases/$(database)/documents/driver_invites/$(incoming().driverInviteCode)).data.busId &&
-            incoming().companyId == get(/databases/$(database)/documents/driver_invites/$(incoming().driverInviteCode)).data.companyId &&
-            incoming().companyOwnerEmail == get(/databases/$(database)/documents/driver_invites/$(incoming().driverInviteCode)).data.companyOwnerEmail));
-      allow delete: if isValidId(grantId) &&
-        (isAdmin() ||
-          (('companyId' in existing()) && isCompanyOwnerById(existing().companyId)));
-    }
-
-    // Shared fleet buses scoped to companies (zero get/exists in allow list)
+   // Buses aislados por Chofer independiente (y supervisión del Creador)
     match /buses/{busId} {
       allow get: if isValidId(busId) && isVerified() &&
         (isAdmin() ||
           resource == null ||
           existing().ownerUid == request.auth.uid ||
           isSameCallerEmail(existing().creatorEmail) ||
-          isSameCallerEmail(existing().companyOwnerEmail) ||
           isSameCallerEmail(existing().driverEmail) ||
           isCallerInEmailList(existing().allowedEmails));
       allow list: if isVerified() &&
         (isOwnerAdminEmail() ||
-          resource.data.companyOwnerEmail == request.auth.token.email ||
-          resource.data.companyOwnerEmail == request.auth.token.email.lower() ||
           resource.data.ownerUid == request.auth.uid ||
           resource.data.creatorEmail == request.auth.token.email ||
           resource.data.creatorEmail == request.auth.token.email.lower() ||
@@ -1038,119 +397,32 @@ service cloud.firestore {
         isSameCallerEmail(incoming().creatorEmail) &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time &&
-        'acunaalachep@gmail.com' in incoming().allowedEmails &&
-        (isAdmin() ||
-          ('companyId' in incoming() &&
-            (isCompanyOwnerById(incoming().companyId) ||
-              isCompanyBusManager(incoming().companyId))));
+        'acunaalachep@gmail.com' in incoming().allowedEmails;
       allow update: if isValidId(busId) && isVerified() &&
         isValidBus(incoming()) &&
         incoming().ownerUid == existing().ownerUid &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
         'acunaalachep@gmail.com' in incoming().allowedEmails &&
-        (
-          // A. Full update by Creator / Admin / Company Owner / Authorized Fleet Manager (drivers are strictly read-only on bus info)
-          (!isCallerChofer() &&
-            (isAdmin() ||
-              existing().ownerUid == request.auth.uid ||
-              isSameCallerEmail(existing().creatorEmail) ||
-              isSameCallerEmail(existing().companyOwnerEmail) ||
-              (('companyId' in existing()) &&
-                (isCompanyOwnerById(existing().companyId) ||
-                  isCompanyBusManager(existing().companyId)))) &&
-            (!('creatorEmail' in existing())
-              ? incoming().diff(existing()).affectedKeys().hasOnly([
-                  'plate',
-                  'driverName',
-                  'driverDni',
-                  'driverLicense',
-                  'driverEmail',
-                  'creatorEmail',
-                  'companyId',
-                  'companyOwnerEmail',
-                  'route',
-                  'clientCompany',
-                  'companyRuc',
-                  'serviceCompany',
-                  'serviceRuc',
-                  'vehicleType',
-                  'garitaCheckpoint',
-                  'garitaDepartureTime',
-                  'garitaNotes',
-                  'shift',
-                  'spreadsheetId',
-                  'spreadsheetTitle',
-                  'lastDriverInviteCode',
-                  'allowedEmails',
-                  'updatedAt'
-                ])
-              : (incoming().creatorEmail == existing().creatorEmail &&
-                incoming().diff(existing()).affectedKeys().hasOnly([
-                  'plate',
-                  'driverName',
-                  'driverDni',
-                  'driverLicense',
-                  'driverEmail',
-                  'companyId',
-                  'companyOwnerEmail',
-                  'route',
-                  'clientCompany',
-                  'companyRuc',
-                  'serviceCompany',
-                  'serviceRuc',
-                  'vehicleType',
-                  'garitaCheckpoint',
-                  'garitaDepartureTime',
-                  'garitaNotes',
-                  'shift',
-                  'spreadsheetId',
-                  'spreadsheetTitle',
-                  'lastDriverInviteCode',
-                  'allowedEmails',
-                  'updatedAt'
-                ])))) ||
-          // B. Driver atomically claiming a pending driver_invites/{code} for this specific bus
-          ('lastDriverInviteCode' in incoming() &&
-            incoming().lastDriverInviteCode is string &&
-            incoming().lastDriverInviteCode.size() >= 6 &&
-            incoming().creatorEmail == existing().creatorEmail &&
-            incoming().diff(existing()).affectedKeys().hasOnly([
-              'allowedEmails',
-              'driverEmail',
-              'lastDriverInviteCode',
-              'updatedAt'
-            ]) &&
-            incoming().allowedEmails.hasAll(existing().allowedEmails) &&
-            isCallerInEmailList(incoming().allowedEmails) &&
-            exists(/databases/$(database)/documents/driver_invites/$(incoming().lastDriverInviteCode)) &&
-            get(/databases/$(database)/documents/driver_invites/$(incoming().lastDriverInviteCode)).data.busId == busId &&
-            get(/databases/$(database)/documents/driver_invites/$(incoming().lastDriverInviteCode)).data.status == 'PENDING' &&
-            existsAfter(/databases/$(database)/documents/driver_invites/$(incoming().lastDriverInviteCode)) &&
-            getAfter(/databases/$(database)/documents/driver_invites/$(incoming().lastDriverInviteCode)).data.busId == busId &&
-            getAfter(/databases/$(database)/documents/driver_invites/$(incoming().lastDriverInviteCode)).data.status == 'CLAIMED' &&
-            isSameCallerEmail(getAfter(/databases/$(database)/documents/driver_invites/$(incoming().lastDriverInviteCode)).data.claimedByEmail))
-        );
+        (isAdmin() ||
+          existing().ownerUid == request.auth.uid ||
+          isSameCallerEmail(existing().creatorEmail) ||
+          isSameCallerEmail(existing().driverEmail));
       allow delete: if isValidId(busId) && isVerified() &&
         (isAdmin() ||
-          isSameCallerEmail(existing().companyOwnerEmail) ||
-          (('companyId' in existing()) &&
-            (isCompanyOwnerById(existing().companyId) ||
-              isCompanyBusManager(existing().companyId))));
+          existing().ownerUid == request.auth.uid ||
+          isSameCallerEmail(existing().creatorEmail) ||
+          isSameCallerEmail(existing().driverEmail));
     }
-
-    // Real-time passenger scans uploaded by drivers and visible live to Company Owner and Creator
+   // Registros diarios de pasajeros aislados por Chofer (y supervisión del Creador)
     match /daily_records/{recordId} {
       allow get: if isValidId(recordId) && isVerified() &&
         (isAdmin() ||
           resource == null ||
-          isSameCallerEmail(existing().companyOwnerEmail) ||
           existing().createdByUid == request.auth.uid ||
           isCallerInEmailList(existing().allowedEmails));
       allow list: if isVerified() &&
         (isOwnerAdminEmail() ||
-          resource.data.companyOwnerEmail == request.auth.token.email ||
-          resource.data.companyOwnerEmail == request.auth.token.email.lower() ||
           resource.data.createdByUid == request.auth.uid ||
           request.auth.token.email in resource.data.allowedEmails ||
           request.auth.token.email.lower() in resource.data.allowedEmails);
@@ -1160,9 +432,7 @@ service cloud.firestore {
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time &&
         'acunaalachep@gmail.com' in incoming().allowedEmails &&
-        (isAdmin() ||
-          isSameCallerEmail(incoming().companyOwnerEmail) ||
-          isCallerInEmailList(incoming().allowedEmails));
+        (isAdmin() || isCallerInEmailList(incoming().allowedEmails));
       allow update: if isValidId(recordId) && isVerified() &&
         isValidDailyRecord(incoming()) &&
         incoming().createdByUid == existing().createdByUid &&
@@ -1170,11 +440,8 @@ service cloud.firestore {
         incoming().updatedAt == request.time &&
         'acunaalachep@gmail.com' in incoming().allowedEmails &&
         (isAdmin() ||
-          isSameCallerEmail(existing().companyOwnerEmail) ||
-          (('companyId' in existing()) && isCompanyOwnerById(existing().companyId)) ||
-          (!isCallerChofer() &&
-            (existing().createdByUid == request.auth.uid ||
-              isCallerInEmailList(existing().allowedEmails)))) &&
+          existing().createdByUid == request.auth.uid ||
+          isCallerInEmailList(existing().allowedEmails)) &&
         incoming().diff(existing()).affectedKeys().hasOnly([
           'companyId',
           'companyOwnerEmail',
@@ -1188,23 +455,18 @@ service cloud.firestore {
           'updatedAt'
         ]);
       allow delete: if isValidId(recordId) && isVerified() &&
-        (isAdmin() ||
-          isSameCallerEmail(existing().companyOwnerEmail) ||
-          (('companyId' in existing()) && isCompanyOwnerById(existing().companyId)));
+        (isAdmin() || existing().createdByUid == request.auth.uid);
     }
 
-    // Real-time Garita signatures & printed return receipts synced across driver, owner, and creator
+    // Firmas digitales de Garita y constancias de retorno aisladas por Chofer
     match /garita_signatures/{sigId} {
       allow get: if isValidId(sigId) && isVerified() &&
         (isAdmin() ||
           resource == null ||
-          isSameCallerEmail(existing().companyOwnerEmail) ||
           existing().updatedByUid == request.auth.uid ||
           isCallerInEmailList(existing().allowedEmails));
       allow list: if isVerified() &&
         (isOwnerAdminEmail() ||
-          resource.data.companyOwnerEmail == request.auth.token.email ||
-          resource.data.companyOwnerEmail == request.auth.token.email.lower() ||
           resource.data.updatedByUid == request.auth.uid ||
           request.auth.token.email in resource.data.allowedEmails ||
           request.auth.token.email.lower() in resource.data.allowedEmails);
@@ -1214,9 +476,7 @@ service cloud.firestore {
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time &&
         'acunaalachep@gmail.com' in incoming().allowedEmails &&
-        (isAdmin() ||
-          isSameCallerEmail(incoming().companyOwnerEmail) ||
-          isCallerInEmailList(incoming().allowedEmails));
+        (isAdmin() || isCallerInEmailList(incoming().allowedEmails));
       allow update: if isValidId(sigId) && isVerified() &&
         isValidGaritaSignature(incoming()) &&
         incoming().createdAt == existing().createdAt &&
@@ -1224,7 +484,6 @@ service cloud.firestore {
         incoming().updatedAt == request.time &&
         'acunaalachep@gmail.com' in incoming().allowedEmails &&
         (isAdmin() ||
-          isSameCallerEmail(existing().companyOwnerEmail) ||
           existing().updatedByUid == request.auth.uid ||
           isCallerInEmailList(existing().allowedEmails)) &&
         incoming().diff(existing()).affectedKeys().hasOnly([
@@ -1249,9 +508,7 @@ service cloud.firestore {
           'updatedAt'
         ]);
       allow delete: if isValidId(sigId) && isVerified() &&
-        (isAdmin() ||
-          isSameCallerEmail(existing().companyOwnerEmail) ||
-          (('companyId' in existing()) && isCompanyOwnerById(existing().companyId)));
+        (isAdmin() || existing().updatedByUid == request.auth.uid);
     }
   }
 }
