@@ -201,10 +201,11 @@ export default function App() {
 
   const [activeTab, setActiveTab] = useState<ActiveTab>(getInitialTabFromUrl);
   const [legalModalTab, setLegalModalTab] = useState<LegalTab | null>(null);
-  const [portalMode, setPortalMode] = useState<PortalMode>(getInitialPortalMode);
- const [busModalOpen, setBusModalOpen] = useState(false);
+    const [portalMode, setPortalMode] = useState<PortalMode>(getInitialPortalMode);
+  const [buses, setBuses] = useState<BusUnit[]>([]);
+  const [activeBusId, setActiveBusId] = useState<string>('');
+  const [busModalOpen, setBusModalOpen] = useState(false);
   const [editingBus, setEditingBus] = useState<BusUnit | null>(null);
-
   const [roster, setRoster] = useState<RosterMember[]>([]);
   const [records, setRecords] = useState<DailyRecord[]>([]);
   const [cachedDniCount, setCachedDniCount] = useState(0);
