@@ -96,7 +96,6 @@ export function usePWAInstall() {
     const updateInstalledState = () => setIsInstalled(checkStandalone());
     updateInstalledState();
 
-    // Verify via getInstalledRelatedApps if supported by Chromium when running inside browser tab
     const navWithApps = window.navigator as Navigator & {
       getInstalledRelatedApps?: () => Promise<Array<{platform?: string; url?: string}>>;
     };
@@ -203,22 +202,34 @@ export function usePWAInstall() {
   }, []);
 
   const install = async () => {
-    if (!deferredPrompt) return false;
-    await deferredPrompt.prompt();
-    const {outcome} = await deferredPrompt.userChoice;
-    if (outcome === 'accepted') {
-      try {
-        localStorage.setItem('kronos_pwa_installed', '1');
-      } catch {
-        // ignore
+    const win = window as unknown as {
+      __kronosInstallPrompt?: BeforeInstallPromptEvent;
+      __kronosInstalling?: boolean;
+    };
+    const promptObj = deferredPrompt || win.__kronosInstallPrompt || null;
+    if (!promptObj) return false;
+
+    win.__kronosInstalling = true;
+    try {
+      await promptObj.prompt();
+      const {outcome} = await promptObj.userChoice;
+      if (outcome === 'accepted') {
+        try {
+          localStorage.setItem('kronos_pwa_installed', '1');
+        } catch {
+          // ignore
+        }
+        setIsInstalled(true);
+        setDeferredPrompt(null);
+        win.__kronosInstallPrompt = undefined;
+        return true;
       }
-      setIsInstalled(true);
-      setDeferredPrompt(null);
-      (window as unknown as {__kronosInstallPrompt?: BeforeInstallPromptEvent}).__kronosInstallPrompt =
-        undefined;
-      return true;
+      return false;
+    } catch {
+      return false;
+    } finally {
+      win.__kronosInstalling = false;
     }
-    return false;
   };
 
   const refreshServiceWorker = useCallback(async (): Promise<boolean> => {
@@ -230,7 +241,12 @@ export function usePWAInstall() {
   }, []);
 
   return {
-    isInstallable: Boolean(deferredPrompt),
+    isInstallable: Boolean(
+      deferredPrompt ||
+        (typeof window !== 'undefined' &&
+          (window as unknown as {__kronosInstallPrompt?: BeforeInstallPromptEvent})
+            .__kronosInstallPrompt)
+    ),
     isInstalled,
     isStandalone,
     isNativeApp,

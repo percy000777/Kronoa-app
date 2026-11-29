@@ -1,6 +1,7 @@
 import React, {useState} from 'react';
 import {
   Check,
+  ChevronDown,
   Download,
   ExternalLink,
   Monitor,
@@ -24,8 +25,9 @@ interface PWAInstallButtonProps {
   compactMobile?: boolean;
   fullWidth?: boolean;
   label?: string;
-  variant?: 'button' | 'card';
+  variant?: 'button' | 'card' | 'discreet';
   dismissible?: boolean;
+  alwaysShowInBrowser?: boolean;
 }
 
 const REPO_URL = [
@@ -61,10 +63,12 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
   label,
   variant = 'button',
   dismissible = false,
+  alwaysShowInBrowser = false,
 }) => {
   const {isInstallable, isInstalled, isStandalone, isNativeApp, isIOS, isAndroid, install} =
     usePWAInstall();
   const [showGuide, setShowGuide] = useState(false);
+  const [showApkFallback, setShowApkFallback] = useState(false);
   const [copiedUrl, setCopiedUrl] = useState(false);
   const [installingNow, setInstallingNow] = useState(false);
   const [dismissed, setDismissed] = useState(() => {
@@ -76,7 +80,11 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
     }
   });
 
-  const isNativeOrStandalone = isNativeApp || isStandalone || isInstalled;
+  // Hide permanently once opened inside the installed icon (standalone PWA or native APK)
+  const isActuallyRunningInstalled = isNativeApp || isStandalone;
+  const shouldHide = alwaysShowInBrowser
+    ? isActuallyRunningInstalled
+    : isActuallyRunningInstalled || isInstalled;
 
   const isMobileDevice =
     isAndroid ||
@@ -102,7 +110,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
       if (typeof navigator !== 'undefined' && navigator.share) {
         await navigator.share({
           title: 'KRONOS · Control de Flotas',
-          text: 'Abre en Chrome o Safari y crea el ícono de KRONOS en tu celular (se actualiza solo):',
+          text: 'Abre en Chrome o Safari y toca "Instalar app" para crear el ícono de KRONOS:',
           url: publicUrl,
         });
         return;
@@ -123,17 +131,23 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
   const readyDirectInstall = isInstallable && !needsExternalOpen;
 
   const triggerInstall = async () => {
-    if (readyDirectInstall) {
+    if (!needsExternalOpen) {
       setInstallingNow(true);
       try {
-        const accepted = await install();
-        if (accepted) {
-          return;
+        if (readyDirectInstall) {
+          const accepted = await install();
+          if (accepted) return;
+        } else {
+          // Wait briefly in case browser fires beforeinstallprompt right after interaction
+          await new Promise((r) => setTimeout(r, 180));
+          const accepted = await install();
+          if (accepted) return;
         }
       } finally {
         setInstallingNow(false);
       }
     }
+    setShowApkFallback(false);
     setShowGuide(true);
   };
 
@@ -149,106 +163,107 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
   const chromeIntentUrl =
     isAndroid && publicUrl ? buildAndroidChromeIntentUrl(publicUrl) : publicUrl;
 
-  const shareBar =
-    variant === 'card' && publicUrl ? (
-      <div className="flex items-center justify-between gap-2 rounded-xl border border-zinc-800/90 bg-zinc-950/90 px-3 py-1.5 text-xs text-zinc-300">
-        <span className="truncate text-[11px] text-zinc-400">
-          Compartir app con otro chofer
-        </span>
-        <button
-          type="button"
-          onClick={handleShareWebLink}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-700/90 bg-zinc-900 px-2.5 py-1 text-[11px] font-semibold text-zinc-100 hover:bg-zinc-800 hover:text-white transition-colors shrink-0"
-        >
-          {copiedUrl ? (
-            <>
-              <Check className="h-3 w-3 text-emerald-400" />
-              <span className="text-emerald-300">Enlace copiado</span>
-            </>
-          ) : (
-            <>
-              <Share2 className="h-3 w-3 text-zinc-300" />
-              <span>Compartir enlace web</span>
-            </>
-          )}
-        </button>
-      </div>
-    ) : null;
-
-  if (isNativeOrStandalone || (dismissible && dismissed)) {
+  if (shouldHide || (dismissible && dismissed)) {
     return null;
   }
 
   return (
     <>
-      {variant === 'card' ? (
-        <div className="space-y-2">
-          <div className="rounded-2xl border border-emerald-500/35 bg-zinc-950/95 p-3 text-left shadow-sm">
-            <div className="flex items-center justify-between gap-2.5">
-              <div className="flex items-center gap-2.5 min-w-0">
-                <img
-                  src="/kronos-icon-192.png"
-                  alt="Icono KRONOS"
-                  className="h-10 w-10 rounded-xl border border-emerald-500/40 shrink-0 shadow-xs"
-                />
-                <div className="min-w-0">
-                  <div className="text-xs font-extrabold text-white truncate">
-                    Crear Ícono KRONOS en Pantalla
-                  </div>
-                  <p className="text-[11px] text-zinc-400 truncate">
-                    {readyDirectInstall
-                      ? 'Instala en 1 toque · Se actualiza solo'
-                      : isIOS
-                      ? 'iPhone: Safari → Agregar a inicio'
-                      : isMobileDevice
-                      ? 'Ícono con actualización automática o APK'
-                      : 'App de escritorio con actualización automática'}
-                  </p>
-                </div>
+      {variant === 'discreet' ? (
+        <div className="flex items-center justify-between gap-2.5 rounded-2xl border border-zinc-800/90 bg-zinc-900/75 px-3 py-2 text-left backdrop-blur-xs">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <img
+              src="/kronos-icon-192.png"
+              alt="KRONOS"
+              className="h-8 w-8 rounded-lg border border-zinc-700/80 shrink-0"
+            />
+            <div className="min-w-0">
+              <div className="text-xs font-bold text-zinc-100 truncate">
+                Instalar app KRONOS
               </div>
-              <div className="flex items-center gap-1.5 shrink-0">
-                <button
-                  type="button"
-                  disabled={installingNow}
-                  onClick={triggerInstall}
-                  className="min-h-[36px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-500 px-3.5 py-1.5 text-xs font-extrabold text-zinc-950 hover:bg-emerald-400 transition-colors whitespace-nowrap disabled:opacity-60"
-                >
-                  <Download className="h-3.5 w-3.5 shrink-0" />
-                  <span>{readyDirectInstall ? 'Crear Ícono' : 'Instalar'}</span>
-                </button>
-                {dismissible && (
-                  <button
-                    type="button"
-                    onClick={handleDismiss}
-                    aria-label="Ocultar aviso de instalación"
-                    className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-xl border border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-white hover:bg-zinc-800"
-                  >
-                    <X className="h-4 w-4" />
-                  </button>
-                )}
-              </div>
+              <p className="text-[10px] text-zinc-400 truncate">
+                {readyDirectInstall
+                  ? '1 ícono en tu pantalla · Auto-actualizable'
+                  : '1 ícono directo en tu celular · Sin fallas'}
+              </p>
             </div>
           </div>
-          {shareBar}
+          <button
+            type="button"
+            disabled={installingNow}
+            onClick={triggerInstall}
+            className="min-h-[32px] inline-flex items-center justify-center gap-1.5 rounded-lg border border-emerald-400/50 bg-emerald-500/20 px-3 py-1 text-[11px] font-extrabold text-emerald-200 hover:bg-emerald-500 hover:text-zinc-950 transition-colors whitespace-nowrap shrink-0 disabled:opacity-60"
+          >
+            <Download className="h-3.5 w-3.5 shrink-0" />
+            <span>{installingNow ? 'Instalando...' : 'Instalar app'}</span>
+          </button>
+        </div>
+      ) : variant === 'card' ? (
+        <div className="rounded-2xl border border-zinc-800 bg-zinc-950/95 p-3 text-left shadow-sm">
+          <div className="flex items-center justify-between gap-2.5">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <img
+                src="/kronos-icon-192.png"
+                alt="Icono KRONOS"
+                className="h-9 w-9 rounded-xl border border-zinc-700 shrink-0"
+              />
+              <div className="min-w-0">
+                <div className="text-xs font-extrabold text-white truncate">
+                  Instalar app KRONOS
+                </div>
+                <p className="text-[11px] text-zinc-400 truncate">
+                  {readyDirectInstall
+                    ? '1 toque · Crea un solo ícono auto-actualizable'
+                    : isIOS
+                    ? 'iPhone: Safari → Agregar a inicio'
+                    : 'Crea 1 ícono funcional en tu pantalla'}
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                disabled={installingNow}
+                onClick={triggerInstall}
+                className="min-h-[34px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-500 px-3 py-1.5 text-xs font-extrabold text-zinc-950 hover:bg-emerald-400 transition-colors whitespace-nowrap disabled:opacity-60"
+              >
+                <Download className="h-3.5 w-3.5 shrink-0" />
+                <span>{installingNow ? 'Instalando...' : 'Instalar'}</span>
+              </button>
+              {dismissible && (
+                <button
+                  type="button"
+                  onClick={handleDismiss}
+                  aria-label="Ocultar aviso de instalación"
+                  className="min-h-[34px] min-w-[34px] inline-flex items-center justify-center rounded-xl border border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-white hover:bg-zinc-800"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              )}
+            </div>
+          </div>
         </div>
       ) : (
         <button
           type="button"
           disabled={installingNow}
           onClick={triggerInstall}
-          className={`inline-flex items-center justify-center gap-1.5 rounded-xl font-extrabold transition-all active:scale-[0.98] ${
+          className={`inline-flex items-center justify-center gap-1.5 rounded-xl font-bold transition-all active:scale-[0.98] disabled:opacity-60 ${
             fullWidth
               ? 'w-full min-h-[42px] px-4 py-2 text-xs sm:text-sm bg-emerald-500 text-zinc-950 hover:bg-emerald-400'
-              : 'px-2.5 sm:px-3 py-1.5 text-[11px] sm:text-xs whitespace-nowrap shrink-0 min-h-[34px] sm:min-h-[36px] rounded-lg bg-emerald-500/20 border border-emerald-400/50 text-emerald-200 hover:bg-emerald-500/30'
+              : 'px-2.5 py-1 text-[11px] sm:text-xs whitespace-nowrap shrink-0 min-h-[32px] sm:min-h-[34px] rounded-lg bg-emerald-500/15 border border-emerald-400/40 text-emerald-200 hover:bg-emerald-500/25'
           }`}
         >
           <Download className="h-3.5 w-3.5 shrink-0" />
           {label ? (
-            <span>{label}</span>
+            <>
+              <span className={compactMobile ? 'hidden sm:inline' : ''}>{label}</span>
+              {compactMobile && <span className="sm:hidden">Instalar app</span>}
+            </>
           ) : (
             <>
-              <span className={compactMobile ? 'hidden sm:inline' : ''}>Instalar Ícono</span>
-              {compactMobile && <span className="sm:hidden">App</span>}
+              <span className={compactMobile ? 'hidden sm:inline' : ''}>Instalar app</span>
+              {compactMobile && <span className="sm:hidden">Instalar app</span>}
             </>
           )}
         </button>
@@ -266,11 +281,11 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
                 />
                 <div>
                   <h3 className="text-sm font-extrabold text-zinc-900">
-                    Instalar Ícono KRONOS
+                    Instalar App KRONOS
                   </h3>
                   <p className="text-[11px] text-emerald-700 font-semibold flex items-center gap-1">
                     <RefreshCw className="h-3 w-3 shrink-0" />
-                    <span>Actualización automática en cada mejora</span>
+                    <span>1 solo ícono · Actualización automática</span>
                   </p>
                 </div>
               </div>
@@ -285,100 +300,103 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
             </div>
 
             {needsExternalOpen && publicUrl ? (
-              <div className="space-y-2.5">
-                <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 space-y-2.5">
-                  <p className="text-xs text-amber-950 leading-relaxed">
-                    {inAppBrowser
-                      ? 'Abriste KRONOS dentro de WhatsApp / Messenger.'
-                      : 'Estás viendo KRONOS dentro de una vista previa.'}{' '}
-                    Para crear el <strong>ícono KRONOS sin pantalla blanca</strong> y con actualización automática, ábrelo en tu navegador público:
-                  </p>
-                  <a
-                    href={isAndroid ? chromeIntentUrl : publicUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl bg-zinc-900 px-4 py-2 text-xs font-extrabold text-white hover:bg-zinc-800"
-                  >
-                    <ExternalLink className="h-4 w-4 shrink-0" />
-                    <span>{isAndroid ? 'Abrir en Chrome' : 'Abrir en Navegador'}</span>
-                  </a>
-                </div>
-                {isMobileDevice && !isIOS && (
-                  <a
-                    href={cleanApkUrl}
-                    download="KRONOS-Android.apk"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="flex min-h-[40px] w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-extrabold text-white hover:bg-emerald-700 transition-colors"
-                  >
-                    <Smartphone className="h-4 w-4 shrink-0" />
-                    <span>O descargar Android (.apk)</span>
-                  </a>
-                )}
+              <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 space-y-2.5">
+                <p className="text-xs text-amber-950 leading-relaxed">
+                  {inAppBrowser
+                    ? 'Abriste el enlace dentro de WhatsApp / Messenger.'
+                    : 'Estás en una vista previa.'}{' '}
+                  Ábrelo en <strong>Chrome / Safari</strong> para instalar un único ícono funcional y sin pantalla blanca:
+                </p>
+                <a
+                  href={isAndroid ? chromeIntentUrl : publicUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl bg-zinc-900 px-4 py-2 text-xs font-extrabold text-white hover:bg-zinc-800"
+                >
+                  <ExternalLink className="h-4 w-4 shrink-0" />
+                  <span>{isAndroid ? 'Abrir en Chrome para Instalar' : 'Abrir en Navegador'}</span>
+                </a>
               </div>
             ) : isIOS ? (
               <div className="rounded-xl border border-zinc-200 bg-zinc-50 p-3 text-xs text-zinc-800 space-y-2 leading-relaxed">
-                <div className="font-bold text-zinc-950">Pasos en iPhone / iPad (Safari):</div>
+                <div className="font-bold text-zinc-950">Instalar en iPhone / iPad (Safari):</div>
                 <ol className="list-decimal pl-4 space-y-1">
                   <li>
-                    Toca el botón <strong>Compartir (□↑)</strong> en la barra inferior de Safari.
+                    Toca <strong>Compartir (□↑)</strong> abajo en Safari.
                   </li>
                   <li>
-                    Elige <strong>“Agregar a inicio”</strong>.
+                    Toca <strong>“Agregar a inicio”</strong>.
                   </li>
                   <li>
-                    Se creará el ícono oficial de <strong>KRONOS</strong> y se actualizará solo cada vez que lo abras.
+                    Se creará 1 solo ícono de <strong>KRONOS</strong> que se actualiza solo.
                   </li>
                 </ol>
               </div>
             ) : isMobileDevice ? (
-              <div className="space-y-2.5">
-                <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-950 space-y-1.5">
-                  <div className="font-extrabold flex items-center gap-1.5">
-                    <MoreVertical className="h-3.5 w-3.5 text-emerald-700 shrink-0" />
-                    <span>Opción 1 (Recomendada): Ícono Web Auto-Actualizable</span>
-                  </div>
-                  <p className="leading-relaxed text-[11px] text-emerald-900">
-                    En Chrome toca el menú <strong>⋮</strong> (arriba a la derecha) →{' '}
-                    <strong>“Agregar a la pantalla principal”</strong> →{' '}
-                    <strong>“Instalar aplicación”</strong>. Así tendrás el ícono KRONOS y cada mejora nueva se descargará automáticamente sin volver a instalar nada.
-                  </p>
+              <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-950 space-y-2">
+                <div className="font-extrabold flex items-center gap-1.5">
+                  <MoreVertical className="h-4 w-4 text-emerald-700 shrink-0" />
+                  <span>Instala el ícono en 2 toques (Chrome):</span>
                 </div>
-
-                <div className="rounded-xl border border-zinc-200 bg-zinc-50 p-3 space-y-2">
-                  <div className="text-[11px] font-bold text-zinc-700">
-                    Opción 2: Descargar Archivo Android (.apk)
-                  </div>
-                  <a
-                    href={cleanApkUrl}
-                    download="KRONOS-Android.apk"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-extrabold text-white hover:bg-emerald-700 transition-colors"
-                  >
-                    <Smartphone className="h-4 w-4 shrink-0" />
-                    <span>Descargar Android (.apk)</span>
-                  </a>
-                  <p className="text-[10px] text-zinc-500 text-center">
-                    Instala el ícono KRONOS en tu celular y te avisará cuando exista una nueva versión.
-                  </p>
-                </div>
+                <ol className="list-decimal pl-4 space-y-1 text-[11px] text-emerald-900 leading-relaxed">
+                  <li>
+                    Toca el menú <strong>⋮</strong> arriba a la derecha de Chrome.
+                  </li>
+                  <li>
+                    Elige <strong>“Instalar aplicación”</strong> (o <em>Agregar a la pantalla principal</em>).
+                  </li>
+                </ol>
+                <p className="text-[10px] text-emerald-800 font-medium">
+                  Se crea un solo ícono de KRONOS en tu pantalla y se actualiza solo con cada mejora.
+                </p>
               </div>
             ) : (
               <div className="space-y-2.5">
                 <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-950">
-                  <strong>En Chrome o Edge (PC):</strong> haz clic en el ícono de{' '}
-                  <strong>Instalar</strong> en la barra de direcciones (arriba a la derecha) para crear el acceso directo KRONOS auto-actualizable.
+                  <strong>En Chrome o Edge (PC):</strong> haz clic en el botón de{' '}
+                  <strong>Instalar</strong> en la barra de direcciones (arriba a la derecha) para crear el ícono auto-actualizable.
                 </div>
                 <a
                   href={cleanExeUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl bg-zinc-900 px-4 py-2 text-xs font-extrabold text-white hover:bg-zinc-800 transition-colors"
+                  className="flex min-h-[40px] w-full items-center justify-center gap-2 rounded-xl bg-zinc-900 px-4 py-2 text-xs font-extrabold text-white hover:bg-zinc-800 transition-colors"
                 >
                   <Monitor className="h-4 w-4 shrink-0" />
-                  <span>Descargar Windows (.exe)</span>
+                  <span>O descargar Windows (.exe)</span>
                 </a>
+              </div>
+            )}
+
+            {isMobileDevice && !isIOS && (
+              <div className="pt-0.5">
+                <button
+                  type="button"
+                  onClick={() => setShowApkFallback((prev) => !prev)}
+                  className="flex w-full items-center justify-center gap-1 text-[11px] font-semibold text-zinc-500 hover:text-zinc-800 py-1"
+                >
+                  <span>¿Tu navegador no muestra “Instalar aplicación”?</span>
+                  <ChevronDown
+                    className={`h-3.5 w-3.5 transition-transform ${showApkFallback ? 'rotate-180' : ''}`}
+                  />
+                </button>
+                {showApkFallback && (
+                  <div className="mt-2 rounded-xl border border-zinc-200 bg-zinc-50 p-2.5 space-y-1.5">
+                    <a
+                      href={cleanApkUrl}
+                      download="KRONOS-Android.apk"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="flex min-h-[38px] w-full items-center justify-center gap-2 rounded-xl bg-zinc-900 px-3 py-1.5 text-xs font-extrabold text-white hover:bg-zinc-800 transition-colors"
+                    >
+                      <Smartphone className="h-4 w-4 shrink-0" />
+                      <span>Descargar Instalador APK (.apk)</span>
+                    </a>
+                    <p className="text-[10px] text-zinc-500 text-center">
+                      Usa esta opción solo si no instalaste desde Chrome (para no duplicar íconos).
+                    </p>
+                  </div>
+                )}
               </div>
             )}
 
@@ -396,7 +414,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
                 ) : (
                   <>
                     <Share2 className="h-3.5 w-3.5 text-zinc-500" />
-                    <span>Copiar o compartir enlace para instalar</span>
+                    <span>Copiar o compartir enlace</span>
                   </>
                 )}
               </button>

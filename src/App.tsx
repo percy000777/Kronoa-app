@@ -1979,7 +1979,7 @@ export default function App() {
     }
   }, [navItems, activeTab]);
 
-  const {isInstalled} = usePWAInstall();
+  const {isInstalled, isStandalone, isNativeApp} = usePWAInstall();
 
   useEffect(() => {
     return subscribeAppUpdates(setAppUpdateState);
@@ -2052,6 +2052,16 @@ export default function App() {
           )}
 
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            {!isStandalone && !isNativeApp && (
+              <PWAInstallButton
+                compactMobile
+                alwaysShowInBrowser
+                label="Instalar app"
+                apkDownloadUrl={apkDownloadUrl}
+                sharedAppUrl={sharedAppUrl}
+                customPublicUrl={effectiveCustomDomain}
+              />
+            )}
             {!isBlocked && (
               <>
                 {(isCreator || pendingSyncCount > 0 || !isOnline) && (
@@ -2168,6 +2178,16 @@ export default function App() {
                   sesión tendrás 7 días de acceso gratis.
                 </p>
               </div>
+
+              {!isStandalone && !isNativeApp && (
+                <PWAInstallButton
+                  variant="discreet"
+                  alwaysShowInBrowser
+                  apkDownloadUrl={apkDownloadUrl}
+                  sharedAppUrl={sharedAppUrl}
+                  customPublicUrl={effectiveCustomDomain}
+                />
+              )}
 
               {isInAppBrowser && (
                 <div className="rounded-xl border border-amber-400/50 bg-amber-500/15 px-3.5 py-2.5 text-left text-xs text-amber-200">
@@ -2330,17 +2350,6 @@ export default function App() {
                   Luego podrás abrir y escanear incluso sin señal.
                 </div>
               )}
-
-              {!isInstalled && (
-                <div className="pt-1">
-                  <PWAInstallButton
-                    variant="card"
-                    apkDownloadUrl={apkDownloadUrl}
-                    sharedAppUrl={sharedAppUrl}
-                    customPublicUrl={effectiveCustomDomain}
-                  />
-                </div>
-              )}
             </div>
           ) : isLicenseBlocked ? (
             <Suspense
@@ -2492,18 +2501,6 @@ export default function App() {
                     <span>Creador (Control Total)</span>
                   </button>
                 )}
-              </div>
-            )}
-
-            {!isInstalled && (
-              <div className="no-print">
-                <PWAInstallButton
-                  variant="card"
-                  dismissible
-                  apkDownloadUrl={apkDownloadUrl}
-                  sharedAppUrl={sharedAppUrl}
-                  customPublicUrl={effectiveCustomDomain}
-                />
               </div>
             )}
 

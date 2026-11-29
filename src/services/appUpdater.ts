@@ -86,8 +86,18 @@ export function registerSwHandle(
   }
 }
 
+function isUserBusyInstallingOrTyping(): boolean {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return false;
+  if ((window as unknown as {__kronosInstalling?: boolean}).__kronosInstalling) {
+    return true;
+  }
+  const activeTag = document.activeElement?.tagName;
+  return activeTag === 'INPUT' || activeTag === 'TEXTAREA' || activeTag === 'SELECT';
+}
+
 function canSafelyReloadForBuild(targetKey: string): boolean {
   if (typeof window === 'undefined' || !navigator.onLine) return false;
+  if (isUserBusyInstallingOrTyping()) return false;
   try {
     const lastBuild = sessionStorage.getItem('kronos_last_reloaded_build');
     const lastAt = Number(sessionStorage.getItem('kronos_last_reload_ts') || '0');
