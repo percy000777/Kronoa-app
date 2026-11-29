@@ -681,7 +681,6 @@ export const ControlTab: React.FC<ControlTabProps> = ({
               <option value="TODOS">Todos los estados</option>
               <option value="LABORANDO">Verde · Trabajando / Laborando</option>
               <option value="NUEVO">Amarillo · Personal Nuevo</option>
-              <option value="CESADO">Negro · Personal Cesado</option>
               {effectiveSubTab !== 'padron' && (
                 <option value="NO_PERTENECE">Rojo · No Pertenece</option>
               )}
@@ -827,10 +826,10 @@ export const ControlTab: React.FC<ControlTabProps> = ({
                 {/* Vista Móvil (Tarjetas sin scroll horizontal) */}
                 <div className="md:hidden divide-y divide-slate-100">
                   {filteredRecords.map((rec) => (
-                    <div key={rec.id} className="p-3.5 space-y-2.5">
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0">
-                          <div className="text-sm font-bold text-slate-900 leading-snug">
+                    <div key={rec.id} className="p-3.5 space-y-2.5 min-w-0">
+                      <div className="flex items-start justify-between gap-2 min-w-0">
+                        <div className="min-w-0 flex-1">
+                          <div className="text-sm font-bold text-slate-900 leading-snug break-words">
                             {rec.fullName}
                           </div>
                           <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-slate-500">
@@ -1441,7 +1440,7 @@ export const ControlTab: React.FC<ControlTabProps> = ({
                 </h3>
                 <p className="mt-1 text-xs text-slate-500">
                   Ingresa tu Clave Matriz de Dueño / Supervisor para editar manualmente el padrón
-                  maestro (Trabajando / Nuevo / Cesado) y administrar altas o ceses en tiempo real.
+                  maestro (Trabajando / Nuevo) y administrar el personal en tiempo real.
                   Clave matriz inicial: <span className="font-mono font-bold">2026</span>.
                 </p>
               </div>
@@ -1474,7 +1473,7 @@ export const ControlTab: React.FC<ControlTabProps> = ({
                     EDICIÓN MANUAL DESBLOQUEADA ({role.toUpperCase()})
                   </div>
                   <p className="text-xs text-emerald-700">
-                    Cambia estados entre Trabajando (Verde), Nuevo (Amarillo) o Cesado (Negro) en tiempo real.
+                    Cambia estados entre Trabajando (Verde) o Nuevo (Amarillo) en tiempo real.
                   </p>
                 </div>
                 <div className="flex items-center gap-2">
@@ -1525,7 +1524,6 @@ export const ControlTab: React.FC<ControlTabProps> = ({
                   >
                     <option value="LABORANDO">TRABAJANDO (Verde)</option>
                     <option value="NUEVO">NUEVO (Amarillo)</option>
-                    <option value="CESADO">CESADO (Negro)</option>
                   </select>
                 </label>
                 <label className="sm:col-span-2 block">
@@ -1593,7 +1591,6 @@ export const ControlTab: React.FC<ControlTabProps> = ({
                           >
                             <option value="LABORANDO">TRABAJANDO</option>
                             <option value="NUEVO">NUEVO</option>
-                            <option value="CESADO">CESADO</option>
                           </select>
                         ) : (
                           <span
@@ -1644,7 +1641,6 @@ export const ControlTab: React.FC<ControlTabProps> = ({
                               >
                                 <option value="LABORANDO">TRABAJANDO (Verde)</option>
                                 <option value="NUEVO">NUEVO (Amarillo)</option>
-                                <option value="CESADO">CESADO (Negro)</option>
                               </select>
                             ) : (
                               <span

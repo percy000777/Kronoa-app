@@ -12,10 +12,27 @@ function getAudioContext(): AudioContext | null {
   if (!audioCtx) {
     audioCtx = new Ctx();
   }
-  if (audioCtx.state === 'suspended') {
-    audioCtx.resume().catch(() => {});
-  }
   return audioCtx;
+}
+
+export function unlockAudioContext(): void {
+  const ctx = getAudioContext();
+  if (ctx && ctx.state === 'suspended') {
+    ctx.resume().catch(() => {});
+  }
+}
+
+async function ensureRunningAudioContext(): Promise<AudioContext | null> {
+  const ctx = getAudioContext();
+  if (!ctx) return null;
+  if (ctx.state === 'suspended') {
+    try {
+      await ctx.resume();
+    } catch {
+      // ignore autoplay block
+    }
+  }
+  return ctx;
 }
 
 function getPinkNoiseBuffer(ctx: AudioContext): AudioBuffer {
@@ -103,16 +120,16 @@ function playPleasantThunderConfirm(ctx: AudioContext, variant: 'laborando' | 'n
 
   // Crystal Kronos harmonic confirmation chime
   if (variant === 'laborando') {
-    playTone(ctx, 523.25, 523.25, 0.02, 0.16, 'triangle', 0.14);
-    playTone(ctx, 783.99, 783.99, 0.09, 0.24, 'sine', 0.16);
+    playTone(ctx, 523.25, 523.25, 0.02, 0.16, 'triangle', 0.16);
+    playTone(ctx, 783.99, 783.99, 0.09, 0.24, 'sine', 0.18);
   } else {
-    playTone(ctx, 587.33, 587.33, 0.02, 0.16, 'triangle', 0.15);
-    playTone(ctx, 880.0, 880.0, 0.1, 0.26, 'sine', 0.16);
+    playTone(ctx, 587.33, 587.33, 0.02, 0.16, 'triangle', 0.16);
+    playTone(ctx, 880.0, 880.0, 0.1, 0.26, 'sine', 0.18);
   }
 }
 
 /**
- * Relámpago / Trueno de Alerta Roja: estallido eléctrico + retumbo de tormenta para pasajero ajeno o cesado.
+ * Relámpago / Trueno + Sirena de Alerta Roja: audibles con fuerza en altavoces móviles.
  */
 function playStormAlertThunder(ctx: AudioContext, intense: boolean) {
   const t0 = ctx.currentTime;
@@ -121,41 +138,51 @@ function playStormAlertThunder(ctx: AudioContext, intense: boolean) {
 
   const filter = ctx.createBiquadFilter();
   filter.type = 'bandpass';
-  filter.frequency.setValueAtTime(intense ? 1100 : 720, t0);
-  filter.frequency.exponentialRampToValueAtTime(95, t0 + 1.05);
+  filter.frequency.setValueAtTime(intense ? 1200 : 720, t0);
+  filter.frequency.exponentialRampToValueAtTime(110, t0 + 1.1);
   filter.Q.setValueAtTime(0.85, t0);
 
   const crashGain = ctx.createGain();
   crashGain.gain.setValueAtTime(0.001, t0);
-  crashGain.gain.exponentialRampToValueAtTime(intense ? 0.45 : 0.34, t0 + 0.015);
-  crashGain.gain.exponentialRampToValueAtTime(0.001, t0 + 1.15);
+  crashGain.gain.exponentialRampToValueAtTime(intense ? 0.52 : 0.34, t0 + 0.015);
+  crashGain.gain.exponentialRampToValueAtTime(0.001, t0 + 1.2);
 
   noise.connect(filter);
   filter.connect(crashGain);
   crashGain.connect(ctx.destination);
   noise.start(t0);
-  noise.stop(t0 + 1.2);
+  noise.stop(t0 + 1.25);
 
-  // Deep storm boom + urgent electric warning tones
-  playTone(ctx, 130, 38, 0.0, 0.85, 'sawtooth', intense ? 0.26 : 0.2);
+  // Deep storm boom + loud mobile-clear emergency siren bursts
+  playTone(ctx, 145, 42, 0.0, 0.9, 'sawtooth', intense ? 0.28 : 0.2);
   if (intense) {
-    playTone(ctx, 920, 620, 0.04, 0.18, 'sawtooth', 0.24);
-    playTone(ctx, 920, 560, 0.28, 0.24, 'sawtooth', 0.24);
+    playTone(ctx, 980, 640, 0.02, 0.22, 'sawtooth', 0.28);
+    playTone(ctx, 1180, 720, 0.28, 0.24, 'sawtooth', 0.28);
+    playTone(ctx, 980, 580, 0.56, 0.28, 'sawtooth', 0.28);
   } else {
     playTone(ctx, 320, 210, 0.05, 0.28, 'square', 0.18);
   }
 }
 
-export function triggerScanFeedback(status: WorkerStatus, _mode: ScanMode) {
-  const ctx = getAudioContext();
+export function triggerDuplicateFeedback() {
+  if (typeof navigator !== 'undefined' && navigator.vibrate) {
+    navigator.vibrate([50, 60, 50]);
+  }
+  void ensureRunningAudioContext().then((ctx) => {
+    if (!ctx) return;
+    playTone(ctx, 440, 440, 0.0, 0.11, 'triangle', 0.18);
+    playTone(ctx, 349.23, 349.23, 0.14, 0.14, 'triangle', 0.18);
+  });
+}
 
+export function triggerScanFeedback(status: WorkerStatus, _mode: ScanMode) {
   if (status === 'NO_PERTENECE') {
     if (typeof navigator !== 'undefined' && navigator.vibrate) {
       navigator.vibrate([350, 80, 350, 80, 500]);
     }
-    if (ctx) {
-      playStormAlertThunder(ctx, true);
-    }
+    void ensureRunningAudioContext().then((ctx) => {
+      if (ctx) playStormAlertThunder(ctx, true);
+    });
     return;
   }
 
@@ -163,9 +190,9 @@ export function triggerScanFeedback(status: WorkerStatus, _mode: ScanMode) {
     if (typeof navigator !== 'undefined' && navigator.vibrate) {
       navigator.vibrate([220, 70, 240]);
     }
-    if (ctx) {
-      playStormAlertThunder(ctx, false);
-    }
+    void ensureRunningAudioContext().then((ctx) => {
+      if (ctx) playStormAlertThunder(ctx, false);
+    });
     return;
   }
 
@@ -173,9 +200,9 @@ export function triggerScanFeedback(status: WorkerStatus, _mode: ScanMode) {
     if (typeof navigator !== 'undefined' && navigator.vibrate) {
       navigator.vibrate([90, 50, 90]);
     }
-    if (ctx) {
-      playPleasantThunderConfirm(ctx, 'nuevo');
-    }
+    void ensureRunningAudioContext().then((ctx) => {
+      if (ctx) playPleasantThunderConfirm(ctx, 'nuevo');
+    });
     return;
   }
 
@@ -183,7 +210,7 @@ export function triggerScanFeedback(status: WorkerStatus, _mode: ScanMode) {
   if (typeof navigator !== 'undefined' && navigator.vibrate) {
     navigator.vibrate(75);
   }
-  if (ctx) {
-    playPleasantThunderConfirm(ctx, 'laborando');
-  }
+  void ensureRunningAudioContext().then((ctx) => {
+    if (ctx) playPleasantThunderConfirm(ctx, 'laborando');
+  });
 }

@@ -186,6 +186,7 @@ export interface RosterMember {
   company: string;
   phone?: string;
   firstSeenAt: string;
+  lastSeenAt?: string;
   source: 'apisperu' | 'manual';
   notes?: string;
 }

@@ -18,7 +18,6 @@ import {
   UserCheck,
   UserMinus,
   UserPlus,
-  UserX,
   Volume2,
 } from 'lucide-react';
 import type {
@@ -32,7 +31,8 @@ import type {
   WorkerStatus,
 } from '../types';
 import {extractDniFromRawScan, resolveDniZeroToken, saveDniEverywhere} from '../services/dniResolver';
-import {triggerScanFeedback} from '../services/sound';
+import {getCachedDniLocal} from '../services/offlineDb';
+import {triggerDuplicateFeedback, triggerScanFeedback, unlockAudioContext} from '../services/sound';
 import {extractSpokenDni} from '../services/voiceInput';
 import {BarcodeScanner} from './BarcodeScanner';
 import {ThunderAlertOverlay, type ThunderAlertData} from './ThunderAlertOverlay';
@@ -72,6 +72,7 @@ interface RegisterTabProps {
 
 interface ScanBannerState {
   recordId?: string;
+  isDuplicate?: boolean;
   status: WorkerStatus;
   mode: ScanMode;
   dni: string;
@@ -80,6 +81,15 @@ interface ScanBannerState {
   subMessage: string;
   tokenInfo: string;
   time: string;
+}
+
+function daysBetweenYmd(olderYmd: string, newerYmd: string): number | null {
+  const m1 = olderYmd.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  const m2 = newerYmd.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m1 || !m2) return null;
+  const t1 = Date.UTC(Number(m1[1]), Number(m1[2]) - 1, Number(m1[3]));
+  const t2 = Date.UTC(Number(m2[1]), Number(m2[2]) - 1, Number(m2[3]));
+  return Math.round((t2 - t1) / 86400000);
 }
 
 const MODE_LABELS: Record<'ingreso_manana' | 'salida_bus', {label: string; short: string; desc: string}> = {
@@ -91,7 +101,7 @@ const MODE_LABELS: Record<'ingreso_manana' | 'salida_bus', {label: string; short
   salida_bus: {
     label: 'Salida / Retorno Bus',
     short: 'Salida Bus',
-    desc: 'Valida que pertenezca a KRONOS; alerta roja si es ajeno',
+    desc: 'Valida que pertenezca a la flota; alerta roja si no pertenece',
   },
 };
 
@@ -140,6 +150,7 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
   const [manualStatus, setManualStatus] = useState<'NUEVO' | 'LABORANDO'>('NUEVO');
 
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const inFlightScanKeyRef = useRef<string | null>(null);
 
   const availableModes: Array<'ingreso_manana' | 'salida_bus'> = useMemo(
     () => ['ingreso_manana', 'salida_bus'],
@@ -179,6 +190,59 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
     };
   }, [busRecordsToday]);
 
+  const getLastAttendanceDateBeforeToday = (
+    dni: string,
+    rosterEntry?: RosterMember
+  ): string | null => {
+    let latest: string | null = null;
+    const consider = (candidate?: string) => {
+      if (!candidate || !/^\d{4}-\d{2}-\d{2}$/.test(candidate)) return;
+      if (candidate >= todayStr) return;
+      if (!latest || candidate > latest) {
+        latest = candidate;
+      }
+    };
+
+    for (const r of todayRecords) {
+      if (
+        r.dni === dni &&
+        r.date < todayStr &&
+        r.workerStatus !== 'NO_PERTENECE' &&
+        r.workerStatus !== 'CESADO'
+      ) {
+        consider(r.date);
+      }
+    }
+
+    consider(rosterEntry?.lastSeenAt);
+    consider(rosterEntry?.firstSeenAt);
+    return latest;
+  };
+
+  const showDuplicateBlockedBanner = (
+    existing: DailyRecord,
+    effectiveMode: 'ingreso_manana' | 'salida_bus'
+  ) => {
+    triggerDuplicateFeedback();
+    setBanner({
+      isDuplicate: true,
+      status: existing.workerStatus === 'NUEVO' ? 'NUEVO' : 'LABORANDO',
+      mode: effectiveMode,
+      dni: existing.dni,
+      fullName: existing.fullName,
+      message: 'YA REGISTRADO EN ESTE VIAJE · SIN DUPLICADO',
+      subMessage: `${
+        effectiveMode === 'ingreso_manana' ? 'Subida / Ingreso' : 'Salida Bus'
+      } ya registrado a las ${existing.time} (Viaje ${activeTripNumber}). No se duplicó el pase.`,
+      tokenInfo: 'Duplicado evitado (0 tokens)',
+      time: existing.time,
+    });
+    setDniInput('');
+    setManualPrompt(null);
+    setManualFullName('');
+    inputRef.current?.focus();
+  };
+
   const commitScan = async (
     dni: string,
     fullName: string,
@@ -188,12 +252,31 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
     overrides?: {mode?: 'ingreso_manana' | 'salida_bus'; status?: ManualStatusOverride; note?: string}
   ) => {
     const effectiveMode = overrides?.mode ?? mode;
+    const existingDuplicate = busRecordsToday.find(
+      (r) =>
+        r.dni === dni &&
+        r.mode === effectiveMode &&
+        r.workerStatus !== 'NO_PERTENECE'
+    );
+    if (existingDuplicate) {
+      showDuplicateBlockedBanner(existingDuplicate, effectiveMode);
+      return;
+    }
+
     const effectiveOverride = overrides?.status ?? statusOverride;
     const effectiveNote = (overrides?.note || '').trim();
     const now = new Date();
     const timeStr = now.toTimeString().slice(0, 8);
     const rosterEntry = roster.find((m) => m.dni === dni);
     const manualChoice = effectiveOverride !== 'AUTO' ? effectiveOverride : undefined;
+    const lastDateBeforeToday = getLastAttendanceDateBeforeToday(dni, rosterEntry);
+    const sameDayValid = todayRecords.find(
+      (r) =>
+        r.date === todayStr &&
+        r.dni === dni &&
+        r.workerStatus !== 'NO_PERTENECE' &&
+        r.workerStatus !== 'CESADO'
+    );
 
     let workerStatus: WorkerStatus = 'NUEVO';
     let newRosterMember: RosterMember | undefined;
@@ -201,27 +284,42 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
     let subMessage = '';
 
     if (effectiveMode === 'salida_bus') {
-      const boardedToday = todayRecords.some(
+      const boardedInFleetToday = todayRecords.some(
         (r) =>
           r.date === todayStr &&
           r.dni === dni &&
           r.mode === 'ingreso_manana' &&
           r.workerStatus !== 'NO_PERTENECE' &&
-          r.workerStatus !== 'CESADO' &&
-          (r.tripNumber ?? 1) === activeTripNumber
+          r.workerStatus !== 'CESADO'
       );
 
-      if (!rosterEntry && !boardedToday) {
+      if (!rosterEntry && !boardedInFleetToday) {
         workerStatus = 'NO_PERTENECE';
-        message = '¡ALERTA! NO PERTENECE A KRONOS';
-        subMessage = `NO SUBIR AL BUS — Persona ajena al padrón de ${activeBus.clientCompany}.`;
+        message = '¡ALERTA ROJA! NO PERTENECE A LA FLOTA';
+        subMessage = `NO SUBIR AL BUS — Persona ajena a la flota de ${activeBus.clientCompany}.`;
       } else if (rosterEntry?.status === 'CESADO') {
-        workerStatus = 'CESADO';
-        message = 'PERSONAL CESADO — NO ABORDAR';
-        subMessage = 'Figura como CESADO en el padrón de personal. Verificar con el Dueño.';
+        workerStatus = 'NO_PERTENECE';
+        message = '¡ALERTA ROJA! PERSONAL NO AUTORIZADO';
+        subMessage = 'No habilitado para abordar la flota. Verificar con administración.';
       } else {
-        workerStatus = manualChoice || (rosterEntry?.status === 'NUEVO' ? 'NUEVO' : 'LABORANDO');
-        if (manualChoice && (!rosterEntry || rosterEntry.status !== manualChoice)) {
+        if (manualChoice) {
+          workerStatus = manualChoice;
+        } else if (sameDayValid) {
+          workerStatus = sameDayValid.workerStatus === 'NUEVO' ? 'NUEVO' : 'LABORANDO';
+        } else if (lastDateBeforeToday) {
+          const diffDays = daysBetweenYmd(lastDateBeforeToday, todayStr);
+          workerStatus = diffDays !== null && diffDays > 5 ? 'NUEVO' : 'LABORANDO';
+        } else {
+          workerStatus = rosterEntry?.status === 'LABORANDO' ? 'LABORANDO' : 'NUEVO';
+        }
+
+        const nextRosterStatus: 'NUEVO' | 'LABORANDO' =
+          workerStatus === 'NUEVO' ? 'NUEVO' : 'LABORANDO';
+        if (
+          !rosterEntry ||
+          rosterEntry.status !== nextRosterStatus ||
+          rosterEntry.lastSeenAt !== todayStr
+        ) {
           newRosterMember = {
             ...(rosterEntry || {
               dni,
@@ -231,45 +329,22 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
               firstSeenAt: todayStr,
               source: tokenSpent ? 'apisperu' : 'manual',
             }),
-            status: manualChoice,
+            status: nextRosterStatus,
+            lastSeenAt: todayStr,
           };
         }
+
         message =
           workerStatus === 'NUEVO'
             ? 'SALIDA AUTORIZADA · PERSONAL NUEVO'
             : 'SALIDA AUTORIZADA · TRABAJANDO';
-        subMessage = boardedToday
-          ? 'Validado con ingreso de la mañana y padrón KRONOS.'
-          : 'Pertenece al padrón activo de KRONOS.';
+        subMessage = boardedInFleetToday
+          ? 'Pertenece a la flota · Embarque validado.'
+          : 'Pertenece al padrón activo de la flota.';
       }
     } else {
-      // INGRESO MAÑANA
-      if (rosterEntry?.status === 'CESADO') {
-        workerStatus = 'CESADO';
-        message = 'PERSONAL CESADO (BLOQUEADO)';
-        subMessage = 'Trabajador figura como CESADO en el padrón. Consultar con la Dueña.';
-      } else if (rosterEntry) {
-        workerStatus = manualChoice || rosterEntry.status;
-        if (manualChoice && rosterEntry.status !== manualChoice) {
-          newRosterMember = {
-            ...rosterEntry,
-            status: manualChoice,
-            route: activeBus.route,
-            company: activeBus.clientCompany,
-          };
-        }
-        if (workerStatus === 'NUEVO') {
-          message = 'PERSONAL NUEVO — INGRESO REGISTRADO';
-          subMessage = manualChoice
-            ? `Marcado manualmente como NUEVO · Bus ${activeBus.plate}.`
-            : 'Agregado automáticamente a la Hoja Imprimible de Garita.';
-        } else {
-          message = 'PERSONAL TRABAJANDO — BIENVENIDO';
-          subMessage = manualChoice
-            ? `Marcado manualmente como TRABAJANDO · Bus ${activeBus.plate}.`
-            : 'Validado como personal activo · Agregado a Hoja de Garita.';
-        }
-      } else {
+      // INGRESO MAÑANA (SUBIDA / ENTRADA)
+      if (!rosterEntry && !lastDateBeforeToday && !sameDayValid) {
         workerStatus = manualChoice || explicitRosterStatus || 'NUEVO';
         newRosterMember = {
           dni,
@@ -278,24 +353,90 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
           route: activeBus.route,
           company: activeBus.clientCompany,
           firstSeenAt: todayStr,
+          lastSeenAt: todayStr,
           source: tokenSpent ? 'apisperu' : 'manual',
         };
         message =
           workerStatus === 'NUEVO'
-            ? 'PERSONAL NUEVO DETECTADO Y REGISTRADO'
+            ? 'PERSONAL NUEVO — PRIMER INGRESO'
             : 'PERSONAL TRABAJANDO REGISTRADO';
-        subMessage =
-          role === 'chofer'
-            ? 'Guardado en tu lista para próximos escaneos.'
-            : 'Guardado en padrón y caché permanente para no volver a gastar tokens.';
+        subMessage = 'Guardado en el sistema; no volverá a gastar tokens ApisPeru.';
+      } else if (sameDayValid) {
+        workerStatus =
+          manualChoice || (sameDayValid.workerStatus === 'NUEVO' ? 'NUEVO' : 'LABORANDO');
+        if (
+          rosterEntry &&
+          (rosterEntry.status !== workerStatus || rosterEntry.lastSeenAt !== todayStr)
+        ) {
+          newRosterMember = {
+            ...rosterEntry,
+            status: workerStatus === 'NUEVO' ? 'NUEVO' : 'LABORANDO',
+            lastSeenAt: todayStr,
+            route: activeBus.route,
+            company: activeBus.clientCompany,
+          };
+        }
+        message =
+          workerStatus === 'NUEVO'
+            ? 'PERSONAL NUEVO — INGRESO REGISTRADO'
+            : 'PERSONAL TRABAJANDO — BIENVENIDO';
+        subMessage = `Registrado en Viaje ${activeTripNumber} · Bus ${activeBus.plate} (0 tokens).`;
+      } else if (lastDateBeforeToday) {
+        const diffDays = daysBetweenYmd(lastDateBeforeToday, todayStr);
+        const returnedAfterAbsence = diffDays !== null && diffDays > 5;
+        workerStatus = manualChoice || (returnedAfterAbsence ? 'NUEVO' : 'LABORANDO');
+        const nextRosterStatus: 'NUEVO' | 'LABORANDO' =
+          workerStatus === 'NUEVO' ? 'NUEVO' : 'LABORANDO';
+        newRosterMember = {
+          ...(rosterEntry || {
+            dni,
+            fullName,
+            route: activeBus.route,
+            company: activeBus.clientCompany,
+            firstSeenAt: lastDateBeforeToday,
+            source: tokenSpent ? 'apisperu' : 'manual',
+          }),
+          status: nextRosterStatus,
+          lastSeenAt: todayStr,
+          route: activeBus.route,
+          company: activeBus.clientCompany,
+        };
+        if (returnedAfterAbsence) {
+          message = 'PERSONAL NUEVO — REINGRESO (+5 DÍAS SIN ASISTIR)';
+          subMessage = `Estuvo ${diffDays} días sin asistir (último: ${lastDateBeforeToday}). Guardado sin gastar tokens.`;
+        } else {
+          message = 'PERSONAL TRABAJANDO — BIENVENIDO';
+          subMessage = 'Trabajador activo · Validado al instante sin gastar tokens ApisPeru.';
+        }
+      } else {
+        // En padrón creado hoy sin registro previo
+        workerStatus =
+          manualChoice || (rosterEntry?.status === 'LABORANDO' ? 'LABORANDO' : 'NUEVO');
+        if (
+          rosterEntry &&
+          (rosterEntry.status !== workerStatus || rosterEntry.lastSeenAt !== todayStr)
+        ) {
+          newRosterMember = {
+            ...rosterEntry,
+            status: workerStatus === 'NUEVO' ? 'NUEVO' : 'LABORANDO',
+            lastSeenAt: todayStr,
+            route: activeBus.route,
+            company: activeBus.clientCompany,
+          };
+        }
+        message =
+          workerStatus === 'NUEVO'
+            ? 'PERSONAL NUEVO — INGRESO REGISTRADO'
+            : 'PERSONAL TRABAJANDO — BIENVENIDO';
+        subMessage = 'Agregado automáticamente a la Hoja de Garita (0 tokens).';
       }
     }
 
     const tokenLabel =
       role === 'chofer'
         ? tokenSpent
-          ? 'Nombre encontrado y guardado en tu lista'
-          : 'Guardado en tu dispositivo y en la nube'
+          ? 'Nombre encontrado y guardado para próximos escaneos'
+          : 'Sin gasto de tokens · Guardado en sistema'
         : tokenSpent
         ? 'Consulta única ApisPeru (1 token usado y guardado en caché para siempre)'
         : `Desde ${
@@ -330,7 +471,7 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
     };
 
     triggerScanFeedback(workerStatus, effectiveMode);
-    if (workerStatus === 'NO_PERTENECE' || workerStatus === 'CESADO') {
+    if (workerStatus === 'NO_PERTENECE') {
       setThunderAlert({
         status: workerStatus,
         dni,
@@ -344,6 +485,7 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
     }
     setBanner({
       recordId,
+      isDuplicate: false,
       status: workerStatus,
       mode: effectiveMode,
       dni,
@@ -365,6 +507,7 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
     rawValue: string,
     overrides?: {mode?: 'ingreso_manana' | 'salida_bus'; status?: ManualStatusOverride; note?: string; fullName?: string}
   ) => {
+    unlockAudioContext();
     const effectiveMode = overrides?.mode ?? mode;
     const dni = extractDniFromRawScan(rawValue);
     if (!dni) {
@@ -381,10 +524,54 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
       return;
     }
 
+    // Evitar duplicados en este bus + viaje + modo (y bloquear doble envío concurrente)
+    const duplicateInTrip = busRecordsToday.find(
+      (r) =>
+        r.dni === dni &&
+        r.mode === effectiveMode &&
+        r.workerStatus !== 'NO_PERTENECE'
+    );
+    if (duplicateInTrip) {
+      showDuplicateBlockedBanner(duplicateInTrip, effectiveMode);
+      return;
+    }
+
+    const scanLockKey = `${todayStr}__${activeBus.id}__${activeTripNumber}__${effectiveMode}__${dni}`;
+    if (inFlightScanKeyRef.current === scanLockKey) {
+      return;
+    }
+    inFlightScanKeyRef.current = scanLockKey;
+
     setIsLookingUp(true);
     setManualPrompt(null);
 
     try {
+      // En Salida Bus: verificar primero pertenencia a la flota antes de gastar tokens ApisPeru
+      if (effectiveMode === 'salida_bus') {
+        const rosterEntry = roster.find((m) => m.dni === dni);
+        const boardedInFleetToday = todayRecords.some(
+          (r) =>
+            r.date === todayStr &&
+            r.dni === dni &&
+            r.mode === 'ingreso_manana' &&
+            r.workerStatus !== 'NO_PERTENECE' &&
+            r.workerStatus !== 'CESADO'
+        );
+
+        if (!rosterEntry && !boardedInFleetToday) {
+          const cachedLocal = await getCachedDniLocal(dni).catch(() => undefined);
+          await commitScan(
+            dni,
+            cachedLocal?.fullName || 'PERSONA AJENA A LA FLOTA',
+            cachedLocal ? 'local_cache' : 'not_found',
+            false,
+            undefined,
+            overrides
+          );
+          return;
+        }
+      }
+
       const lookup = await resolveDniZeroToken(dni, roster, isOnline);
 
       if (lookup.found && lookup.fullName) {
@@ -419,9 +606,9 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
       if (effectiveMode === 'salida_bus') {
         await commitScan(
           dni,
-          'PERSONA NO REGISTRADA EN KRONOS',
+          'PERSONA AJENA A LA FLOTA',
           'not_found',
-          lookup.tokenSpent,
+          false,
           undefined,
           overrides
         );
@@ -435,6 +622,7 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
       setManualFullName('');
       setManualStatus((overrides?.status ?? statusOverride) === 'LABORANDO' ? 'LABORANDO' : 'NUEVO');
     } finally {
+      inFlightScanKeyRef.current = null;
       setIsLookingUp(false);
     }
   };
@@ -508,7 +696,7 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
         return {
           wrap: 'border-slate-950 bg-slate-950 text-white',
           sub: 'text-slate-300',
-          icon: <UserX className="h-8 w-8 shrink-0 text-amber-400" />,
+          icon: <UserMinus className="h-8 w-8 shrink-0 text-amber-400" />,
           badge: 'NEGRO · PERSONAL CESADO',
         };
       case 'NO_PERTENECE':
@@ -536,7 +724,7 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
             : 'border-emerald-500/35 bg-gradient-to-br from-zinc-950 via-[#0d1915] to-black'
         }`}
       >
-        <div className="flex flex-wrap items-center justify-between gap-2.5 sm:gap-3">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 min-w-0">
           <div className="flex items-center gap-3 min-w-0 flex-1">
             {!isDriverView && (
               <img
@@ -546,9 +734,9 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
               />
             )}
             <div className="min-w-0 flex-1">
-              <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 min-w-0">
                 <span
-                  className={`rounded-md px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wider ${
+                  className={`rounded-md px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wider shrink-0 ${
                     isDriverView
                       ? 'bg-amber-400 text-zinc-950'
                       : 'bg-emerald-500 text-zinc-950'
@@ -556,10 +744,10 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
                 >
                   {isDriverView ? 'Mi Bus' : 'Flota Empresa'}
                 </span>
-                <span className="font-mono rounded-lg bg-zinc-100 px-2 py-0.5 text-xs font-extrabold tracking-wider text-zinc-950">
+                <span className="font-mono rounded-lg bg-zinc-100 px-2 py-0.5 text-xs font-extrabold tracking-wider text-zinc-950 shrink-0">
                   {activeBus.plate}
                 </span>
-                <h1 className="truncate text-sm sm:text-base font-extrabold text-white tracking-tight">
+                <h1 className="truncate max-w-full text-sm sm:text-base font-extrabold text-white tracking-tight">
                   {activeBus.clientCompany}
                 </h1>
               </div>
@@ -569,7 +757,7 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <div className="flex flex-wrap items-center justify-between sm:justify-end gap-2 shrink-0">
             <div className="flex items-center gap-2 rounded-xl border border-zinc-700/80 bg-zinc-900/90 px-3 py-1.5 text-xs">
               <span className="text-zinc-400 font-medium">
                 {isDriverView ? 'Pasajeros:' : 'En Garita:'}
@@ -579,41 +767,43 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
               </span>
             </div>
 
-            {!isDriverView && (
-              <span
-                className="min-h-[36px] inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/30 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-bold text-emerald-300"
-                title="Sincronización automática en tiempo real con la nube KRONOS"
-              >
-                <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
-                <span className="hidden sm:inline">Tiempo Real</span>
-              </span>
-            )}
+            <div className="flex items-center gap-2">
+              {!isDriverView && (
+                <span
+                  className="min-h-[36px] inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/30 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-bold text-emerald-300"
+                  title="Sincronización automática en tiempo real con la nube KRONOS"
+                >
+                  <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                  <span className="hidden sm:inline">Tiempo Real</span>
+                </span>
+              )}
 
-            {(canManageBuses || canEditActiveBus) && (
-              <>
-                {canManageBuses && (
-                  <button
-                    type="button"
-                    onClick={onOpenNewBus}
-                    className="min-h-[36px] inline-flex items-center gap-1 rounded-lg bg-white px-2.5 py-1 text-[11px] font-extrabold text-zinc-950 hover:bg-zinc-200 transition-colors whitespace-nowrap"
-                  >
-                    <Plus className="h-3.5 w-3.5" />
-                    <span>{isDriverView ? 'Nuevo Bus' : 'Bus'}</span>
-                  </button>
-                )}
-                {canEditActiveBus && (
-                  <button
-                    type="button"
-                    onClick={() => onOpenEditBus(activeBus)}
-                    className="min-h-[36px] inline-flex items-center gap-1 rounded-lg border border-zinc-700 bg-zinc-800/90 px-2.5 py-1 text-[11px] font-semibold text-zinc-200 hover:bg-zinc-700 transition-colors whitespace-nowrap"
-                    title="Configurar nombre y datos del bus"
-                  >
-                    <Edit3 className="h-3.5 w-3.5" />
-                    <span>{isDriverView ? 'Editar Bus' : 'Editar'}</span>
-                  </button>
-                )}
-              </>
-            )}
+              {(canManageBuses || canEditActiveBus) && (
+                <>
+                  {canManageBuses && (
+                    <button
+                      type="button"
+                      onClick={onOpenNewBus}
+                      className="min-h-[36px] inline-flex items-center gap-1 rounded-lg bg-white px-2.5 py-1 text-[11px] font-extrabold text-zinc-950 hover:bg-zinc-200 transition-colors whitespace-nowrap"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      <span>{isDriverView ? 'Nuevo Bus' : 'Bus'}</span>
+                    </button>
+                  )}
+                  {canEditActiveBus && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenEditBus(activeBus)}
+                      className="min-h-[36px] inline-flex items-center gap-1 rounded-lg border border-zinc-700 bg-zinc-800/90 px-2.5 py-1 text-[11px] font-semibold text-zinc-200 hover:bg-zinc-700 transition-colors whitespace-nowrap"
+                      title="Configurar nombre y datos del bus"
+                    >
+                      <Edit3 className="h-3.5 w-3.5" />
+                      <span>{isDriverView ? 'Editar Bus' : 'Editar'}</span>
+                    </button>
+                  )}
+                </>
+              )}
+            </div>
           </div>
         </div>
 
@@ -705,7 +895,10 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
               <button
                 key={m}
                 type="button"
-                onClick={() => setMode(m)}
+                onClick={() => {
+                  unlockAudioContext();
+                  setMode(m);
+                }}
                 title={info.desc}
                 className={`min-h-[40px] sm:flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl px-2 sm:px-3 py-1.5 text-[11px] sm:text-xs font-bold transition-all active:scale-[0.98] min-w-0 ${
                   active
@@ -800,28 +993,48 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
         </div>
       )}
 
-      {/* Resultado Visual Inmediato (Verde / Amarillo / Negro / Rojo) */}
+      {/* Resultado Visual Inmediato (Verde / Amarillo / Rojo / Sin Duplicados) */}
       {banner && bannerStyles && (
         <div
-          className={`rounded-2xl border-2 p-5 shadow-lg transition-all ${bannerStyles.wrap}`}
+          className={`rounded-2xl border-2 p-4 sm:p-5 shadow-lg transition-all overflow-hidden min-w-0 ${
+            banner.isDuplicate
+              ? 'border-blue-500 bg-blue-950 text-white'
+              : bannerStyles.wrap
+          }`}
           role="alert"
         >
-          <div className="flex items-start justify-between gap-4">
-            <div className="flex items-start gap-3.5">
+          <div className="flex items-start justify-between gap-3 min-w-0">
+            <div className="flex items-start gap-3 min-w-0 flex-1">
               {bannerStyles.icon}
-              <div>
-                <div className="text-xs font-extrabold tracking-wide opacity-90">
-                  {bannerStyles.badge} · {banner.time}
+              <div className="min-w-0 flex-1">
+                <div className="text-xs font-extrabold tracking-wide opacity-90 break-words">
+                  {banner.isDuplicate ? 'CONTROL ANTI-DUPLICADOS' : bannerStyles.badge} · {banner.time}
                 </div>
-                <h2 className="mt-1 text-xl font-extrabold leading-tight">
+                <h2 className="mt-1 text-lg sm:text-xl font-extrabold leading-tight break-words">
                   {banner.fullName}
                 </h2>
                 <p className="mt-0.5 font-mono text-sm font-semibold">DNI: {banner.dni}</p>
-                <p className={`mt-2 text-sm font-bold ${bannerStyles.sub}`}>{banner.message}</p>
-                <p className={`text-xs ${bannerStyles.sub}`}>{banner.subMessage}</p>
+                <p
+                  className={`mt-2 text-sm font-bold break-words ${
+                    banner.isDuplicate ? 'text-blue-200' : bannerStyles.sub
+                  }`}
+                >
+                  {banner.message}
+                </p>
+                <p
+                  className={`text-xs break-words ${
+                    banner.isDuplicate ? 'text-blue-100' : bannerStyles.sub
+                  }`}
+                >
+                  {banner.subMessage}
+                </p>
                 {!isDriverView && (
-                  <div className={`mt-2 inline-flex items-center gap-1.5 text-[11px] font-medium ${bannerStyles.sub}`}>
-                    <Database className="h-3.5 w-3.5" />
+                  <div
+                    className={`mt-2 inline-flex items-center gap-1.5 text-[11px] font-medium ${
+                      banner.isDuplicate ? 'text-blue-200' : bannerStyles.sub
+                    }`}
+                  >
+                    <Database className="h-3.5 w-3.5 shrink-0" />
                     <span>{banner.tokenInfo}</span>
                   </div>
                 )}
@@ -830,8 +1043,12 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
 
             <button
               type="button"
-              onClick={() => triggerScanFeedback(banner.status, banner.mode)}
-              className="rounded-xl bg-black/15 p-2.5 hover:bg-black/25 transition-colors"
+              onClick={() =>
+                banner.isDuplicate
+                  ? triggerDuplicateFeedback()
+                  : triggerScanFeedback(banner.status, banner.mode)
+              }
+              className="rounded-xl bg-black/20 p-2.5 hover:bg-black/30 transition-colors shrink-0"
               title="Repetir sonido de alerta"
             >
               <Volume2 className="h-5 w-5" />
@@ -1043,19 +1260,16 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
               </button>
             </div>
 
-            {/* Leyenda compacta en 1 línea */}
+            {/* Leyenda compacta en 1 línea (sin botón de cesado) */}
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-2 border-t border-zinc-100 text-[10px] font-semibold text-zinc-600">
               <span className="inline-flex items-center gap-1">
-                <span className="h-2 w-2 rounded-full bg-emerald-600" /> Activo
+                <span className="h-2 w-2 rounded-full bg-emerald-600" /> Trabajando
               </span>
               <span className="inline-flex items-center gap-1">
-                <span className="h-2 w-2 rounded-full bg-amber-400" /> Nuevo
+                <span className="h-2 w-2 rounded-full bg-amber-400" /> Nuevo (1.ª vez o +5 días)
               </span>
               <span className="inline-flex items-center gap-1">
-                <span className="h-2 w-2 rounded-full bg-zinc-900" /> Cesado
-              </span>
-              <span className="inline-flex items-center gap-1">
-                <span className="h-2 w-2 rounded-full bg-red-600" /> Ajeno
+                <span className="h-2 w-2 rounded-full bg-red-600" /> Ajeno (Alerta Roja)
               </span>
             </div>
           </form>

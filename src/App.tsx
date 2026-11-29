@@ -1785,9 +1785,13 @@ export default function App() {
       }
     }
 
-      const existingMember = roster.find((m) => m.dni === dni);
+    const existingMember = roster.find((m) => m.dni === dni);
     if (existingMember) {
-      const updatedMember: RosterMember = {...existingMember, status: nextStatus};
+      const updatedMember: RosterMember = {
+        ...existingMember,
+        status: nextStatus,
+        lastSeenAt: existingMember.lastSeenAt || targetRecord?.date || todayStr,
+      };
       await putRosterMemberLocal(updatedMember);
       setRoster((prev) => prev.map((m) => (m.dni === dni ? updatedMember : m)));
     } else if (targetRecord) {
@@ -1991,7 +1995,7 @@ export default function App() {
   const isBlocked = isUnauthenticated || isWaitingAuth || isLicenseBlocked;
 
   return (
-    <div className="min-h-screen w-full max-w-full overflow-x-hidden kronos-canvas text-zinc-900 pb-22 md:pb-10">
+    <div className="min-h-screen w-full max-w-full overflow-x-hidden kronos-canvas text-zinc-900 pb-28 md:pb-10">
       {/* Top Bar: identidad visual diferenciada por rol (Creador / Chofer) */}
       <header
         className={`no-print sticky top-0 z-30 border-b text-white backdrop-blur-md pt-safe shadow-md ${
@@ -2000,31 +2004,38 @@ export default function App() {
             : 'border-zinc-800/90 bg-zinc-950/92'
         }`}
       >
-        <div className="mx-auto flex max-w-7xl items-center justify-between gap-2 sm:gap-4 px-2.5 sm:px-6 py-2.5">
+        <div className="mx-auto flex max-w-7xl items-center justify-between gap-2 sm:gap-4 px-2.5 sm:px-6 py-2.5 min-w-0">
           <a
             href="#top"
             onClick={(e) => {
               e.preventDefault();
               if (navItems[0]) setActiveTab(navItems[0].id);
             }}
-            className="flex items-center gap-2 sm:gap-2.5 font-display text-base sm:text-lg font-extrabold tracking-tight text-white min-w-0"
+            className="flex items-center gap-2 sm:gap-2.5 font-display text-base sm:text-lg font-extrabold tracking-tight text-white min-w-0 flex-1 md:flex-initial overflow-hidden"
           >
             <img
               src="/kronos-icon-192.png"
               alt="Logo KRONOS"
               className="h-8 w-8 sm:h-9 sm:w-9 rounded-xl border border-zinc-700/80 shadow-sm shrink-0"
             />
-            <div className="flex items-center gap-1.5 min-w-0">
+            <div className="flex items-center gap-1.5 min-w-0 overflow-hidden">
               <span className="tracking-wider shrink-0">KRONOS</span>
               {!isBlocked && (
                 <span
-                  className={`rounded-md px-1.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wider shrink-0 ${
+                  className={`rounded-md px-1.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wider truncate max-w-[115px] sm:max-w-[190px] ${
                     isCreator
                       ? 'bg-zinc-200 text-zinc-950'
                       : 'bg-amber-400 text-zinc-950'
                   }`}
                 >
-                  {isCreator ? 'Creador' : `Chofer · ${activeBus.plate}`}
+                  {isCreator ? (
+                    'Creador'
+                  ) : (
+                    <>
+                      <span className="sm:hidden">Chofer</span>
+                      <span className="hidden sm:inline">Chofer · {activeBus.plate}</span>
+                    </>
+                  )}
                 </span>
               )}
             </div>
@@ -2134,13 +2145,19 @@ export default function App() {
             <a
               href={apkDownloadUrl || appUpdateState.apkDownloadUrl}
               download="KRONOS-Android.apk"
-              target="_blank"
-              rel="noopener noreferrer"
               className="min-h-[36px] inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-3.5 py-1.5 text-xs font-extrabold text-zinc-950 hover:bg-emerald-400 transition-colors shrink-0"
             >
               <RefreshCw className="h-3.5 w-3.5 shrink-0" />
               <span>Actualizar App</span>
             </a>
+          </div>
+        )}
+        {!isOnline && (
+          <div className="no-print flex items-center justify-between gap-2 rounded-xl border border-amber-400/60 bg-amber-400 px-3.5 py-2 text-xs font-bold text-slate-950 shadow-sm">
+            <div className="flex items-center gap-2 min-w-0">
+              <WifiOff className="h-4 w-4 shrink-0" />
+              <span className="truncate">Modo Offline — Guardando registros en caché local</span>
+            </div>
           </div>
         )}
         {isBlocked ? (
@@ -2385,31 +2402,33 @@ export default function App() {
           <>
             {/* Barra / Panel Diferenciado por Rol: Creador vs Chofer */}
             {effectiveRole === 'chofer' ? (
-              <div className="no-print rounded-2xl border border-amber-500/35 bg-zinc-950/92 px-3.5 py-2 text-xs text-zinc-100 shadow-sm backdrop-blur-md flex flex-wrap items-center justify-between gap-2">
+              <div className="no-print rounded-2xl border border-amber-500/35 bg-zinc-950/92 px-3.5 py-2.5 text-xs text-zinc-100 shadow-sm backdrop-blur-md flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between overflow-hidden min-w-0">
                 <div className="flex flex-wrap items-center gap-2 min-w-0">
                   <span className="inline-flex items-center gap-1 rounded-md bg-amber-400 px-2 py-0.5 text-[10px] font-extrabold uppercase text-zinc-950 shrink-0">
                     <Bus className="h-3 w-3" />
                     <span>{activeBus.plate}</span>
                   </span>
-                  <span className="font-semibold text-zinc-200 truncate">{activeBus.clientCompany}</span>
+                  <span className="font-semibold text-zinc-200 truncate max-w-[170px] sm:max-w-xs">
+                    {activeBus.clientCompany}
+                  </span>
                   <button
                     type="button"
                     onClick={() => {
                       setEditingBus(activeBus);
                       setBusModalOpen(true);
                     }}
-                    className="inline-flex items-center gap-1 rounded-lg border border-zinc-700 bg-zinc-900 px-2 py-0.5 text-[11px] font-bold text-zinc-200 hover:bg-zinc-800"
+                    className="inline-flex items-center gap-1 rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1 text-[11px] font-bold text-zinc-200 hover:bg-zinc-800 shrink-0"
                   >
                     <Edit3 className="h-3 w-3" />
                     <span>Cambiar Bus</span>
                   </button>
                 </div>
 
-                <div className="flex items-center gap-2 shrink-0 text-[11px]">
+                <div className="flex flex-wrap items-center justify-between sm:justify-end gap-2 shrink-0 text-[11px]">
                   <button
                     type="button"
                     onClick={() => setActiveTab('plan')}
-                    className={`rounded-md px-2.5 py-0.5 font-extrabold tabular-nums transition-colors ${
+                    className={`rounded-lg px-2.5 py-1 font-extrabold tabular-nums transition-colors ${
                       driverLicenseStatus.daysRemaining <= 2
                         ? 'bg-amber-400 text-zinc-950 hover:bg-amber-300'
                         : 'border border-emerald-500/40 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25'
@@ -2419,11 +2438,6 @@ export default function App() {
                       ? `Prueba: ${driverLicenseStatus.daysRemaining}d · Renovar`
                       : `Licencia: ${driverLicenseStatus.daysRemaining}d · Renovar`}
                   </button>
-                  {!isOnline && (
-                    <span className="rounded-md bg-amber-400/20 text-amber-300 border border-amber-400/30 px-2 py-0.5 font-bold">
-                      Sin Señal
-                    </span>
-                  )}
                 </div>
               </div>
             ) : (
@@ -2842,18 +2856,10 @@ export default function App() {
         />
       )}
 
-      {/* Indicador de Modo Offline (PWA) */}
-      {!isOnline && (
-        <div className="no-print fixed bottom-20 left-3 z-40 md:bottom-5 flex items-center gap-2 rounded-xl bg-amber-500 px-3.5 py-2 text-xs font-bold text-slate-950 shadow-lg">
-          <WifiOff className="h-4 w-4 shrink-0" />
-          <span>Modo Offline — Guardando en caché local</span>
-        </div>
-      )}
-
       {/* Toast de feedback */}
       {toast && (
         <div
-          className={`no-print fixed top-16 right-4 z-50 max-w-sm rounded-xl px-4 py-3 text-xs font-semibold shadow-xl ${
+          className={`no-print fixed top-16 left-3 right-3 sm:left-auto sm:right-4 z-50 mx-auto sm:mx-0 max-w-sm rounded-xl px-4 py-3 text-xs font-semibold shadow-xl pointer-events-none ${
             toast.tone === 'ok'
               ? 'bg-emerald-600 text-white'
               : toast.tone === 'err'

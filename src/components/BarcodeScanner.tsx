@@ -2,6 +2,7 @@ import React, {useEffect, useId, useRef, useState} from 'react';
 import {Html5Qrcode, Html5QrcodeSupportedFormats} from 'html5-qrcode';
 import {Camera, CameraOff, Flashlight, FlashlightOff, RefreshCw} from 'lucide-react';
 import {extractDniFromRawScan} from '../services/dniResolver';
+import {unlockAudioContext} from '../services/sound';
 
 interface BarcodeScannerProps {
   onDniDetected: (dni: string, rawText: string) => void;
@@ -91,6 +92,7 @@ export const BarcodeScanner: React.FC<BarcodeScannerProps> = ({onDniDetected, di
 
   const handleToggleTorch = async () => {
     if (!isActive || togglingTorch) return;
+    unlockAudioContext();
     setTogglingTorch(true);
     setErrorMsg(null);
     try {
@@ -132,6 +134,7 @@ export const BarcodeScanner: React.FC<BarcodeScannerProps> = ({onDniDetected, di
 
   const startScanner = async () => {
     if (starting || disabled) return;
+    unlockAudioContext();
     setErrorMsg(null);
     setStarting(true);
 
@@ -202,16 +205,16 @@ export const BarcodeScanner: React.FC<BarcodeScannerProps> = ({onDniDetected, di
   }, []);
 
   return (
-    <div className="rounded-2xl border border-zinc-300/80 bg-white/95 p-3.5 sm:p-4 shadow-xs">
+    <div className="rounded-2xl border border-zinc-300/80 bg-white/95 p-3.5 sm:p-4 shadow-xs min-w-0 overflow-hidden">
       <div className="flex flex-wrap items-center justify-between gap-2.5 mb-2.5">
-        <div>
+        <div className="min-w-0">
           <h3 className="text-sm font-bold text-zinc-900">Escáner DNI (Cámara)</h3>
           <p className="text-[11px] text-zinc-500">
             Código de barras posterior o QR del DNIe
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
           {isActive && (
             <button
               type="button"
@@ -222,7 +225,7 @@ export const BarcodeScanner: React.FC<BarcodeScannerProps> = ({onDniDetected, di
                   ? 'Encender o apagar linterna de la cámara'
                   : 'Intentar encender linterna de la cámara'
               }
-              className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold transition-colors whitespace-nowrap shrink-0 ${
+              className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold transition-colors whitespace-nowrap shrink-0 ${
                 torchOn
                   ? 'bg-amber-400 text-zinc-950 hover:bg-amber-300 shadow-xs'
                   : 'border border-zinc-300 bg-zinc-50 text-zinc-800 hover:bg-zinc-100'
@@ -246,7 +249,7 @@ export const BarcodeScanner: React.FC<BarcodeScannerProps> = ({onDniDetected, di
             type="button"
             onClick={isActive ? stopScanner : startScanner}
             disabled={starting || disabled}
-            className={`inline-flex min-h-[40px] items-center gap-2 rounded-xl px-3.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+            className={`inline-flex min-h-[38px] items-center gap-2 rounded-xl px-3.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
               isActive
                 ? 'border border-zinc-300 bg-zinc-100 text-zinc-800 hover:bg-zinc-200'
                 : 'bg-zinc-900 text-white hover:bg-zinc-800 shadow-xs'
@@ -272,26 +275,10 @@ export const BarcodeScanner: React.FC<BarcodeScannerProps> = ({onDniDetected, di
         </div>
       </div>
 
-      <div className="relative overflow-hidden rounded-xl bg-gradient-to-b from-zinc-900 to-zinc-950 border border-zinc-800 min-h-[195px] flex items-center justify-center">
-        <div id={containerId} className="w-full" />
-        {isActive && (
-          <button
-            type="button"
-            onClick={handleToggleTorch}
-            disabled={togglingTorch}
-            aria-label={torchOn ? 'Apagar linterna' : 'Encender linterna'}
-            className={`absolute bottom-3 right-3 z-20 inline-flex min-h-[40px] min-w-[40px] items-center justify-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold shadow-lg transition-colors ${
-              torchOn
-                ? 'bg-amber-400 text-zinc-950'
-                : 'bg-zinc-900/85 text-white border border-zinc-700 hover:bg-zinc-800'
-            }`}
-          >
-            {torchOn ? <FlashlightOff className="h-4 w-4" /> : <Flashlight className="h-4 w-4" />}
-            <span>{torchOn ? 'Luz ON' : 'Luz'}</span>
-          </button>
-        )}
-        {!isActive && (
-          <div className="absolute inset-0 flex flex-col items-center justify-center p-5 text-center text-zinc-300">
+      <div className="overflow-hidden rounded-xl bg-gradient-to-b from-zinc-900 to-zinc-950 border border-zinc-800 min-h-[195px] flex items-center justify-center">
+        <div id={containerId} className={isActive || starting ? 'w-full' : 'hidden'} />
+        {!isActive && !starting && (
+          <div className="flex flex-col items-center justify-center p-5 text-center text-zinc-300">
             <div className="relative flex h-14 w-24 items-center justify-center mb-2.5">
               <span className="absolute left-0 top-0 h-3 w-3 border-l-2 border-t-2 border-zinc-500 rounded-tl-xs" />
               <span className="absolute right-0 top-0 h-3 w-3 border-r-2 border-t-2 border-zinc-500 rounded-tr-xs" />
@@ -303,7 +290,7 @@ export const BarcodeScanner: React.FC<BarcodeScannerProps> = ({onDniDetected, di
               Listo para escanear DNI
             </p>
             <p className="mt-0.5 max-w-[240px] text-[11px] text-zinc-400">
-              Usa la cámara o pasa el lector USB / teclado numérico a la derecha
+              Usa la cámara o pasa el lector USB / teclado numérico abajo
             </p>
           </div>
         )}

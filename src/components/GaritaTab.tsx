@@ -563,7 +563,7 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
             <button
               type="button"
               onClick={handlePrint}
-              className="min-h-[42px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-white/15 bg-white/10 px-3 py-2 text-xs font-bold text-white hover:bg-white/20 transition-colors whitespace-nowrap shrink-0 sm:px-4"
+              className="col-span-2 sm:col-span-1 min-h-[42px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-white/15 bg-white/10 px-3 py-2 text-xs font-bold text-white hover:bg-white/20 transition-colors whitespace-nowrap shrink-0 sm:px-4"
             >
               <Printer className="h-4 w-4 shrink-0" />
               <span>Imprimir</span>
@@ -1293,25 +1293,25 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
 
         {/* Firmas Digitales de Ambos: Chofer + Responsable de Garita */}
         <div className="mt-8 grid grid-cols-1 gap-6 pt-4 text-center text-xs text-slate-600 sm:mt-10 sm:grid-cols-2 sm:gap-8">
-          <div className="flex flex-col items-center space-y-2">
+          <div className="flex flex-col items-center space-y-2 min-w-0">
             {signatures.driver?.dataUrl ? (
               <img
                 src={signatures.driver.dataUrl}
                 alt="Firma digital del chofer"
-                className="h-20 w-52 object-contain"
+                className="h-20 w-full max-w-[208px] object-contain"
               />
             ) : (
-              <div className="h-20 w-52 flex items-center justify-center text-[11px] text-slate-400">
+              <div className="h-20 w-full max-w-[208px] flex items-center justify-center text-[11px] text-slate-400">
                 Sin firma digital del chofer
               </div>
             )}
-            <div className="w-56 border-t border-slate-500 pt-1.5">
-              <div className="font-bold text-slate-900">
+            <div className="w-full max-w-[224px] border-t border-slate-500 pt-1.5">
+              <div className="font-bold text-slate-900 break-words">
                 Firma del Chofer ({signatures.driver?.signerName || activeBus.driverName})
               </div>
               {signatures.driver && (
                 <div className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700">
-                  <CheckCircle2 className="h-3 w-3" />
+                  <CheckCircle2 className="h-3 w-3 shrink-0" />
                   <span>
                     Firmado digitalmente · {signatures.driver.signedAt.slice(11, 16)}
                   </span>
@@ -1328,26 +1328,26 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
             </button>
           </div>
 
-          <div className="flex flex-col items-center space-y-2">
+          <div className="flex flex-col items-center space-y-2 min-w-0">
             {signatures.garita?.dataUrl ? (
               <img
                 src={signatures.garita.dataUrl}
                 alt="Firma digital de garita"
-                className="h-20 w-52 object-contain"
+                className="h-20 w-full max-w-[208px] object-contain"
               />
             ) : (
-              <div className="h-20 w-52 flex items-center justify-center text-[11px] text-slate-400">
+              <div className="h-20 w-full max-w-[208px] flex items-center justify-center text-[11px] text-slate-400">
                 Sin V°B° digital de garita
               </div>
             )}
-            <div className="w-56 border-t border-slate-500 pt-1.5">
-              <div className="font-bold text-slate-900">
+            <div className="w-full max-w-[224px] border-t border-slate-500 pt-1.5">
+              <div className="font-bold text-slate-900 break-words">
                 V°B° Garita / Vigilancia
                 {signatures.garita?.signerName ? ` (${signatures.garita.signerName})` : ''}
               </div>
               {signatures.garita && (
                 <div className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700">
-                  <CheckCircle2 className="h-3 w-3" />
+                  <CheckCircle2 className="h-3 w-3 shrink-0" />
                   <span>
                     Firmado digitalmente · {signatures.garita.signedAt.slice(11, 16)}
                   </span>

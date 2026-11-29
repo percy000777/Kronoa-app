@@ -69,6 +69,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
     usePWAInstall();
   const [showGuide, setShowGuide] = useState(false);
   const [showApkFallback, setShowApkFallback] = useState(false);
+  const [apkDownloadStarted, setApkDownloadStarted] = useState(false);
   const [copiedUrl, setCopiedUrl] = useState(false);
   const [installingNow, setInstallingNow] = useState(false);
   const [dismissed, setDismissed] = useState(() => {
@@ -139,7 +140,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
           if (accepted) return;
         } else {
           // Wait briefly in case browser fires beforeinstallprompt right after interaction
-          await new Promise((r) => setTimeout(r, 180));
+          await new Promise((r) => setTimeout(r, 120));
           const accepted = await install();
           if (accepted) return;
         }
@@ -148,6 +149,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
       }
     }
     setShowApkFallback(false);
+    setApkDownloadStarted(false);
     setShowGuide(true);
   };
 
@@ -258,12 +260,12 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
           {label ? (
             <>
               <span className={compactMobile ? 'hidden sm:inline' : ''}>{label}</span>
-              {compactMobile && <span className="sm:hidden">Instalar app</span>}
+              {compactMobile && <span className="sm:hidden">Instalar</span>}
             </>
           ) : (
             <>
               <span className={compactMobile ? 'hidden sm:inline' : ''}>Instalar app</span>
-              {compactMobile && <span className="sm:hidden">Instalar app</span>}
+              {compactMobile && <span className="sm:hidden">Instalar</span>}
             </>
           )}
         </button>
@@ -375,26 +377,37 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
                   onClick={() => setShowApkFallback((prev) => !prev)}
                   className="flex w-full items-center justify-center gap-1 text-[11px] font-semibold text-zinc-500 hover:text-zinc-800 py-1"
                 >
-                  <span>¿Tu navegador no muestra “Instalar aplicación”?</span>
+                  <span>¿Prefieres descargar el instalador APK?</span>
                   <ChevronDown
                     className={`h-3.5 w-3.5 transition-transform ${showApkFallback ? 'rotate-180' : ''}`}
                   />
                 </button>
                 {showApkFallback && (
-                  <div className="mt-2 rounded-xl border border-zinc-200 bg-zinc-50 p-2.5 space-y-1.5">
+                  <div className="mt-2 rounded-xl border border-zinc-200 bg-zinc-50 p-2.5 space-y-2">
                     <a
                       href={cleanApkUrl}
                       download="KRONOS-Android.apk"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="flex min-h-[38px] w-full items-center justify-center gap-2 rounded-xl bg-zinc-900 px-3 py-1.5 text-xs font-extrabold text-white hover:bg-zinc-800 transition-colors"
+                      onClick={() => setApkDownloadStarted(true)}
+                      className="flex min-h-[40px] w-full items-center justify-center gap-2 rounded-xl bg-zinc-900 px-3 py-1.5 text-xs font-extrabold text-white hover:bg-zinc-800 transition-colors"
                     >
                       <Smartphone className="h-4 w-4 shrink-0" />
-                      <span>Descargar Instalador APK (.apk)</span>
+                      <span>
+                        {apkDownloadStarted
+                          ? 'Volver a descargar APK (.apk)'
+                          : 'Descargar e Instalar APK (.apk)'}
+                      </span>
                     </a>
-                    <p className="text-[10px] text-zinc-500 text-center">
-                      Usa esta opción solo si no instalaste desde Chrome (para no duplicar íconos).
-                    </p>
+                    {apkDownloadStarted ? (
+                      <div className="rounded-lg border border-emerald-300 bg-emerald-50 p-2 text-[11px] text-emerald-950 leading-snug">
+                        <strong>Descarga iniciada:</strong> apenas termine (1–3 seg.), toca{' '}
+                        <strong>“Abrir”</strong> en la barra inferior o notificación de tu celular y
+                        se abrirá automáticamente el cuadro de <strong>Instalar</strong>.
+                      </div>
+                    ) : (
+                      <p className="text-[10px] text-zinc-500 text-center">
+                        Si ya instalaste desde Chrome, no descargues el APK para no duplicar íconos.
+                      </p>
+                    )}
                   </div>
                 )}
               </div>
