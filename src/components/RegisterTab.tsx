@@ -2,6 +2,7 @@ import React, {useMemo, useRef, useState} from 'react';
 import {
   AlertOctagon,
   Bus,
+  Check,
   CheckCircle2,
   ChevronDown,
   ClipboardCheck,
@@ -15,15 +16,18 @@ import {
   ShieldAlert,
   ShieldCheck,
   SlidersHorizontal,
+  Trash2,
   UserCheck,
   UserMinus,
   UserPlus,
   Volume2,
+  X,
 } from 'lucide-react';
 import type {
   BusUnit,
   DailyRecord,
   ManualStatusOverride,
+  PendingConfirmation,
   RosterMember,
   ScanMode,
   SheetConfig,
@@ -35,6 +39,7 @@ import {getCachedDniLocal} from '../services/offlineDb';
 import {triggerDuplicateFeedback, triggerScanFeedback, unlockAudioContext} from '../services/sound';
 import {extractSpokenDni} from '../services/voiceInput';
 import {BarcodeScanner} from './BarcodeScanner';
+import {KronosLogoMark} from './KronosLogoMark';
 import {ThunderAlertOverlay, type ThunderAlertData} from './ThunderAlertOverlay';
 import {VoiceMicButton} from './VoiceMicButton';
 
@@ -67,6 +72,17 @@ interface RegisterTabProps {
     dni: string,
     nextStatus: 'NUEVO' | 'LABORANDO'
   ) => Promise<void>;
+  onUpdateRecord?: (
+    recordId: string,
+    updates: {
+      fullName: string;
+      workerStatus: 'NUEVO' | 'LABORANDO';
+      mode: 'ingreso_manana' | 'salida_bus';
+      supervisorNote?: string;
+    }
+  ) => Promise<void>;
+  onDeleteRecord?: (id: string) => Promise<void>;
+  onRequestConfirm?: (conf: PendingConfirmation) => void;
   onOpenGarita: () => void;
 }
 
@@ -130,6 +146,9 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
   isOnline,
   onRecordAdded,
   onQuickChangeStatus,
+  onUpdateRecord,
+  onDeleteRecord,
+  onRequestConfirm,
   onOpenGarita,
 }) => {
   const [mode, setMode] = useState<'ingreso_manana' | 'salida_bus'>('ingreso_manana');
@@ -148,6 +167,19 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
   } | null>(null);
   const [manualFullName, setManualFullName] = useState('');
   const [manualStatus, setManualStatus] = useState<'NUEVO' | 'LABORANDO'>('NUEVO');
+
+  // Panel directo de "Agregar Pasajero Manual" y edición rápida de últimos escaneos
+  const [showDirectManualForm, setShowDirectManualForm] = useState(false);
+  const [directManualDni, setDirectManualDni] = useState('');
+  const [directManualName, setDirectManualName] = useState('');
+  const [directManualStatus, setDirectManualStatus] = useState<'NUEVO' | 'LABORANDO'>('LABORANDO');
+  const [directManualNote, setDirectManualNote] = useState('');
+  const [editingRecent, setEditingRecent] = useState<DailyRecord | null>(null);
+  const [editRecentName, setEditRecentName] = useState('');
+  const [editRecentStatus, setEditRecentStatus] = useState<'NUEVO' | 'LABORANDO'>('LABORANDO');
+  const [editRecentMode, setEditRecentMode] = useState<'ingreso_manana' | 'salida_bus'>('ingreso_manana');
+  const [editRecentNote, setEditRecentNote] = useState('');
+  const [savingRecentEdit, setSavingRecentEdit] = useState(false);
 
   const inputRef = useRef<HTMLInputElement | null>(null);
   const inFlightScanKeyRef = useRef<string | null>(null);
@@ -675,6 +707,59 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
     });
   };
 
+  const handleDirectManualDniChange = async (raw: string) => {
+    const clean = raw.replace(/\D/g, '').slice(0, 8);
+    setDirectManualDni(clean);
+    if (clean.length === 8) {
+      const fromRoster = roster.find((m) => m.dni === clean);
+      if (fromRoster) {
+        setDirectManualName(fromRoster.fullName);
+        setDirectManualStatus(fromRoster.status === 'NUEVO' ? 'NUEVO' : 'LABORANDO');
+        return;
+      }
+      const cached = await getCachedDniLocal(clean).catch(() => undefined);
+      if (cached?.fullName) {
+        setDirectManualName(cached.fullName);
+      }
+    }
+  };
+
+  const handleDirectManualSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanDni = directManualDni.trim();
+    const cleanName = directManualName.replace(/\s+/g, ' ').trim().toUpperCase();
+    if (!/^\d{8}$/.test(cleanDni) || cleanName.length < 4) return;
+    await handleScanOrSubmit(cleanDni, {
+      mode,
+      status: directManualStatus,
+      fullName: cleanName,
+      note: directManualNote.trim() || 'Agregado manualmente',
+    });
+    setDirectManualDni('');
+    setDirectManualName('');
+    setDirectManualNote('');
+    setShowDirectManualForm(false);
+  };
+
+  const handleSaveRecentEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingRecent || !onUpdateRecord) return;
+    const cleanName = editRecentName.replace(/\s+/g, ' ').trim().toUpperCase();
+    if (cleanName.length < 3) return;
+    setSavingRecentEdit(true);
+    try {
+      await onUpdateRecord(editingRecent.id, {
+        fullName: cleanName,
+        workerStatus: editRecentStatus,
+        mode: editRecentMode,
+        supervisorNote: editRecentNote.trim(),
+      });
+      setEditingRecent(null);
+    } finally {
+      setSavingRecentEdit(false);
+    }
+  };
+
   const bannerStyles = useMemo(() => {
     if (!banner) return null;
     switch (banner.status) {
@@ -718,7 +803,7 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
     <div className="space-y-4 min-w-0 overflow-hidden">
       {/* Hero Card diferenciada: Cabina de Chofer (Ámbar) vs Gestión Empresarial (Esmeralda/Obsidiana) */}
       <div
-        className={`rounded-2xl border p-4 sm:p-5 text-white shadow-xl space-y-3 overflow-hidden min-w-0 backdrop-blur-md ${
+        className={`rounded-2xl border p-4 sm:p-5 text-white shadow-xl space-y-3 overflow-hidden min-w-0 md:backdrop-blur-md ${
           isDriverView
             ? 'border-amber-500/45 bg-gradient-to-br from-zinc-950 via-[#1c160b] to-black'
             : 'border-emerald-500/35 bg-gradient-to-br from-zinc-950 via-[#0d1915] to-black'
@@ -727,11 +812,7 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 min-w-0">
           <div className="flex items-center gap-3 min-w-0 flex-1">
             {!isDriverView && (
-              <img
-                src="/kronos-icon-192.png"
-                alt="KRONOS"
-                className="h-11 w-11 shrink-0 rounded-xl border border-emerald-500/50 bg-zinc-900 object-cover shadow-xs"
-              />
+              <KronosLogoMark className="h-11 w-11 rounded-xl border border-emerald-500/50 bg-zinc-900 shadow-xs" />
             )}
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-x-2 gap-y-1 min-w-0">
@@ -1261,18 +1342,97 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
             </div>
 
             {/* Leyenda compacta en 1 línea (sin botón de cesado) */}
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-2 border-t border-zinc-100 text-[10px] font-semibold text-zinc-600">
-              <span className="inline-flex items-center gap-1">
-                <span className="h-2 w-2 rounded-full bg-emerald-600" /> Trabajando
-              </span>
-              <span className="inline-flex items-center gap-1">
-                <span className="h-2 w-2 rounded-full bg-amber-400" /> Nuevo (1.ª vez o +5 días)
-              </span>
-              <span className="inline-flex items-center gap-1">
-                <span className="h-2 w-2 rounded-full bg-red-600" /> Ajeno (Alerta Roja)
-              </span>
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-zinc-100">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] font-semibold text-zinc-600">
+                <span className="inline-flex items-center gap-1">
+                  <span className="h-2 w-2 rounded-full bg-emerald-600" /> Trabajando
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <span className="h-2 w-2 rounded-full bg-amber-400" /> Nuevo (1.ª vez o +5 días)
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <span className="h-2 w-2 rounded-full bg-red-600" /> Ajeno (Alerta Roja)
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowDirectManualForm((v) => !v)}
+                className="inline-flex items-center gap-1 rounded-lg border border-emerald-600/30 bg-emerald-50 px-2.5 py-1 text-[11px] font-extrabold text-emerald-800 hover:bg-emerald-100"
+              >
+                <UserPlus className="h-3.5 w-3.5" />
+                <span>{showDirectManualForm ? 'Cerrar Manual' : 'Agregar Manual'}</span>
+              </button>
             </div>
           </form>
+
+          {showDirectManualForm && (
+            <form
+              onSubmit={handleDirectManualSubmit}
+              className="rounded-2xl border-2 border-emerald-500 bg-emerald-50/80 p-3.5 space-y-2.5 shadow-xs"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <h4 className="text-xs font-extrabold text-slate-900">
+                  Agregar Pasajero Manual al Bus ({activeBus.plate} · Viaje {activeTripNumber})
+                </h4>
+                <button
+                  type="button"
+                  onClick={() => setShowDirectManualForm(false)}
+                  className="rounded p-1 text-slate-500 hover:bg-white hover:text-slate-900"
+                  aria-label="Cerrar"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={8}
+                  required
+                  value={directManualDni}
+                  onChange={(e) => {
+                    void handleDirectManualDniChange(e.target.value);
+                  }}
+                  placeholder="DNI 8 dígitos"
+                  className="min-h-[40px] w-full rounded-xl border border-slate-300 bg-white px-3 font-mono text-sm text-slate-900 focus:border-emerald-600 focus:outline-none"
+                />
+                <select
+                  value={directManualStatus}
+                  onChange={(e) =>
+                    setDirectManualStatus(e.target.value as 'NUEVO' | 'LABORANDO')
+                  }
+                  className="min-h-[40px] w-full rounded-xl border border-slate-300 bg-white px-2.5 text-xs font-bold text-slate-900 focus:border-emerald-600 focus:outline-none"
+                >
+                  <option value="LABORANDO">Trabajando (Verde)</option>
+                  <option value="NUEVO">Nuevo (Amarillo)</option>
+                </select>
+              </div>
+              <input
+                type="text"
+                required
+                value={directManualName}
+                onChange={(e) => setDirectManualName(e.target.value)}
+                placeholder="Apellidos y Nombres Completos"
+                className="min-h-[40px] w-full rounded-xl border border-slate-300 bg-white px-3 text-sm uppercase text-slate-900 focus:border-emerald-600 focus:outline-none"
+              />
+              <input
+                type="text"
+                maxLength={100}
+                value={directManualNote}
+                onChange={(e) => setDirectManualNote(e.target.value)}
+                placeholder="Nota / Paradero (opcional)"
+                className="min-h-[38px] w-full rounded-xl border border-slate-300 bg-white px-3 text-xs text-slate-900 focus:border-emerald-600 focus:outline-none"
+              />
+              <button
+                type="submit"
+                disabled={isLookingUp}
+                className="min-h-[42px] w-full inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-extrabold text-white hover:bg-emerald-700 disabled:opacity-50"
+              >
+                <Check className="h-4 w-4" />
+                <span>Guardar y Subir al Bus</span>
+              </button>
+            </form>
+          )}
 
           {/* Resumen compacto del día por Bus y Viaje */}
           <div className="rounded-2xl border border-zinc-300/80 bg-white/95 p-3.5 shadow-xs space-y-2.5">
@@ -1393,7 +1553,7 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-2 shrink-0">
+                  <div className="flex items-center gap-1.5 shrink-0">
                     {canQuickAdjustStatus &&
                       (rec.workerStatus === 'NUEVO' || rec.workerStatus === 'LABORANDO') && (
                       <button
@@ -1405,13 +1565,47 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
                             rec.workerStatus === 'NUEVO' ? 'LABORANDO' : 'NUEVO'
                           )
                         }
-                        className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-bold text-slate-700 hover:bg-slate-100"
+                        className="rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] font-bold text-slate-700 hover:bg-slate-100"
                         title="Cambiar manualmente entre Nuevo y Trabajando"
                       >
-                        {rec.workerStatus === 'NUEVO' ? 'Pasar a Trabajando' : 'Pasar a Nuevo'}
+                        {rec.workerStatus === 'NUEVO' ? 'Trabajando' : 'Nuevo'}
                       </button>
                     )}
-                    <div className="text-right">
+                    {onUpdateRecord && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingRecent(rec);
+                          setEditRecentName(rec.fullName);
+                          setEditRecentStatus(rec.workerStatus === 'NUEVO' ? 'NUEVO' : 'LABORANDO');
+                          setEditRecentMode(rec.mode === 'salida_bus' ? 'salida_bus' : 'ingreso_manana');
+                          setEditRecentNote(rec.supervisorNote || '');
+                        }}
+                        className="inline-flex min-h-[32px] min-w-[32px] items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-blue-50 hover:text-blue-700"
+                        title="Editar pasajero"
+                      >
+                        <Edit3 className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                    {onDeleteRecord && onRequestConfirm && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onRequestConfirm({
+                            title: 'Quitar pasajero del viaje',
+                            description: `¿Seguro que deseas quitar a ${rec.fullName} (DNI ${rec.dni}) de este viaje?`,
+                            confirmLabel: 'Quitar',
+                            destructive: true,
+                            onConfirm: () => onDeleteRecord(rec.id),
+                          })
+                        }
+                        className="inline-flex min-h-[32px] min-w-[32px] items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 hover:bg-red-50 hover:text-red-600"
+                        title="Quitar pasajero"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                    <div className="text-right pl-1">
                       <div className="font-mono text-xs font-semibold tabular-nums text-slate-700">
                         {rec.time}
                       </div>
@@ -1428,6 +1622,103 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
           </div>
         )}
       </div>
+
+      {/* Modal rápido de edición de pasajero en Últimos Escaneos */}
+      {editingRecent && (
+        <div
+          className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/75 p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <form
+            onSubmit={handleSaveRecentEdit}
+            className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl space-y-3.5"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <h3 className="text-base font-extrabold text-slate-900">
+                  Editar Pasajero
+                </h3>
+                <p className="text-xs font-mono text-slate-500">
+                  DNI {editingRecent.dni} · {editingRecent.plate}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingRecent(null)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-800"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <label className="block">
+              <span className="text-xs font-bold text-slate-700">Apellidos y Nombres</span>
+              <input
+                type="text"
+                required
+                value={editRecentName}
+                onChange={(e) => setEditRecentName(e.target.value)}
+                className="mt-1 min-h-[42px] w-full rounded-xl border border-slate-300 px-3 text-sm uppercase text-slate-900 focus:border-blue-600 focus:outline-none"
+              />
+            </label>
+            <div className="grid grid-cols-2 gap-2.5">
+              <label className="block">
+                <span className="text-xs font-bold text-slate-700">Modo</span>
+                <select
+                  value={editRecentMode}
+                  onChange={(e) =>
+                    setEditRecentMode(e.target.value as 'ingreso_manana' | 'salida_bus')
+                  }
+                  className="mt-1 min-h-[40px] w-full rounded-xl border border-slate-300 bg-white px-2.5 text-xs font-bold text-slate-900 focus:border-blue-600 focus:outline-none"
+                >
+                  <option value="ingreso_manana">Ingreso (Subida)</option>
+                  <option value="salida_bus">Salida Bus</option>
+                </select>
+              </label>
+              <label className="block">
+                <span className="text-xs font-bold text-slate-700">Estado</span>
+                <select
+                  value={editRecentStatus}
+                  onChange={(e) =>
+                    setEditRecentStatus(e.target.value as 'NUEVO' | 'LABORANDO')
+                  }
+                  className="mt-1 min-h-[40px] w-full rounded-xl border border-slate-300 bg-white px-2.5 text-xs font-bold text-slate-900 focus:border-blue-600 focus:outline-none"
+                >
+                  <option value="LABORANDO">Trabajando</option>
+                  <option value="NUEVO">Nuevo</option>
+                </select>
+              </label>
+            </div>
+            <label className="block">
+              <span className="text-xs font-bold text-slate-700">Nota / Paradero (opcional)</span>
+              <input
+                type="text"
+                maxLength={140}
+                value={editRecentNote}
+                onChange={(e) => setEditRecentNote(e.target.value)}
+                className="mt-1 min-h-[40px] w-full rounded-xl border border-slate-300 px-3 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
+              />
+            </label>
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setEditingRecent(null)}
+                className="min-h-[40px] rounded-xl border border-slate-300 bg-white px-4 text-xs font-bold text-slate-700 hover:bg-slate-50"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                disabled={savingRecentEdit}
+                className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl bg-blue-700 px-4 text-xs font-extrabold text-white hover:bg-blue-800 disabled:opacity-60"
+              >
+                <Check className="h-4 w-4" />
+                <span>{savingRecentEdit ? 'Guardando...' : 'Guardar'}</span>
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
 
       {/* Trueno Rojo en Toda la Pantalla para Pasajero No Correspondiente / Cesado */}
       <ThunderAlertOverlay

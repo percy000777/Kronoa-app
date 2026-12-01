@@ -158,15 +158,15 @@ export const SupportBotDrawer: React.FC<SupportBotDrawerProps> = ({
           type="button"
           onClick={() => setOpen(true)}
           aria-label="Abrir Bot de Soporte KRONOS"
-          className="no-print fixed bottom-20 right-3 md:bottom-5 md:right-5 z-40 inline-flex min-h-[44px] items-center gap-2 rounded-2xl border border-zinc-600/80 bg-zinc-950/95 px-3.5 py-2 text-xs font-extrabold text-zinc-100 shadow-2xl backdrop-blur-md hover:bg-zinc-900 active:scale-[0.98] transition-all"
+          className="no-print fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom,0px))] right-3 md:bottom-5 md:right-5 z-30 inline-flex min-h-[42px] items-center gap-2 rounded-2xl border border-zinc-600/80 bg-zinc-950 px-3.5 py-2 text-xs font-extrabold text-zinc-100 shadow-2xl hover:bg-zinc-900 active:scale-[0.98] transition-all touch-manipulation"
         >
-          <Bot className="h-4 w-4 text-zinc-200 shrink-0" />
+          <Bot className="h-4 w-4 text-zinc-200 shrink-0 pointer-events-none" />
           <span>Soporte KRONOS</span>
         </button>
       )}
 
       {open && (
-        <div className="no-print fixed bottom-20 right-3 left-3 sm:left-auto sm:w-[370px] md:bottom-5 md:right-5 z-50 flex max-h-[72vh] flex-col overflow-hidden rounded-2xl border border-zinc-700 bg-zinc-950 text-zinc-100 shadow-2xl">
+        <div className="no-print fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom,0px))] right-3 left-3 sm:left-auto sm:w-[370px] md:bottom-5 md:right-5 z-50 flex max-h-[70vh] flex-col overflow-hidden rounded-2xl border border-zinc-700 bg-zinc-950 text-zinc-100 shadow-2xl">
           <div className="flex items-center justify-between gap-2 border-b border-zinc-800 bg-zinc-900 px-4 py-3">
             <div className="flex items-center gap-2.5 min-w-0">
               <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-zinc-800 border border-zinc-700 shrink-0">

@@ -258,6 +258,7 @@ export interface GaritaReturnReceipt {
   returnedAt: string;
   notes?: string;
   photoDataUrl?: string;
+  sealFileName?: string;
 }
 
 export interface GaritaSignatures {

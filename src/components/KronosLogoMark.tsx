@@ -2,25 +2,25 @@ import React, {useId} from 'react';
 
 interface KronosLogoMarkProps {
   className?: string;
-  label?: string;
+  title?: string;
 }
 
 export const KronosLogoMark: React.FC<KronosLogoMarkProps> = ({
-  className = 'h-8 w-8',
-  label = 'KRONOS',
+  className = 'h-9 w-9 rounded-xl',
+  title = 'KRONOS',
 }) => {
-  const uid = useId().replace(/:/g, '_');
-  const bgId = `kBg_${uid}`;
-  const neonId = `kNeon_${uid}`;
-  const chromeId = `kChrome_${uid}`;
+  const uid = useId().replace(/:/g, '');
+  const bgId = `kronosBg_${uid}`;
+  const neonId = `kronosNeon_${uid}`;
+  const chromeId = `kronosChrome_${uid}`;
 
   return (
     <svg
       xmlns="http://www.w3.org/2000/svg"
       viewBox="0 0 512 512"
       role="img"
-      aria-label={label}
-      className={className}
+      aria-label={title}
+      className={`pointer-events-none shrink-0 select-none ${className}`}
     >
       <defs>
         <radialGradient id={bgId} cx="50%" cy="40%" r="70%">
@@ -53,15 +53,15 @@ export const KronosLogoMark: React.FC<KronosLogoMarkProps> = ({
         points="256,78 410,167 410,345 256,434 102,345 102,167"
         fill="none"
         stroke="#22d3ee"
-        strokeWidth="3"
-        opacity="0.4"
+        strokeWidth="2.5"
+        opacity="0.45"
       />
 
       <path
         d="M 142 308 A 132 132 0 1 1 352 152"
         fill="none"
         stroke={`url(#${neonId})`}
-        strokeWidth="10"
+        strokeWidth="9"
         strokeLinecap="round"
         opacity="0.85"
       />
@@ -73,11 +73,11 @@ export const KronosLogoMark: React.FC<KronosLogoMarkProps> = ({
 
       <text
         x="256"
-        y="386"
+        y="382"
         textAnchor="middle"
         fontFamily="Arial, Helvetica, sans-serif"
         fontWeight="800"
-        fontSize="40"
+        fontSize="38"
         letterSpacing="8"
         fill="#6ee7b7"
       >

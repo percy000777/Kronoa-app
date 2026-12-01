@@ -9,8 +9,20 @@ export const CURRENT_APP_VERSION =
 export const CURRENT_BUILD_ID =
   typeof __KRONOS_BUILD_ID__ !== 'undefined' ? __KRONOS_BUILD_ID__ : 'dev';
 
-const DEFAULT_APK_DOWNLOAD_URL =
-  'https://github.com/percy000777/Kronoa-app/releases/latest/download/KRONOS-Android.apk';
+export function resolveDirectApkUrl(rawUrl?: string): string {
+  const clean = (rawUrl || '').trim();
+  if (isNativeCapacitorApp()) {
+    const base = getBackendBaseUrl() || DEFAULT_APK_BACKEND_URL;
+    if (clean && /^https?:\/\//i.test(clean)) return clean;
+    return `${base}/download/KRONOS-Android.apk`;
+  }
+  if (clean && (clean.startsWith('/download/') || clean.includes('/download/'))) {
+    return clean;
+  }
+  return '/download/KRONOS-Android.apk';
+}
+
+const DEFAULT_APK_DOWNLOAD_URL = '/download/KRONOS-Android.apk';
 
 export interface AppUpdateState {
   currentVersion: string;
@@ -216,10 +228,7 @@ export async function checkForAppUpdate(options?: {forceReloadIfNew?: boolean}):
 
       const remoteVersion = String(remote.version || remote.appVersion || '').trim() || null;
       const remoteBuildId = String(remote.buildId || '').trim() || null;
-      const apkDownloadUrl =
-        remote.apkDownloadUrl && remote.apkDownloadUrl.includes('/releases/')
-          ? remote.apkDownloadUrl.trim()
-          : DEFAULT_APK_DOWNLOAD_URL;
+      const apkDownloadUrl = resolveDirectApkUrl(remote.apkDownloadUrl);
 
       const isDifferentBuild =
         Boolean(remoteBuildId) &&

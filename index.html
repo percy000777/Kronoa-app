@@ -20,12 +20,12 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="KRONOS" />
-    <link rel="icon" href="/favicon.ico" sizes="any" />
-    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
-    <link rel="shortcut icon" type="image/png" href="/kronos-icon-192.png" />
-    <link rel="icon" type="image/png" sizes="192x192" href="/kronos-icon-192.png" />
-    <link rel="icon" type="image/png" sizes="512x512" href="/kronos-icon-512.png" />
-    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+    <link rel="icon" href="./favicon.ico" sizes="any" />
+    <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png" />
+    <link rel="shortcut icon" type="image/png" href="./kronos-icon-192.png" />
+    <link rel="icon" type="image/png" sizes="192x192" href="./kronos-icon-192.png" />
+    <link rel="icon" type="image/png" sizes="512x512" href="./kronos-icon-512.png" />
+    <link rel="icon" type="image/svg+xml" href="./icon.svg" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
@@ -101,13 +101,27 @@
       <div
         style="min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;font-family:system-ui,-apple-system,sans-serif;background:radial-gradient(circle at 50% 35%, #27272a 0%, #09090b 75%);color:#f4f4f5;padding:24px;text-align:center;"
       >
-        <img
-          src="/kronos-icon-192.png"
-          alt="KRONOS"
+        <svg
+          xmlns="http://www.w3.org/2000/svg"
+          viewBox="0 0 512 512"
           width="88"
           height="88"
-          style="border-radius:22px;box-shadow:0 12px 34px rgba(0,0,0,0.65);border:1px solid rgba(255,255,255,0.16);"
-        />
+          aria-label="KRONOS"
+          style="border-radius:22px;box-shadow:0 12px 34px rgba(0,0,0,0.65);border:1px solid rgba(255,255,255,0.16);display:block;"
+        >
+          <defs>
+            <linearGradient id="bootNeon" x1="0%" y1="0%" x2="100%" y2="100%">
+              <stop offset="0%" stop-color="#6ee7b7"/>
+              <stop offset="50%" stop-color="#10b981"/>
+              <stop offset="100%" stop-color="#22d3ee"/>
+            </linearGradient>
+          </defs>
+          <rect width="512" height="512" rx="112" fill="#0a0f17"/>
+          <polygon points="256,56 429,156 429,356 256,456 83,356 83,156" fill="#0b121c" stroke="url(#bootNeon)" stroke-width="12" stroke-linejoin="round"/>
+          <rect x="184" y="146" width="38" height="168" rx="8" fill="#f8fafc" stroke="url(#bootNeon)" stroke-width="3"/>
+          <polygon points="232,230 314,146 362,146 270,232 364,314 314,314 232,238" fill="#f8fafc" stroke="url(#bootNeon)" stroke-width="3"/>
+          <text x="256" y="382" text-anchor="middle" font-family="Arial,Helvetica,sans-serif" font-weight="800" font-size="38" letter-spacing="8" fill="#6ee7b7">KRONOS</text>
+        </svg>
         <div style="font-size:22px;font-weight:800;letter-spacing:0.12em;">KRONOS</div>
         <div style="font-size:13px;color:#a1a1aa;">Iniciando plataforma de flotas...</div>
         <button

@@ -5,6 +5,8 @@ import express from 'express';
 import fs from 'fs';
 import http from 'http';
 import path from 'path';
+import {Readable} from 'stream';
+import type {ReadableStream as NodeWebReadableStream} from 'stream/web';
 import {fileURLToPath} from 'url';
 
 const __filename =
@@ -402,7 +404,16 @@ function writeIntegrations(store: IntegrationsStore) {
 
 async function startServer() {
   const app = express();
-  app.use(compression());
+  app.use(
+    compression({
+      filter: (req, res) => {
+        if (req.path.startsWith('/download/') || /\.(?:apk|exe)$/i.test(req.path)) {
+          return false;
+        }
+        return compression.filter(req, res);
+      },
+    })
+  );
   app.use(express.json({limit: '8mb'}));
 
   // CORS for Capacitor Android/iOS APK, Firebase Hosting, Render, and Web origins
@@ -562,8 +573,119 @@ async function startServer() {
       sharedAppUrl,
       customPublicUrl: customDomainRaw,
       aiStudioUrl,
-      apkDownloadUrl: 'https://github.com/percy000777/Kronoa-app/releases/latest/download/KRONOS-Android.apk',
+      apkDownloadUrl: '/download/KRONOS-Android.apk',
       isRenderHosted: Boolean(process.env.RENDER_EXTERNAL_URL || process.env.RENDER),
+    });
+  });
+
+  const APK_UPSTREAM_URL =
+    'https://github.com/percy000777/Kronoa-app/releases/latest/download/KRONOS-Android.apk';
+  const EXE_UPSTREAM_URL =
+    'https://github.com/percy000777/Kronoa-app/releases/latest/download/KRONOS-Windows-Setup.exe';
+
+  const streamDirectInstaller = async (
+    req: express.Request,
+    res: express.Response,
+    opts: {
+      filename: string;
+      contentType: string;
+      localCandidates: string[];
+      upstreamUrl: string;
+    }
+  ) => {
+    for (const candidate of opts.localCandidates) {
+      if (fs.existsSync(candidate)) {
+        const stat = fs.statSync(candidate);
+        res.setHeader('Content-Type', opts.contentType);
+        res.setHeader('Content-Disposition', `attachment; filename="${opts.filename}"`);
+        res.setHeader('Content-Length', String(stat.size));
+        res.setHeader('Accept-Ranges', 'bytes');
+        res.setHeader('Cache-Control', 'no-store');
+        res.setHeader('X-Content-Type-Options', 'nosniff');
+        const stream = fs.createReadStream(candidate);
+        req.on('close', () => stream.destroy());
+        stream.pipe(res);
+        return;
+      }
+    }
+
+    try {
+      const upstreamHeaders: Record<string, string> = {
+        'User-Agent': 'KRONOS-Flotas-Downloader/1.0',
+      };
+      if (typeof req.headers.range === 'string' && req.headers.range.trim()) {
+        upstreamHeaders.Range = req.headers.range;
+      }
+      const upstreamRes = await fetch(opts.upstreamUrl, {
+        headers: upstreamHeaders,
+        redirect: 'follow',
+        signal: AbortSignal.timeout(45000),
+      });
+
+      if (!upstreamRes.ok || !upstreamRes.body) {
+        res.redirect(302, opts.upstreamUrl);
+        return;
+      }
+
+      res.status(upstreamRes.status);
+      res.setHeader('Content-Type', opts.contentType);
+      res.setHeader('Content-Disposition', `attachment; filename="${opts.filename}"`);
+      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+
+      const len = upstreamRes.headers.get('content-length');
+      if (len) res.setHeader('Content-Length', len);
+      const contentRange = upstreamRes.headers.get('content-range');
+      if (contentRange) res.setHeader('Content-Range', contentRange);
+      const acceptRanges = upstreamRes.headers.get('accept-ranges');
+      res.setHeader('Accept-Ranges', acceptRanges || 'bytes');
+
+      const nodeStream = Readable.fromWeb(
+        upstreamRes.body as unknown as NodeWebReadableStream
+      );
+      req.on('close', () => {
+        nodeStream.destroy();
+      });
+      nodeStream.on('error', () => {
+        if (!res.headersSent) {
+          res.redirect(302, opts.upstreamUrl);
+        } else {
+          res.end();
+        }
+      });
+      nodeStream.pipe(res);
+    } catch {
+      if (!res.headersSent) {
+        res.redirect(302, opts.upstreamUrl);
+      } else {
+        res.end();
+      }
+    }
+  };
+
+  app.get(['/download/KRONOS-Android.apk', '/KRONOS-Android.apk'], async (req, res) => {
+    await streamDirectInstaller(req, res, {
+      filename: 'KRONOS-Android.apk',
+      contentType: 'application/vnd.android.package-archive',
+      localCandidates: [
+        path.resolve(__dirname, 'public', 'KRONOS-Android.apk'),
+        path.resolve(__dirname, 'public', 'downloads', 'KRONOS-Android.apk'),
+        path.resolve(__dirname, 'dist', 'KRONOS-Android.apk'),
+      ],
+      upstreamUrl: APK_UPSTREAM_URL,
+    });
+  });
+
+  app.get(['/download/KRONOS-Windows-Setup.exe', '/KRONOS-Windows-Setup.exe'], async (req, res) => {
+    await streamDirectInstaller(req, res, {
+      filename: 'KRONOS-Windows-Setup.exe',
+      contentType: 'application/vnd.microsoft.portable-executable',
+      localCandidates: [
+        path.resolve(__dirname, 'public', 'KRONOS-Windows-Setup.exe'),
+        path.resolve(__dirname, 'public', 'downloads', 'KRONOS-Windows-Setup.exe'),
+        path.resolve(__dirname, 'dist', 'KRONOS-Windows-Setup.exe'),
+      ],
+      upstreamUrl: EXE_UPSTREAM_URL,
     });
   });
 

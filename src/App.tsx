@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import {BusModal} from './components/BusModal';
 import {ConfirmationModal} from './components/ConfirmationModal';
+import {KronosLogoMark} from './components/KronosLogoMark';
 import {LegalModal, type LegalTab} from './components/LegalModal';
 import {PWAInstallButton} from './components/PWAInstallButton';
 import {SupportBotDrawer} from './components/SupportBotDrawer';
@@ -29,9 +30,11 @@ import {usePWAInstall} from './hooks/usePWAInstall';
 import {
   CURRENT_APP_VERSION,
   getAppUpdateState,
+  resolveDirectApkUrl,
   subscribeAppUpdates,
   type AppUpdateState,
 } from './services/appUpdater';
+import {saveDniEverywhere} from './services/dniResolver';
 import {
   DEFAULT_APK_BACKEND_URL,
   apiUrl,
@@ -1814,6 +1817,92 @@ export default function App() {
     );
   };
 
+  const handleUpdateRecord = async (
+    recordId: string,
+    updates: {
+      fullName: string;
+      workerStatus: 'NUEVO' | 'LABORANDO';
+      mode: 'ingreso_manana' | 'salida_bus';
+      supervisorNote?: string;
+    }
+  ) => {
+    if (!canEditRecordsInApp) {
+      showToast('Inicia sesión para editar registros existentes.', 'err');
+      return;
+    }
+    const targetRecord = records.find((r) => r.id === recordId);
+    if (!targetRecord) return;
+
+    const cleanName =
+      updates.fullName.replace(/\s+/g, ' ').trim().toUpperCase() || targetRecord.fullName;
+    const cleanNote = (updates.supervisorNote ?? '').trim();
+
+    const updatedRecord: DailyRecord = {
+      ...targetRecord,
+      fullName: cleanName,
+      workerStatus: updates.workerStatus,
+      mode: updates.mode,
+      supervisorNote: cleanNote,
+      syncedToCloud: false,
+    };
+    await putDailyRecordLocal(updatedRecord);
+    setRecords((prev) => prev.map((r) => (r.id === recordId ? updatedRecord : r)));
+
+    await saveDniEverywhere(
+      {
+        dni: updatedRecord.dni,
+        nombres: cleanName,
+        apellidoPaterno: '',
+        apellidoMaterno: '',
+        fullName: cleanName,
+        source: 'manual',
+        cachedAt: new Date().toISOString(),
+      },
+      isOnline
+    ).catch(() => {});
+
+    const existingMember = roster.find((m) => m.dni === updatedRecord.dni);
+    if (existingMember) {
+      const updatedMember: RosterMember = {
+        ...existingMember,
+        fullName: cleanName,
+        status: updates.workerStatus,
+        lastSeenAt: existingMember.lastSeenAt || updatedRecord.date || todayStr,
+      };
+      await putRosterMemberLocal(updatedMember);
+      setRoster((prev) => prev.map((m) => (m.dni === updatedRecord.dni ? updatedMember : m)));
+    } else {
+      const createdMember: RosterMember = {
+        dni: updatedRecord.dni,
+        fullName: cleanName,
+        status: updates.workerStatus,
+        route: updatedRecord.route || activeBus.route,
+        company: updatedRecord.company || activeBus.clientCompany,
+        firstSeenAt: updatedRecord.date || todayStr,
+        lastSeenAt: updatedRecord.date || todayStr,
+        source: 'manual',
+      };
+      await putRosterMemberLocal(createdMember);
+      setRoster((prev) => [createdMember, ...prev]);
+    }
+
+    if (user && isOnline && !isLicenseBlocked) {
+      try {
+        const targetBus = resolveBusForRecord(updatedRecord, buses) || activeBus;
+        const actorEmail = (user.email || '').toLowerCase();
+        const allowed = buildRecordAllowedEmails(updatedRecord, targetBus, [], actorEmail);
+        await pushDailyRecordToFirestore(updatedRecord, user.uid, allowed);
+        const syncedRecord: DailyRecord = {...updatedRecord, syncedToCloud: true};
+        await putDailyRecordLocal(syncedRecord);
+        setRecords((prev) => prev.map((r) => (r.id === recordId ? syncedRecord : r)));
+      } catch {
+        // Queda en cola para sincronizar apenas vuelva señal
+      }
+    }
+
+    showToast(`Pasajero actualizado: ${cleanName}`, 'ok');
+  };
+
   const handleDeleteRecord = async (id: string) => {
     if (!canEditRecordsInApp) {
       showToast('Inicia sesión para eliminar registros.', 'err');
@@ -1921,7 +2010,7 @@ export default function App() {
         id: 'empresas',
         label: 'Panel Creador',
         mobileLabel: 'Creador',
-        icon: <Building2 className="h-5 w-5" />,
+        icon: <Building2 className="h-5 w-5 shrink-0 pointer-events-none" />,
       });
     }
 
@@ -1930,7 +2019,7 @@ export default function App() {
         id: 'registro',
         label: isDriverNav ? 'Escanear' : 'Registro',
         mobileLabel: isDriverNav ? 'Escanear' : 'Registro',
-        icon: <QrCode className="h-5 w-5" />,
+        icon: <QrCode className="h-5 w-5 shrink-0 pointer-events-none" />,
       });
     }
     if (effectivePermissions.canViewControl) {
@@ -1938,7 +2027,7 @@ export default function App() {
         id: 'control',
         label: 'Control',
         mobileLabel: 'Control',
-        icon: <ClipboardList className="h-5 w-5" />,
+        icon: <ClipboardList className="h-5 w-5 shrink-0 pointer-events-none" />,
       });
     }
     if (effectivePermissions.canExportGarita) {
@@ -1946,7 +2035,7 @@ export default function App() {
         id: 'garita',
         label: 'Garita',
         mobileLabel: 'Garita',
-        icon: <FileText className="h-5 w-5" />,
+        icon: <FileText className="h-5 w-5 shrink-0 pointer-events-none" />,
       });
     }
     if (effectivePermissions.canSendWhatsapp) {
@@ -1954,7 +2043,7 @@ export default function App() {
         id: 'whatsapp',
         label: 'WhatsApp',
         mobileLabel: 'WhatsApp',
-        icon: <MessageCircle className="h-5 w-5" />,
+        icon: <MessageCircle className="h-5 w-5 shrink-0 pointer-events-none" />,
       });
     }
 
@@ -1963,14 +2052,14 @@ export default function App() {
         id: 'plan',
         label: 'Renovar Licencia',
         mobileLabel: 'Renovar',
-        icon: <Clock className="h-5 w-5" />,
+        icon: <Clock className="h-5 w-5 shrink-0 pointer-events-none" />,
       });
     } else if (isCreator) {
       items.push({
         id: 'config',
         label: 'Ajustes',
         mobileLabel: 'Ajustes',
-        icon: <Settings className="h-5 w-5" />,
+        icon: <Settings className="h-5 w-5 shrink-0 pointer-events-none" />,
       });
     }
     return items;
@@ -1995,13 +2084,13 @@ export default function App() {
   const isBlocked = isUnauthenticated || isWaitingAuth || isLicenseBlocked;
 
   return (
-    <div className="min-h-screen w-full max-w-full overflow-x-hidden kronos-canvas text-zinc-900 pb-28 md:pb-10">
+    <div className="min-h-screen w-full max-w-full overflow-x-clip kronos-canvas text-zinc-900 pb-28 md:pb-10">
       {/* Top Bar: identidad visual diferenciada por rol (Creador / Chofer) */}
       <header
-        className={`no-print sticky top-0 z-30 border-b text-white backdrop-blur-md pt-safe shadow-md ${
+        className={`no-print sticky top-0 z-40 border-b text-white md:backdrop-blur-md pt-safe shadow-md ${
           !isBlocked && effectiveRole === 'chofer'
-            ? 'border-amber-500/40 bg-[#14110a]/95'
-            : 'border-zinc-800/90 bg-zinc-950/92'
+            ? 'border-amber-500/40 bg-[#14110a]'
+            : 'border-zinc-800/90 bg-zinc-950'
         }`}
       >
         <div className="mx-auto flex max-w-7xl items-center justify-between gap-2 sm:gap-4 px-2.5 sm:px-6 py-2.5 min-w-0">
@@ -2011,13 +2100,9 @@ export default function App() {
               e.preventDefault();
               if (navItems[0]) setActiveTab(navItems[0].id);
             }}
-            className="flex items-center gap-2 sm:gap-2.5 font-display text-base sm:text-lg font-extrabold tracking-tight text-white min-w-0 flex-1 md:flex-initial overflow-hidden"
+            className="flex items-center gap-2 sm:gap-2.5 font-display text-base sm:text-lg font-extrabold tracking-tight text-white min-w-0 flex-1 md:flex-initial overflow-hidden touch-manipulation"
           >
-            <img
-              src="/kronos-icon-192.png"
-              alt="Logo KRONOS"
-              className="h-8 w-8 sm:h-9 sm:w-9 rounded-xl border border-zinc-700/80 shadow-sm shrink-0"
-            />
+            <KronosLogoMark className="h-8 w-8 sm:h-9 sm:w-9 rounded-xl border border-zinc-700/80 shadow-sm" />
             <div className="flex items-center gap-1.5 min-w-0 overflow-hidden">
               <span className="tracking-wider shrink-0">KRONOS</span>
               {!isBlocked && (
@@ -2124,7 +2209,7 @@ export default function App() {
       </header>
 
            {/* Main Content Container */}
-      <main className="mx-auto w-full max-w-7xl overflow-x-hidden px-2.5 py-3 sm:px-6 sm:py-5 space-y-3 sm:space-y-4">
+      <main className="relative z-10 mx-auto w-full max-w-7xl overflow-x-clip px-2.5 py-3 sm:px-6 sm:py-5 space-y-3 sm:space-y-4">
         {appUpdateState.updatingNow && (
           <div className="no-print flex items-center justify-center gap-2 rounded-xl border border-emerald-500/40 bg-emerald-950/90 px-3.5 py-2 text-xs font-bold text-emerald-200 shadow-sm">
             <RefreshCw className="h-3.5 w-3.5 animate-spin shrink-0 text-emerald-400" />
@@ -2143,7 +2228,7 @@ export default function App() {
               </div>
             </div>
             <a
-              href={apkDownloadUrl || appUpdateState.apkDownloadUrl}
+              href={resolveDirectApkUrl(apkDownloadUrl || appUpdateState.apkDownloadUrl)}
               download="KRONOS-Android.apk"
               className="min-h-[36px] inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-3.5 py-1.5 text-xs font-extrabold text-zinc-950 hover:bg-emerald-400 transition-colors shrink-0"
             >
@@ -2162,12 +2247,8 @@ export default function App() {
         )}
         {isBlocked ? (
           isWaitingAuth ? (
-            <div className="mx-auto max-w-md rounded-2xl border border-zinc-800/90 bg-zinc-950/92 p-7 text-center text-white shadow-2xl backdrop-blur-md space-y-4 mt-8">
-              <img
-                src="/kronos-icon-192.png"
-                alt="KRONOS"
-                className="mx-auto h-20 w-20 rounded-2xl border border-zinc-700 shadow-lg"
-              />
+            <div className="mx-auto max-w-md rounded-2xl border border-zinc-800/90 bg-zinc-950 p-7 text-center text-white shadow-2xl space-y-4 mt-8">
+              <KronosLogoMark className="mx-auto h-20 w-20 rounded-2xl border border-zinc-700 shadow-lg" />
               <div className="flex items-center justify-center gap-2 text-sm font-bold text-zinc-200">
                 <RefreshCw className="h-4 w-4 animate-spin" />
                 <span>Verificando acceso autorizado KRONOS...</span>
@@ -2177,12 +2258,8 @@ export default function App() {
               </p>
             </div>
           ) : isUnauthenticated ? (
-            <div className="mx-auto max-w-md rounded-3xl border border-amber-500/45 bg-gradient-to-b from-[#1a150b]/95 to-zinc-950/95 p-6 sm:p-7 text-center text-white shadow-2xl backdrop-blur-md space-y-5 mt-6">
-              <img
-                src="/kronos-icon-192.png"
-                alt="KRONOS"
-                className="mx-auto h-24 w-24 rounded-2xl border border-amber-500/60 shadow-lg"
-              />
+            <div className="mx-auto max-w-md rounded-3xl border border-amber-500/45 bg-gradient-to-b from-[#1a150b] to-zinc-950 p-6 sm:p-7 text-center text-white shadow-2xl space-y-5 mt-6">
+              <KronosLogoMark className="mx-auto h-24 w-24 rounded-2xl border border-amber-500/60 shadow-lg" />
               <div>
                 <div className="inline-flex items-center rounded-md border border-emerald-400/50 bg-emerald-400/15 px-2.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-emerald-300 mb-2">
                   7 Días Gratis al Ingresar
@@ -2544,7 +2621,7 @@ export default function App() {
                       role={effectiveRole}
                       canManageBuses={canCreateBus}
                       canEditActiveBus={canEditBus(activeBus)}
-                      canQuickAdjustStatus={isCreator}
+                      canQuickAdjustStatus={Boolean(user)}
                       isSingleBusScoped={isSingleBusScoped}
                       busSelectionLocked={Boolean(
                         isSingleBusScoped &&
@@ -2574,13 +2651,16 @@ export default function App() {
                       isOnline={isOnline}
                       onRecordAdded={handleRecordAdded}
                       onQuickChangeStatus={handleQuickChangeStatus}
+                      onUpdateRecord={handleUpdateRecord}
+                      onDeleteRecord={handleDeleteRecord}
+                      onRequestConfirm={setPendingConfirm}
                       onOpenGarita={() =>
                         setActiveTab(effectivePermissions.canExportGarita ? 'garita' : 'control')
                       }
                     />
                   )}
 
-                                    {activeTab === 'control' && effectivePermissions.canViewControl && (
+                  {activeTab === 'control' && effectivePermissions.canViewControl && (
                     <ControlTab
                       role={effectiveRole}
                       isAuthenticatedDriver={isAuthenticatedDriver}
@@ -2603,6 +2683,10 @@ export default function App() {
                       records={visibleRecords}
                       roster={roster}
                       todayStr={todayStr}
+                      activeTripNumber={activeTripNumber}
+                      tripLabels={activeTripLabels}
+                      onAddManualRecord={handleRecordAdded}
+                      onUpdateRecord={handleUpdateRecord}
                       onDeleteRecord={handleDeleteRecord}
                       onQuickChangeStatus={handleQuickChangeStatus}
                       onSaveRosterMember={handleSaveRosterMember}
@@ -2814,7 +2898,7 @@ export default function App() {
       {!isBlocked && (
         <nav
           aria-label="Navegación principal móvil"
-          className="no-print md:hidden fixed bottom-0 left-0 right-0 z-40 border-t border-zinc-800/90 bg-zinc-950/95 text-zinc-400 backdrop-blur-md pb-safe"
+          className="no-print md:hidden fixed bottom-0 left-0 right-0 z-40 border-t border-zinc-800/90 bg-zinc-950 text-zinc-400 md:backdrop-blur-md pb-safe"
         >
           <div
             className="grid items-center h-16 px-1"
@@ -2827,15 +2911,15 @@ export default function App() {
                   key={item.id}
                   type="button"
                   onClick={() => setActiveTab(item.id)}
-                  className={`relative flex flex-col items-center justify-center min-h-[44px] min-w-0 py-1 px-0.5 transition-colors ${
+                  className={`relative flex flex-col items-center justify-center min-h-[44px] min-w-0 py-1 px-0.5 transition-colors touch-manipulation cursor-pointer select-none ${
                     active ? 'text-white font-extrabold' : 'text-zinc-500 hover:text-zinc-200'
                   }`}
                 >
                    {active && (
-                    <span className="absolute top-0 h-0.5 w-8 rounded-full bg-zinc-100" />
+                    <span className="pointer-events-none absolute top-0 h-0.5 w-8 rounded-full bg-zinc-100" />
                   )}
                   {item.icon}
-                  <span className="mt-0.5 truncate max-w-full px-0.5 text-[10px] tracking-tight">
+                  <span className="pointer-events-none mt-0.5 truncate max-w-full px-0.5 text-[10px] tracking-tight">
                     {item.mobileLabel}
                   </span>
                 </button>

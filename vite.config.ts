@@ -18,8 +18,7 @@ function kronosVersionManifestPlugin(): Plugin {
       version: APP_VERSION,
       buildId: BUILD_ID,
       builtAt: BUILD_TIMESTAMP,
-      apkDownloadUrl:
-        'https://github.com/percy000777/Kronoa-app/releases/latest/download/KRONOS-Android.apk',
+      apkDownloadUrl: '/download/KRONOS-Android.apk',
     },
     null,
     2
@@ -136,11 +135,14 @@ export default defineConfig(() => {
           navigateFallback: null,
           runtimeCaching: [
             {
-              urlPattern: /\/(version\.json|api\/.*)/i,
+              urlPattern: /\/(version\.json|api\/.*|download\/.*)|\.(?:apk|exe)$/i,
               handler: 'NetworkOnly',
             },
             {
-              urlPattern: ({request}) => request.mode === 'navigate',
+              urlPattern: ({request, url}) =>
+                request.mode === 'navigate' &&
+                !url.pathname.startsWith('/download/') &&
+                !/\.(?:apk|exe)$/i.test(url.pathname),
               handler: 'NetworkFirst',
               options: {
                 cacheName: 'kronos-pages-v1',

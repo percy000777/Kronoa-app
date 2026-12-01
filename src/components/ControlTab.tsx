@@ -1,8 +1,10 @@
 import React, {useMemo, useState} from 'react';
 import {
   Calendar,
+  Check,
   ChevronDown,
   ChevronUp,
+  Edit3,
   FileSpreadsheet,
   History,
   KeyRound,
@@ -12,7 +14,11 @@ import {
   Send,
   Trash2,
   Unlock,
+  UserPlus,
+  X,
 } from 'lucide-react';
+import {saveDniEverywhere} from '../services/dniResolver';
+import {getCachedDniLocal} from '../services/offlineDb';
 import {exportHistoryToExcel, getHistoryExcelFilename} from '../services/pdfExport';
 import type {
   BusUnit,
@@ -35,6 +41,18 @@ interface ControlTabProps {
   records: DailyRecord[];
   roster: RosterMember[];
   todayStr: string;
+  activeTripNumber?: number;
+  tripLabels?: Record<number, string>;
+  onAddManualRecord?: (record: DailyRecord, newRosterMember?: RosterMember) => Promise<void>;
+  onUpdateRecord?: (
+    recordId: string,
+    updates: {
+      fullName: string;
+      workerStatus: 'NUEVO' | 'LABORANDO';
+      mode: 'ingreso_manana' | 'salida_bus';
+      supervisorNote?: string;
+    }
+  ) => Promise<void>;
   onDeleteRecord: (id: string) => Promise<void>;
   onQuickChangeStatus: (
     recordId: string,
@@ -115,6 +133,10 @@ export const ControlTab: React.FC<ControlTabProps> = ({
   records,
   roster,
   todayStr,
+  activeTripNumber = 1,
+  tripLabels = {},
+  onAddManualRecord,
+  onUpdateRecord,
   onDeleteRecord,
   onQuickChangeStatus,
   onSaveRosterMember,
@@ -143,11 +165,29 @@ export const ControlTab: React.FC<ControlTabProps> = ({
   const [verifyingPin, setVerifyingPin] = useState(false);
 
   const isPadronUnlocked = unlockedPinLevel === 'admin';
-  const canEditDailyRecords =
-    Boolean(canEditRecords ?? (canEditRoster || isPadronUnlocked)) && !isAuthenticatedDriver;
+  const canEditDailyRecords = Boolean(canEditRecords ?? (canEditRoster || isPadronUnlocked));
   const effectiveFleetScope: 'active' | 'all' = isSingleBusScoped ? 'active' : fleetScope;
   const effectiveSubTab: 'diario' | 'historico' | 'padron' =
     subTab === 'padron' && !(canEditRoster || isPadronUnlocked) ? 'diario' : subTab;
+
+  // Agregar pasajero manualmente al bus desde Control
+  const [showAddPassenger, setShowAddPassenger] = useState(false);
+  const [addPaxDni, setAddPaxDni] = useState('');
+  const [addPaxName, setAddPaxName] = useState('');
+  const [addPaxStatus, setAddPaxStatus] = useState<'NUEVO' | 'LABORANDO'>('LABORANDO');
+  const [addPaxMode, setAddPaxMode] = useState<'ingreso_manana' | 'salida_bus'>('ingreso_manana');
+  const [addPaxTrip, setAddPaxTrip] = useState<number>(activeTripNumber || 1);
+  const [addPaxNote, setAddPaxNote] = useState('');
+  const [addPaxError, setAddPaxError] = useState<string | null>(null);
+  const [savingManualPax, setSavingManualPax] = useState(false);
+
+  // Editar un registro existente de pasajero
+  const [editingRecord, setEditingRecord] = useState<DailyRecord | null>(null);
+  const [editFullName, setEditFullName] = useState('');
+  const [editStatus, setEditStatus] = useState<'NUEVO' | 'LABORANDO'>('LABORANDO');
+  const [editMode, setEditMode] = useState<'ingreso_manana' | 'salida_bus'>('ingreso_manana');
+  const [editNote, setEditNote] = useState('');
+  const [savingEdit, setSavingEdit] = useState(false);
 
   // Nuevo trabajador manual en el padrón
   const [newDni, setNewDni] = useState('');
@@ -474,6 +514,148 @@ export const ControlTab: React.FC<ControlTabProps> = ({
     }
   };
 
+  const handleAddPaxDniChange = async (raw: string) => {
+    const clean = raw.replace(/\D/g, '').slice(0, 8);
+    setAddPaxDni(clean);
+    setAddPaxError(null);
+    if (clean.length === 8) {
+      const fromRoster = roster.find((m) => m.dni === clean);
+      if (fromRoster) {
+        setAddPaxName(fromRoster.fullName);
+        setAddPaxStatus(fromRoster.status === 'NUEVO' ? 'NUEVO' : 'LABORANDO');
+        return;
+      }
+      const cached = await getCachedDniLocal(clean).catch(() => undefined);
+      if (cached?.fullName) {
+        setAddPaxName(cached.fullName);
+      }
+    }
+  };
+
+  const handleSubmitManualPassenger = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onAddManualRecord) return;
+    setAddPaxError(null);
+    const cleanDni = addPaxDni.trim();
+    const cleanName = addPaxName.replace(/\s+/g, ' ').trim().toUpperCase();
+    if (!/^\d{8}$/.test(cleanDni)) {
+      setAddPaxError('Ingresa un DNI válido de 8 dígitos.');
+      return;
+    }
+    if (cleanName.length < 4) {
+      setAddPaxError('Ingresa los apellidos y nombres completos del pasajero.');
+      return;
+    }
+    const targetDate = dateFilter || todayStr;
+    const targetTrip = Math.max(1, addPaxTrip || 1);
+    const duplicate = records.find((r) => {
+      const sameBus = r.busId
+        ? r.busId === activeBus.id
+        : r.plate.toUpperCase() === activeBus.plate.toUpperCase();
+      return (
+        sameBus &&
+        r.date === targetDate &&
+        (r.tripNumber ?? 1) === targetTrip &&
+        r.dni === cleanDni &&
+        r.mode === addPaxMode &&
+        r.workerStatus !== 'NO_PERTENECE'
+      );
+    });
+    if (duplicate) {
+      setAddPaxError(
+        `El DNI ${cleanDni} (${duplicate.fullName}) ya está registrado en Viaje ${targetTrip} (${modeLabel(addPaxMode)}).`
+      );
+      return;
+    }
+
+    setSavingManualPax(true);
+    try {
+      const isOnlineNow = typeof navigator === 'undefined' ? true : navigator.onLine;
+      await saveDniEverywhere(
+        {
+          dni: cleanDni,
+          nombres: cleanName,
+          apellidoPaterno: '',
+          apellidoMaterno: '',
+          fullName: cleanName,
+          source: 'manual',
+          cachedAt: new Date().toISOString(),
+        },
+        isOnlineNow
+      ).catch(() => {});
+
+      const now = new Date();
+      const timeStr = now.toTimeString().slice(0, 8);
+      const existingRoster = roster.find((m) => m.dni === cleanDni);
+      const record: DailyRecord = {
+        id: `${targetDate}_${timeStr}_${cleanDni}_${Math.random().toString(36).slice(2, 6)}`,
+        busId: activeBus.id,
+        date: targetDate,
+        time: timeStr,
+        mode: addPaxMode,
+        dni: cleanDni,
+        fullName: cleanName,
+        workerStatus: addPaxStatus,
+        route: existingRoster?.route || activeBus.route,
+        plate: activeBus.plate,
+        driverName: activeBus.driverName,
+        company: activeBus.clientCompany,
+        supervisorNote: addPaxNote.trim() || 'Agregado manualmente',
+        tripNumber: targetTrip,
+        tripLabel: tripLabels[targetTrip]?.trim() || undefined,
+        syncedToSheets: false,
+        tokenSpent: false,
+      };
+      const newMember: RosterMember = {
+        ...(existingRoster || {
+          dni: cleanDni,
+          fullName: cleanName,
+          route: activeBus.route,
+          company: activeBus.clientCompany,
+          firstSeenAt: targetDate,
+          source: 'manual' as const,
+        }),
+        fullName: cleanName,
+        status: addPaxStatus,
+        lastSeenAt: targetDate,
+      };
+      await onAddManualRecord(record, newMember);
+      setAddPaxDni('');
+      setAddPaxName('');
+      setAddPaxNote('');
+      setShowAddPassenger(false);
+    } finally {
+      setSavingManualPax(false);
+    }
+  };
+
+  const openEditRecordModal = (rec: DailyRecord) => {
+    setEditingRecord(rec);
+    setEditFullName(rec.fullName);
+    setEditStatus(rec.workerStatus === 'NUEVO' ? 'NUEVO' : 'LABORANDO');
+    setEditMode(rec.mode === 'salida_bus' ? 'salida_bus' : 'ingreso_manana');
+    setEditNote(rec.supervisorNote || '');
+  };
+
+  const handleSaveEditRecord = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingRecord || !onUpdateRecord) return;
+    const cleanName = editFullName.replace(/\s+/g, ' ').trim().toUpperCase();
+    if (cleanName.length < 3) return;
+    setSavingEdit(true);
+    try {
+      await onUpdateRecord(editingRecord.id, {
+        fullName: cleanName,
+        workerStatus: editStatus,
+        mode: editMode,
+        supervisorNote: editNote.trim(),
+      });
+      setEditingRecord(null);
+    } finally {
+      setSavingEdit(false);
+    }
+  };
+
   const handleAddMember = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleanDni = newDni.trim();
@@ -569,6 +751,22 @@ export const ControlTab: React.FC<ControlTabProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {effectiveSubTab === 'diario' && canEditDailyRecords && onAddManualRecord && (
+              <button
+                type="button"
+                onClick={() => {
+                  setAddPaxTrip(
+                    tripFilter !== 'ALL' ? tripFilter : activeTripNumber || 1
+                  );
+                  setShowAddPassenger((v) => !v);
+                  setAddPaxError(null);
+                }}
+                className="min-h-[38px] inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-1.5 text-xs font-extrabold text-white hover:bg-emerald-700 transition-colors shadow-xs"
+              >
+                <UserPlus className="h-3.5 w-3.5 shrink-0" />
+                <span>{showAddPassenger ? 'Cerrar Manual' : 'Agregar Pasajero'}</span>
+              </button>
+            )}
             {effectiveSubTab !== 'padron' && (
               isSingleBusScoped ? (
                 <span className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-3 py-2 text-xs font-bold text-white">
@@ -749,6 +947,138 @@ export const ControlTab: React.FC<ControlTabProps> = ({
       {/* VISTA 1: CONTROL DIARIO */}
       {effectiveSubTab === 'diario' && (
         <div className="space-y-3">
+          {showAddPassenger && canEditDailyRecords && onAddManualRecord && (
+            <form
+              onSubmit={handleSubmitManualPassenger}
+              className="rounded-2xl border-2 border-emerald-500 bg-emerald-50/70 p-4 space-y-3 shadow-xs"
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-extrabold text-slate-900">
+                    Agregar Pasajero Manualmente · Bus {activeBus.plate}
+                  </h3>
+                  <p className="text-xs text-slate-600">
+                    Digita el DNI (si ya subió antes se autocompleta) y sus datos para añadirlo al viaje sin usar cámara.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowAddPassenger(false)}
+                  className="rounded-lg p-1 text-slate-500 hover:bg-white hover:text-slate-900"
+                  aria-label="Cerrar formulario manual"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              {addPaxError && (
+                <div className="rounded-xl border border-red-300 bg-red-50 px-3 py-2 text-xs font-bold text-red-700">
+                  {addPaxError}
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-12 items-end">
+                <label className="sm:col-span-3 block">
+                  <span className="text-[11px] font-bold text-slate-700">DNI (8 dígitos)</span>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={8}
+                    required
+                    value={addPaxDni}
+                    onChange={(e) => {
+                      void handleAddPaxDniChange(e.target.value);
+                    }}
+                    placeholder="71234567"
+                    className="mt-1 min-h-[40px] w-full rounded-xl border border-slate-300 bg-white px-3 font-mono text-sm text-slate-900 focus:border-emerald-600 focus:outline-none"
+                  />
+                </label>
+
+                <label className="sm:col-span-5 block">
+                  <span className="text-[11px] font-bold text-slate-700">
+                    Apellidos y Nombres Completos
+                  </span>
+                  <input
+                    type="text"
+                    required
+                    value={addPaxName}
+                    onChange={(e) => setAddPaxName(e.target.value)}
+                    placeholder="PEREZ GOMEZ JUAN CARLOS"
+                    className="mt-1 min-h-[40px] w-full rounded-xl border border-slate-300 bg-white px-3 text-sm uppercase text-slate-900 focus:border-emerald-600 focus:outline-none"
+                  />
+                </label>
+
+                <label className="sm:col-span-2 block">
+                  <span className="text-[11px] font-bold text-slate-700">Modo</span>
+                  <select
+                    value={addPaxMode}
+                    onChange={(e) =>
+                      setAddPaxMode(e.target.value as 'ingreso_manana' | 'salida_bus')
+                    }
+                    className="mt-1 min-h-[40px] w-full rounded-xl border border-slate-300 bg-white px-2.5 text-xs font-bold text-slate-900 focus:border-emerald-600 focus:outline-none"
+                  >
+                    <option value="ingreso_manana">Ingreso (Subida)</option>
+                    <option value="salida_bus">Salida Bus</option>
+                  </select>
+                </label>
+
+                <label className="sm:col-span-2 block">
+                  <span className="text-[11px] font-bold text-slate-700">Estado</span>
+                  <select
+                    value={addPaxStatus}
+                    onChange={(e) =>
+                      setAddPaxStatus(e.target.value as 'NUEVO' | 'LABORANDO')
+                    }
+                    className="mt-1 min-h-[40px] w-full rounded-xl border border-slate-300 bg-white px-2.5 text-xs font-bold text-slate-900 focus:border-emerald-600 focus:outline-none"
+                  >
+                    <option value="LABORANDO">Trabajando</option>
+                    <option value="NUEVO">Nuevo</option>
+                  </select>
+                </label>
+
+                <label className="sm:col-span-3 block">
+                  <span className="text-[11px] font-bold text-slate-700">Viaje del día</span>
+                  <select
+                    value={addPaxTrip}
+                    onChange={(e) => setAddPaxTrip(Number(e.target.value))}
+                    className="mt-1 min-h-[40px] w-full rounded-xl border border-slate-300 bg-white px-2.5 text-xs font-bold text-slate-900 focus:border-emerald-600 focus:outline-none"
+                  >
+                    {availableTrips.map((t) => (
+                      <option key={t} value={t}>
+                        Viaje {t}
+                        {tripLabels[t]?.trim() ? ` · ${tripLabels[t].trim()}` : ''}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <label className="sm:col-span-6 block">
+                  <span className="text-[11px] font-bold text-slate-700">
+                    Nota / Paradero (opcional)
+                  </span>
+                  <input
+                    type="text"
+                    maxLength={120}
+                    value={addPaxNote}
+                    onChange={(e) => setAddPaxNote(e.target.value)}
+                    placeholder="Ej. Subió en paradero plaza / cambio manual"
+                    className="mt-1 min-h-[40px] w-full rounded-xl border border-slate-300 bg-white px-3 text-xs text-slate-900 focus:border-emerald-600 focus:outline-none"
+                  />
+                </label>
+
+                <div className="sm:col-span-3">
+                  <button
+                    type="submit"
+                    disabled={savingManualPax}
+                    className="min-h-[40px] w-full inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-extrabold text-white hover:bg-emerald-700 disabled:opacity-60"
+                  >
+                    <Check className="h-4 w-4 shrink-0" />
+                    <span>{savingManualPax ? 'Guardando...' : 'Guardar Pasajero'}</span>
+                  </button>
+                </div>
+              </div>
+            </form>
+          )}
           {/* Barra de Clave Matriz (solo vistas sin sesión de chofer o modo Creador) */}
           {!isAuthenticatedDriver && (isSingleBusScoped ? (
             unlockedPinLevel === 'none' ? (
@@ -910,22 +1240,34 @@ export const ControlTab: React.FC<ControlTabProps> = ({
                             </span>
                           )}
                           {canEditDailyRecords && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                onRequestConfirm({
-                                  title: 'Eliminar registro del control local',
-                                  description: `¿Seguro que deseas eliminar el registro de ${rec.fullName} (DNI ${rec.dni})?`,
-                                  confirmLabel: 'Eliminar',
-                                  destructive: true,
-                                  onConfirm: () => onDeleteRecord(rec.id),
-                                })
-                              }
-                              className="inline-flex min-h-[38px] min-w-[38px] items-center justify-center rounded-lg border border-slate-200 text-slate-500 hover:bg-red-50 hover:text-red-600"
-                              title="Eliminar registro"
-                            >
-                              <Trash2 className="h-4 w-4" />
-                            </button>
+                            <div className="flex items-center gap-1.5">
+                              {onUpdateRecord && (
+                                <button
+                                  type="button"
+                                  onClick={() => openEditRecordModal(rec)}
+                                  className="inline-flex min-h-[38px] min-w-[38px] items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:bg-blue-50 hover:text-blue-700"
+                                  title="Editar pasajero"
+                                >
+                                  <Edit3 className="h-4 w-4" />
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onRequestConfirm({
+                                    title: 'Eliminar registro del control local',
+                                    description: `¿Seguro que deseas eliminar el registro de ${rec.fullName} (DNI ${rec.dni})?`,
+                                    confirmLabel: 'Eliminar',
+                                    destructive: true,
+                                    onConfirm: () => onDeleteRecord(rec.id),
+                                  })
+                                }
+                                className="inline-flex min-h-[38px] min-w-[38px] items-center justify-center rounded-lg border border-slate-200 text-slate-500 hover:bg-red-50 hover:text-red-600"
+                                title="Eliminar registro"
+                              >
+                                <Trash2 className="h-4 w-4" />
+                              </button>
+                            </div>
                           )}
                         </div>
                       </div>
@@ -1030,23 +1372,35 @@ export const ControlTab: React.FC<ControlTabProps> = ({
                             </td>
                           )}
                           {canEditDailyRecords && (
-                            <td className="px-4 py-3 text-right">
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  onRequestConfirm({
-                                    title: 'Eliminar registro del control local',
-                                    description: `¿Seguro que deseas eliminar el registro de ${rec.fullName} (DNI ${rec.dni})?`,
-                                    confirmLabel: 'Eliminar',
-                                    destructive: true,
-                                    onConfirm: () => onDeleteRecord(rec.id),
-                                  })
-                                }
-                                className="rounded-lg p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600"
-                                title="Eliminar registro"
-                              >
-                                <Trash2 className="h-4 w-4" />
-                              </button>
+                            <td className="px-4 py-3 text-right whitespace-nowrap">
+                              <div className="inline-flex items-center justify-end gap-1">
+                                {onUpdateRecord && (
+                                  <button
+                                    type="button"
+                                    onClick={() => openEditRecordModal(rec)}
+                                    className="rounded-lg p-1.5 text-slate-500 hover:bg-blue-50 hover:text-blue-700"
+                                    title="Editar pasajero"
+                                  >
+                                    <Edit3 className="h-4 w-4" />
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    onRequestConfirm({
+                                      title: 'Eliminar registro del control local',
+                                      description: `¿Seguro que deseas eliminar el registro de ${rec.fullName} (DNI ${rec.dni})?`,
+                                      confirmLabel: 'Eliminar',
+                                      destructive: true,
+                                      onConfirm: () => onDeleteRecord(rec.id),
+                                    })
+                                  }
+                                  className="rounded-lg p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600"
+                                  title="Eliminar registro"
+                                >
+                                  <Trash2 className="h-4 w-4" />
+                                </button>
+                              </div>
                             </td>
                           )}
                         </tr>
@@ -1392,22 +1746,34 @@ export const ControlTab: React.FC<ControlTabProps> = ({
                                 )}
 
                                 {canEditDailyRecords && (
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      onRequestConfirm({
-                                        title: 'Eliminar registro histórico',
-                                        description: `¿Eliminar el registro de ${rec.fullName} (${rec.date} ${rec.time})?`,
-                                        confirmLabel: 'Eliminar',
-                                        destructive: true,
-                                        onConfirm: () => onDeleteRecord(rec.id),
-                                      })
-                                    }
-                                    className="rounded-lg p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600"
-                                    title="Eliminar registro"
-                                  >
-                                    <Trash2 className="h-3.5 w-3.5" />
-                                  </button>
+                                  <div className="inline-flex items-center gap-1">
+                                    {onUpdateRecord && (
+                                      <button
+                                        type="button"
+                                        onClick={() => openEditRecordModal(rec)}
+                                        className="rounded-lg p-1.5 text-slate-500 hover:bg-blue-50 hover:text-blue-700"
+                                        title="Editar pasajero"
+                                      >
+                                        <Edit3 className="h-3.5 w-3.5" />
+                                      </button>
+                                    )}
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        onRequestConfirm({
+                                          title: 'Eliminar registro histórico',
+                                          description: `¿Eliminar el registro de ${rec.fullName} (${rec.date} ${rec.time})?`,
+                                          confirmLabel: 'Eliminar',
+                                          destructive: true,
+                                          onConfirm: () => onDeleteRecord(rec.id),
+                                        })
+                                      }
+                                      className="rounded-lg p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600"
+                                      title="Eliminar registro"
+                                    >
+                                      <Trash2 className="h-3.5 w-3.5" />
+                                    </button>
+                                  </div>
                                 )}
                               </div>
                             </div>
@@ -1683,6 +2049,115 @@ export const ControlTab: React.FC<ControlTabProps> = ({
               </>
             )}
           </div>
+        </div>
+      )}
+
+      {/* Modal de Edición Manual de Pasajero */}
+      {editingRecord && (
+        <div
+          className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/75 p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <form
+            onSubmit={handleSaveEditRecord}
+            className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl space-y-3.5"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <h3 className="text-base font-extrabold text-slate-900">
+                  Editar Pasajero en Bus
+                </h3>
+                <p className="text-xs text-slate-500 font-mono">
+                  DNI {editingRecord.dni} · {editingRecord.plate} · Viaje{' '}
+                  {editingRecord.tripNumber ?? 1}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingRecord(null)}
+                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-800"
+                aria-label="Cerrar edición"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <label className="block">
+              <span className="text-xs font-bold text-slate-700">Apellidos y Nombres</span>
+              <input
+                type="text"
+                required
+                value={editFullName}
+                onChange={(e) => setEditFullName(e.target.value)}
+                className="mt-1 min-h-[42px] w-full rounded-xl border border-slate-300 px-3 text-sm uppercase text-slate-900 focus:border-blue-600 focus:outline-none"
+              />
+            </label>
+
+            <div className="grid grid-cols-2 gap-2.5">
+              <label className="block">
+                <span className="text-xs font-bold text-slate-700">Modo</span>
+                <select
+                  value={editMode}
+                  onChange={(e) =>
+                    setEditMode(e.target.value as 'ingreso_manana' | 'salida_bus')
+                  }
+                  className="mt-1 min-h-[42px] w-full rounded-xl border border-slate-300 bg-white px-2.5 text-xs font-bold text-slate-900 focus:border-blue-600 focus:outline-none"
+                >
+                  <option value="ingreso_manana">Ingreso (Subida)</option>
+                  <option value="salida_bus">Salida Bus</option>
+                </select>
+              </label>
+
+              <label className="block">
+                <span className="text-xs font-bold text-slate-700">Estado</span>
+                <select
+                  value={editStatus}
+                  onChange={(e) => setEditStatus(e.target.value as 'NUEVO' | 'LABORANDO')}
+                  className="mt-1 min-h-[42px] w-full rounded-xl border border-slate-300 bg-white px-2.5 text-xs font-bold text-slate-900 focus:border-blue-600 focus:outline-none"
+                >
+                  <option value="LABORANDO">TRABAJANDO (Verde)</option>
+                  <option value="NUEVO">NUEVO (Amarillo)</option>
+                </select>
+              </label>
+            </div>
+
+            <label className="block">
+              <span className="text-xs font-bold text-slate-700">
+                Nota / Paradero (opcional)
+              </span>
+              <input
+                type="text"
+                maxLength={140}
+                value={editNote}
+                onChange={(e) => setEditNote(e.target.value)}
+                placeholder="Ej. Corregido manualmente por chofer"
+                className="mt-1 min-h-[40px] w-full rounded-xl border border-slate-300 px-3 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
+              />
+            </label>
+
+            <p className="text-[11px] text-slate-500">
+              Si el número de DNI fue digitado mal, elimina este registro y vuelve a agregarlo con el DNI correcto.
+            </p>
+
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setEditingRecord(null)}
+                className="min-h-[40px] rounded-xl border border-slate-300 bg-white px-4 text-xs font-bold text-slate-700 hover:bg-slate-50"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                disabled={savingEdit}
+                className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl bg-blue-700 px-4 text-xs font-extrabold text-white hover:bg-blue-800 disabled:opacity-60"
+              >
+                <Check className="h-4 w-4" />
+                <span>{savingEdit ? 'Guardando...' : 'Guardar Cambios'}</span>
+              </button>
+            </div>
+          </form>
         </div>
       )}
     </div>

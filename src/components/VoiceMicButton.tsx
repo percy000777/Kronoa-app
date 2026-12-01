@@ -11,6 +11,7 @@ interface VoiceMicButtonProps {
   label?: string;
   listeningLabel?: string;
   compact?: boolean;
+  disabled?: boolean;
   className?: string;
   title?: string;
 }
@@ -21,6 +22,7 @@ export const VoiceMicButton: React.FC<VoiceMicButtonProps> = ({
   label = 'Dictar',
   listeningLabel = 'Escuchando...',
   compact = false,
+  disabled = false,
   className = '',
   title = 'Dictar por voz en español',
 }) => {
@@ -58,6 +60,7 @@ export const VoiceMicButton: React.FC<VoiceMicButtonProps> = ({
   }, []);
 
   const handleToggle = () => {
+    if (disabled) return;
     if (listening) {
       stopListening();
       return;
@@ -125,9 +128,10 @@ export const VoiceMicButton: React.FC<VoiceMicButtonProps> = ({
   return (
     <button
       type="button"
+      disabled={disabled}
       onClick={handleToggle}
       title={title}
-      className={`inline-flex items-center justify-center gap-1.5 font-bold transition-colors whitespace-nowrap shrink-0 ${
+      className={`inline-flex items-center justify-center gap-1.5 font-bold transition-colors whitespace-nowrap shrink-0 disabled:opacity-45 disabled:cursor-not-allowed ${
         compact
           ? 'min-h-[36px] min-w-[36px] rounded-lg px-2.5 py-1 text-[11px]'
           : 'min-h-[42px] rounded-xl px-3.5 py-2 text-xs'

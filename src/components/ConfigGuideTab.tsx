@@ -38,6 +38,7 @@ import type {
 import {apiUrl, getPublicShareUrl, getRoleShareUrl, isPrivateDevPreview} from '../utils/appUrls';
 import {AccessControlSection} from './AccessControlSection';
 import {CompanyLicensesPanel} from './CompanyLicensesPanel';
+import {KronosLogoMark} from './KronosLogoMark';
 import {KronosTourSimulator} from './KronosTourSimulator';
 import {ProviderContactCard} from './ProviderContactCard';
 
@@ -490,11 +491,7 @@ export const ConfigGuideTab: React.FC<ConfigGuideTabProps> = ({
       <div className="rounded-2xl border border-zinc-800 bg-gradient-to-br from-[#12161f] via-[#171d29] to-[#0d1017] p-4 sm:p-5 space-y-4 text-white shadow-md overflow-hidden min-w-0">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0 flex-1">
-            <img
-              src="/kronos-icon-192.png"
-              alt="KRONOS App Pantalla Completa"
-              className="h-12 w-12 sm:h-14 sm:w-14 rounded-2xl border border-zinc-700 shadow-sm shrink-0"
-            />
+            <KronosLogoMark className="h-12 w-12 sm:h-14 sm:w-14 rounded-2xl border border-zinc-700 shadow-sm" />
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
                 <h2 className="text-base font-bold text-white">
