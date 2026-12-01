@@ -662,9 +662,9 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
     }
   };
 
-  const handleExportExcel = () => {
+  const handleExportExcel = async () => {
     try {
-      exportGaritaToExcel(garitaRows, trip, todayStr, signatures);
+      await exportGaritaToExcel(garitaRows, trip, todayStr, signatures);
       onNotify?.('Hoja Excel de Garita descargada correctamente.', 'ok');
     } catch (err) {
       onNotify?.(
@@ -680,7 +680,7 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
       const isPdf = target === 'pdf';
       const blob = isPdf
         ? exportGaritaToPdf(garitaRows, trip, todayStr, signatures, {returnBlob: true})
-        : exportGaritaToExcel(garitaRows, trip, todayStr, signatures, {returnBlob: true});
+        : await exportGaritaToExcel(garitaRows, trip, todayStr, signatures, {returnBlob: true});
       const filename = isPdf
         ? getGaritaPdfFilename(trip, todayStr)
         : getGaritaExcelFilename(trip, todayStr);
@@ -727,7 +727,7 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
       if (isPdf) {
         exportGaritaToPdf(garitaRows, trip, todayStr, signatures);
       } else {
-        exportGaritaToExcel(garitaRows, trip, todayStr, signatures);
+        await exportGaritaToExcel(garitaRows, trip, todayStr, signatures);
       }
 
       window.setTimeout(() => {
@@ -833,7 +833,9 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
 
             <button
               type="button"
-              onClick={handleExportExcel}
+              onClick={() => {
+                void handleExportExcel();
+              }}
               className="min-h-[38px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-white/15 bg-white/5 px-2.5 sm:px-3.5 py-1.5 text-[11px] sm:text-xs font-bold text-slate-100 hover:bg-white/15 transition-colors whitespace-nowrap"
             >
               <FileSpreadsheet className="h-3.5 w-3.5 text-teal-300 shrink-0" />

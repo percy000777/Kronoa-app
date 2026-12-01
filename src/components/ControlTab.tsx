@@ -416,16 +416,16 @@ export const ControlTab: React.FC<ControlTabProps> = ({
     }
   };
 
-  const handleExportHistoryExcel = () => {
+  const handleExportHistoryExcel = async () => {
     if (filteredHistoryRecords.length === 0) return;
     const scopeLabel = effectiveFleetScope === 'active' ? activeBus.plate : 'FLOTA';
-    exportHistoryToExcel(filteredHistoryRecords, scopeLabel, effectiveHistoryFrom, effectiveHistoryTo);
+    await exportHistoryToExcel(filteredHistoryRecords, scopeLabel, effectiveHistoryFrom, effectiveHistoryTo);
   };
 
   const handleShareHistoryExcel = async () => {
     if (filteredHistoryRecords.length === 0) return;
     const scopeLabel = effectiveFleetScope === 'active' ? activeBus.plate : 'FLOTA';
-    const blob = exportHistoryToExcel(
+    const blob = await exportHistoryToExcel(
       filteredHistoryRecords,
       scopeLabel,
       effectiveHistoryFrom,
@@ -452,7 +452,7 @@ export const ControlTab: React.FC<ControlTabProps> = ({
         // Fallback a descarga directa
       }
     }
-    exportHistoryToExcel(filteredHistoryRecords, scopeLabel, effectiveHistoryFrom, effectiveHistoryTo);
+    await exportHistoryToExcel(filteredHistoryRecords, scopeLabel, effectiveHistoryFrom, effectiveHistoryTo);
   };
 
   const filteredRoster = useMemo(() => {

@@ -361,7 +361,9 @@ export const GaritaArchiveSection: React.FC<GaritaArchiveSectionProps> = ({
                   </button>
                   <button
                     type="button"
-                    onClick={() => exportGaritaToExcel(meta.rows, meta.trip, sig.date, sig)}
+                    onClick={() => {
+                      void exportGaritaToExcel(meta.rows, meta.trip, sig.date, sig);
+                    }}
                     className="min-h-[36px] inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1.5 text-xs font-bold text-white hover:bg-emerald-700"
                   >
                     <FileSpreadsheet className="h-3.5 w-3.5" />
@@ -536,14 +538,14 @@ export const GaritaArchiveSection: React.FC<GaritaArchiveSectionProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() =>
-                  exportGaritaToExcel(
+                onClick={() => {
+                  void exportGaritaToExcel(
                     selectedMeta.rows,
                     selectedMeta.trip,
                     selectedSig.date,
                     selectedSig
-                  )
-                }
+                  );
+                }}
                 className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-extrabold text-white hover:bg-emerald-700"
               >
                 <FileSpreadsheet className="h-4 w-4" />

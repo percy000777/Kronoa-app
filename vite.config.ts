@@ -191,6 +191,9 @@ export default defineConfig(() => {
             if (id.includes('node_modules/jspdf')) {
               return 'vendor-pdf';
             }
+            if (id.includes('node_modules/exceljs')) {
+              return 'vendor-excel';
+            }
             if (id.includes('node_modules/html5-qrcode')) {
               return 'vendor-qr';
             }

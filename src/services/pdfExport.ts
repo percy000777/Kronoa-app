@@ -1,6 +1,6 @@
 import {jsPDF} from 'jspdf';
 import autoTable from 'jspdf-autotable';
-import * as XLSX from 'xlsx';
+import type ExcelJSType from 'exceljs';
 import type {DailyRecord, GaritaSignatures, TripConfig} from '../types';
 import {buildGaritaRows, type GaritaPassengerRow} from './garitaRows';
 
@@ -486,12 +486,77 @@ export function exportGaritaToCsv(
   triggerBlobDownload(blob, `Garita_KRONOS_${safeComp}_${safeDate}_${safePlate}${tripSuffix}.csv`);
 }
 
-function triggerWorkbookDownload(
-  wb: XLSX.WorkBook,
+async function loadExcelJs(): Promise<typeof ExcelJSType> {
+  const mod = await import('exceljs');
+  return (mod.default ?? mod) as typeof ExcelJSType;
+}
+
+function styleRange(
+  ws: ExcelJSType.Worksheet,
+  r1: number,
+  c1: number,
+  r2: number,
+  c2: number,
+  apply: (cell: ExcelJSType.Cell, r: number, c: number) => void
+): void {
+  for (let r = r1; r <= r2; r += 1) {
+    for (let c = c1; c <= c2; c += 1) {
+      apply(ws.getCell(r, c), r, c);
+    }
+  }
+}
+
+function applyBoxBorders(
+  ws: ExcelJSType.Worksheet,
+  r1: number,
+  c1: number,
+  r2: number,
+  c2: number,
+  innerColor = 'FFCBD5E1',
+  outerColor = 'FF0F172A',
+  outerStyle: ExcelJSType.BorderStyle = 'thin'
+): void {
+  styleRange(ws, r1, c1, r2, c2, (cell, r, c) => {
+    cell.border = {
+      top:
+        r === r1
+          ? {style: outerStyle, color: {argb: outerColor}}
+          : {style: 'thin', color: {argb: innerColor}},
+      bottom:
+        r === r2
+          ? {style: outerStyle, color: {argb: outerColor}}
+          : {style: 'thin', color: {argb: innerColor}},
+      left:
+        c === c1
+          ? {style: outerStyle, color: {argb: outerColor}}
+          : {style: 'thin', color: {argb: innerColor}},
+      right:
+        c === c2
+          ? {style: outerStyle, color: {argb: outerColor}}
+          : {style: 'thin', color: {argb: innerColor}},
+    };
+  });
+}
+
+function parseExcelImage(
+  dataUrl?: string
+): {base64: string; extension: 'png' | 'jpeg'} | null {
+  if (!dataUrl || typeof dataUrl !== 'string') return null;
+  const match = /^data:image\/(png|jpeg|jpg);base64,(.+)$/i.exec(dataUrl.trim());
+  if (!match) return null;
+  const rawExt = match[1].toLowerCase();
+  return {
+    base64: match[2],
+    extension: rawExt === 'png' ? 'png' : 'jpeg',
+  };
+}
+
+async function triggerExcelJsDownload(
+  wb: ExcelJSType.Workbook,
   filename: string,
   returnBlob?: boolean
-): Blob | void {
-  const buffer = XLSX.write(wb, {bookType: 'xlsx', type: 'array'}) as ArrayBuffer;
+): Promise<Blob | void> {
+  const buffer = await wb.xlsx.writeBuffer();
   const blob = new Blob([buffer], {type: EXCEL_MIME_TYPE});
   if (returnBlob) return blob;
   triggerBlobDownload(blob, filename);
@@ -505,112 +570,496 @@ export function getGaritaExcelFilename(trip: TripConfig, dateStr: string): strin
   return `Garita_KRONOS_${safeComp}_${safeDate}_${safePlate}${tripSuffix}.xlsx`;
 }
 
-export function exportGaritaToExcel(
+export async function exportGaritaToExcel(
   rows: GaritaPassengerRow[],
   trip: TripConfig,
   dateStr: string,
   signatures?: GaritaSignatures,
   options?: {returnBlob?: boolean}
-): Blob | void {
+): Promise<Blob | void> {
+  const ExcelJS = await loadExcelJs();
+  const wb = new ExcelJS.Workbook();
+  wb.creator = 'KRONOS Control de Flotas';
+  wb.company = trip.serviceCompany || 'KRONOS Flotas';
+  wb.created = new Date();
+
+  const ws = wb.addWorksheet('Hoja_Garita', {
+    views: [{showGridLines: true}],
+    pageSetup: {
+      paperSize: 9,
+      orientation: 'portrait',
+      fitToPage: true,
+      fitToWidth: 1,
+      fitToHeight: 0,
+      margins: {
+        left: 0.35,
+        right: 0.35,
+        top: 0.45,
+        bottom: 0.45,
+        header: 0.2,
+        footer: 0.2,
+      },
+    },
+  });
+
+  // Grid de 6 columnas equilibrado para ficha corporativa + tabla de pasajeros + firmas
+  ws.columns = [
+    {width: 9},
+    {width: 17},
+    {width: 22},
+    {width: 24},
+    {width: 18},
+    {width: 24},
+  ];
+
   const dayLabel = trip.garitaDayLabel || getSpanishDayLabel(dateStr);
   const departureStr = trip.garitaManualDepartureTime?.trim() || 'No registrada';
   const arrivalStr = trip.garitaTime?.trim() || 'Pendiente';
-  const hasAnySignatureData = Boolean(
-    signatures?.driver || signatures?.garita || signatures?.returnReceipt
-  );
   const tripText =
     trip.tripNumber && trip.tripNumber >= 1
-      ? `Viaje ${trip.tripNumber}${trip.tripLabel ? ` (${trip.tripLabel})` : ''}`
-      : trip.tripLabel || 'Día completo';
+      ? `VIAJE ${trip.tripNumber}${trip.tripLabel ? ` (${trip.tripLabel})` : ''}`
+      : trip.tripLabel || 'DÍA COMPLETO';
 
-  const sheetData: Array<Array<string | number>> = [
-    [
-      `KRONOS — HOJA DE CONTROL PARA GARITA${trip.tripNumber ? ` (VIAJE ${trip.tripNumber})` : ''}`,
-      '',
-      '',
-      '',
-    ],
-    [
-      'Empresa Cliente:',
-      `${trip.company || 'KRONOS'}${trip.companyRuc ? ` (RUC ${trip.companyRuc})` : ''}`,
-      'Transportista:',
-      `${trip.serviceCompany || 'KRONOS Flotas'}${trip.serviceRuc ? ` (RUC ${trip.serviceRuc})` : ''}`,
-    ],
-    [
-      'Día / Fecha:',
-      `${dayLabel ? `${dayLabel} ` : ''}${dateStr} · ${tripText}`,
-      'Partida / Llegada Garita:',
-      `Partida: ${departureStr} · Llegada Garita: ${arrivalStr} (${trip.shift})`,
-    ],
-    [
-      'Conductor:',
-      `${trip.driverName || '-'}${trip.driverDni ? ` · DNI ${trip.driverDni}` : ''}${
-        trip.driverLicense ? ` · Lic ${trip.driverLicense}` : ''
-      }`,
-      'Placa / Unidad:',
-      `${trip.plate || '-'}${trip.vehicleType ? ` · ${trip.vehicleType}` : ''}`,
-    ],
-    [
-      'Ruta:',
-      trip.route || '-',
-      'Garita / Pax:',
-      `${trip.garitaCheckpoint || 'Garita Principal'} · ${rows.length} pax`,
-    ],
+  // Banda 1: Encabezado Corporativo
+  ws.mergeCells(1, 1, 1, 6);
+  const titleCell = ws.getCell(1, 1);
+  titleCell.value = `KRONOS — MANIFIESTO OFICIAL DE CONTROL PARA GARITA · ${tripText}`;
+  ws.getRow(1).height = 30;
+  styleRange(ws, 1, 1, 1, 6, (cell) => {
+    cell.font = {name: 'Calibri', size: 13, bold: true, color: {argb: 'FFFFFFFF'}};
+    cell.fill = {type: 'pattern', pattern: 'solid', fgColor: {argb: 'FF0F172A'}};
+    cell.alignment = {horizontal: 'left', vertical: 'middle', indent: 1};
+  });
+
+  ws.mergeCells(2, 1, 2, 6);
+  const subtitleCell = ws.getCell(2, 1);
+  subtitleCell.value = `Transportista: ${trip.serviceCompany || 'KRONOS Flotas'}${
+    trip.serviceRuc ? ` (RUC ${trip.serviceRuc})` : ''
+  }   |   ${dayLabel ? `${dayLabel} ` : ''}${dateStr}   |   Partida: ${departureStr}   |   Llegada Garita: ${arrivalStr}   |   Turno: ${
+    trip.shift
+  }`;
+  ws.getRow(2).height = 20;
+  styleRange(ws, 2, 1, 2, 6, (cell) => {
+    cell.font = {name: 'Calibri', size: 9.5, bold: false, color: {argb: 'FFE2E8F0'}};
+    cell.fill = {type: 'pattern', pattern: 'solid', fgColor: {argb: 'FF1E293B'}};
+    cell.alignment = {horizontal: 'left', vertical: 'middle', indent: 1};
+  });
+
+  ws.getRow(3).height = 8;
+
+  // Banda 2: Ficha Técnica de Unidad y Servicio
+  let r = 4;
+  ws.mergeCells(r, 1, r, 6);
+  ws.getCell(r, 1).value = '1. DATOS GENERALES DE LA UNIDAD Y SERVICIO';
+  ws.getRow(r).height = 22;
+  styleRange(ws, r, 1, r, 6, (cell) => {
+    cell.font = {name: 'Calibri', size: 10, bold: true, color: {argb: 'FF0F172A'}};
+    cell.fill = {type: 'pattern', pattern: 'solid', fgColor: {argb: 'FFE2E8F0'}};
+    cell.alignment = {horizontal: 'left', vertical: 'middle', indent: 1};
+    cell.border = {
+      top: {style: 'thin', color: {argb: 'FF0F172A'}},
+      bottom: {style: 'thin', color: {argb: 'FF0F172A'}},
+      left: {style: 'thin', color: {argb: 'FF0F172A'}},
+      right: {style: 'thin', color: {argb: 'FF0F172A'}},
+    };
+  });
+
+  const metaStartRow = r + 1;
+  const driverExtra = [
+    trip.driverDni ? `DNI ${trip.driverDni}` : '',
+    trip.driverLicense ? `Lic. ${trip.driverLicense}` : '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
+
+  const metaPairs: Array<{
+    lLabel: string;
+    lValue: string;
+    rLabel: string;
+    rValue: string;
+    boldLeft?: boolean;
+    boldRight?: boolean;
+  }> = [
+    {
+      lLabel: 'Empresa Cliente',
+      lValue: trip.company || 'KRONOS',
+      rLabel: 'RUC Cliente',
+      rValue: trip.companyRuc || '-',
+      boldLeft: true,
+    },
+    {
+      lLabel: 'Transportista',
+      lValue: trip.serviceCompany || 'KRONOS Flotas',
+      rLabel: 'RUC Transportista',
+      rValue: trip.serviceRuc || '-',
+    },
+    {
+      lLabel: 'Conductor Asignado',
+      lValue: `${trip.driverName || '-'}${driverExtra ? ` (${driverExtra})` : ''}`,
+      rLabel: 'Placa / Unidad',
+      rValue: `${trip.plate || '-'}${trip.vehicleType ? ` · ${trip.vehicleType}` : ''}`,
+      boldRight: true,
+    },
+    {
+      lLabel: 'Ruta del Servicio',
+      lValue: trip.route || '-',
+      rLabel: 'Garita / Control',
+      rValue: trip.garitaCheckpoint || 'Garita Principal',
+    },
+    {
+      lLabel: 'Partida / Llegada',
+      lValue: `Partida: ${departureStr}   ·   Llegada Garita: ${arrivalStr}`,
+      rLabel: 'Total Pasajeros',
+      rValue: `${rows.length} pasajero${rows.length === 1 ? '' : 's'}`,
+      boldRight: true,
+    },
   ];
 
-  const merges: XLSX.Range[] = [{s: {r: 0, c: 0}, e: {r: 0, c: 3}}];
+  for (const item of metaPairs) {
+    r += 1;
+    ws.mergeCells(r, 1, r, 2);
+    ws.mergeCells(r, 3, r, 4);
+    ws.getCell(r, 1).value = item.lLabel;
+    ws.getCell(r, 3).value = item.lValue;
+    ws.getCell(r, 5).value = item.rLabel;
+    ws.getCell(r, 6).value = item.rValue;
+    ws.getRow(r).height = 20;
+
+    styleRange(ws, r, 1, r, 2, (cell) => {
+      cell.font = {name: 'Calibri', size: 9.5, bold: true, color: {argb: 'FF1E293B'}};
+      cell.fill = {type: 'pattern', pattern: 'solid', fgColor: {argb: 'FFF1F5F9'}};
+      cell.alignment = {horizontal: 'left', vertical: 'middle', indent: 1};
+    });
+    styleRange(ws, r, 3, r, 4, (cell) => {
+      cell.font = {
+        name: 'Calibri',
+        size: 9.5,
+        bold: Boolean(item.boldLeft),
+        color: {argb: 'FF0F172A'},
+      };
+      cell.fill = {type: 'pattern', pattern: 'solid', fgColor: {argb: 'FFFFFFFF'}};
+      cell.alignment = {horizontal: 'left', vertical: 'middle', wrapText: true, indent: 1};
+    });
+    const rLbl = ws.getCell(r, 5);
+    rLbl.font = {name: 'Calibri', size: 9.5, bold: true, color: {argb: 'FF1E293B'}};
+    rLbl.fill = {type: 'pattern', pattern: 'solid', fgColor: {argb: 'FFF1F5F9'}};
+    rLbl.alignment = {horizontal: 'left', vertical: 'middle', indent: 1};
+
+    const rVal = ws.getCell(r, 6);
+    rVal.font = {
+      name: 'Calibri',
+      size: 9.5,
+      bold: Boolean(item.boldRight),
+      color: {argb: 'FF0F172A'},
+    };
+    rVal.fill = {type: 'pattern', pattern: 'solid', fgColor: {argb: 'FFFFFFFF'}};
+    rVal.alignment = {horizontal: 'left', vertical: 'middle', wrapText: true, indent: 1};
+  }
 
   if (trip.garitaNotes?.trim()) {
-    const noteRowIdx = sheetData.length;
-    sheetData.push(['Observaciones:', trip.garitaNotes.trim(), '', '']);
-    merges.push({s: {r: noteRowIdx, c: 1}, e: {r: noteRowIdx, c: 3}});
+    r += 1;
+    ws.mergeCells(r, 1, r, 2);
+    ws.mergeCells(r, 3, r, 6);
+    ws.getCell(r, 1).value = 'Observaciones Garita';
+    ws.getCell(r, 3).value = trip.garitaNotes.trim();
+    ws.getRow(r).height = 22;
+    styleRange(ws, r, 1, r, 2, (cell) => {
+      cell.font = {name: 'Calibri', size: 9.5, bold: true, color: {argb: 'FF1E293B'}};
+      cell.fill = {type: 'pattern', pattern: 'solid', fgColor: {argb: 'FFF1F5F9'}};
+      cell.alignment = {horizontal: 'left', vertical: 'middle', indent: 1};
+    });
+    styleRange(ws, r, 3, r, 6, (cell) => {
+      cell.font = {name: 'Calibri', size: 9.5, color: {argb: 'FF0F172A'}};
+      cell.fill = {type: 'pattern', pattern: 'solid', fgColor: {argb: 'FFFFFFFF'}};
+      cell.alignment = {horizontal: 'left', vertical: 'middle', wrapText: true, indent: 1};
+    });
   }
 
-  if (hasAnySignatureData) {
-    sheetData.push([
-      'Firma Conductor:',
-      signatures?.driver
-        ? `FIRMADO (${signatures.driver.signerName} · ${formatLocalHhMm(signatures.driver.signedAt)})`
-        : 'Pendiente',
-      'V°B° Garita:',
-      signatures?.garita
-        ? `FIRMADO (${signatures.garita.signerName} · ${formatLocalHhMm(signatures.garita.signedAt)})`
-        : 'Pendiente',
-    ]);
-  }
+  applyBoxBorders(ws, metaStartRow, 1, r, 6, 'FFCBD5E1', 'FF0F172A', 'thin');
 
-  if (signatures?.returnReceipt) {
-    sheetData.push([
-      'Conformidad Garita:',
-      `${signatures.returnReceipt.status} · ${
-        signatures.returnReceipt.format === 'impresa_devuelta'
-          ? 'HOJA IMPRESA DEVUELTA'
-          : 'HOJA DIGITAL FIRMADA'
-      }${signatures.returnReceipt.photoDataUrl ? ' (CON SELLO)' : ''}`,
-      'Responsable Garita:',
-      `${signatures.returnReceipt.returnedByName} (${formatLocalHhMm(signatures.returnReceipt.returnedAt)})`,
-    ]);
-  }
+  r += 1;
+  ws.getRow(r).height = 10;
 
-  sheetData.push([]);
-  sheetData.push(['N°', 'DNI', 'Nombres Completos', 'Ruta']);
+  // Banda 3: Relación Nominal de Pasajeros
+  r += 1;
+  ws.mergeCells(r, 1, r, 6);
+  ws.getCell(r, 1).value = '2. RELACIÓN NOMINAL DE PASAJEROS EMBARCADOS';
+  ws.getRow(r).height = 22;
+  styleRange(ws, r, 1, r, 6, (cell) => {
+    cell.font = {name: 'Calibri', size: 10, bold: true, color: {argb: 'FF0F172A'}};
+    cell.fill = {type: 'pattern', pattern: 'solid', fgColor: {argb: 'FFE2E8F0'}};
+    cell.alignment = {horizontal: 'left', vertical: 'middle', indent: 1};
+    cell.border = {
+      top: {style: 'thin', color: {argb: 'FF0F172A'}},
+      bottom: {style: 'thin', color: {argb: 'FF0F172A'}},
+      left: {style: 'thin', color: {argb: 'FF0F172A'}},
+      right: {style: 'thin', color: {argb: 'FF0F172A'}},
+    };
+  });
+
+  r += 1;
+  const tableHeaderRow = r;
+  ws.mergeCells(r, 3, r, 4);
+  ws.mergeCells(r, 5, r, 6);
+  ws.getCell(r, 1).value = 'N°';
+  ws.getCell(r, 2).value = 'DNI / DOC.';
+  ws.getCell(r, 3).value = 'APELLIDOS Y NOMBRES COMPLETOS';
+  ws.getCell(r, 5).value = 'RUTA / PARADERO';
+  ws.getRow(r).height = 24;
+
+  styleRange(ws, r, 1, r, 6, (cell, _row, col) => {
+    cell.font = {name: 'Calibri', size: 10, bold: true, color: {argb: 'FFFFFFFF'}};
+    cell.fill = {type: 'pattern', pattern: 'solid', fgColor: {argb: 'FF1E293B'}};
+    cell.alignment = {
+      horizontal: col <= 2 ? 'center' : 'left',
+      vertical: 'middle',
+      indent: col <= 2 ? 0 : 1,
+    };
+  });
 
   if (rows.length > 0) {
-    for (const r of rows) {
-      sheetData.push([r.index, r.dni, r.fullName, r.route]);
-    }
+    rows.forEach((pax, idx) => {
+      r += 1;
+      const bg = idx % 2 === 0 ? 'FFFFFFFF' : 'FFF8FAFC';
+      ws.mergeCells(r, 3, r, 4);
+      ws.mergeCells(r, 5, r, 6);
+      ws.getCell(r, 1).value = pax.index;
+      ws.getCell(r, 2).value = pax.dni;
+      ws.getCell(r, 3).value = pax.fullName;
+      ws.getCell(r, 5).value = pax.route;
+      ws.getRow(r).height = 20;
+
+      ws.getCell(r, 1).font = {name: 'Calibri', size: 10, color: {argb: 'FF475569'}};
+      ws.getCell(r, 1).alignment = {horizontal: 'center', vertical: 'middle'};
+      ws.getCell(r, 2).font = {name: 'Calibri', size: 10, bold: true, color: {argb: 'FF0F172A'}};
+      ws.getCell(r, 2).alignment = {horizontal: 'center', vertical: 'middle'};
+
+      styleRange(ws, r, 3, r, 4, (cell) => {
+        cell.font = {name: 'Calibri', size: 10, color: {argb: 'FF0F172A'}};
+        cell.alignment = {horizontal: 'left', vertical: 'middle', wrapText: true, indent: 1};
+      });
+      styleRange(ws, r, 5, r, 6, (cell) => {
+        cell.font = {name: 'Calibri', size: 9.5, color: {argb: 'FF334155'}};
+        cell.alignment = {horizontal: 'left', vertical: 'middle', wrapText: true, indent: 1};
+      });
+      styleRange(ws, r, 1, r, 6, (cell) => {
+        cell.fill = {type: 'pattern', pattern: 'solid', fgColor: {argb: bg}};
+      });
+    });
   } else {
-    sheetData.push(['-', '-', 'Sin pasajeros registrados en esta fecha', '-']);
+    r += 1;
+    ws.mergeCells(r, 3, r, 4);
+    ws.mergeCells(r, 5, r, 6);
+    ws.getCell(r, 1).value = '-';
+    ws.getCell(r, 2).value = '-';
+    ws.getCell(r, 3).value = 'Sin pasajeros registrados en esta fecha';
+    ws.getCell(r, 5).value = '-';
+    ws.getRow(r).height = 22;
+    styleRange(ws, r, 1, r, 6, (cell, _row, col) => {
+      cell.font = {name: 'Calibri', size: 10, italic: true, color: {argb: 'FF64748B'}};
+      cell.fill = {type: 'pattern', pattern: 'solid', fgColor: {argb: 'FFFFFFFF'}};
+      cell.alignment = {
+        horizontal: col <= 2 ? 'center' : 'left',
+        vertical: 'middle',
+        indent: col <= 2 ? 0 : 1,
+      };
+    });
   }
 
-  const ws = XLSX.utils.aoa_to_sheet(sheetData);
-  ws['!merges'] = merges;
-  ws['!cols'] = [{wch: 22}, {wch: 30}, {wch: 38}, {wch: 32}];
+  // Fila de Resumen de Pasajeros
+  r += 1;
+  ws.mergeCells(r, 1, r, 4);
+  ws.mergeCells(r, 5, r, 6);
+  ws.getCell(r, 1).value = 'TOTAL PASAJEROS REGISTRADOS EN MANIFIESTO';
+  ws.getCell(r, 5).value = `${rows.length} PASAJERO${rows.length === 1 ? '' : 'S'}`;
+  ws.getRow(r).height = 21;
+  styleRange(ws, r, 1, r, 4, (cell) => {
+    cell.font = {name: 'Calibri', size: 9.5, bold: true, color: {argb: 'FF0F172A'}};
+    cell.fill = {type: 'pattern', pattern: 'solid', fgColor: {argb: 'FFF1F5F9'}};
+    cell.alignment = {horizontal: 'right', vertical: 'middle'};
+  });
+  styleRange(ws, r, 5, r, 6, (cell) => {
+    cell.font = {name: 'Calibri', size: 10, bold: true, color: {argb: 'FF065F46'}};
+    cell.fill = {type: 'pattern', pattern: 'solid', fgColor: {argb: 'FFD1FAE5'}};
+    cell.alignment = {horizontal: 'center', vertical: 'middle'};
+  });
 
-  const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, ws, 'Hoja_Garita');
+  applyBoxBorders(ws, tableHeaderRow, 1, r, 6, 'FFCBD5E1', 'FF0F172A', 'thin');
 
-  return triggerWorkbookDownload(wb, getGaritaExcelFilename(trip, dateStr), options?.returnBlob);
+  r += 1;
+  ws.getRow(r).height = 10;
+
+  // Banda 4: Validación, Firmas Digitales y Conformidad de Garita
+  r += 1;
+  ws.mergeCells(r, 1, r, 6);
+  ws.getCell(r, 1).value = '3. VALIDACIÓN, FIRMAS Y CONFORMIDAD DE GARITA';
+  ws.getRow(r).height = 22;
+  styleRange(ws, r, 1, r, 6, (cell) => {
+    cell.font = {name: 'Calibri', size: 10, bold: true, color: {argb: 'FF0F172A'}};
+    cell.fill = {type: 'pattern', pattern: 'solid', fgColor: {argb: 'FFE2E8F0'}};
+    cell.alignment = {horizontal: 'left', vertical: 'middle', indent: 1};
+    cell.border = {
+      top: {style: 'thin', color: {argb: 'FF0F172A'}},
+      bottom: {style: 'thin', color: {argb: 'FF0F172A'}},
+      left: {style: 'thin', color: {argb: 'FF0F172A'}},
+      right: {style: 'thin', color: {argb: 'FF0F172A'}},
+    };
+  });
+
+  r += 1;
+  const sigHeaderRow = r;
+  ws.mergeCells(r, 1, r, 3);
+  ws.mergeCells(r, 4, r, 6);
+  ws.getCell(r, 1).value = 'FIRMA DEL CONDUCTOR';
+  ws.getCell(r, 4).value = 'V°B° GARITA / VIGILANCIA';
+  ws.getRow(r).height = 20;
+  styleRange(ws, r, 1, r, 6, (cell) => {
+    cell.font = {name: 'Calibri', size: 9.5, bold: true, color: {argb: 'FF1E293B'}};
+    cell.fill = {type: 'pattern', pattern: 'solid', fgColor: {argb: 'FFF1F5F9'}};
+    cell.alignment = {horizontal: 'center', vertical: 'middle'};
+  });
+
+  r += 1;
+  const sigBoxRow = r;
+  ws.mergeCells(r, 1, r, 3);
+  ws.mergeCells(r, 4, r, 6);
+  const driverImg = parseExcelImage(signatures?.driver?.dataUrl);
+  const garitaImg = parseExcelImage(signatures?.garita?.dataUrl);
+  const hasAnySigImg = Boolean(driverImg || garitaImg);
+  ws.getRow(r).height = hasAnySigImg ? 64 : 36;
+
+  if (driverImg) {
+    try {
+      const imgId = wb.addImage({base64: driverImg.base64, extension: driverImg.extension});
+      ws.addImage(imgId, {
+        tl: {col: 1.15, row: sigBoxRow - 0.9},
+        ext: {width: 145, height: 48},
+      });
+    } catch {
+      // Omit image if malformed
+    }
+  }
+  if (garitaImg) {
+    try {
+      const imgId = wb.addImage({base64: garitaImg.base64, extension: garitaImg.extension});
+      ws.addImage(imgId, {
+        tl: {col: 4.15, row: sigBoxRow - 0.9},
+        ext: {width: 145, height: 48},
+      });
+    } catch {
+      // Omit image if malformed
+    }
+  }
+
+  styleRange(ws, r, 1, r, 6, (cell) => {
+    cell.fill = {type: 'pattern', pattern: 'solid', fgColor: {argb: 'FFFFFFFF'}};
+    cell.alignment = {horizontal: 'center', vertical: 'bottom'};
+  });
+  if (!driverImg) {
+    ws.getCell(r, 1).value = signatures?.driver
+      ? 'Firma digital registrada'
+      : 'Pendiente de firma digital';
+    ws.getCell(r, 1).font = {name: 'Calibri', size: 9, italic: true, color: {argb: 'FF64748B'}};
+    ws.getCell(r, 1).alignment = {horizontal: 'center', vertical: 'middle'};
+  }
+  if (!garitaImg) {
+    ws.getCell(r, 4).value = signatures?.garita
+      ? 'V°B° digital registrado'
+      : 'Pendiente de firma digital';
+    ws.getCell(r, 4).font = {name: 'Calibri', size: 9, italic: true, color: {argb: 'FF64748B'}};
+    ws.getCell(r, 4).alignment = {horizontal: 'center', vertical: 'middle'};
+  }
+
+  r += 1;
+  ws.mergeCells(r, 1, r, 3);
+  ws.mergeCells(r, 4, r, 6);
+  ws.getCell(r, 1).value = signatures?.driver
+    ? `${signatures.driver.signerName} · Firmado ${formatLocalHhMm(signatures.driver.signedAt)}`
+    : `Conductor: ${trip.driverName || '-'}`;
+  ws.getCell(r, 4).value = signatures?.garita
+    ? `${signatures.garita.signerName} · Firmado ${formatLocalHhMm(signatures.garita.signedAt)}`
+    : 'Responsable de Garita / Control';
+  ws.getRow(r).height = 20;
+  styleRange(ws, r, 1, r, 3, (cell) => {
+    cell.font = {
+      name: 'Calibri',
+      size: 9,
+      bold: Boolean(signatures?.driver),
+      color: {argb: signatures?.driver ? 'FF065F46' : 'FF475569'},
+    };
+    cell.fill = {type: 'pattern', pattern: 'solid', fgColor: {argb: 'FFF8FAFC'}};
+    cell.alignment = {horizontal: 'center', vertical: 'middle'};
+  });
+  styleRange(ws, r, 4, r, 6, (cell) => {
+    cell.font = {
+      name: 'Calibri',
+      size: 9,
+      bold: Boolean(signatures?.garita),
+      color: {argb: signatures?.garita ? 'FF065F46' : 'FF475569'},
+    };
+    cell.fill = {type: 'pattern', pattern: 'solid', fgColor: {argb: 'FFF8FAFC'}};
+    cell.alignment = {horizontal: 'center', vertical: 'middle'};
+  });
+
+  // Fila de Conformidad de Garita
+  r += 1;
+  ws.mergeCells(r, 1, r, 2);
+  ws.mergeCells(r, 3, r, 6);
+  const receipt = signatures?.returnReceipt;
+  if (receipt) {
+    const isConforme = receipt.status === 'CONFORME';
+    const modalidadTxt =
+      receipt.format === 'impresa_devuelta' ? 'HOJA IMPRESA DEVUELTA' : 'HOJA DIGITAL FIRMADA';
+    ws.getCell(r, 1).value = `CONFORMIDAD: ${receipt.status}`;
+    ws.getCell(r, 3).value = `${modalidadTxt} · Responsable: ${
+      receipt.returnedByName
+    } · Llegada Garita: ${arrivalStr} · Sellado: ${formatLocalDateTime(receipt.returnedAt)}${
+      receipt.notes ? ` · Obs.: ${receipt.notes}` : ''
+    }${receipt.photoDataUrl ? ' · (CON SELLO ADJUNTO)' : ''}`;
+    ws.getRow(r).height = 28;
+    styleRange(ws, r, 1, r, 2, (cell) => {
+      cell.font = {
+        name: 'Calibri',
+        size: 9.5,
+        bold: true,
+        color: {argb: isConforme ? 'FF166534' : 'FF92400E'},
+      };
+      cell.fill = {
+        type: 'pattern',
+        pattern: 'solid',
+        fgColor: {argb: isConforme ? 'FFDCFCE7' : 'FFFEF3C7'},
+      };
+      cell.alignment = {horizontal: 'center', vertical: 'middle'};
+    });
+    styleRange(ws, r, 3, r, 6, (cell) => {
+      cell.font = {name: 'Calibri', size: 9, bold: true, color: {argb: 'FF0F172A'}};
+      cell.fill = {
+        type: 'pattern',
+        pattern: 'solid',
+        fgColor: {argb: isConforme ? 'FFF0FDF4' : 'FFFFFBEB'},
+      };
+      cell.alignment = {horizontal: 'left', vertical: 'middle', wrapText: true, indent: 1};
+    });
+  } else {
+    ws.getCell(r, 1).value = 'CONFORMIDAD GARITA';
+    ws.getCell(r, 3).value =
+      '[  ] Conforme    [  ] Observado    |    Modalidad: [  ] Impresa Devuelta   [  ] Digital Firmada    |    Hora devolución: ________';
+    ws.getRow(r).height = 24;
+    styleRange(ws, r, 1, r, 2, (cell) => {
+      cell.font = {name: 'Calibri', size: 9.5, bold: true, color: {argb: 'FF334155'}};
+      cell.fill = {type: 'pattern', pattern: 'solid', fgColor: {argb: 'FFF1F5F9'}};
+      cell.alignment = {horizontal: 'center', vertical: 'middle'};
+    });
+    styleRange(ws, r, 3, r, 6, (cell) => {
+      cell.font = {name: 'Calibri', size: 9, color: {argb: 'FF475569'}};
+      cell.fill = {type: 'pattern', pattern: 'solid', fgColor: {argb: 'FFFFFFFF'}};
+      cell.alignment = {horizontal: 'left', vertical: 'middle', wrapText: true, indent: 1};
+    });
+  }
+
+  applyBoxBorders(ws, sigHeaderRow, 1, r, 6, 'FFCBD5E1', 'FF0F172A', 'thin');
+
+  return triggerExcelJsDownload(wb, getGaritaExcelFilename(trip, dateStr), options?.returnBlob);
 }
 
 export function getHistoryExcelFilename(scopeLabel: string, fromDate: string, toDate: string): string {
@@ -618,13 +1067,78 @@ export function getHistoryExcelFilename(scopeLabel: string, fromDate: string, to
   return `KRONOS_Control_${safeScope}_${fromDate}_a_${toDate}.xlsx`;
 }
 
-export function exportHistoryToExcel(
+export async function exportHistoryToExcel(
   records: DailyRecord[],
   scopeLabel: string,
   fromDate: string,
   toDate: string,
   options?: {returnBlob?: boolean}
-): Blob | void {
+): Promise<Blob | void> {
+  const ExcelJS = await loadExcelJs();
+  const wb = new ExcelJS.Workbook();
+  wb.creator = 'KRONOS Control de Flotas';
+  wb.created = new Date();
+
+  const ws = wb.addWorksheet('Control_Historico', {
+    views: [{state: 'frozen', ySplit: 4, showGridLines: true}],
+    pageSetup: {
+      paperSize: 9,
+      orientation: 'landscape',
+      fitToPage: true,
+      fitToWidth: 1,
+      fitToHeight: 0,
+      margins: {
+        left: 0.35,
+        right: 0.35,
+        top: 0.4,
+        bottom: 0.4,
+        header: 0.2,
+        footer: 0.2,
+      },
+    },
+  });
+
+  ws.columns = [
+    {width: 12},
+    {width: 9},
+    {width: 16},
+    {width: 12},
+    {width: 32},
+    {width: 16},
+    {width: 16},
+    {width: 12},
+    {width: 22},
+    {width: 22},
+    {width: 22},
+    {width: 26},
+    {width: 15},
+  ];
+
+  const colCount = 13;
+
+  // Banda 1: Encabezado Corporativo
+  ws.mergeCells(1, 1, 1, colCount);
+  ws.getCell(1, 1).value = 'KRONOS CONTROL DE FLOTAS — REPORTE CORPORATIVO HISTÓRICO DE EMBARQUE';
+  ws.getRow(1).height = 30;
+  styleRange(ws, 1, 1, 1, colCount, (cell) => {
+    cell.font = {name: 'Calibri', size: 13, bold: true, color: {argb: 'FFFFFFFF'}};
+    cell.fill = {type: 'pattern', pattern: 'solid', fgColor: {argb: 'FF0F172A'}};
+    cell.alignment = {horizontal: 'left', vertical: 'middle', indent: 1};
+  });
+
+  ws.mergeCells(2, 1, 2, colCount);
+  ws.getCell(2, 1).value = `Ámbito: ${scopeLabel}   |   Período: ${fromDate} al ${toDate}   |   Registros: ${
+    records.length
+  }   |   Generado: ${formatLocalDateTime(new Date().toISOString())}`;
+  ws.getRow(2).height = 20;
+  styleRange(ws, 2, 1, 2, colCount, (cell) => {
+    cell.font = {name: 'Calibri', size: 9.5, color: {argb: 'FFE2E8F0'}};
+    cell.fill = {type: 'pattern', pattern: 'solid', fgColor: {argb: 'FF1E293B'}};
+    cell.alignment = {horizontal: 'left', vertical: 'middle', indent: 1};
+  });
+
+  ws.getRow(3).height = 8;
+
   const modeTxt = (m: DailyRecord['mode']) =>
     m === 'ingreso_manana' ? 'Ingreso Mañana' : m === 'salida_bus' ? 'Salida Bus' : 'Registro';
 
@@ -641,58 +1155,131 @@ export function exportHistoryToExcel(
     'Ruta',
     'Conductor',
     'Observación',
-    'Nube',
+    'Sincronización',
   ];
 
-  const bodyRows = records.map((r) => {
-    const statusTxt = r.workerStatus === 'LABORANDO' ? 'TRABAJANDO' : r.workerStatus;
-    const tripTxt = `Viaje ${r.tripNumber ?? 1}${r.tripLabel ? ` (${r.tripLabel})` : ''}`;
-    return [
-      r.date,
-      r.time,
-      tripTxt,
-      r.dni,
-      r.fullName,
-      statusTxt,
-      modeTxt(r.mode),
-      r.plate,
-      r.company,
-      r.route,
-      r.driverName,
-      r.supervisorNote || '',
-      r.syncedToCloud ? 'SINCRONIZADO' : 'LOCAL',
-    ];
+  const headerRowIdx = 4;
+  headerRow.forEach((label, idx) => {
+    const cell = ws.getCell(headerRowIdx, idx + 1);
+    cell.value = label;
+    cell.font = {name: 'Calibri', size: 10, bold: true, color: {argb: 'FFFFFFFF'}};
+    cell.fill = {type: 'pattern', pattern: 'solid', fgColor: {argb: 'FF1E293B'}};
+    cell.alignment = {
+      horizontal: idx <= 3 || idx === 5 || idx === 7 || idx === 12 ? 'center' : 'left',
+      vertical: 'middle',
+      indent: idx <= 3 || idx === 5 || idx === 7 || idx === 12 ? 0 : 1,
+    };
+  });
+  ws.getRow(headerRowIdx).height = 24;
+  ws.autoFilter = {
+    from: {row: headerRowIdx, column: 1},
+    to: {row: headerRowIdx, column: colCount},
+  };
+
+  let r = headerRowIdx;
+  if (records.length > 0) {
+    records.forEach((rec, idx) => {
+      r += 1;
+      const bg = idx % 2 === 0 ? 'FFFFFFFF' : 'FFF8FAFC';
+      const statusTxt = rec.workerStatus === 'LABORANDO' ? 'TRABAJANDO' : rec.workerStatus;
+      const tripTxt = `Viaje ${rec.tripNumber ?? 1}${rec.tripLabel ? ` (${rec.tripLabel})` : ''}`;
+      const syncTxt = rec.syncedToCloud ? 'SINCRONIZADO' : 'LOCAL';
+
+      const vals = [
+        rec.date,
+        rec.time,
+        tripTxt,
+        rec.dni,
+        rec.fullName,
+        statusTxt,
+        modeTxt(rec.mode),
+        rec.plate,
+        rec.company,
+        rec.route,
+        rec.driverName,
+        rec.supervisorNote || '',
+        syncTxt,
+      ];
+
+      vals.forEach((v, colIdx) => {
+        const cell = ws.getCell(r, colIdx + 1);
+        cell.value = v;
+        cell.fill = {type: 'pattern', pattern: 'solid', fgColor: {argb: bg}};
+        cell.font = {
+          name: 'Calibri',
+          size: 9.5,
+          bold: colIdx === 3 || colIdx === 7,
+          color: {argb: 'FF0F172A'},
+        };
+        cell.alignment = {
+          horizontal:
+            colIdx === 0 || colIdx === 1 || colIdx === 3 || colIdx === 5 || colIdx === 7 || colIdx === 12
+              ? 'center'
+              : 'left',
+          vertical: 'middle',
+          wrapText: colIdx === 4 || colIdx === 11,
+          indent:
+            colIdx === 0 || colIdx === 1 || colIdx === 3 || colIdx === 5 || colIdx === 7 || colIdx === 12
+              ? 0
+              : 1,
+        };
+      });
+
+      // Resaltado semántico formal en Estado Personal y Sincronización
+      const statusCell = ws.getCell(r, 6);
+      if (statusTxt === 'TRABAJANDO') {
+        statusCell.fill = {type: 'pattern', pattern: 'solid', fgColor: {argb: 'FFDCFCE7'}};
+        statusCell.font = {name: 'Calibri', size: 9, bold: true, color: {argb: 'FF166534'}};
+      } else if (statusTxt === 'NO_PERTENECE') {
+        statusCell.fill = {type: 'pattern', pattern: 'solid', fgColor: {argb: 'FFFEE2E2'}};
+        statusCell.font = {name: 'Calibri', size: 9, bold: true, color: {argb: 'FF991B1B'}};
+      } else {
+        statusCell.fill = {type: 'pattern', pattern: 'solid', fgColor: {argb: 'FFFEF3C7'}};
+        statusCell.font = {name: 'Calibri', size: 9, bold: true, color: {argb: 'FF92400E'}};
+      }
+
+      const syncCell = ws.getCell(r, 13);
+      syncCell.font = {
+        name: 'Calibri',
+        size: 9,
+        bold: true,
+        color: {argb: rec.syncedToCloud ? 'FF065F46' : 'FFB45309'},
+      };
+
+      ws.getRow(r).height = 20;
+    });
+  } else {
+    r += 1;
+    ws.mergeCells(r, 1, r, colCount);
+    ws.getCell(r, 1).value = 'No existen registros en el período seleccionado.';
+    ws.getRow(r).height = 24;
+    styleRange(ws, r, 1, r, colCount, (cell) => {
+      cell.font = {name: 'Calibri', size: 10, italic: true, color: {argb: 'FF64748B'}};
+      cell.alignment = {horizontal: 'center', vertical: 'middle'};
+    });
+  }
+
+  // Fila de Resumen Final
+  r += 1;
+  ws.mergeCells(r, 1, r, colCount - 2);
+  ws.mergeCells(r, colCount - 1, r, colCount);
+  ws.getCell(r, 1).value = 'TOTAL REGISTROS EXPORTADOS';
+  ws.getCell(r, colCount - 1).value = `${records.length} REGISTRO${records.length === 1 ? '' : 'S'}`;
+  ws.getRow(r).height = 22;
+  styleRange(ws, r, 1, r, colCount - 2, (cell) => {
+    cell.font = {name: 'Calibri', size: 9.5, bold: true, color: {argb: 'FF0F172A'}};
+    cell.fill = {type: 'pattern', pattern: 'solid', fgColor: {argb: 'FFF1F5F9'}};
+    cell.alignment = {horizontal: 'right', vertical: 'middle'};
+  });
+  styleRange(ws, r, colCount - 1, r, colCount, (cell) => {
+    cell.font = {name: 'Calibri', size: 10, bold: true, color: {argb: 'FF065F46'}};
+    cell.fill = {type: 'pattern', pattern: 'solid', fgColor: {argb: 'FFD1FAE5'}};
+    cell.alignment = {horizontal: 'center', vertical: 'middle'};
   });
 
-  const sheetData: Array<Array<string | number>> = [
-    [`KRONOS — CONTROL HISTÓRICO (${scopeLabel} · ${fromDate} al ${toDate})`],
-    [],
-    headerRow,
-    ...bodyRows,
-  ];
+  applyBoxBorders(ws, headerRowIdx, 1, r, colCount, 'FFCBD5E1', 'FF0F172A', 'thin');
 
-  const ws = XLSX.utils.aoa_to_sheet(sheetData);
-  ws['!merges'] = [{s: {r: 0, c: 0}, e: {r: 0, c: headerRow.length - 1}}];
-  ws['!cols'] = [
-    {wch: 12},
-    {wch: 10},
-    {wch: 16},
-    {wch: 12},
-    {wch: 32},
-    {wch: 16},
-    {wch: 16},
-    {wch: 12},
-    {wch: 22},
-    {wch: 22},
-    {wch: 22},
-    {wch: 24},
-    {wch: 14},
-  ];
-
-  const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, ws, 'Control_Historico');
-
-  return triggerWorkbookDownload(
+  return triggerExcelJsDownload(
     wb,
     getHistoryExcelFilename(scopeLabel, fromDate, toDate),
     options?.returnBlob
