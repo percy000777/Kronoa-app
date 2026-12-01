@@ -322,7 +322,7 @@ export const GaritaArchiveSection: React.FC<GaritaArchiveSectionProps> = ({
                       {meta.garitaControlTime && (
                         <span className="inline-flex items-center gap-1 font-mono">
                           <Clock className="h-3 w-3 text-emerald-600" />
-                          <span>Control: {meta.garitaControlTime}</span>
+                          <span>Llegada Garita: {meta.garitaControlTime}</span>
                         </span>
                       )}
                       {sig.driver && <span className="text-emerald-700 font-semibold">✓ Firma Conductor</span>}
@@ -410,7 +410,7 @@ export const GaritaArchiveSection: React.FC<GaritaArchiveSectionProps> = ({
                   </div>
                 </div>
                 <div className="rounded-xl border border-zinc-200 bg-zinc-50 p-2.5">
-                  <div className="text-[10px] font-bold uppercase text-zinc-500">Hora Control</div>
+                  <div className="text-[10px] font-bold uppercase text-zinc-500">Llegada a Garita</div>
                   <div className="mt-0.5 font-mono text-sm font-extrabold text-zinc-950">
                     {selectedMeta.garitaControlTime || 'No sellada'}
                   </div>

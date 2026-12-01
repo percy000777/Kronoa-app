@@ -21,6 +21,25 @@ export function getGaritaPdfFilename(trip: TripConfig, dateStr: string): string 
   return `Garita_KRONOS_${safeComp}_${safeDate}_${safePlate}${tripSuffix}.pdf`;
 }
 
+function triggerBlobDownload(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  link.rel = 'noopener noreferrer';
+  link.style.display = 'none';
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  window.setTimeout(() => {
+    URL.revokeObjectURL(url);
+  }, 15000);
+}
+
+function getDataUrlImageFormat(dataUrl: string): 'PNG' | 'JPEG' {
+  return dataUrl.startsWith('data:image/png') ? 'PNG' : 'JPEG';
+}
+
 export function exportGaritaToPdf(
   rows: GaritaPassengerRow[],
   trip: TripConfig,
@@ -36,7 +55,9 @@ export function exportGaritaToPdf(
 
   const dayLabel = trip.garitaDayLabel || getSpanishDayLabel(dateStr);
   const serviceName = trip.serviceCompany?.trim() || 'KRONOS Flotas';
-  const timeStr = trip.garitaTime?.trim() || new Date().toTimeString().slice(0, 5);
+  const departureStr = trip.garitaManualDepartureTime?.trim() || 'No registrada';
+  const arrivalStr = trip.garitaTime?.trim() || 'Pendiente';
+  const isSealed = Boolean(signatures?.driver || signatures?.garita || signatures?.returnReceipt);
   const tripText =
     trip.tripNumber && trip.tripNumber >= 1
       ? `Viaje ${trip.tripNumber}${trip.tripLabel ? ` (${trip.tripLabel})` : ''}`
@@ -50,25 +71,25 @@ export function exportGaritaToPdf(
 
   // Encabezado oficial KRONOS
   doc.setFillColor(15, 23, 42);
-  doc.rect(14, 12, 182, 20, 'F');
+  doc.rect(14, 12, 182, 21, 'F');
   doc.setTextColor(255, 255, 255);
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(13.5);
+  doc.setFontSize(13);
   doc.text(
     `KRONOS — MANIFIESTO DE CONTROL PARA GARITA${
       trip.tripNumber ? ` · VIAJE ${trip.tripNumber}` : ''
     }`,
     19,
-    20.5
+    20
   );
-  doc.setFontSize(8.5);
+  doc.setFontSize(8.2);
   doc.setFont('helvetica', 'normal');
   doc.text(
     `Transportista: ${serviceName}${trip.serviceRuc ? ` · RUC ${trip.serviceRuc}` : ''}   |   ${
       dayLabel ? `${dayLabel} ` : ''
-    }${dateStr} · Hora: ${timeStr} · Turno: ${trip.shift}${tripText ? ` · ${tripText}` : ''}`,
+    }${dateStr} · Partida: ${departureStr} · Llegada Garita: ${arrivalStr} · Turno: ${trip.shift}`.slice(0, 108),
     19,
-    27
+    27.5
   );
 
   // Caja de datos obligatorios para Garita
@@ -77,76 +98,73 @@ export function exportGaritaToPdf(
   doc.setTextColor(15, 23, 42);
   doc.setDrawColor(203, 213, 225);
   doc.setFillColor(248, 250, 252);
-  doc.rect(14, 34, 182, boxHeight, 'FD');
+  doc.rect(14, 35, 182, boxHeight, 'FD');
 
   doc.setFontSize(8.5);
 
   // Fila 1
   doc.setFont('helvetica', 'bold');
-  doc.text('Empresa Cliente:', 18, 40.5);
-  doc.text('RUC Cliente:', 112, 40.5);
-  doc.text('Total Pax:', 165, 40.5);
+  doc.text('Empresa Cliente:', 18, 41.5);
+  doc.text('RUC Cliente:', 112, 41.5);
+  doc.text('Total Pax:', 165, 41.5);
   doc.setFont('helvetica', 'normal');
-  doc.text((trip.company || 'KRONOS').slice(0, 34), 46, 40.5);
-  doc.text(trip.companyRuc || '-', 134, 40.5);
+  doc.text((trip.company || 'KRONOS').slice(0, 34), 46, 41.5);
+  doc.text(trip.companyRuc || '-', 134, 41.5);
   doc.setFont('helvetica', 'bold');
-  doc.text(`${rows.length}`, 183, 40.5);
+  doc.text(`${rows.length}`, 183, 41.5);
 
   // Fila 2
   doc.setFont('helvetica', 'bold');
-  doc.text('Conductor:', 18, 47.5);
-  doc.text('Placa / Unidad:', 112, 47.5);
+  doc.text('Conductor:', 18, 48.5);
+  doc.text('Placa / Unidad:', 112, 48.5);
   doc.setFont('helvetica', 'normal');
   doc.text(
     `${trip.driverName || '-'}${driverExtra ? ` (${driverExtra})` : ''}`.slice(0, 42),
     38,
-    47.5
+    48.5
   );
   doc.text(
     `${trip.plate || '-'}${trip.vehicleType ? ` · ${trip.vehicleType}` : ''}`.slice(0, 30),
     138,
-    47.5
+    48.5
   );
 
   // Fila 3
   doc.setFont('helvetica', 'bold');
-  doc.text('Ruta:', 18, 54.5);
-  doc.text('Garita / Control:', 112, 54.5);
+  doc.text('Ruta:', 18, 55.5);
+  doc.text('Garita / Control:', 112, 55.5);
   doc.setFont('helvetica', 'normal');
-  doc.text((trip.route || '-').slice(0, 46), 30, 54.5);
-  doc.text((trip.garitaCheckpoint || 'Garita Principal').slice(0, 28), 140, 54.5);
+  doc.text((trip.route || '-').slice(0, 46), 30, 55.5);
+  doc.text((trip.garitaCheckpoint || 'Garita Principal').slice(0, 28), 140, 55.5);
 
-  // Fila 4 (Día / Hora / Partida / Viaje / Transportista)
+  // Fila 4 (Hora de Partida ANTES de Hora de Llegada a Garita)
   doc.setFont('helvetica', 'bold');
-  doc.text('Horario:', 18, 61.5);
-  doc.text('Transportista:', 112, 61.5);
+  doc.text('Partida / Llegada:', 18, 62.5);
+  doc.text('Transportista:', 112, 62.5);
   doc.setFont('helvetica', 'normal');
-  const partStr = trip.garitaManualDepartureTime?.trim()
-    ? `Partida ${trip.garitaManualDepartureTime.trim()} · `
-    : '';
   doc.text(
-    `${dayLabel ? `${dayLabel} ` : ''}${dateStr} · ${partStr}Control ${timeStr}${
+    `${dayLabel ? `${dayLabel} ` : ''}${dateStr} · Partida ${departureStr} · Llegada ${arrivalStr}${
       tripText ? ` · ${tripText}` : ''
-    }`.slice(0, 52),
-    34,
-    61.5
+    }`.slice(0, 54),
+    48,
+    62.5
   );
   doc.text(
     `${serviceName}${trip.serviceRuc ? ` (${trip.serviceRuc})` : ''}`.slice(0, 32),
     136,
-    61.5
+    62.5
   );
 
   if (hasNotes) {
     doc.setFont('helvetica', 'bold');
-    doc.text('Observaciones:', 18, 68.5);
+    doc.text('Observaciones:', 18, 69.5);
     doc.setFont('helvetica', 'normal');
-    doc.text((trip.garitaNotes || '').slice(0, 92), 45, 68.5);
+    doc.text((trip.garitaNotes || '').slice(0, 92), 45, 69.5);
   }
 
   // Tabla exclusivamente con N°, DNI, Nombres Completos y Ruta
   autoTable(doc, {
-    startY: 36 + boxHeight,
+    startY: 37 + boxHeight,
     head: [['N°', 'DNI', 'Nombres Completos', 'Ruta']],
     body:
       rows.length > 0
@@ -175,19 +193,39 @@ export function exportGaritaToPdf(
   });
 
   const finalY = (doc as unknown as {lastAutoTable?: {finalY: number}}).lastAutoTable?.finalY || 120;
-  const sigY = Math.min(Math.max(finalY + 28, 165), 268);
+  const hasSealPhoto = Boolean(signatures?.returnReceipt?.photoDataUrl);
+  const neededBottomSpace = signatures?.returnReceipt ? (hasSealPhoto ? 64 : 46) : isSealed ? 36 : 26;
+  let sigY = Math.max(finalY + 24, 155);
+  if (sigY + neededBottomSpace > 284) {
+    doc.addPage();
+    sigY = 38;
+  }
 
   // Firmas digitales incrustadas (PNG) sobre las líneas de firma
   if (signatures?.driver?.dataUrl) {
     try {
-      doc.addImage(signatures.driver.dataUrl, 'PNG', 26, sigY - 19, 54, 17);
+      doc.addImage(
+        signatures.driver.dataUrl,
+        getDataUrlImageFormat(signatures.driver.dataUrl),
+        26,
+        sigY - 19,
+        54,
+        17
+      );
     } catch {
       // ignore invalid image
     }
   }
   if (signatures?.garita?.dataUrl) {
     try {
-      doc.addImage(signatures.garita.dataUrl, 'PNG', 126, sigY - 19, 54, 17);
+      doc.addImage(
+        signatures.garita.dataUrl,
+        getDataUrlImageFormat(signatures.garita.dataUrl),
+        126,
+        sigY - 19,
+        54,
+        17
+      );
     } catch {
       // ignore invalid image
     }
@@ -226,13 +264,16 @@ export function exportGaritaToPdf(
     doc.text('Pendiente de firma digital', 122, sigY + 10);
   }
 
+  let footerY = sigY + 16;
+
   if (signatures?.returnReceipt) {
     const rec = signatures.returnReceipt;
-    const badgeY = Math.min(sigY + 16, 281);
+    const boxH = rec.photoDataUrl ? 24 : 13;
+    const badgeY = Math.min(sigY + 15, 284 - boxH - 8);
     const isOk = rec.status === 'CONFORME';
     doc.setFillColor(isOk ? 236 : 254, isOk ? 253 : 243, isOk ? 245 : 199);
     doc.setDrawColor(isOk ? 16 : 217, isOk ? 185 : 119, isOk ? 129 : 6);
-    doc.rect(14, badgeY, 182, 12, 'FD');
+    doc.rect(14, badgeY, 182, boxH, 'FD');
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(8);
     doc.setTextColor(15, 23, 42);
@@ -241,16 +282,47 @@ export function exportGaritaToPdf(
     doc.text(
       `CONSTANCIA DE DEVOLUCIÓN GARITA: ${rec.status} · ${formatText}`,
       18,
-      badgeY + 4.8
+      badgeY + 5.2
     );
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(7.5);
     doc.text(
-      `Responsable: ${rec.returnedByName} · Hora: ${rec.returnedAt.slice(11, 16)}${
-        rec.notes ? ` · Nota: ${rec.notes.slice(0, 70)}` : ''
-      }`,
+      `Responsable: ${rec.returnedByName} · Llegada Garita: ${arrivalStr} · Sellado: ${rec.returnedAt.slice(11, 16)}`,
       18,
-      badgeY + 9.4
+      badgeY + 10.2
+    );
+    if (rec.notes) {
+      doc.text(`Obs.: ${rec.notes.slice(0, 78)}`, 18, badgeY + 15.2);
+    }
+    if (rec.photoDataUrl) {
+      try {
+        doc.addImage(
+          rec.photoDataUrl,
+          getDataUrlImageFormat(rec.photoDataUrl),
+          160,
+          badgeY + 2,
+          32,
+          20
+        );
+      } catch {
+        // ignore invalid seal image
+      }
+    }
+    footerY = badgeY + boxH + 3;
+  }
+
+  if (isSealed) {
+    const sealBarY = Math.min(footerY, 286);
+    doc.setFillColor(241, 245, 249);
+    doc.setDrawColor(148, 163, 184);
+    doc.rect(14, sealBarY, 182, 6.5, 'FD');
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.2);
+    doc.setTextColor(30, 41, 59);
+    doc.text(
+      `DOCUMENTO FIRMADO Y SELLADO · NO EDITABLE   |   PARTIDA: ${departureStr}   |   LLEGADA GARITA: ${arrivalStr}`,
+      18,
+      sealBarY + 4.4
     );
   }
 
@@ -258,7 +330,8 @@ export function exportGaritaToPdf(
     return doc.output('blob');
   }
 
-  doc.save(getGaritaPdfFilename(trip, dateStr));
+  const pdfBlob = doc.output('blob');
+  triggerBlobDownload(pdfBlob, getGaritaPdfFilename(trip, dateStr));
 }
 
 export function exportGaritaToCsv(
@@ -267,7 +340,8 @@ export function exportGaritaToCsv(
   dateStr: string
 ) {
   const dayLabel = trip.garitaDayLabel || getSpanishDayLabel(dateStr);
-  const timeStr = trip.garitaTime?.trim() || new Date().toTimeString().slice(0, 5);
+  const departureStr = trip.garitaManualDepartureTime?.trim() || 'No registrada';
+  const arrivalStr = trip.garitaTime?.trim() || 'Pendiente';
   const esc = (val: string) => `"${String(val || '').replace(/"/g, '""')}"`;
   const tripText =
     trip.tripNumber && trip.tripNumber >= 1
@@ -290,8 +364,8 @@ export function exportGaritaToCsv(
     [
       esc('Día y Fecha'),
       esc(`${dayLabel ? `${dayLabel} ` : ''}${dateStr} · ${tripText}`),
-      esc('Hora / Turno'),
-      esc(`${timeStr} (${trip.shift})`),
+      esc('Partida / Llegada Garita'),
+      esc(`Partida: ${departureStr} · Llegada Garita: ${arrivalStr} (${trip.shift})`),
     ].join(','),
     [
       esc('Conductor'),
@@ -319,18 +393,11 @@ export function exportGaritaToCsv(
 
   const bom = '\uFEFF';
   const blob = new Blob([bom + lines.join('\r\n')], {type: 'text/csv;charset=utf-8;'});
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
   const safeDate = dateStr.replace(/[^0-9-]/g, '');
   const safePlate = (trip.plate || 'UNIDAD').replace(/[^a-zA-Z0-9-]/g, '');
   const safeComp = (trip.company || 'KRONOS').replace(/[^a-zA-Z0-9]/g, '').slice(0, 16);
   const tripSuffix = trip.tripNumber && trip.tripNumber > 1 ? `_V${trip.tripNumber}` : '';
-  link.href = url;
-  link.download = `Garita_KRONOS_${safeComp}_${safeDate}_${safePlate}${tripSuffix}.csv`;
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  URL.revokeObjectURL(url);
+  triggerBlobDownload(blob, `Garita_KRONOS_${safeComp}_${safeDate}_${safePlate}${tripSuffix}.csv`);
 }
 
 function escapeXml(val: string | number | undefined): string {
@@ -345,14 +412,7 @@ function escapeXml(val: string | number | undefined): string {
 function triggerExcelDownload(xmlContent: string, filename: string, returnBlob?: boolean): Blob | void {
   const blob = new Blob([xmlContent], {type: 'application/vnd.ms-excel;charset=utf-8;'});
   if (returnBlob) return blob;
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = filename;
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  URL.revokeObjectURL(url);
+  triggerBlobDownload(blob, filename);
 }
 
 export function getGaritaExcelFilename(trip: TripConfig, dateStr: string): string {
@@ -371,7 +431,9 @@ export function exportGaritaToExcel(
   options?: {returnBlob?: boolean}
 ): Blob | void {
   const dayLabel = trip.garitaDayLabel || getSpanishDayLabel(dateStr);
-  const timeStr = trip.garitaTime?.trim() || new Date().toTimeString().slice(0, 5);
+  const departureStr = trip.garitaManualDepartureTime?.trim() || 'No registrada';
+  const arrivalStr = trip.garitaTime?.trim() || 'Pendiente';
+  const isSealed = Boolean(signatures?.driver || signatures?.garita || signatures?.returnReceipt);
   const tripText =
     trip.tripNumber && trip.tripNumber >= 1
       ? `Viaje ${trip.tripNumber}${trip.tripLabel ? ` (${trip.tripLabel})` : ''}`
@@ -381,22 +443,43 @@ export function exportGaritaToExcel(
   const numCell = (v: number, styleId = 'Center') =>
     `<Cell ss:StyleID="${styleId}"><Data ss:Type="Number">${v}</Data></Cell>`;
 
-  const departureStr = trip.garitaManualDepartureTime?.trim() || 'No registrada';
   const infoRows = [
     `<Row ss:Height="24"><Cell ss:MergeAcross="3" ss:StyleID="Title"><Data ss:Type="String">KRONOS — HOJA DE CONTROL PARA GARITA${escapeXml(trip.tripNumber ? ` (VIAJE ${trip.tripNumber})` : '')}</Data></Cell></Row>`,
+    ...(isSealed
+      ? [
+          `<Row ss:Height="18"><Cell ss:MergeAcross="3" ss:StyleID="SealedBanner"><Data ss:Type="String">DOCUMENTO FIRMADO Y SELLADO · HOJA PROTEGIDA (SOLO LECTURA / NO EDITABLE)</Data></Cell></Row>`,
+        ]
+      : []),
     `<Row>${cell('Empresa Cliente:', 'Label')}${cell(`${trip.company || 'KRONOS'}${trip.companyRuc ? ` (RUC ${trip.companyRuc})` : ''}`)}${cell('Transportista:', 'Label')}${cell(`${trip.serviceCompany || 'KRONOS Flotas'}${trip.serviceRuc ? ` (RUC ${trip.serviceRuc})` : ''}`)}</Row>`,
-    `<Row>${cell('Día / Fecha:', 'Label')}${cell(`${dayLabel ? `${dayLabel} ` : ''}${dateStr} · ${tripText}`)}${cell('Partida / Control:', 'Label')}${cell(`Partida: ${departureStr} · Control: ${timeStr} (${trip.shift})`)}</Row>`,
+    `<Row>${cell('Día / Fecha:', 'Label')}${cell(`${dayLabel ? `${dayLabel} ` : ''}${dateStr} · ${tripText}`)}${cell('Partida / Llegada Garita:', 'Label')}${cell(`Partida: ${departureStr} · Llegada Garita: ${arrivalStr} (${trip.shift})`)}</Row>`,
     `<Row>${cell('Conductor:', 'Label')}${cell(`${trip.driverName || '-'}${trip.driverDni ? ` · DNI ${trip.driverDni}` : ''}${trip.driverLicense ? ` · Lic ${trip.driverLicense}` : ''}`)}${cell('Placa / Unidad:', 'Label')}${cell(`${trip.plate || '-'}${trip.vehicleType ? ` · ${trip.vehicleType}` : ''}`)}</Row>`,
     `<Row>${cell('Ruta:', 'Label')}${cell(trip.route || '-')}${cell('Garita / Pax:', 'Label')}${cell(`${trip.garitaCheckpoint || 'Garita Principal'} · ${rows.length} pax`)}</Row>`,
     ...(trip.garitaNotes?.trim()
       ? [`<Row>${cell('Observaciones:', 'Label')}<Cell ss:MergeAcross="2" ss:StyleID="Default"><Data ss:Type="String">${escapeXml(trip.garitaNotes.trim())}</Data></Cell></Row>`]
       : []),
-    ...(signatures?.driver || signatures?.garita || signatures?.returnReceipt
+    ...(isSealed
       ? [
           `<Row>${cell('Firma Conductor:', 'Label')}${cell(
-            signatures?.driver ? `FIRMADO (${signatures.driver.signerName})` : 'Pendiente'
+            signatures?.driver
+              ? `FIRMADO (${signatures.driver.signerName} · ${signatures.driver.signedAt.slice(11, 16)})`
+              : 'Pendiente'
           )}${cell('V°B° Garita:', 'Label')}${cell(
-            signatures?.garita ? `FIRMADO (${signatures.garita.signerName})` : 'Pendiente'
+            signatures?.garita
+              ? `FIRMADO (${signatures.garita.signerName} · ${signatures.garita.signedAt.slice(11, 16)})`
+              : 'Pendiente'
+          )}</Row>`,
+        ]
+      : []),
+    ...(signatures?.returnReceipt
+      ? [
+          `<Row>${cell('Conformidad Garita:', 'Label')}${cell(
+            `${signatures.returnReceipt.status} · ${
+              signatures.returnReceipt.format === 'impresa_devuelta'
+                ? 'HOJA IMPRESA DEVUELTA'
+                : 'HOJA DIGITAL FIRMADA'
+            }${signatures.returnReceipt.photoDataUrl ? ' (CON SELLO)' : ''}`
+          )}${cell('Responsable Garita:', 'Label')}${cell(
+            `${signatures.returnReceipt.returnedByName} (${signatures.returnReceipt.returnedAt.slice(11, 16)})`
           )}</Row>`,
         ]
       : []),
@@ -412,21 +495,28 @@ export function exportGaritaToExcel(
         )
       : [`<Row>${cell('-', 'CellCenter')}${cell('-', 'Cell')}${cell('Sin pasajeros registrados en esta fecha', 'Cell')}${cell('-', 'Cell')}</Row>`];
 
+  const worksheetProtectionXml = isSealed
+    ? `\n  <WorksheetOptions xmlns="urn:schemas-microsoft-com:office:excel">\n   <ProtectContents>True</ProtectContents>\n   <ProtectObjects>True</ProtectObjects>\n   <ProtectScenarios>True</ProtectScenarios>\n  </WorksheetOptions>`
+    : '';
+
   const xml = `<?xml version="1.0" encoding="UTF-8"?>
 <?mso-application progid="Excel.Sheet"?>
 <Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet"
+ xmlns:o="urn:schemas-microsoft-com:office:office"
+ xmlns:x="urn:schemas-microsoft-com:office:excel"
  xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet">
  <Styles>
-  <Style ss:ID="Default"><Alignment ss:Vertical="Center"/><Font ss:FontName="Calibri" ss:Size="10"/></Style>
-  <Style ss:ID="Title"><Alignment ss:Vertical="Center"/><Font ss:FontName="Calibri" ss:Size="13" ss:Bold="1" ss:Color="#FFFFFF"/><Interior ss:Color="#0F172A" ss:Pattern="Solid"/></Style>
-  <Style ss:ID="Label"><Alignment ss:Vertical="Center"/><Font ss:FontName="Calibri" ss:Size="10" ss:Bold="1" ss:Color="#0F172A"/><Interior ss:Color="#F1F5F9" ss:Pattern="Solid"/></Style>
-  <Style ss:ID="Header"><Alignment ss:Vertical="Center"/><Font ss:FontName="Calibri" ss:Size="10" ss:Bold="1" ss:Color="#FFFFFF"/><Interior ss:Color="#1E293B" ss:Pattern="Solid"/></Style>
-  <Style ss:ID="Cell"><Alignment ss:Vertical="Center"/><Borders><Border ss:Position="Bottom" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Left" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Right" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/></Borders><Font ss:FontName="Calibri" ss:Size="10"/></Style>
-  <Style ss:ID="CellBold"><Alignment ss:Vertical="Center"/><Borders><Border ss:Position="Bottom" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Left" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Right" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/></Borders><Font ss:FontName="Calibri" ss:Size="10" ss:Bold="1"/></Style>
-  <Style ss:ID="CellCenter"><Alignment ss:Horizontal="Center" ss:Vertical="Center"/><Borders><Border ss:Position="Bottom" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Left" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Right" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/></Borders><Font ss:FontName="Calibri" ss:Size="10"/></Style>
-  <Style ss:ID="Center"><Alignment ss:Horizontal="Center" ss:Vertical="Center"/></Style>
+  <Style ss:ID="Default"><Alignment ss:Vertical="Center"/><Font ss:FontName="Calibri" ss:Size="10"/><Protection ss:Protected="1"/></Style>
+  <Style ss:ID="Title"><Alignment ss:Vertical="Center"/><Font ss:FontName="Calibri" ss:Size="13" ss:Bold="1" ss:Color="#FFFFFF"/><Interior ss:Color="#0F172A" ss:Pattern="Solid"/><Protection ss:Protected="1"/></Style>
+  <Style ss:ID="SealedBanner"><Alignment ss:Horizontal="Center" ss:Vertical="Center"/><Font ss:FontName="Calibri" ss:Size="10" ss:Bold="1" ss:Color="#065F46"/><Interior ss:Color="#D1FAE5" ss:Pattern="Solid"/><Protection ss:Protected="1"/></Style>
+  <Style ss:ID="Label"><Alignment ss:Vertical="Center"/><Font ss:FontName="Calibri" ss:Size="10" ss:Bold="1" ss:Color="#0F172A"/><Interior ss:Color="#F1F5F9" ss:Pattern="Solid"/><Protection ss:Protected="1"/></Style>
+  <Style ss:ID="Header"><Alignment ss:Vertical="Center"/><Font ss:FontName="Calibri" ss:Size="10" ss:Bold="1" ss:Color="#FFFFFF"/><Interior ss:Color="#1E293B" ss:Pattern="Solid"/><Protection ss:Protected="1"/></Style>
+  <Style ss:ID="Cell"><Alignment ss:Vertical="Center"/><Borders><Border ss:Position="Bottom" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Left" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Right" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/></Borders><Font ss:FontName="Calibri" ss:Size="10"/><Protection ss:Protected="1"/></Style>
+  <Style ss:ID="CellBold"><Alignment ss:Vertical="Center"/><Borders><Border ss:Position="Bottom" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Left" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Right" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/></Borders><Font ss:FontName="Calibri" ss:Size="10" ss:Bold="1"/><Protection ss:Protected="1"/></Style>
+  <Style ss:ID="CellCenter"><Alignment ss:Horizontal="Center" ss:Vertical="Center"/><Borders><Border ss:Position="Bottom" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Left" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Right" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/></Borders><Font ss:FontName="Calibri" ss:Size="10"/><Protection ss:Protected="1"/></Style>
+  <Style ss:ID="Center"><Alignment ss:Horizontal="Center" ss:Vertical="Center"/><Protection ss:Protected="1"/></Style>
  </Styles>
- <Worksheet ss:Name="Hoja_Garita">
+ <Worksheet ss:Name="Hoja_Garita"${isSealed ? ' ss:Protected="1"' : ''}>
   <Table>
    <Column ss:Width="45"/>
    <Column ss:Width="90"/>
@@ -434,7 +524,7 @@ export function exportGaritaToExcel(
    <Column ss:Width="165"/>
    ${infoRows.join('\n   ')}
    ${dataRows.join('\n   ')}
-  </Table>
+  </Table>${worksheetProtectionXml}
  </Worksheet>
 </Workbook>`;
 

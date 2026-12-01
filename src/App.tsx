@@ -473,10 +473,11 @@ export default function App() {
         (Boolean(userEmail) &&
           ((bus.driverEmail || '').toLowerCase() === userEmail ||
             (bus.creatorEmail || '').toLowerCase() === userEmail ||
-            (bus.companyOwnerEmail || '').toLowerCase() === userEmail))
+            (bus.companyOwnerEmail || '').toLowerCase() === userEmail)) ||
+        (Boolean(myGrant?.allowedBusIds?.length) && myGrant!.allowedBusIds.includes(bus.id))
       );
     },
-    [user, isCreator, ownedCompany?.id]
+    [user, isCreator, ownedCompany?.id, myGrant]
   );
 
   const showToast = useCallback((text: string, tone: 'ok' | 'err' | 'info' = 'info') => {
@@ -1787,8 +1788,13 @@ export default function App() {
 
   const handleSaveSignature = async (
     party: 'driver' | 'garita',
-    sig: GaritaPartySignature
+    sig: GaritaPartySignature,
+    meta?: {garitaControlTime?: string; manualDepartureTime?: string}
   ) => {
+    if (garitaSignatures.returnReceipt || garitaSignatures[party]) {
+      showToast('Esta firma ya fue sellada y bloqueada; no se puede editar.', 'info');
+      return;
+    }
     const activeTripLabel = (
       tripLabelsByBusDate[`${activeBus.id}__${todayStr}`]?.[activeTripNumber] || ''
     ).trim();
@@ -1799,6 +1805,12 @@ export default function App() {
       activeBus.plate,
       activeTripNumber
     ).length;
+    const stampedControlTime =
+      meta?.garitaControlTime ??
+      activeBus.garitaDepartureTime ??
+      new Date().toTimeString().slice(0, 5);
+    const stampedDepartureTime =
+      meta?.manualDepartureTime ?? activeBus.garitaManualDepartureTime ?? '';
     const updated: GaritaSignatures = {
       ...garitaSignatures,
       companyId: activeBus.companyId || ownedCompany?.id || garitaSignatures.companyId,
@@ -1815,8 +1827,8 @@ export default function App() {
       route: activeBus.route,
       driverName: activeBus.driverName,
       garitaCheckpoint: activeBus.garitaCheckpoint || 'Garita Principal',
-      garitaControlTime: activeBus.garitaDepartureTime || '',
-      manualDepartureTime: activeBus.garitaManualDepartureTime || '',
+      garitaControlTime: stampedControlTime,
+      manualDepartureTime: stampedDepartureTime,
       passengerCount,
       [party]: sig,
     };
@@ -1897,7 +1909,14 @@ export default function App() {
     }
   };
 
-  const handleSaveReturnReceipt = async (receipt: GaritaReturnReceipt | undefined) => {
+  const handleSaveReturnReceipt = async (
+    receipt: GaritaReturnReceipt | undefined,
+    meta?: {garitaControlTime?: string; manualDepartureTime?: string}
+  ) => {
+    if (garitaSignatures.returnReceipt) {
+      showToast('Este documento de Garita ya fue firmado y sellado; no se puede modificar.', 'info');
+      return;
+    }
     const activeTripLabel = (
       tripLabelsByBusDate[`${activeBus.id}__${todayStr}`]?.[activeTripNumber] || ''
     ).trim();
@@ -1908,6 +1927,12 @@ export default function App() {
       activeBus.plate,
       activeTripNumber
     ).length;
+    const stampedControlTime =
+      meta?.garitaControlTime ??
+      activeBus.garitaDepartureTime ??
+      new Date().toTimeString().slice(0, 5);
+    const stampedDepartureTime =
+      meta?.manualDepartureTime ?? activeBus.garitaManualDepartureTime ?? '';
     const updated: GaritaSignatures = {
       ...garitaSignatures,
       companyId: activeBus.companyId || ownedCompany?.id || garitaSignatures.companyId,
@@ -1924,8 +1949,8 @@ export default function App() {
       route: activeBus.route,
       driverName: activeBus.driverName,
       garitaCheckpoint: activeBus.garitaCheckpoint || 'Garita Principal',
-      garitaControlTime: activeBus.garitaDepartureTime || '',
-      manualDepartureTime: activeBus.garitaManualDepartureTime || '',
+      garitaControlTime: stampedControlTime,
+      manualDepartureTime: stampedDepartureTime,
       passengerCount,
       returnReceipt: receipt,
     };
@@ -3300,13 +3325,15 @@ export default function App() {
                           whatsappGaritaPhone: phone,
                         })
                       }
-                      onUpdateBusDetails={async (patch) => {
+                      onUpdateBusDetails={async (patch, options) => {
                         const updatedBus: BusUnit = {
                           ...activeBus,
                           ...patch,
                         };
                         await persistBusUpdate(updatedBus, false);
-                        showToast('Datos de Garita guardados en el bus.', 'ok');
+                        if (!options?.silent) {
+                          showToast('Datos de Garita guardados en el bus.', 'ok');
+                        }
                       }}
                       onSaveSignature={handleSaveSignature}
                       onSaveReturnReceipt={handleSaveReturnReceipt}

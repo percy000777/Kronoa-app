@@ -108,8 +108,13 @@
     margin: 12mm;
   }
 
+  html,
   body,
+  #root,
   .kronos-canvas {
+    height: auto !important;
+    min-height: 0 !important;
+    overflow: visible !important;
     background: #ffffff !important;
     background-image: none !important;
     color: #000000 !important;
@@ -121,6 +126,7 @@
 
   .print-only-sheet {
     display: block !important;
+    overflow: visible !important;
     box-shadow: none !important;
     border: none !important;
     padding: 0 !important;
