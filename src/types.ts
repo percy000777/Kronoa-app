@@ -104,6 +104,10 @@ export interface DriverInvite {
   busId: string;
   busPlate: string;
   driverName: string;
+  driverDni?: string;
+  driverLicense?: string;
+  driverPhone?: string;
+  route?: string;
   expectedEmail?: string;
   status: 'PENDING' | 'CLAIMED';
   claimedByEmail?: string;
@@ -120,12 +124,18 @@ export interface LicenseStatusInfo {
   inTrial: boolean;
 }
 
+export type AccountType = 'conductor' | 'empresa';
+
 export interface DriverLicense {
   uid: string;
   email: string;
   displayName: string;
   phone?: string;
   busName?: string;
+  accountType?: AccountType;
+  companyId?: string;
+  companyName?: string;
+  ruc?: string;
   trialStartedAtMs: number;
   trialEndsAtMs: number;
   subscriptionEndsAtMs: number;
@@ -156,6 +166,7 @@ export interface BusUnit {
   vehicleType?: string;
   garitaCheckpoint?: string;
   garitaDepartureTime?: string;
+  garitaManualDepartureTime?: string;
   garitaNotes?: string;
   shift: 'MAÑANA' | 'TARDE' | 'NOCHE';
   spreadsheetId: string;
@@ -228,6 +239,7 @@ export interface TripConfig {
   vehicleType?: string;
   garitaCheckpoint?: string;
   garitaTime?: string;
+  garitaManualDepartureTime?: string;
   garitaDayLabel?: string;
   garitaNotes?: string;
   tripNumber?: number;
@@ -269,6 +281,14 @@ export interface GaritaSignatures {
   date: string;
   tripNumber?: number;
   tripLabel?: string;
+  plate?: string;
+  clientCompany?: string;
+  route?: string;
+  driverName?: string;
+  garitaCheckpoint?: string;
+  garitaControlTime?: string;
+  manualDepartureTime?: string;
+  passengerCount?: number;
   driver?: GaritaPartySignature;
   garita?: GaritaPartySignature;
   returnReceipt?: GaritaReturnReceipt;

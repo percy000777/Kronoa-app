@@ -67,7 +67,7 @@ export const WhatsAppTab: React.FC<WhatsAppTabProps> = ({
       `*REPORTE DIARIO KRONOS*${effectiveIncludeAllBuses ? ' (TODA LA FLOTA)' : ''}`,
       `Empresa: *${activeBus.clientCompany}*`,
       `Fecha: ${todayStr} | Turno: ${activeBus.shift}`,
-      `Chofer: ${activeBus.driverName} | Placa: ${activeBus.plate}`,
+      `Conductor: ${activeBus.driverName} | Placa: ${activeBus.plate}`,
       `Ruta: ${activeBus.route}`,
       `Total Embarcados (Garita): *${laborando.length + nuevos.length}*`,
       '',
@@ -118,7 +118,7 @@ export const WhatsAppTab: React.FC<WhatsAppTabProps> = ({
   const criticalMsg = useMemo(() => {
     const lines = [
       `*ALERTA CRÍTICA KRONOS (${todayStr})*`,
-      `Empresa: ${activeBus.clientCompany} · Bus: ${activeBus.plate} · Chofer: ${activeBus.driverName}`,
+      `Empresa: ${activeBus.clientCompany} · Bus: ${activeBus.plate} · Conductor: ${activeBus.driverName}`,
       `Ruta: ${activeBus.route}`,
       '',
       ...(criticalEvents.length > 0

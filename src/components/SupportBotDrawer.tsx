@@ -22,7 +22,7 @@ const QUICK_PROMPTS = [
   '¿Cómo instalo el ícono sin barra de Chrome?',
   '¿Qué necesito para trabajar offline sin colgarse?',
   '¿Se borra el historial si eliminan un bus?',
-  '¿Cómo genero clave para mi chofer?',
+  '¿Cómo registro o doy clave a mi conductor?',
 ];
 
 function getOfflineAnswer(question: string): string {
@@ -48,9 +48,9 @@ function getOfflineAnswer(question: string): string {
       'Los registros diarios NO se pierden al eliminar un bus: quedan guardados de por vida en Control Histórico y en la pestaña Empresas del Creador para contingencia y respaldo operativo.'
     );
   }
-  if (q.includes('chofer') || q.includes('clave') || q.includes('key')) {
+  if (q.includes('conductor') || q.includes('chofer') || q.includes('clave') || q.includes('key')) {
     return (
-      'Para dar acceso a un chofer: entra a "Mi Empresa" -> Claves de Chofer, elige el bus, genera la clave y compártela por WhatsApp. El chofer solo verá y editará ese bus asignado.'
+      'Para registrar o dar acceso a un conductor: entra a "Mi Empresa" -> Registrar Conductor, elige el bus, guarda los datos y comparte su clave por WhatsApp. El conductor solo verá ese bus asignado.'
     );
   }
   return (

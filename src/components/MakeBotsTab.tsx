@@ -70,11 +70,11 @@ export const MakeBotsTab: React.FC<MakeBotsTabProps> = ({
         autoSendGarita,
       });
       setWebhookSecret('');
-      setMakeMsg({ok: true, text: 'Conexión con Make y disparadores guardados correctamente.'});
+      setMakeMsg({ok: true, text: 'Conexión de automatización y disparadores guardados correctamente.'});
     } catch (err) {
       setMakeMsg({
         ok: false,
-        text: err instanceof Error ? err.message : 'No se pudo guardar la configuración de Make.',
+        text: err instanceof Error ? err.message : 'No se pudo guardar la configuración de automatización.',
       });
     } finally {
       setSavingMake(false);
@@ -85,15 +85,15 @@ export const MakeBotsTab: React.FC<MakeBotsTabProps> = ({
     setTestingMake(true);
     setMakeMsg(null);
     const res = await onDispatchMake('test_ping', {
-      message: 'Prueba oficial desde KRONOS hacia escenario Make / Bot WhatsApp',
+      message: 'Prueba oficial desde KRONOS hacia plataforma de automatización (Make / Zapier / n8n / Webhook)',
       activeBuses: buses.length,
       date: todayStr,
     });
     setTestingMake(false);
     setMakeMsg(
       res.delivered
-        ? {ok: true, text: `Make respondió OK (HTTP ${res.httpStatus || 200}). Escenario conectado.`}
-        : {ok: false, text: res.error || 'No se pudo contactar el Webhook de Make.'}
+        ? {ok: true, text: `Webhook respondió OK (HTTP ${res.httpStatus || 200}). Automatización conectada.`}
+        : {ok: false, text: res.error || 'No se pudo contactar el Webhook de automatización.'}
     );
   };
 
@@ -105,7 +105,7 @@ export const MakeBotsTab: React.FC<MakeBotsTabProps> = ({
       data: {
         plate: buses[0]?.plate || 'BUS-01',
         clientCompany: buses[0]?.clientCompany || 'Empresa',
-        driverName: buses[0]?.driverName || 'Chofer',
+        driverName: buses[0]?.driverName || 'Conductor',
         totalPassengers: 24,
         signedByDriver: true,
         signedByGarita: true,
@@ -147,17 +147,17 @@ export const MakeBotsTab: React.FC<MakeBotsTabProps> = ({
           </div>
           <div className="min-w-0">
             <h2 className="text-base font-extrabold text-slate-900">
-              Make y Bots — Automatización Exclusiva del Creador
+              Automatización · Make, Zapier, n8n o Webhook Propio
             </h2>
             <p className="text-xs text-slate-500">
-              Conecta KRONOS con Make.com para automatizar alertas WhatsApp, respaldo de Garita y bots.
+              Conecta KRONOS con Make.com, n8n, Zapier, Google Apps Script o cualquier Webhook para automatizar alertas, reportes de Garita y bots.
             </p>
           </div>
         </div>
 
         <div className="text-xs text-slate-600 flex items-center gap-3">
           <span>
-            Estado Make:{' '}
+            Estado Automatización:{' '}
             <strong className={makeStatus?.configured ? 'text-emerald-700' : 'text-amber-700'}>
               {makeStatus?.configured ? 'Conectado' : 'Sin configurar'}
             </strong>
@@ -189,29 +189,29 @@ export const MakeBotsTab: React.FC<MakeBotsTabProps> = ({
           >
             <div>
               <h3 className="text-sm font-bold text-slate-900">
-                Configuración de Custom Webhook (Make.com)
+                Configuración de Webhook de Automatización
               </h3>
               <p className="text-xs text-slate-500 mt-0.5">
-                Los eventos se envían desde el servidor sin exponer tu clave ni tus escenarios a compradores o choferes.
+                Compatible con Make, Zapier, n8n o servidor propio. Los eventos se envían desde el servidor sin exponer tu clave a empresas ni conductores.
               </p>
             </div>
 
             <label className="block">
               <span className="text-xs font-bold text-slate-700">
-                URL del Custom Webhook de Make
+                URL del Webhook (Make, n8n, Zapier u otro)
               </span>
               <input
                 type="url"
                 value={webhookUrl}
                 onChange={(e) => setWebhookUrl(e.target.value)}
-                placeholder="https://hook.us1.make.com/..."
+                placeholder="https://hook.us1.make.com/... o URL de n8n / Zapier"
                 className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-300 px-3 font-mono text-xs text-slate-900 focus:border-emerald-600 focus:outline-none"
               />
             </label>
 
             <label className="block">
               <span className="text-xs font-bold text-slate-700">
-                Clave / API Key secreta de Make (Opcional — Header x-make-apikey)
+                Clave / API Key secreta (Opcional — Header x-make-apikey)
               </span>
               <input
                 type="password"
@@ -228,7 +228,7 @@ export const MakeBotsTab: React.FC<MakeBotsTabProps> = ({
 
             <div className="space-y-2.5 rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs">
               <div className="font-bold text-slate-800">
-                Disparadores Automáticos hacia Make:
+                Disparadores Automáticos hacia tu Plataforma:
               </div>
               <label className="flex items-center gap-2.5 cursor-pointer">
                 <input
@@ -250,7 +250,7 @@ export const MakeBotsTab: React.FC<MakeBotsTabProps> = ({
                   className="h-4 w-4 rounded border-slate-300 text-emerald-600"
                 />
                 <span>
-                  <strong>Hoja de Garita Firmada:</strong> dispara el manifiesto firmado digitalmente por Chofer y Garita.
+                  <strong>Hoja de Garita Firmada:</strong> dispara el manifiesto firmado digitalmente por Conductor y Garita.
                 </span>
               </label>
               <label className="flex items-center gap-2.5 cursor-pointer">
@@ -261,7 +261,7 @@ export const MakeBotsTab: React.FC<MakeBotsTabProps> = ({
                   className="h-4 w-4 rounded border-slate-300 text-emerald-600"
                 />
                 <span>
-                  <strong>Cada escaneo de pasajero:</strong> envía cada registro DNI en vivo hacia Make.
+                  <strong>Cada escaneo de pasajero:</strong> envía cada registro DNI en vivo hacia tu automatización.
                 </span>
               </label>
             </div>
@@ -273,7 +273,7 @@ export const MakeBotsTab: React.FC<MakeBotsTabProps> = ({
                 className="min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl bg-slate-900 px-5 text-xs font-bold text-white hover:bg-slate-800 disabled:opacity-50"
               >
                 <CheckCircle2 className="h-4 w-4" />
-                <span>{savingMake ? 'Guardando...' : 'Guardar Conexión Make'}</span>
+                <span>{savingMake ? 'Guardando...' : 'Guardar Automatización'}</span>
               </button>
               <button
                 type="button"
@@ -282,7 +282,7 @@ export const MakeBotsTab: React.FC<MakeBotsTabProps> = ({
                 className="min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl border border-emerald-600 bg-emerald-50 px-4 text-xs font-bold text-emerald-900 hover:bg-emerald-100 disabled:opacity-50"
               >
                 <Zap className="h-4 w-4" />
-                <span>{testingMake ? 'Probando...' : 'Probar Webhook Make'}</span>
+                <span>{testingMake ? 'Probando...' : 'Probar Webhook'}</span>
               </button>
             </div>
           </form>
@@ -290,7 +290,7 @@ export const MakeBotsTab: React.FC<MakeBotsTabProps> = ({
           {makeStatus && makeStatus.recentLogs.length > 0 && (
             <div className="rounded-2xl border border-slate-200 bg-white p-4 space-y-2 shadow-xs">
               <h3 className="text-xs font-bold text-slate-700">
-                Últimos envíos a Make ({makeStatus.recentLogs.length})
+                Últimos envíos de Automatización ({makeStatus.recentLogs.length})
               </h3>
               <div className="divide-y divide-slate-100 text-xs">
                 {makeStatus.recentLogs.slice(0, 8).map((log) => (
@@ -324,17 +324,16 @@ export const MakeBotsTab: React.FC<MakeBotsTabProps> = ({
             <div className="flex items-center gap-2.5">
               <Bot className="h-5 w-5 text-emerald-600" />
               <h3 className="text-sm font-bold text-slate-900">
-                Guía de Conexión: Make y Bots WhatsApp
+                Guía de Conexión: Make, Zapier, n8n o Webhook
               </h3>
             </div>
             <ol className="list-decimal pl-5 space-y-2 text-xs leading-relaxed text-slate-700">
               <li>
-                En <strong>Make.com</strong>, crea un escenario nuevo y agrega{' '}
-                <strong>Webhooks → Custom Webhook</strong>. Pega la URL a la izquierda y pulsa{' '}
-                <strong>Probar Webhook Make</strong>.
+                En <strong>Make.com, Zapier, n8n o Google Apps Script</strong>, crea un Webhook entrante, pega la URL a la izquierda y pulsa{' '}
+                <strong>Probar Webhook</strong>.
               </li>
               <li>
-                Conecta un <strong>Router</strong> filtrando por{' '}
+                Filtra por{' '}
                 <code className="font-mono bg-slate-100 px-1 rounded">event</code>:
                 <ul className="list-disc pl-4 mt-1 space-y-1 text-slate-600">
                   <li>
@@ -349,7 +348,7 @@ export const MakeBotsTab: React.FC<MakeBotsTabProps> = ({
                 </ul>
               </li>
               <li>
-                Para consultar KRONOS desde un bot en Make, realiza un HTTP POST hacia:
+                Para consultar KRONOS desde un bot externo, realiza un HTTP POST hacia:
                 <div className="mt-1.5 flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5">
                   <code className="flex-1 font-mono text-[11px] text-slate-800 break-all">
                     {inboundUrl}
@@ -367,7 +366,7 @@ export const MakeBotsTab: React.FC<MakeBotsTabProps> = ({
 
             <div className="pt-2 space-y-1.5">
               <div className="flex items-center justify-between text-xs">
-                <span className="font-bold text-slate-700">Estructura JSON enviada a Make:</span>
+                <span className="font-bold text-slate-700">Estructura JSON enviada al Webhook:</span>
                 <button
                   type="button"
                   onClick={handleCopyJson}

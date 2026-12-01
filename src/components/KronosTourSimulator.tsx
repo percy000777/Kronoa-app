@@ -53,32 +53,32 @@ const STAGES: StageDef[] = [
     summary:
       'El Dueño entra con su Gmail y confirma su código KRXXXXXX. Administra toda su flota directo desde KRONOS en tiempo real con aislamiento total y respaldos históricos en la nube del Creador.',
     bullets: [
-      'Para el Dueño: control en vivo de buses, choferes y reportes por WhatsApp, PDF y Excel.',
-      'Para el Creador: panel central en tiempo real con desglose por empresa y Make.',
+      'Para el Dueño: control en vivo de buses, conductores y reportes por WhatsApp, PDF y Excel.',
+      'Para el Creador: panel central en tiempo real con desglose por empresa y Automatización.',
       'Cada empresa está aislada y nunca ve información ni clientes de otras empresas.',
     ],
     sheetHighlight: 'Control_En_Vivo',
   },
   {
     id: 3,
-    tag: 'Etapa 3 · Flota y Choferes',
+    tag: 'Etapa 3 · Flota y Conductores',
     title: 'Dueño genera claves únicas DRXXXXXX por cada Bus',
     actor: 'Edición Empresa',
     summary:
-      'Desde "Mi Empresa", el dueño crea sus buses y genera una clave DRXXXXXX por cada unidad. La comparte con su chofer usando el enlace exclusivo (?modo=chofer).',
+      'Desde "Mi Empresa", el dueño crea sus buses, registra sus conductores y genera una clave DRXXXXXX por cada unidad para compartir con el enlace exclusivo.',
     bullets: [
       'Cada clave DRXXXXXX queda amarrada estrictamente a 1 solo bus.',
-      'El chofer NO puede agregar buses nuevos ni ver unidades de otros compañeros.',
-      'El dueño puede revocar o suspender a un chofer o eliminar buses en cualquier momento.',
+      'El conductor NO puede agregar buses nuevos ni ver unidades de otros compañeros.',
+      'El dueño puede revocar o suspender a un conductor o eliminar buses en cualquier momento.',
     ],
   },
   {
     id: 4,
     tag: 'Etapa 4 · Operación en Vivo',
-    title: 'Chofer escanea en campo -> Dueño descarga PDF, Excel o WhatsApp',
-    actor: 'Edición Chofer',
+    title: 'Conductor escanea en campo -> Dueño descarga PDF, Excel o WhatsApp',
+    actor: 'Edición Conductor',
     summary:
-      'El chofer abre su app (3 pestañas: Registro, Control y Garita). Cada DNI escaneado viaja en tiempo real al tablero del Dueño y se respalda en la nube del Creador para control histórico.',
+      'El conductor abre su app (Escanear, Control y Garita). Cada DNI escaneado viaja en tiempo real al tablero del Dueño y se respalda en la nube del Creador para control histórico.',
     bullets: [
       'Validación instantánea RENIEC con caché cero-tokens repetidos y dictado por voz solo para DNI.',
       'El Dueño recibe listas por WhatsApp, PDF firmado y Excel descargable en 1 clic.',
@@ -92,7 +92,7 @@ const STAGES: StageDef[] = [
     title: 'Garita PDF / Excel y control de licencias',
     actor: 'Cierre + Control de Licencias',
     summary:
-      'Chofer y Garita firman el manifiesto digital del día para enviar en PDF, Excel o WhatsApp. Cinco días antes de vencer la licencia, solo el Dueño recibe el aviso de renovación para coordinar con el administrador.',
+      'Conductor y Garita firman el manifiesto digital del día para enviar en PDF, Excel o WhatsApp, conservando un archivo histórico de 6 meses.',
     bullets: [
       'Hoja de Garita imprimible en PDF y Excel (.xls) con firma digital y envío a WhatsApp.',
       'Aviso previo automático visible únicamente para el Dueño Comprador.',
@@ -143,7 +143,7 @@ export const KronosTourSimulator: React.FC<KronosTourSimulatorProps> = ({
           </div>
           <div className="min-w-0">
             <h2 className="text-sm sm:text-base font-extrabold text-slate-900">
-              Simulación Interactiva: Flujo Completo KRONOS (Creador · Empresa · Chofer)
+              Simulación Interactiva: Flujo Completo KRONOS (Creador · Empresa · Conductor)
             </h2>
             <p className="text-xs text-slate-500">
               Reproduce paso a paso cómo opera el Dueño desde la app y cómo supervisas en tiempo real.
@@ -444,7 +444,7 @@ export const KronosTourSimulator: React.FC<KronosTourSimulatorProps> = ({
                   </div>
                   <div className="grid grid-cols-2 gap-2">
                     <div className="rounded bg-slate-50 border border-slate-200 p-2">
-                      <div className="text-[10px] text-slate-500">Firma Chofer</div>
+                      <div className="text-[10px] text-slate-500">Firma Conductor</div>
                       <div className="font-bold text-emerald-700">✓ Raúl Gómez (05:50)</div>
                     </div>
                     <div className="rounded bg-slate-50 border border-slate-200 p-2">
@@ -462,9 +462,9 @@ export const KronosTourSimulator: React.FC<KronosTourSimulatorProps> = ({
               <div className="flex items-center justify-between text-xs border-b border-zinc-800 pb-2">
                 <span className="font-bold text-emerald-400 flex items-center gap-1.5">
                   <KeyRound className="h-4 w-4" />
-                  <span>Dueño genera Claves de Chofer (1 Bus = 1 Clave)</span>
+                  <span>Dueño genera Claves de Conductor (1 Bus = 1 Clave)</span>
                 </span>
-                <span className="font-mono text-[11px] text-zinc-400">?modo=chofer</span>
+                <span className="font-mono text-[11px] text-zinc-400">Acceso Conductor</span>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
                 <div className="rounded-xl border border-zinc-700 bg-zinc-900 p-3 space-y-1.5">
@@ -478,7 +478,7 @@ export const KronosTourSimulator: React.FC<KronosTourSimulatorProps> = ({
                     </span>
                   </div>
                   <p className="text-[11px] text-zinc-400">
-                    Chofer: Raúl · Solo accede a ABC-123 (Registro, Control y Garita).
+                    Conductor: Raúl · Solo accede a ABC-123 (Registro, Control y Garita).
                   </p>
                 </div>
                 <div className="rounded-xl border border-zinc-700 bg-zinc-900 p-3 space-y-1.5">
@@ -492,7 +492,7 @@ export const KronosTourSimulator: React.FC<KronosTourSimulatorProps> = ({
                     </span>
                   </div>
                   <p className="text-[11px] text-zinc-400">
-                    Chofer: Marco · Totalmente aislado de ABC-123.
+                    Conductor: Marco · Totalmente aislado de ABC-123.
                   </p>
                 </div>
               </div>
@@ -510,7 +510,7 @@ export const KronosTourSimulator: React.FC<KronosTourSimulatorProps> = ({
               )}
               <span>
                 {stepIndex === 3
-                  ? 'Chofer escanea en 1 segundo -> Dueño lo ve en vivo.'
+                  ? 'Conductor escanea en 1 segundo -> Dueño lo ve en vivo.'
                   : stepIndex === 4
                   ? 'Solo el Dueño visualiza alertas de licencia y renovación.'
                   : 'Instalable en Android / iPhone / PC en pantalla completa.'}

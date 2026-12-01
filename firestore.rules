@@ -162,6 +162,10 @@ service cloud.firestore {
           'displayName',
           'phone',
           'busName',
+          'accountType',
+          'companyId',
+          'companyName',
+          'ruc',
           'trialStartedAt',
           'trialEndsAt',
           'subscriptionEndsAt',
@@ -177,6 +181,10 @@ service cloud.firestore {
         data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
         optStr(data, 'phone', 24) &&
         optStr(data, 'busName', 120) &&
+        (!('accountType' in data) || data.accountType in ['conductor', 'empresa']) &&
+        optStr(data, 'companyId', 128) &&
+        optStr(data, 'companyName', 120) &&
+        optStr(data, 'ruc', 20) &&
         data.trialStartedAt is timestamp &&
         data.trialEndsAt is timestamp &&
         data.subscriptionEndsAt is timestamp &&
@@ -221,6 +229,7 @@ service cloud.firestore {
           'vehicleType',
           'garitaCheckpoint',
           'garitaDepartureTime',
+          'garitaManualDepartureTime',
           'garitaNotes',
           'shift',
           'spreadsheetId',
@@ -247,6 +256,7 @@ service cloud.firestore {
         optStr(data, 'vehicleType', 60) &&
         optStr(data, 'garitaCheckpoint', 80) &&
         optStr(data, 'garitaDepartureTime', 16) &&
+        optStr(data, 'garitaManualDepartureTime', 20) &&
         optStr(data, 'garitaNotes', 240) &&
         data.shift in ['MAÑANA', 'TARDE', 'NOCHE'] &&
         data.spreadsheetId is string && data.spreadsheetId.size() <= 160 &&
@@ -346,6 +356,14 @@ service cloud.firestore {
           'date',
           'tripNumber',
           'tripLabel',
+          'plate',
+          'clientCompany',
+          'route',
+          'driverName',
+          'garitaCheckpoint',
+          'garitaControlTime',
+          'manualDepartureTime',
+          'passengerCount',
           'driverSignerName',
           'driverSignerDni',
           'driverDataUrl',
@@ -371,6 +389,14 @@ service cloud.firestore {
         data.date is string && data.date.size() == 10 &&
         optInt(data, 'tripNumber', 1, 20) &&
         optStr(data, 'tripLabel', 60) &&
+        optStr(data, 'plate', 24) &&
+        optStr(data, 'clientCompany', 140) &&
+        optStr(data, 'route', 140) &&
+        optStr(data, 'driverName', 80) &&
+        optStr(data, 'garitaCheckpoint', 100) &&
+        optStr(data, 'garitaControlTime', 20) &&
+        optStr(data, 'manualDepartureTime', 20) &&
+        optInt(data, 'passengerCount', 0, 1000) &&
         optStr(data, 'driverSignerName', 100) &&
         optStr(data, 'driverSignerDni', 16) &&
         optStr(data, 'driverDataUrl', 350000) &&
@@ -388,6 +414,233 @@ service cloud.firestore {
         data.allowedEmails is list && data.allowedEmails.size() <= 50 &&
         (data.allowedEmails.size() == 0 || data.allowedEmails[0] is string) &&
         data.updatedByUid is string && data.updatedByUid.size() >= 1 && data.updatedByUid.size() <= 128 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidCompanyLicense(data) {
+      return data.keys().hasAll([
+          'companyName',
+          'ownerEmail',
+          'ownerName',
+          'monthlyFeePen',
+          'trialStartedAt',
+          'trialEndsAt',
+          'subscriptionEndsAt',
+          'manualSuspended',
+          'memberEmails',
+          'createdByEmail',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'companyName',
+          'ruc',
+          'ownerEmail',
+          'ownerName',
+          'ownerPhone',
+          'activationCode',
+          'buyerConfirmed',
+          'buyerConfirmedEmail',
+          'buyerConfirmedAt',
+          'monthlyFeePen',
+          'trialStartedAt',
+          'trialEndsAt',
+          'subscriptionEndsAt',
+          'manualSuspended',
+          'suspensionReason',
+          'lastPaymentClaimId',
+          'lastPaymentAmount',
+          'lastPaymentAt',
+          'lastDriverInviteCode',
+          'memberEmails',
+          'createdByEmail',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.companyName is string && data.companyName.size() >= 2 && data.companyName.size() <= 120 &&
+        optStr(data, 'ruc', 20) &&
+        data.ownerEmail is string && data.ownerEmail.size() <= 120 &&
+        data.ownerName is string && data.ownerName.size() >= 1 && data.ownerName.size() <= 80 &&
+        optStr(data, 'ownerPhone', 24) &&
+        optStr(data, 'activationCode', 24) &&
+        optBool(data, 'buyerConfirmed') &&
+        optStr(data, 'buyerConfirmedEmail', 120) &&
+        optTimestamp(data, 'buyerConfirmedAt') &&
+        data.monthlyFeePen is number && data.monthlyFeePen >= 0 && data.monthlyFeePen <= 10000 &&
+        data.trialStartedAt is timestamp &&
+        data.trialEndsAt is timestamp &&
+        data.subscriptionEndsAt is timestamp &&
+        data.manualSuspended is bool &&
+        optStr(data, 'suspensionReason', 200) &&
+        optStr(data, 'lastPaymentClaimId', 128) &&
+        optNum(data, 'lastPaymentAmount') &&
+        optTimestamp(data, 'lastPaymentAt') &&
+        optStr(data, 'lastDriverInviteCode', 32) &&
+        data.memberEmails is list && data.memberEmails.size() <= 50 &&
+        (data.memberEmails.size() == 0 || data.memberEmails[0] is string) &&
+        data.createdByEmail is string && data.createdByEmail.size() >= 5 && data.createdByEmail.size() <= 120 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAccessRequest(data) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'uid',
+          'email',
+          'displayName',
+          'companyName',
+          'phone',
+          'notes',
+          'status',
+          'grantedDays',
+          'companyId',
+          'grantedByEmail',
+          'grantedAt',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
+        data.email is string && data.email.size() >= 5 && data.email.size() <= 120 &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+        optStr(data, 'companyName', 120) &&
+        optStr(data, 'phone', 24) &&
+        optStr(data, 'notes', 240) &&
+        data.status in ['PENDING', 'APPROVED', 'REJECTED'] &&
+        optNum(data, 'grantedDays') &&
+        optStr(data, 'companyId', 128) &&
+        optStr(data, 'grantedByEmail', 120) &&
+        optTimestamp(data, 'grantedAt') &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidActivationInvite(data) {
+      return data.keys().hasAll(['companyId', 'companyName', 'status', 'createdByEmail', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'companyId',
+          'companyName',
+          'status',
+          'expectedEmail',
+          'claimedByEmail',
+          'createdByEmail',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.companyId is string && data.companyId.size() >= 1 && data.companyId.size() <= 128 &&
+        data.companyName is string && data.companyName.size() >= 2 && data.companyName.size() <= 120 &&
+        data.status in ['PENDING', 'CLAIMED'] &&
+        optStr(data, 'expectedEmail', 120) &&
+        optStr(data, 'claimedByEmail', 120) &&
+        data.createdByEmail is string && data.createdByEmail.size() >= 5 && data.createdByEmail.size() <= 120 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidDriverInvite(data) {
+      return data.keys().hasAll([
+          'inviteCode',
+          'companyId',
+          'companyOwnerEmail',
+          'companyName',
+          'busId',
+          'busPlate',
+          'driverName',
+          'status',
+          'ownerUid',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'inviteCode',
+          'companyId',
+          'companyOwnerEmail',
+          'companyName',
+          'busId',
+          'busPlate',
+          'driverName',
+          'driverDni',
+          'driverLicense',
+          'driverPhone',
+          'route',
+          'expectedEmail',
+          'status',
+          'claimedByEmail',
+          'ownerUid',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.inviteCode is string && data.inviteCode.size() >= 6 && data.inviteCode.size() <= 32 &&
+        data.companyId is string && data.companyId.size() >= 1 && data.companyId.size() <= 128 &&
+        data.companyOwnerEmail is string && data.companyOwnerEmail.size() >= 5 && data.companyOwnerEmail.size() <= 120 &&
+        data.companyName is string && data.companyName.size() >= 2 && data.companyName.size() <= 120 &&
+        data.busId is string && data.busId.size() >= 1 && data.busId.size() <= 128 &&
+        data.busPlate is string && data.busPlate.size() >= 2 && data.busPlate.size() <= 20 &&
+        data.driverName is string && data.driverName.size() >= 1 && data.driverName.size() <= 80 &&
+        optStr(data, 'driverDni', 16) &&
+        optStr(data, 'driverLicense', 30) &&
+        optStr(data, 'driverPhone', 24) &&
+        optStr(data, 'route', 120) &&
+        optStr(data, 'expectedEmail', 120) &&
+        data.status in ['PENDING', 'CLAIMED'] &&
+        optStr(data, 'claimedByEmail', 120) &&
+        data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAccessGrant(data) {
+      return data.keys().hasAll([
+          'email',
+          'displayName',
+          'role',
+          'active',
+          'canScan',
+          'canViewControl',
+          'canExportGarita',
+          'canSendWhatsapp',
+          'canEditRoster',
+          'canManageBuses',
+          'allowedBusIds',
+          'ownerUid',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'email',
+          'displayName',
+          'role',
+          'active',
+          'canScan',
+          'canViewControl',
+          'canExportGarita',
+          'canSendWhatsapp',
+          'canEditRoster',
+          'canManageBuses',
+          'allowedBusIds',
+          'companyId',
+          'companyOwnerEmail',
+          'driverInviteCode',
+          'ownerUid',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.email is string && data.email.size() >= 5 && data.email.size() <= 120 &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+        data.role in ['chofer', 'supervisor', 'duena'] &&
+        data.active is bool &&
+        data.canScan is bool &&
+        data.canViewControl is bool &&
+        data.canExportGarita is bool &&
+        data.canSendWhatsapp is bool &&
+        data.canEditRoster is bool &&
+        data.canManageBuses is bool &&
+        data.allowedBusIds is list && data.allowedBusIds.size() <= 50 &&
+        optStr(data, 'companyId', 128) &&
+        optStr(data, 'companyOwnerEmail', 120) &&
+        optStr(data, 'driverInviteCode', 32) &&
+        data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -439,6 +692,10 @@ service cloud.firestore {
               'displayName',
               'phone',
               'busName',
+              'accountType',
+              'companyId',
+              'companyName',
+              'ruc',
               'renewalRequestedAt',
               'renewalNote',
               'updatedAt'
@@ -478,13 +735,14 @@ service cloud.firestore {
         incoming().diff(existing()).affectedKeys().hasOnly(['ownerEmail', 'ownerName', 'updatedAt']);
       allow delete: if isValidId(docId) && docId == 'primary' && isOwnerAdminEmail();
     }
-   // Buses aislados por Chofer independiente (bloqueados automáticamente al vencer los 7 días gratis)
+   // Buses aislados por Empresa / Conductor (bloqueados automáticamente al vencer la prueba/licencia)
     match /buses/{busId} {
       allow get: if isValidId(busId) && hasActiveDriverLicense() &&
         (isAdmin() ||
           resource == null ||
           existing().ownerUid == request.auth.uid ||
           isSameCallerEmail(existing().creatorEmail) ||
+          isSameCallerEmail(existing().companyOwnerEmail) ||
           isSameCallerEmail(existing().driverEmail) ||
           isCallerInEmailList(existing().allowedEmails));
       allow list: if hasActiveDriverLicense() &&
@@ -492,6 +750,8 @@ service cloud.firestore {
           resource.data.ownerUid == request.auth.uid ||
           resource.data.creatorEmail == request.auth.token.email ||
           resource.data.creatorEmail == request.auth.token.email.lower() ||
+          resource.data.companyOwnerEmail == request.auth.token.email ||
+          resource.data.companyOwnerEmail == request.auth.token.email.lower() ||
           resource.data.driverEmail == request.auth.token.email ||
           resource.data.driverEmail == request.auth.token.email.lower() ||
           request.auth.token.email in resource.data.allowedEmails ||
@@ -499,7 +759,7 @@ service cloud.firestore {
       allow create: if isValidId(busId) && hasActiveDriverLicense() &&
         isValidBus(incoming()) &&
         incoming().ownerUid == request.auth.uid &&
-        isSameCallerEmail(incoming().creatorEmail) &&
+        (isAdmin() || isSameCallerEmail(incoming().creatorEmail) || isSameCallerEmail(incoming().companyOwnerEmail)) &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time &&
         'acunaalachep@gmail.com' in incoming().allowedEmails;
@@ -512,23 +772,30 @@ service cloud.firestore {
         (isAdmin() ||
           existing().ownerUid == request.auth.uid ||
           isSameCallerEmail(existing().creatorEmail) ||
-          isSameCallerEmail(existing().driverEmail));
+          isSameCallerEmail(existing().companyOwnerEmail) ||
+          isSameCallerEmail(existing().driverEmail) ||
+          (isCallerInEmailList(incoming().allowedEmails) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['allowedEmails', 'driverEmail', 'lastDriverInviteCode', 'updatedAt'])));
       allow delete: if isValidId(busId) && hasActiveDriverLicense() &&
         (isAdmin() ||
           existing().ownerUid == request.auth.uid ||
           isSameCallerEmail(existing().creatorEmail) ||
+          isSameCallerEmail(existing().companyOwnerEmail) ||
           isSameCallerEmail(existing().driverEmail));
     }
-   // Registros diarios de pasajeros aislados por Chofer (bloqueados automáticamente al vencer los 7 días gratis)
+   // Registros diarios de pasajeros aislados por Empresa / Conductor
     match /daily_records/{recordId} {
       allow get: if isValidId(recordId) && hasActiveDriverLicense() &&
         (isAdmin() ||
           resource == null ||
           existing().createdByUid == request.auth.uid ||
+          isSameCallerEmail(existing().companyOwnerEmail) ||
           isCallerInEmailList(existing().allowedEmails));
       allow list: if hasActiveDriverLicense() &&
         (isOwnerAdminEmail() ||
           resource.data.createdByUid == request.auth.uid ||
+          resource.data.companyOwnerEmail == request.auth.token.email ||
+          resource.data.companyOwnerEmail == request.auth.token.email.lower() ||
           request.auth.token.email in resource.data.allowedEmails ||
           request.auth.token.email.lower() in resource.data.allowedEmails);
       allow create: if isValidId(recordId) && hasActiveDriverLicense() &&
@@ -546,6 +813,7 @@ service cloud.firestore {
         'acunaalachep@gmail.com' in incoming().allowedEmails &&
         (isAdmin() ||
           existing().createdByUid == request.auth.uid ||
+          isSameCallerEmail(existing().companyOwnerEmail) ||
           isCallerInEmailList(existing().allowedEmails)) &&
         incoming().diff(existing()).affectedKeys().hasOnly([
           'companyId',
@@ -560,19 +828,22 @@ service cloud.firestore {
           'updatedAt'
         ]);
       allow delete: if isValidId(recordId) && hasActiveDriverLicense() &&
-        (isAdmin() || existing().createdByUid == request.auth.uid);
+        (isAdmin() || existing().createdByUid == request.auth.uid || isSameCallerEmail(existing().companyOwnerEmail));
     }
 
-    // Firmas digitales de Garita y constancias de retorno aisladas por Chofer (bloqueadas al vencer los 7 días)
+    // Firmas digitales de Garita, sellos y reportes históricos (6+ meses)
     match /garita_signatures/{sigId} {
       allow get: if isValidId(sigId) && hasActiveDriverLicense() &&
         (isAdmin() ||
           resource == null ||
           existing().updatedByUid == request.auth.uid ||
+          isSameCallerEmail(existing().companyOwnerEmail) ||
           isCallerInEmailList(existing().allowedEmails));
       allow list: if hasActiveDriverLicense() &&
         (isOwnerAdminEmail() ||
           resource.data.updatedByUid == request.auth.uid ||
+          resource.data.companyOwnerEmail == request.auth.token.email ||
+          resource.data.companyOwnerEmail == request.auth.token.email.lower() ||
           request.auth.token.email in resource.data.allowedEmails ||
           request.auth.token.email.lower() in resource.data.allowedEmails);
       allow create: if isValidId(sigId) && hasActiveDriverLicense() &&
@@ -590,12 +861,21 @@ service cloud.firestore {
         'acunaalachep@gmail.com' in incoming().allowedEmails &&
         (isAdmin() ||
           existing().updatedByUid == request.auth.uid ||
+          isSameCallerEmail(existing().companyOwnerEmail) ||
           isCallerInEmailList(existing().allowedEmails)) &&
         incoming().diff(existing()).affectedKeys().hasOnly([
           'companyId',
           'companyOwnerEmail',
           'tripNumber',
           'tripLabel',
+          'plate',
+          'clientCompany',
+          'route',
+          'driverName',
+          'garitaCheckpoint',
+          'garitaControlTime',
+          'manualDepartureTime',
+          'passengerCount',
           'driverSignerName',
           'driverSignerDni',
           'driverDataUrl',
@@ -615,7 +895,244 @@ service cloud.firestore {
           'updatedAt'
         ]);
       allow delete: if isValidId(sigId) && hasActiveDriverLicense() &&
-        (isAdmin() || existing().updatedByUid == request.auth.uid);
+        (isAdmin() || existing().updatedByUid == request.auth.uid || isSameCallerEmail(existing().companyOwnerEmail));
+    }
+
+    // Empresas de Transporte (registro propio o por Creador + aislamiento multi-empresa)
+    match /companies/{companyId} {
+      allow get: if isValidId(companyId) && isVerified() &&
+        (isAdmin() ||
+          resource == null ||
+          isSameCallerEmail(existing().ownerEmail) ||
+          isCallerInEmailList(existing().memberEmails));
+      allow list: if isVerified() &&
+        (isOwnerAdminEmail() ||
+          resource.data.ownerEmail == request.auth.token.email ||
+          resource.data.ownerEmail == request.auth.token.email.lower() ||
+          request.auth.token.email in resource.data.memberEmails ||
+          request.auth.token.email.lower() in resource.data.memberEmails);
+      allow create: if isValidId(companyId) && isVerified() &&
+        isValidCompanyLicense(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (isAdmin() ||
+          (isSameCallerEmail(incoming().ownerEmail) &&
+            isSameCallerEmail(incoming().createdByEmail) &&
+            incoming().manualSuspended == false &&
+            incoming().trialEndsAt <= request.time + duration.value(9, 'd') &&
+            incoming().subscriptionEndsAt <= incoming().trialEndsAt &&
+            isCallerInEmailList(incoming().memberEmails)));
+      allow update: if isValidId(companyId) && isVerified() &&
+        isValidCompanyLicense(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (isAdmin() ||
+          (isSameCallerEmail(existing().ownerEmail) &&
+            existing().manualSuspended == false &&
+            incoming().ownerEmail == existing().ownerEmail &&
+            incoming().trialStartedAt == existing().trialStartedAt &&
+            incoming().trialEndsAt == existing().trialEndsAt &&
+            incoming().subscriptionEndsAt == existing().subscriptionEndsAt &&
+            incoming().manualSuspended == existing().manualSuspended &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'companyName',
+              'ruc',
+              'ownerName',
+              'ownerPhone',
+              'lastDriverInviteCode',
+              'memberEmails',
+              'updatedAt'
+            ])) ||
+          (existing().manualSuspended == false &&
+            isCallerInEmailList(incoming().memberEmails) &&
+            incoming().ownerEmail == existing().ownerEmail &&
+            incoming().trialStartedAt == existing().trialStartedAt &&
+            incoming().trialEndsAt == existing().trialEndsAt &&
+            incoming().subscriptionEndsAt == existing().subscriptionEndsAt &&
+            incoming().manualSuspended == existing().manualSuspended &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'buyerConfirmed',
+              'buyerConfirmedEmail',
+              'buyerConfirmedAt',
+              'lastDriverInviteCode',
+              'memberEmails',
+              'updatedAt'
+            ])));
+      allow delete: if isValidId(companyId) && isAdmin();
+    }
+
+    // Solicitudes de acceso
+    match /access_requests/{requestId} {
+      allow get: if isValidId(requestId) && isVerified() &&
+        (isAdmin() || requestId == request.auth.uid || (resource != null && isSameCallerEmail(existing().email)));
+      allow list: if isVerified() &&
+        (isOwnerAdminEmail() ||
+          resource.data.uid == request.auth.uid ||
+          resource.data.email == request.auth.token.email ||
+          resource.data.email == request.auth.token.email.lower());
+      allow create: if isValidId(requestId) && isVerified() &&
+        requestId == request.auth.uid &&
+        isValidAccessRequest(incoming()) &&
+        incoming().uid == request.auth.uid &&
+        isSameCallerEmail(incoming().email) &&
+        incoming().status == 'PENDING' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(requestId) && isVerified() &&
+        isValidAccessRequest(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().email == existing().email &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (isAdmin() ||
+          (requestId == request.auth.uid &&
+            incoming().status == existing().status &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName',
+              'companyName',
+              'phone',
+              'notes',
+              'updatedAt'
+            ])));
+      allow delete: if isValidId(requestId) && isAdmin();
+    }
+
+    // Invitaciones de activación de Empresa (códigos KRXXXXXX no listables por terceros)
+    match /activation_invites/{inviteCode} {
+      allow get: if isValidId(inviteCode) && isVerified();
+      allow list: if isVerified() &&
+        (isOwnerAdminEmail() ||
+          resource.data.expectedEmail == request.auth.token.email ||
+          resource.data.expectedEmail == request.auth.token.email.lower());
+      allow create: if isValidId(inviteCode) && isAdmin() &&
+        isValidActivationInvite(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(inviteCode) && isVerified() &&
+        isValidActivationInvite(incoming()) &&
+        incoming().companyId == existing().companyId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (isAdmin() ||
+          (existing().status == 'PENDING' &&
+            incoming().status == 'CLAIMED' &&
+            isSameCallerEmail(incoming().claimedByEmail) &&
+            (existing().expectedEmail == '' || isSameCallerEmail(existing().expectedEmail)) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'status',
+              'claimedByEmail',
+              'updatedAt'
+            ])));
+      allow delete: if isValidId(inviteCode) && isAdmin();
+    }
+
+    // Claves de Conductores por bus (emitidas por Empresa o Creador)
+    match /driver_invites/{inviteCode} {
+      allow get: if isValidId(inviteCode) && isVerified();
+      allow list: if isVerified() &&
+        (isOwnerAdminEmail() ||
+          resource.data.ownerUid == request.auth.uid ||
+          resource.data.companyOwnerEmail == request.auth.token.email ||
+          resource.data.companyOwnerEmail == request.auth.token.email.lower() ||
+          resource.data.expectedEmail == request.auth.token.email ||
+          resource.data.expectedEmail == request.auth.token.email.lower() ||
+          resource.data.claimedByEmail == request.auth.token.email ||
+          resource.data.claimedByEmail == request.auth.token.email.lower());
+      allow create: if isValidId(inviteCode) && isVerified() && hasActiveDriverLicense() &&
+        isValidDriverInvite(incoming()) &&
+        incoming().status == 'PENDING' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (isAdmin() ||
+          (incoming().ownerUid == request.auth.uid && isSameCallerEmail(incoming().companyOwnerEmail)));
+      allow update: if isValidId(inviteCode) && isVerified() &&
+        isValidDriverInvite(incoming()) &&
+        incoming().companyId == existing().companyId &&
+        incoming().busId == existing().busId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (isAdmin() ||
+          (isSameCallerEmail(existing().companyOwnerEmail) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'driverName',
+              'driverDni',
+              'driverLicense',
+              'driverPhone',
+              'route',
+              'expectedEmail',
+              'status',
+              'updatedAt'
+            ])) ||
+          (existing().status == 'PENDING' &&
+            incoming().status == 'CLAIMED' &&
+            isSameCallerEmail(incoming().claimedByEmail) &&
+            (existing().expectedEmail == '' || isSameCallerEmail(existing().expectedEmail)) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'status',
+              'claimedByEmail',
+              'updatedAt'
+            ])));
+      allow delete: if isValidId(inviteCode) && isVerified() &&
+        (isAdmin() ||
+          existing().ownerUid == request.auth.uid ||
+          isSameCallerEmail(existing().companyOwnerEmail));
+    }
+
+    // Permisos por usuario (Conductores / Supervisores asignados por Empresa o Creador)
+    match /access_grants/{grantId} {
+      allow get: if isValidId(grantId) && isVerified() &&
+        (isAdmin() ||
+          resource == null ||
+          existing().ownerUid == request.auth.uid ||
+          isSameCallerEmail(existing().email) ||
+          isSameCallerEmail(existing().companyOwnerEmail));
+      allow list: if isVerified() &&
+        (isOwnerAdminEmail() ||
+          resource.data.ownerUid == request.auth.uid ||
+          resource.data.email == request.auth.token.email ||
+          resource.data.email == request.auth.token.email.lower() ||
+          resource.data.companyOwnerEmail == request.auth.token.email ||
+          resource.data.companyOwnerEmail == request.auth.token.email.lower());
+      allow create: if isValidId(grantId) && isVerified() && hasActiveDriverLicense() &&
+        isValidAccessGrant(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (isAdmin() ||
+          (incoming().ownerUid == request.auth.uid && isSameCallerEmail(incoming().companyOwnerEmail)) ||
+          (incoming().ownerUid == request.auth.uid &&
+            isSameCallerEmail(incoming().email) &&
+            incoming().role == 'chofer' &&
+            incoming().canManageBuses == false &&
+            incoming().canEditRoster == false &&
+            incoming().canSendWhatsapp == false));
+      allow update: if isValidId(grantId) && isVerified() && hasActiveDriverLicense() &&
+        isValidAccessGrant(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (isAdmin() ||
+          existing().ownerUid == request.auth.uid ||
+          isSameCallerEmail(existing().companyOwnerEmail) ||
+          (isSameCallerEmail(existing().email) &&
+            incoming().email == existing().email &&
+            incoming().role == 'chofer' &&
+            incoming().canManageBuses == false &&
+            incoming().canEditRoster == false &&
+            incoming().canSendWhatsapp == false));
+      allow delete: if isValidId(grantId) && isVerified() &&
+        (isAdmin() ||
+          existing().ownerUid == request.auth.uid ||
+          isSameCallerEmail(existing().companyOwnerEmail));
+    }
+
+    // Pagos verificados (solo lectura para Creador y pagador; escritura restringida al servidor / Admin)
+    match /payment_claims/{claimId} {
+      allow get: if isValidId(claimId) && isVerified() &&
+        (isAdmin() || isSameCallerEmail(existing().payerEmail));
+      allow list: if isVerified() &&
+        (isOwnerAdminEmail() ||
+          resource.data.payerEmail == request.auth.token.email ||
+          resource.data.payerEmail == request.auth.token.email.lower());
+      allow write: if false;
     }
   }
 }

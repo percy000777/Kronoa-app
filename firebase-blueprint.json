@@ -347,6 +347,22 @@
           "minLength": 1,
           "maxLength": 80
         },
+        "driverDni": {
+          "type": "string",
+          "maxLength": 16
+        },
+        "driverLicense": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "driverPhone": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "route": {
+          "type": "string",
+          "maxLength": 120
+        },
         "expectedEmail": {
           "type": "string",
           "maxLength": 120
@@ -659,6 +675,10 @@
           "type": "string",
           "maxLength": 16
         },
+        "garitaManualDepartureTime": {
+          "type": "string",
+          "maxLength": 20
+        },
         "garitaNotes": {
           "type": "string",
           "maxLength": 240
@@ -864,6 +884,22 @@
           "type": "string",
           "maxLength": 120
         },
+        "accountType": {
+          "type": "string",
+          "enum": ["conductor", "empresa"]
+        },
+        "companyId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "companyName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "ruc": {
+          "type": "string",
+          "maxLength": 20
+        },
         "trialStartedAt": {
           "type": "string",
           "format": "date-time"
@@ -943,6 +979,39 @@
         "tripLabel": {
           "type": "string",
           "maxLength": 60
+        },
+        "plate": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "clientCompany": {
+          "type": "string",
+          "maxLength": 140
+        },
+        "route": {
+          "type": "string",
+          "maxLength": 140
+        },
+        "driverName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "garitaCheckpoint": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "garitaControlTime": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "manualDepartureTime": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "passengerCount": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000
         },
         "driverSignerName": {
           "type": "string",

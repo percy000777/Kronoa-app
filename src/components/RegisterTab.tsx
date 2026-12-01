@@ -1165,7 +1165,7 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
 
           {!isDriverView && (banner.status === 'NO_PERTENECE' || banner.status === 'CESADO') && (() => {
             const alertText = encodeURIComponent(
-              `*ALERTA CRÍTICA KRONOS*\nEmpresa: ${activeBus.clientCompany}\nEvento: ${banner.message}\nDNI: ${banner.dni}\nPersona: ${banner.fullName}\nHora: ${banner.time} (${todayStr})\nUnidad: ${activeBus.plate} · Chofer: ${activeBus.driverName}\nRuta: ${activeBus.route}\nDetalle: ${banner.subMessage}`
+              `*ALERTA CRÍTICA KRONOS*\nEmpresa: ${activeBus.clientCompany}\nEvento: ${banner.message}\nDNI: ${banner.dni}\nPersona: ${banner.fullName}\nHora: ${banner.time} (${todayStr})\nUnidad: ${activeBus.plate} · Conductor: ${activeBus.driverName}\nRuta: ${activeBus.route}\nDetalle: ${banner.subMessage}`
             );
             const fmt = (raw: string) => {
               const d = raw.replace(/\D/g, '');

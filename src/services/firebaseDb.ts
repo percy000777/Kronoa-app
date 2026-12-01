@@ -273,9 +273,13 @@ function mapDriverLicenseDoc(uid: string, d: Record<string, unknown>): DriverLic
   return {
     uid: String(d.uid || uid),
     email: String(d.email || '').toLowerCase(),
-    displayName: String(d.displayName || 'Chofer'),
+    displayName: String(d.displayName || 'Conductor'),
     phone: d.phone ? String(d.phone) : undefined,
     busName: d.busName ? String(d.busName) : undefined,
+    accountType: d.accountType === 'empresa' ? 'empresa' : 'conductor',
+    companyId: d.companyId ? String(d.companyId) : undefined,
+    companyName: d.companyName ? String(d.companyName) : undefined,
+    ruc: d.ruc ? String(d.ruc) : undefined,
     trialStartedAtMs: tsToMs(d.trialStartedAt),
     trialEndsAtMs: tsToMs(d.trialEndsAt),
     subscriptionEndsAtMs: tsToMs(d.subscriptionEndsAt),
@@ -291,35 +295,77 @@ function mapDriverLicenseDoc(uid: string, d: Record<string, unknown>): DriverLic
 export async function ensureDriverTrialOnLogin(
   user: User,
   trialDays = 7,
-  busName?: string
+  busNameOrOpts?:
+    | string
+    | {
+        busName?: string;
+        displayName?: string;
+        phone?: string;
+        accountType?: 'conductor' | 'empresa';
+        companyId?: string;
+        companyName?: string;
+        ruc?: string;
+      }
 ): Promise<DriverLicense | null> {
   const email = (user.email || '').trim().toLowerCase();
   if (!email || !user.uid) return null;
   if (email === OWNER_ADMIN_EMAIL) return null;
 
+  const opts = typeof busNameOrOpts === 'string' ? {busName: busNameOrOpts} : busNameOrOpts || {};
   const safeUid = sanitizeId(user.uid);
   const docRef = doc(db, 'driver_licenses', safeUid);
 
   try {
     const snap = await getDoc(docRef);
     if (snap.exists()) {
-      return mapDriverLicenseDoc(snap.id, snap.data() as Record<string, unknown>);
+      const existing = mapDriverLicenseDoc(snap.id, snap.data() as Record<string, unknown>);
+      // Si el usuario está registrando o actualizando su tipo Empresa explícitamente
+      if (
+        opts.accountType &&
+        opts.accountType !== existing.accountType &&
+        (opts.companyName || opts.companyId)
+      ) {
+        const updatePayload: Record<string, unknown> = {
+          accountType: opts.accountType,
+          updatedAt: serverTimestamp(),
+        };
+        if (opts.companyId) updatePayload.companyId = clampStr(opts.companyId, 128);
+        if (opts.companyName) updatePayload.companyName = clampStr(opts.companyName, 120);
+        if (opts.ruc) updatePayload.ruc = clampStr(opts.ruc, 20);
+        if (opts.phone) updatePayload.phone = clampStr(opts.phone, 24);
+        await updateDoc(docRef, updatePayload).catch(() => {});
+        return {
+          ...existing,
+          accountType: opts.accountType,
+          companyId: opts.companyId || existing.companyId,
+          companyName: opts.companyName || existing.companyName,
+          ruc: opts.ruc || existing.ruc,
+          phone: opts.phone || existing.phone,
+        };
+      }
+      return existing;
     }
 
     const clampedDays = Math.max(1, Math.min(7, Math.round(Number(trialDays) || 7)));
     const nowMs = Date.now();
     const endMs = nowMs + clampedDays * DAY_MS;
     const cleanName = clampStr(
-      user.displayName || email.split('@')[0] || 'Chofer',
+      opts.displayName || user.displayName || email.split('@')[0] || 'Conductor',
       80,
-      'Chofer'
+      'Conductor'
     );
-    const cleanBusName = clampStr(busName || '', 120);
+    const cleanBusName = clampStr(opts.busName || '', 120);
+    const cleanPhone = clampStr(opts.phone || '', 24);
+    const cleanCompanyId = clampStr(opts.companyId || '', 128);
+    const cleanCompanyName = clampStr(opts.companyName || '', 120);
+    const cleanRuc = clampStr(opts.ruc || '', 20);
+    const accountType = opts.accountType === 'empresa' ? 'empresa' : 'conductor';
 
     const payload: Record<string, unknown> = {
       uid: safeUid,
       email,
       displayName: cleanName,
+      accountType,
       trialStartedAt: serverTimestamp(),
       trialEndsAt: Timestamp.fromMillis(endMs),
       subscriptionEndsAt: Timestamp.fromMillis(endMs),
@@ -328,13 +374,22 @@ export async function ensureDriverTrialOnLogin(
       updatedAt: serverTimestamp(),
     };
     if (cleanBusName) payload.busName = cleanBusName;
+    if (cleanPhone) payload.phone = cleanPhone;
+    if (cleanCompanyId) payload.companyId = cleanCompanyId;
+    if (cleanCompanyName) payload.companyName = cleanCompanyName;
+    if (cleanRuc) payload.ruc = cleanRuc;
 
     await setDoc(docRef, payload);
     return {
       uid: safeUid,
       email,
       displayName: cleanName,
+      phone: cleanPhone || undefined,
       busName: cleanBusName || undefined,
+      accountType,
+      companyId: cleanCompanyId || undefined,
+      companyName: cleanCompanyName || undefined,
+      ruc: cleanRuc || undefined,
       trialStartedAtMs: nowMs,
       trialEndsAtMs: endMs,
       subscriptionEndsAtMs: endMs,
@@ -419,19 +474,39 @@ export function subscribeAllDriverLicenses(
 
 export async function updateMyDriverProfile(
   uid: string,
-  updates: {displayName?: string; phone?: string; busName?: string}
+  updates: {
+    displayName?: string;
+    phone?: string;
+    busName?: string;
+    accountType?: 'conductor' | 'empresa';
+    companyId?: string;
+    companyName?: string;
+    ruc?: string;
+  }
 ): Promise<void> {
   const safeUid = sanitizeId(uid);
   const path = `driver_licenses/${safeUid}`;
   const payload: Record<string, unknown> = {updatedAt: serverTimestamp()};
   if (updates.displayName !== undefined) {
-    payload.displayName = clampStr(updates.displayName, 80, 'Chofer');
+    payload.displayName = clampStr(updates.displayName, 80, 'Conductor');
   }
   if (updates.phone !== undefined) {
     payload.phone = clampStr(updates.phone, 24);
   }
   if (updates.busName !== undefined) {
     payload.busName = clampStr(updates.busName, 120);
+  }
+  if (updates.accountType !== undefined) {
+    payload.accountType = updates.accountType;
+  }
+  if (updates.companyId !== undefined) {
+    payload.companyId = clampStr(updates.companyId, 128);
+  }
+  if (updates.companyName !== undefined) {
+    payload.companyName = clampStr(updates.companyName, 120);
+  }
+  if (updates.ruc !== undefined) {
+    payload.ruc = clampStr(updates.ruc, 20);
   }
   try {
     await updateDoc(doc(db, 'driver_licenses', safeUid), payload);
@@ -796,6 +871,95 @@ export async function createClientCompany(
   }
 }
 
+export async function ensureSelfCompanyForOwner(
+  user: User,
+  details: {
+    companyName: string;
+    ruc?: string;
+    ownerName: string;
+    ownerPhone?: string;
+    trialDays?: number;
+  }
+): Promise<CompanyLicense | null> {
+  const email = (user.email || '').trim().toLowerCase();
+  if (!email || !user.uid || email === OWNER_ADMIN_EMAIL) return null;
+
+  const cleanCompany = clampStr(details.companyName, 120, `Flota ${email.split('@')[0]}`);
+  const cleanOwnerName = clampStr(
+    details.ownerName || user.displayName || email.split('@')[0],
+    80,
+    'Responsable Empresa'
+  );
+  const cleanPhone = clampStr(details.ownerPhone || '', 24);
+  const cleanRuc = clampStr((details.ruc || '').replace(/\D/g, ''), 20);
+  const companyId = sanitizeId(`emp_self_${user.uid.slice(0, 28)}`);
+  const docRef = doc(db, 'companies', companyId);
+
+  try {
+    const snap = await getDoc(docRef);
+    if (snap.exists()) {
+      return mapCompanyDoc(snap.id, snap.data() as Record<string, unknown>);
+    }
+
+    const trialDays = Math.max(1, Math.min(7, Math.round(Number(details.trialDays) || 7)));
+    const nowMs = Date.now();
+    const endMs = nowMs + trialDays * DAY_MS;
+
+    await setDoc(docRef, {
+      companyName: cleanCompany,
+      ruc: cleanRuc,
+      ownerEmail: email,
+      ownerName: cleanOwnerName,
+      ownerPhone: cleanPhone,
+      activationCode: '',
+      buyerConfirmed: true,
+      buyerConfirmedEmail: email,
+      buyerConfirmedAt: serverTimestamp(),
+      monthlyFeePen: 50,
+      trialStartedAt: Timestamp.fromMillis(nowMs),
+      trialEndsAt: Timestamp.fromMillis(endMs),
+      subscriptionEndsAt: Timestamp.fromMillis(endMs),
+      manualSuspended: false,
+      suspensionReason: '',
+      memberEmails: [email],
+      createdByEmail: email,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    await updateMyDriverProfile(user.uid, {
+      accountType: 'empresa',
+      companyId,
+      companyName: cleanCompany,
+      ruc: cleanRuc,
+      phone: cleanPhone || undefined,
+      displayName: cleanOwnerName,
+      busName: cleanCompany,
+    }).catch(() => {});
+
+    return {
+      id: companyId,
+      companyName: cleanCompany,
+      ruc: cleanRuc,
+      ownerEmail: email,
+      ownerName: cleanOwnerName,
+      ownerPhone: cleanPhone,
+      buyerConfirmed: true,
+      buyerConfirmedEmail: email,
+      trialStartedAtMs: nowMs,
+      trialEndsAtMs: endMs,
+      subscriptionEndsAtMs: endMs,
+      manualSuspended: false,
+      suspensionReason: '',
+      memberEmails: [email],
+      createdByEmail: email,
+    };
+  } catch (error) {
+    console.warn('No se pudo crear empresa propia:', error);
+    return null;
+  }
+}
+
 export async function confirmCompanyPurchase(params: {
   user: User;
   enteredEmail: string;
@@ -809,8 +973,8 @@ export async function confirmCompanyPurchase(params: {
     .toUpperCase()
     .replace(/[^A-Z0-9_-]/g, '');
 
-  if (!userEmail || !params.user.emailVerified) {
-    throw new Error('Debes iniciar sesión con una cuenta Google verificada.');
+  if (!userEmail) {
+    throw new Error('Debes iniciar sesión con tu cuenta antes de activar.');
   }
   if (!enteredEmail || enteredEmail !== userEmail) {
     throw new Error(
@@ -1383,6 +1547,10 @@ function mapDriverInviteDoc(id: string, d: Record<string, unknown>): DriverInvit
     busId: String(d.busId || ''),
     busPlate: String(d.busPlate || ''),
     driverName: String(d.driverName || ''),
+    driverDni: d.driverDni ? String(d.driverDni) : undefined,
+    driverLicense: d.driverLicense ? String(d.driverLicense) : undefined,
+    driverPhone: d.driverPhone ? String(d.driverPhone) : undefined,
+    route: d.route ? String(d.route) : undefined,
     expectedEmail: d.expectedEmail ? String(d.expectedEmail).toLowerCase() : undefined,
     status: d.status === 'CLAIMED' ? 'CLAIMED' : 'PENDING',
     claimedByEmail: d.claimedByEmail ? String(d.claimedByEmail).toLowerCase() : undefined,
@@ -1423,21 +1591,30 @@ export async function createDriverInvite(params: {
   company: CompanyLicense;
   bus: BusUnit;
   driverName: string;
+  driverDni?: string;
+  driverLicense?: string;
+  driverPhone?: string;
+  route?: string;
   expectedEmail?: string;
 }): Promise<DriverInvite> {
   const inviteCode = generateDriverCode();
   const cleanCompanyOwner = clampStr(params.company.ownerEmail.toLowerCase(), 120);
   if (!cleanCompanyOwner || cleanCompanyOwner.length < 5) {
-    throw new Error('La empresa debe tener un correo de dueño confirmado para generar claves.');
+    throw new Error('La empresa debe tener un correo de responsable confirmado para registrar conductores.');
   }
-  const cleanDriverName = clampStr(params.driverName || params.bus.driverName, 80, 'Chofer');
+  const cleanDriverName = clampStr(params.driverName || params.bus.driverName, 80, 'Conductor');
   const cleanExpectedEmail = clampStr((params.expectedEmail || '').toLowerCase(), 120);
   if (cleanExpectedEmail && (cleanExpectedEmail.length < 5 || !cleanExpectedEmail.includes('@'))) {
-    throw new Error('El correo opcional del chofer no es válido.');
+    throw new Error('El correo del conductor no es válido.');
   }
 
   const path = `driver_invites/${inviteCode}`;
-  const payload = {
+  const cleanDni = clampStr((params.driverDni || '').replace(/\D/g, ''), 16);
+  const cleanLicense = clampStr(params.driverLicense || '', 30);
+  const cleanPhone = clampStr(params.driverPhone || '', 24);
+  const cleanRoute = clampStr(params.route || params.bus.route || '', 120);
+
+  const payload: Record<string, unknown> = {
     inviteCode,
     companyId: sanitizeId(params.company.id),
     companyOwnerEmail: cleanCompanyOwner,
@@ -1452,20 +1629,28 @@ export async function createDriverInvite(params: {
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   };
+  if (cleanDni) payload.driverDni = cleanDni;
+  if (cleanLicense) payload.driverLicense = cleanLicense;
+  if (cleanPhone) payload.driverPhone = cleanPhone;
+  if (cleanRoute) payload.route = cleanRoute;
 
   try {
     await setDoc(doc(db, 'driver_invites', inviteCode), payload);
     return {
       inviteCode,
-      companyId: payload.companyId,
-      companyOwnerEmail: payload.companyOwnerEmail,
-      companyName: payload.companyName,
-      busId: payload.busId,
-      busPlate: payload.busPlate,
-      driverName: payload.driverName,
+      companyId: String(payload.companyId),
+      companyOwnerEmail: String(payload.companyOwnerEmail),
+      companyName: String(payload.companyName),
+      busId: String(payload.busId),
+      busPlate: String(payload.busPlate),
+      driverName: cleanDriverName,
+      driverDni: cleanDni || undefined,
+      driverLicense: cleanLicense || undefined,
+      driverPhone: cleanPhone || undefined,
+      route: cleanRoute || undefined,
       expectedEmail: cleanExpectedEmail || undefined,
       status: 'PENDING',
-      ownerUid: payload.ownerUid,
+      ownerUid: String(payload.ownerUid),
     };
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
@@ -1492,11 +1677,11 @@ export async function claimDriverKey(params: {
     .toUpperCase()
     .replace(/[^A-Z0-9_-]/g, '');
 
-  if (!userEmail || !params.user.emailVerified) {
-    throw new Error('Debes iniciar sesión con una cuenta Google verificada.');
+  if (!userEmail) {
+    throw new Error('Debes iniciar sesión con tu cuenta antes de vincular la clave.');
   }
   if (code.length < 6) {
-    throw new Error('Ingresa la clave de chofer entregada por tu empresa (ej. DRXXXXXX).');
+    throw new Error('Ingresa la clave de conductor entregada por tu empresa (ej. DRXXXXXX).');
   }
 
   const inviteRef = doc(db, 'driver_invites', code);
@@ -1508,12 +1693,12 @@ export async function claimDriverKey(params: {
   }
 
   if (!inviteSnap.exists()) {
-    throw new Error('Clave de chofer no encontrada. Pídele a tu Dueño una clave válida.');
+    throw new Error('Clave de conductor no encontrada. Pídele a tu Empresa una clave válida.');
   }
 
   const inv = mapDriverInviteDoc(inviteSnap.id, inviteSnap.data() as Record<string, unknown>);
   if (inv.status !== 'PENDING') {
-    throw new Error('Esta clave de chofer ya fue utilizada. Solicita una nueva al Dueño.');
+    throw new Error('Esta clave de conductor ya fue utilizada. Solicita una nueva a tu Empresa.');
   }
   if (inv.expectedEmail && inv.expectedEmail !== userEmail) {
     throw new Error(
@@ -1870,7 +2055,7 @@ export async function syncBusToFirestore(
 
     const payload = {
       plate: clampStr(normalizedBus.plate.toUpperCase(), 20, 'BUS-01'),
-      driverName: clampStr(normalizedBus.driverName, 80, 'Chofer'),
+      driverName: clampStr(normalizedBus.driverName, 80, 'Conductor'),
       driverDni: clampStr(normalizedBus.driverDni || '', 16),
       driverLicense: clampStr(normalizedBus.driverLicense || '', 30),
       driverEmail: clampStr(normalizedBus.driverEmail || '', 120),
@@ -1883,6 +2068,7 @@ export async function syncBusToFirestore(
       vehicleType: clampStr(normalizedBus.vehicleType || '', 60),
       garitaCheckpoint: clampStr(normalizedBus.garitaCheckpoint || '', 80),
       garitaDepartureTime: clampStr(normalizedBus.garitaDepartureTime || '', 16),
+      garitaManualDepartureTime: clampStr(normalizedBus.garitaManualDepartureTime || '', 20),
       garitaNotes: clampStr(normalizedBus.garitaNotes || '', 240),
       shift: normalizedBus.shift,
       spreadsheetId: clampStr(normalizedBus.spreadsheetId || '', 160),
@@ -1954,7 +2140,7 @@ export async function syncAllBusesToFirestore(
 
       const common = {
         plate: clampStr(normalizedBus.plate.toUpperCase(), 20, 'BUS-01'),
-        driverName: clampStr(normalizedBus.driverName, 80, 'Chofer'),
+        driverName: clampStr(normalizedBus.driverName, 80, 'Conductor'),
         driverDni: clampStr(normalizedBus.driverDni || '', 16),
         driverLicense: clampStr(normalizedBus.driverLicense || '', 30),
         driverEmail: clampStr(normalizedBus.driverEmail || '', 120),
@@ -1967,6 +2153,7 @@ export async function syncAllBusesToFirestore(
         vehicleType: clampStr(normalizedBus.vehicleType || '', 60),
         garitaCheckpoint: clampStr(normalizedBus.garitaCheckpoint || '', 80),
         garitaDepartureTime: clampStr(normalizedBus.garitaDepartureTime || '', 16),
+        garitaManualDepartureTime: clampStr(normalizedBus.garitaManualDepartureTime || '', 20),
         garitaNotes: clampStr(normalizedBus.garitaNotes || '', 240),
         shift: normalizedBus.shift,
         spreadsheetId: clampStr(normalizedBus.spreadsheetId || '', 160),
@@ -2027,7 +2214,7 @@ export function subscribeSharedBuses(
         return {
           id: d.id,
           plate: String(data.plate || 'BUS'),
-          driverName: String(data.driverName || 'Chofer'),
+          driverName: String(data.driverName || 'Conductor'),
           driverDni: String(data.driverDni || ''),
           driverLicense: String(data.driverLicense || ''),
           driverEmail: String(data.driverEmail || '').toLowerCase(),
@@ -2045,6 +2232,7 @@ export function subscribeSharedBuses(
           vehicleType: String(data.vehicleType || ''),
           garitaCheckpoint: String(data.garitaCheckpoint || ''),
           garitaDepartureTime: String(data.garitaDepartureTime || ''),
+          garitaManualDepartureTime: String(data.garitaManualDepartureTime || ''),
           garitaNotes: String(data.garitaNotes || ''),
           shift:
             data.shift === 'TARDE' || data.shift === 'NOCHE' ? data.shift : 'MAÑANA',
@@ -2151,7 +2339,7 @@ export async function pushDailyRecordToFirestore(
         workerStatus: record.workerStatus,
         route: clampStr(record.route || 'Ruta Principal', 120),
         plate: clampStr(record.plate || 'BUS-01', 20),
-        driverName: clampStr(record.driverName || 'Chofer', 80),
+        driverName: clampStr(record.driverName || 'Conductor', 80),
         company: clampStr(record.company || 'Empresa Cliente', 120),
         syncedToSheets: Boolean(record.syncedToSheets),
         tokenSpent: Boolean(record.tokenSpent),
@@ -2254,6 +2442,16 @@ export async function pushGaritaSignaturesToFirestore(
   };
 
   if (sig.tripLabel) payload.tripLabel = clampStr(sig.tripLabel, 60);
+  if (sig.plate) payload.plate = clampStr(sig.plate, 24);
+  if (sig.clientCompany) payload.clientCompany = clampStr(sig.clientCompany, 140);
+  if (sig.route) payload.route = clampStr(sig.route, 140);
+  if (sig.driverName) payload.driverName = clampStr(sig.driverName, 80);
+  if (sig.garitaCheckpoint) payload.garitaCheckpoint = clampStr(sig.garitaCheckpoint, 100);
+  if (sig.garitaControlTime) payload.garitaControlTime = clampStr(sig.garitaControlTime, 20);
+  if (sig.manualDepartureTime) payload.manualDepartureTime = clampStr(sig.manualDepartureTime, 20);
+  if (typeof sig.passengerCount === 'number' && Number.isFinite(sig.passengerCount)) {
+    payload.passengerCount = Math.max(0, Math.min(1000, Math.round(sig.passengerCount)));
+  }
   if (sig.companyId) payload.companyId = clampStr(sig.companyId, 128);
   if (sig.companyOwnerEmail) {
     payload.companyOwnerEmail = clampStr(sig.companyOwnerEmail.toLowerCase(), 120);
@@ -2327,6 +2525,17 @@ export function subscribeGaritaSignatures(
           date,
           tripNumber,
           tripLabel: data.tripLabel ? String(data.tripLabel) : undefined,
+          plate: data.plate ? String(data.plate) : undefined,
+          clientCompany: data.clientCompany ? String(data.clientCompany) : undefined,
+          route: data.route ? String(data.route) : undefined,
+          driverName: data.driverName ? String(data.driverName) : undefined,
+          garitaCheckpoint: data.garitaCheckpoint ? String(data.garitaCheckpoint) : undefined,
+          garitaControlTime: data.garitaControlTime ? String(data.garitaControlTime) : undefined,
+          manualDepartureTime: data.manualDepartureTime
+            ? String(data.manualDepartureTime)
+            : undefined,
+          passengerCount:
+            typeof data.passengerCount === 'number' ? Number(data.passengerCount) : undefined,
         };
         if (data.driverDataUrl && data.driverSignerName) {
           item.driver = {

@@ -63,7 +63,7 @@ export const DriverPlanTab: React.FC<DriverPlanTabProps> = ({
   onSignOut,
 }) => {
   const driverEmail = user?.email || license?.email || '';
-  const driverName = license?.displayName || user?.displayName || activeBus.driverName || 'Chofer';
+  const driverName = license?.displayName || user?.displayName || activeBus.driverName || 'Conductor';
   const endsDateStr =
     licenseStatus.effectiveEndsAtMs > 0
       ? new Date(licenseStatus.effectiveEndsAtMs).toLocaleDateString('es-PE', {
@@ -210,7 +210,7 @@ export const DriverPlanTab: React.FC<DriverPlanTabProps> = ({
         </div>
       </div>
 
-      {/* Configuración de Buses del Chofer (solo cuando el plan está activo) */}
+      {/* Configuración de Buses del Conductor (solo cuando el plan está activo) */}
       {!isExpiredGate && (
         <div className="kronos-surface rounded-2xl border border-zinc-300 p-4 sm:p-5 space-y-3.5">
           <div className="flex flex-wrap items-center justify-between gap-2">

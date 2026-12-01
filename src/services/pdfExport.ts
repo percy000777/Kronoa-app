@@ -94,12 +94,12 @@ export function exportGaritaToPdf(
 
   // Fila 2
   doc.setFont('helvetica', 'bold');
-  doc.text('Chofer:', 18, 47.5);
+  doc.text('Conductor:', 18, 47.5);
   doc.text('Placa / Unidad:', 112, 47.5);
   doc.setFont('helvetica', 'normal');
   doc.text(
-    `${trip.driverName || '-'}${driverExtra ? ` (${driverExtra})` : ''}`.slice(0, 44),
-    33,
+    `${trip.driverName || '-'}${driverExtra ? ` (${driverExtra})` : ''}`.slice(0, 42),
+    38,
     47.5
   );
   doc.text(
@@ -116,16 +116,19 @@ export function exportGaritaToPdf(
   doc.text((trip.route || '-').slice(0, 46), 30, 54.5);
   doc.text((trip.garitaCheckpoint || 'Garita Principal').slice(0, 28), 140, 54.5);
 
-  // Fila 4 (Día / Hora / Viaje / Transportista)
+  // Fila 4 (Día / Hora / Partida / Viaje / Transportista)
   doc.setFont('helvetica', 'bold');
-  doc.text('Día y Hora:', 18, 61.5);
+  doc.text('Horario:', 18, 61.5);
   doc.text('Transportista:', 112, 61.5);
   doc.setFont('helvetica', 'normal');
+  const partStr = trip.garitaManualDepartureTime?.trim()
+    ? `Partida ${trip.garitaManualDepartureTime.trim()} · `
+    : '';
   doc.text(
-    `${dayLabel ? `${dayLabel} ` : ''}${dateStr} · ${timeStr} (${trip.shift})${
+    `${dayLabel ? `${dayLabel} ` : ''}${dateStr} · ${partStr}Control ${timeStr}${
       tripText ? ` · ${tripText}` : ''
-    }`.slice(0, 48),
-    38,
+    }`.slice(0, 52),
+    34,
     61.5
   );
   doc.text(
@@ -197,7 +200,7 @@ export function exportGaritaToPdf(
   doc.setFontSize(8.5);
   doc.setFont('helvetica', 'bold');
   doc.setTextColor(15, 23, 42);
-  doc.text('Firma del Chofer', 41, sigY + 5);
+  doc.text('Firma del Conductor', 39, sigY + 5);
   doc.text('V°B° Garita / Control', 138, sigY + 5);
 
   doc.setFont('helvetica', 'normal');
@@ -291,7 +294,7 @@ export function exportGaritaToCsv(
       esc(`${timeStr} (${trip.shift})`),
     ].join(','),
     [
-      esc('Chofer'),
+      esc('Conductor'),
       esc(
         `${trip.driverName || '-'}${trip.driverDni ? ` · DNI ${trip.driverDni}` : ''}${
           trip.driverLicense ? ` · Lic ${trip.driverLicense}` : ''
@@ -378,18 +381,19 @@ export function exportGaritaToExcel(
   const numCell = (v: number, styleId = 'Center') =>
     `<Cell ss:StyleID="${styleId}"><Data ss:Type="Number">${v}</Data></Cell>`;
 
+  const departureStr = trip.garitaManualDepartureTime?.trim() || 'No registrada';
   const infoRows = [
     `<Row ss:Height="24"><Cell ss:MergeAcross="3" ss:StyleID="Title"><Data ss:Type="String">KRONOS — HOJA DE CONTROL PARA GARITA${escapeXml(trip.tripNumber ? ` (VIAJE ${trip.tripNumber})` : '')}</Data></Cell></Row>`,
     `<Row>${cell('Empresa Cliente:', 'Label')}${cell(`${trip.company || 'KRONOS'}${trip.companyRuc ? ` (RUC ${trip.companyRuc})` : ''}`)}${cell('Transportista:', 'Label')}${cell(`${trip.serviceCompany || 'KRONOS Flotas'}${trip.serviceRuc ? ` (RUC ${trip.serviceRuc})` : ''}`)}</Row>`,
-    `<Row>${cell('Día / Fecha:', 'Label')}${cell(`${dayLabel ? `${dayLabel} ` : ''}${dateStr} · ${tripText}`)}${cell('Hora / Turno:', 'Label')}${cell(`${timeStr} (${trip.shift})`)}</Row>`,
-    `<Row>${cell('Chofer:', 'Label')}${cell(`${trip.driverName || '-'}${trip.driverDni ? ` · DNI ${trip.driverDni}` : ''}${trip.driverLicense ? ` · Lic ${trip.driverLicense}` : ''}`)}${cell('Placa / Unidad:', 'Label')}${cell(`${trip.plate || '-'}${trip.vehicleType ? ` · ${trip.vehicleType}` : ''}`)}</Row>`,
+    `<Row>${cell('Día / Fecha:', 'Label')}${cell(`${dayLabel ? `${dayLabel} ` : ''}${dateStr} · ${tripText}`)}${cell('Partida / Control:', 'Label')}${cell(`Partida: ${departureStr} · Control: ${timeStr} (${trip.shift})`)}</Row>`,
+    `<Row>${cell('Conductor:', 'Label')}${cell(`${trip.driverName || '-'}${trip.driverDni ? ` · DNI ${trip.driverDni}` : ''}${trip.driverLicense ? ` · Lic ${trip.driverLicense}` : ''}`)}${cell('Placa / Unidad:', 'Label')}${cell(`${trip.plate || '-'}${trip.vehicleType ? ` · ${trip.vehicleType}` : ''}`)}</Row>`,
     `<Row>${cell('Ruta:', 'Label')}${cell(trip.route || '-')}${cell('Garita / Pax:', 'Label')}${cell(`${trip.garitaCheckpoint || 'Garita Principal'} · ${rows.length} pax`)}</Row>`,
     ...(trip.garitaNotes?.trim()
       ? [`<Row>${cell('Observaciones:', 'Label')}<Cell ss:MergeAcross="2" ss:StyleID="Default"><Data ss:Type="String">${escapeXml(trip.garitaNotes.trim())}</Data></Cell></Row>`]
       : []),
     ...(signatures?.driver || signatures?.garita || signatures?.returnReceipt
       ? [
-          `<Row>${cell('Firma Chofer:', 'Label')}${cell(
+          `<Row>${cell('Firma Conductor:', 'Label')}${cell(
             signatures?.driver ? `FIRMADO (${signatures.driver.signerName})` : 'Pendiente'
           )}${cell('V°B° Garita:', 'Label')}${cell(
             signatures?.garita ? `FIRMADO (${signatures.garita.signerName})` : 'Pendiente'
@@ -465,7 +469,7 @@ export function exportHistoryToExcel(
     'Placa',
     'Empresa',
     'Ruta',
-    'Chofer',
+    'Conductor',
     'Observación',
     'Nube',
   ]

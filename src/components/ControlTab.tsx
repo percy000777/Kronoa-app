@@ -495,7 +495,7 @@ export const ControlTab: React.FC<ControlTabProps> = ({
         setPinError(
           requiredLevel === 'admin'
             ? 'Clave incorrecta. Se requiere la Clave Maestra de Dueña / Supervisor.'
-            : `Clave incorrecta. Usa la Clave de Chofer de ${activeBus.plate} o la Clave de Dueña / Supervisor.`
+            : `Clave incorrecta. Usa la Clave de Conductor de ${activeBus.plate} o la Clave de Dueña / Supervisor.`
         );
       }
     } catch {
@@ -1089,7 +1089,7 @@ export const ControlTab: React.FC<ControlTabProps> = ({
                 <div className="flex items-center gap-2.5 text-xs text-amber-950">
                   <KeyRound className="h-4 w-4 shrink-0 text-amber-700" />
                   <span>
-                    <strong>Modo Chofer ({activeBus.plate} · Solo Lectura):</strong> tus escaneos llegan al instante al Dueño.
+                    <strong>Modo Conductor ({activeBus.plate} · Solo Lectura):</strong> tus escaneos llegan al instante al Dueño.
                     Solo el Dueño o Supervisor puede desbloquear edición con su clave.
                   </span>
                 </div>
@@ -1116,7 +1116,7 @@ export const ControlTab: React.FC<ControlTabProps> = ({
                 <span className="font-bold text-emerald-900">
                   {unlockedPinLevel === 'admin'
                     ? `Edición Desbloqueada (Dueño / Supervisor): bus ${activeBus.plate} en Tiempo Real`
-                    : `Solo Lectura · Chofer: bus ${activeBus.plate} en Tiempo Real (sin edición)`}
+                    : `Solo Lectura · Conductor: bus ${activeBus.plate} en Tiempo Real (sin edición)`}
                 </span>
                 <button
                   type="button"
@@ -1132,7 +1132,7 @@ export const ControlTab: React.FC<ControlTabProps> = ({
               <div className="flex flex-wrap items-center gap-2">
                 <span className="inline-flex items-center gap-1.5 rounded-md bg-emerald-100 px-2 py-0.5 font-bold text-emerald-800">
                   <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
-                  <span>Tiempo Real · Chofer → Dueño</span>
+                  <span>Tiempo Real · Conductor → Dueño</span>
                 </span>
                 <span className="text-slate-600">
                   Unidad activa: <strong>{activeBus.plate}</strong> ({activeBus.clientCompany})
@@ -2131,7 +2131,7 @@ export const ControlTab: React.FC<ControlTabProps> = ({
                 maxLength={140}
                 value={editNote}
                 onChange={(e) => setEditNote(e.target.value)}
-                placeholder="Ej. Corregido manualmente por chofer"
+                placeholder="Ej. Corregido manualmente por conductor"
                 className="mt-1 min-h-[40px] w-full rounded-xl border border-slate-300 px-3 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
               />
             </label>

@@ -174,6 +174,9 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
   const [garitaTime, setGaritaTime] = useState(
     activeBus.garitaDepartureTime || getNowHhMm()
   );
+  const [garitaManualDepartureTime, setGaritaManualDepartureTime] = useState(
+    activeBus.garitaManualDepartureTime || ''
+  );
   const [garitaNotes, setGaritaNotes] = useState(activeBus.garitaNotes || '');
 
   useEffect(() => {
@@ -189,6 +192,7 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
     setRoute(activeBus.route);
     setGaritaCheckpoint(activeBus.garitaCheckpoint || 'Garita Principal');
     setGaritaTime(activeBus.garitaDepartureTime || getNowHhMm());
+    setGaritaManualDepartureTime(activeBus.garitaManualDepartureTime || '');
     setGaritaNotes(activeBus.garitaNotes || '');
   }, [activeBus]);
 
@@ -237,6 +241,7 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
       vehicleType: vehicleType.trim(),
       garitaCheckpoint: garitaCheckpoint.trim() || 'Garita Principal',
       garitaTime: garitaTime.trim() || getNowHhMm(),
+      garitaManualDepartureTime: garitaManualDepartureTime.trim(),
       garitaDayLabel: dayLabel,
       garitaNotes: garitaNotes.trim(),
       shift: activeBus.shift,
@@ -261,6 +266,7 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
       vehicleType,
       garitaCheckpoint,
       garitaTime,
+      garitaManualDepartureTime,
       dayLabel,
       garitaNotes,
       effectiveTripNumber,
@@ -297,19 +303,21 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
       `Empresa Cliente: *${trip.company}*${
         trip.companyRuc ? ` (RUC ${trip.companyRuc})` : ''
       }`,
-      `Día / Fecha / Hora: ${dayLabel ? `${dayLabel} ` : ''}${todayStr} · ${trip.garitaTime} (${trip.shift})`,
+      `Día / Fecha / Control: ${dayLabel ? `${dayLabel} ` : ''}${todayStr} · Control: ${trip.garitaTime}${
+        trip.garitaManualDepartureTime ? ` · Partida: ${trip.garitaManualDepartureTime}` : ''
+      } (${trip.shift})`,
       `Viaje: ${
         effectiveTripNumber > 0
           ? `Viaje ${effectiveTripNumber}${activeTripLabel ? ` (${activeTripLabel})` : ''}`
           : 'Todos los viajes del día'
       }`,
       `Placa: *${trip.plate}*${trip.vehicleType ? ` · ${trip.vehicleType}` : ''}`,
-      `Chofer: ${trip.driverName}${driverExtra ? ` (${driverExtra})` : ''}`,
+      `Conductor: ${trip.driverName}${driverExtra ? ` (${driverExtra})` : ''}`,
       `Ruta: ${trip.route}`,
       `Garita / Control: ${trip.garitaCheckpoint || 'Garita Principal'}`,
       ...(trip.garitaNotes ? [`Obs.: ${trip.garitaNotes}`] : []),
       `Total Pasajeros: *${garitaRows.length}*`,
-      `Firma Chofer: ${driverSigTxt}`,
+      `Firma Conductor: ${driverSigTxt}`,
       `V°B° Garita: ${garitaSigTxt}`,
       ...(signatures.returnReceipt
         ? [
@@ -428,6 +436,7 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
         route: route.trim() || activeBus.route,
         garitaCheckpoint: garitaCheckpoint.trim(),
         garitaDepartureTime: garitaTime.trim(),
+        garitaManualDepartureTime: garitaManualDepartureTime.trim(),
         garitaNotes: garitaNotes.trim(),
       });
       setShowMetaEditor(false);
@@ -702,7 +711,7 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
                     </label>
 
                     <label className="block">
-                      <span className="text-[11px] font-bold text-slate-600">Nombre del Chofer</span>
+                      <span className="text-[11px] font-bold text-slate-600">Nombre del Conductor</span>
                       <input
                         type="text"
                         value={driverName}
@@ -711,7 +720,7 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
                       />
                     </label>
                     <label className="block">
-                      <span className="text-[11px] font-bold text-slate-600">DNI del Chofer</span>
+                      <span className="text-[11px] font-bold text-slate-600">DNI del Conductor</span>
                       <input
                         type="text"
                         inputMode="numeric"
@@ -780,6 +789,15 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
                         className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 font-mono text-xs text-slate-900"
                       />
                     </label>
+                    <label className="block">
+                      <span className="text-[11px] font-bold text-slate-600">Hora de Partida (Manual)</span>
+                      <input
+                        type="time"
+                        value={garitaManualDepartureTime}
+                        onChange={(e) => setGaritaManualDepartureTime(e.target.value)}
+                        className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 font-mono text-xs text-slate-900"
+                      />
+                    </label>
                   </div>
 
                   <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
@@ -814,7 +832,7 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
                     {trip.companyRuc ? ` · RUC ${trip.companyRuc}` : ''}
                   </div>
                   <div>
-                    <span className="text-slate-500">Chofer: </span>
+                    <span className="text-slate-500">Conductor: </span>
                     <strong>{trip.driverName}</strong>
                     {trip.driverLicense ? ` · Lic ${trip.driverLicense}` : ''}
                   </div>
@@ -827,10 +845,30 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
             )}
           </div>
 
-          {/* Fila 3: Hora Control + Sellar Hora Actual */}
-          <div className="flex flex-wrap items-center justify-between gap-2 px-0.5">
-            <div className="font-mono text-sm sm:text-base font-bold text-slate-900 tracking-wide">
-              Hora Control: <span className="tabular-nums">{garitaTime || getNowHhMm()}</span>
+          {/* Fila 3: Hora Control + Hora de Partida (Manual) + Sellar Hora Actual */}
+          <div className="flex flex-wrap items-center justify-between gap-2.5 px-0.5">
+            <div className="flex flex-wrap items-center gap-3">
+              <div className="font-mono text-sm sm:text-base font-bold text-slate-900 tracking-wide">
+                Hora Control: <span className="tabular-nums">{garitaTime || getNowHhMm()}</span>
+              </div>
+              <label className="inline-flex items-center gap-1.5 rounded-full border border-slate-300 bg-white px-3 py-1 text-xs font-bold text-slate-800">
+                <span className="whitespace-nowrap">Hora de Partida:</span>
+                <input
+                  type="time"
+                  value={garitaManualDepartureTime}
+                  onChange={(e) => {
+                    const nextVal = e.target.value;
+                    setGaritaManualDepartureTime(nextVal);
+                  }}
+                  onBlur={(e) => {
+                    const nextVal = e.target.value.trim();
+                    if (canEditBusDetails) {
+                      void onUpdateBusDetails({garitaManualDepartureTime: nextVal}).catch(() => {});
+                    }
+                  }}
+                  className="bg-transparent font-mono text-xs font-extrabold text-slate-900 focus:outline-none"
+                />
+              </label>
             </div>
             <button
               type="button"
@@ -1141,7 +1179,7 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
               )}
             </div>
             <div>
-              <span className="block text-slate-500 font-medium">Chofer</span>
+              <span className="block text-slate-500 font-medium">Conductor</span>
               <strong className="text-slate-900">{trip.driverName || '-'}</strong>
               {(trip.driverDni || trip.driverLicense) && (
                 <span className="block font-mono text-[11px] text-slate-600">
@@ -1166,10 +1204,11 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
               <strong className="text-slate-900">{trip.route || '-'}</strong>
             </div>
             <div>
-              <span className="block text-slate-500 font-medium">Día y Hora de Control</span>
+              <span className="block text-slate-500 font-medium">Control y Partida</span>
               <strong className="font-mono text-slate-900">
                 {dayLabel ? `${dayLabel} ` : ''}
-                {todayStr} · {trip.garitaTime}
+                {todayStr} · Ctrl {trip.garitaTime}
+                {trip.garitaManualDepartureTime ? ` · Partida ${trip.garitaManualDepartureTime}` : ''}
               </strong>
             </div>
             <div>
@@ -1237,23 +1276,23 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
           </table>
         </div>
 
-        {/* Firmas Digitales de Ambos: Chofer + Responsable de Garita */}
+        {/* Firmas Digitales de Ambos: Conductor + Responsable de Garita */}
         <div className="mt-8 grid grid-cols-1 gap-6 pt-4 text-center text-xs text-slate-600 sm:mt-10 sm:grid-cols-2 sm:gap-8">
           <div className="flex flex-col items-center space-y-2 min-w-0">
             {signatures.driver?.dataUrl ? (
               <img
                 src={signatures.driver.dataUrl}
-                alt="Firma digital del chofer"
+                alt="Firma digital del conductor"
                 className="h-20 w-full max-w-[208px] object-contain"
               />
             ) : (
               <div className="h-20 w-full max-w-[208px] flex items-center justify-center text-[11px] text-slate-400">
-                Sin firma digital del chofer
+                Sin firma digital del conductor
               </div>
             )}
             <div className="w-full max-w-[224px] border-t border-slate-500 pt-1.5">
               <div className="font-bold text-slate-900 break-words">
-                Firma del Chofer ({signatures.driver?.signerName || activeBus.driverName})
+                Firma del Conductor ({signatures.driver?.signerName || activeBus.driverName})
               </div>
               {signatures.driver && (
                 <div className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700">
@@ -1270,7 +1309,7 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
               className="no-print min-h-[40px] inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-slate-50 px-3.5 py-1.5 text-xs font-bold text-slate-800 hover:bg-slate-100"
             >
               <PenTool className="h-3.5 w-3.5" />
-              <span>{signatures.driver ? 'Volver a Firmar (Chofer)' : 'Firmar como Chofer'}</span>
+              <span>{signatures.driver ? 'Volver a Firmar (Conductor)' : 'Firmar como Conductor'}</span>
             </button>
           </div>
 
@@ -1379,7 +1418,7 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
 
       <SignatureModal
         open={signingParty !== null}
-        roleLabel={signingParty === 'driver' ? 'Chofer de Unidad' : 'Responsable de Garita / Vigilancia'}
+        roleLabel={signingParty === 'driver' ? 'Conductor de Unidad' : 'Responsable de Garita / Vigilancia'}
         defaultSignerName={signingParty === 'driver' ? activeBus.driverName : ''}
         existingSignature={signingParty === 'driver' ? signatures.driver : signatures.garita}
         onClose={() => setSigningParty(null)}

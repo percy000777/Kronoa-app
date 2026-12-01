@@ -97,7 +97,7 @@ export const LegalModal: React.FC<LegalModalProps> = ({tab, onChangeTab, onClose
                 <ul className="list-disc pl-5 space-y-1">
                   <li>
                     <strong>Cuenta de acceso:</strong> correo electrónico y nombre de perfil de Google
-                    (Firebase Authentication) para identificar su rol (Creador, Dueño de Empresa o Chofer).
+                    (Firebase Authentication) para identificar su rol (Creador, Dueño de Empresa o Conductor).
                   </li>
                   <li>
                     <strong>Registro de pasajeros y trabajadores:</strong> número de DNI (8 dígitos),
@@ -106,7 +106,7 @@ export const LegalModal: React.FC<LegalModalProps> = ({tab, onChangeTab, onClose
                   </li>
                   <li>
                     <strong>Datos de flota y garita:</strong> placa de unidad, ruta, nombre y DNI/licencia
-                    del chofer, RUC/razón social de empresa cliente, firmas digitales manuscritas y
+                    del conductor, RUC/razón social de empresa cliente, firmas digitales manuscritas y
                     constancia fotográfica opcional de hoja de garita.
                   </li>
                   <li>
@@ -121,8 +121,8 @@ export const LegalModal: React.FC<LegalModalProps> = ({tab, onChangeTab, onClose
                   3. Aislamiento Multi-Empresa y Confidencialidad
                 </h3>
                 <p>
-                  Cada Empresa Compradora accede únicamente a los buses, choferes, registros y reportes
-                  (WhatsApp, PDF y Excel) de su propia flota. Cada Chofer solo visualiza la unidad
+                  Cada Empresa Compradora accede únicamente a los buses, conductores, registros y reportes
+                  (WhatsApp, PDF y Excel) de su propia flota. Cada Conductor solo visualiza la unidad
                   asignada a su clave. El Creador mantiene respaldo técnico centralizado y administración
                   de copias de seguridad para continuidad del servicio. KRONOS <strong>no vende ni cede
                   datos personales a terceros</strong>.
@@ -150,7 +150,7 @@ export const LegalModal: React.FC<LegalModalProps> = ({tab, onChangeTab, onClose
                 <p>
                   El acceso a KRONOS está restringido a usuarios previamente autorizados mediante código de
                   activación de Empresa (<code className="font-mono bg-zinc-100 px-1 rounded">KRXXXXXX</code>) o
-                  clave individual de Chofer (<code className="font-mono bg-zinc-100 px-1 rounded">DRXXXXXX</code>).
+                  clave individual de Conductor (<code className="font-mono bg-zinc-100 px-1 rounded">DRXXXXXX</code>).
                   Está prohibido compartir enlaces con terceros no autorizados o utilizar las consultas de
                   DNI para fines distintos al control de transporte y garita de la empresa contratante.
                 </p>
@@ -167,7 +167,7 @@ export const LegalModal: React.FC<LegalModalProps> = ({tab, onChangeTab, onClose
                   </li>
                   <li>
                     Al vencer el período, se habilitará la opción directa para comunicarse con el proveedor
-                    y coordinar la renovación de acceso. Los choferes no visualizan ni gestionan licencias.
+                    y coordinar la renovación de acceso. Los conductores asignados no visualizan ni gestionan licencias de empresa.
                   </li>
                   <li>
                     El vencimiento del período o el uso indebido faculta al Creador a suspender temporalmente

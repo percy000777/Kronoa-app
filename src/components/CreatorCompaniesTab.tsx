@@ -31,10 +31,12 @@ import type {
   CompanyLicense,
   DailyRecord,
   DriverLicense,
+  GaritaSignatures,
   PendingConfirmation,
   PlatformSettingsConfig,
 } from '../types';
 import {CompanyLicensesPanel} from './CompanyLicensesPanel';
+import {GaritaArchiveSection} from './GaritaArchiveSection';
 
 interface CreatorCompaniesTabProps {
   creatorEmail: string;
@@ -44,6 +46,7 @@ interface CreatorCompaniesTabProps {
   accessRequests?: AccessRequest[];
   buses: BusUnit[];
   records: DailyRecord[];
+  garitaSignatures?: GaritaSignatures[];
   todayStr: string;
   isOnline: boolean;
   sharedAppUrl?: string;
@@ -68,6 +71,7 @@ export const CreatorCompaniesTab: React.FC<CreatorCompaniesTabProps> = ({
   companies = [],
   buses,
   records,
+  garitaSignatures = [],
   todayStr,
   isOnline,
   sharedAppUrl,
@@ -272,22 +276,34 @@ export const CreatorCompaniesTab: React.FC<CreatorCompaniesTabProps> = ({
             </div>
             <div>
               <h1 className="font-display text-lg font-extrabold tracking-tight text-white">
-                Panel del Creador · Choferes y Planes
+                Panel del Creador · Empresas, Conductores y Planes
               </h1>
               <p className="text-xs text-zinc-400">
-                Cada chofer nuevo recibe 7 días gratis. Aquí puedes dar más días, pausar cuentas y ver sus buses.
+                Cada empresa o conductor nuevo recibe 7 días gratis. Gestiona licencias, automatización y archivo de garita.
               </p>
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={() => setShowContactCard((v) => !v)}
-            className="min-h-[40px] inline-flex items-center gap-2 rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-3.5 py-2 text-xs font-extrabold text-emerald-300 hover:bg-emerald-500/25 whitespace-nowrap"
-          >
-            <PhoneCall className="h-4 w-4" />
-            <span>{showContactCard ? 'Ocultar Mi Contacto' : 'Mi WhatsApp / Contacto'}</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            {onOpenTab && (
+              <button
+                type="button"
+                onClick={() => onOpenTab('make')}
+                className="min-h-[40px] inline-flex items-center gap-2 rounded-xl border border-amber-400/40 bg-amber-400/15 px-3.5 py-2 text-xs font-extrabold text-amber-200 hover:bg-amber-400/25 whitespace-nowrap"
+              >
+                <Webhook className="h-4 w-4" />
+                <span>Automatización (Make / Webhook)</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setShowContactCard((v) => !v)}
+              className="min-h-[40px] inline-flex items-center gap-2 rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-3.5 py-2 text-xs font-extrabold text-emerald-300 hover:bg-emerald-500/25 whitespace-nowrap"
+            >
+              <PhoneCall className="h-4 w-4" />
+              <span>{showContactCard ? 'Ocultar Mi Contacto' : 'Mi WhatsApp / Contacto'}</span>
+            </button>
+          </div>
         </div>
 
         {/* 4 Indicadores Claros */}
@@ -296,7 +312,7 @@ export const CreatorCompaniesTab: React.FC<CreatorCompaniesTabProps> = ({
             <div className="font-mono text-xl font-extrabold tabular-nums text-white">
               {kpis.total}
             </div>
-            <div className="text-[11px] font-semibold text-zinc-400">Total Choferes</div>
+            <div className="text-[11px] font-semibold text-zinc-400">Total Conductores</div>
           </div>
           <div className="rounded-xl border border-zinc-800 bg-zinc-900/90 p-3">
             <div className="font-mono text-xl font-extrabold tabular-nums text-amber-300">
@@ -326,7 +342,7 @@ export const CreatorCompaniesTab: React.FC<CreatorCompaniesTabProps> = ({
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Buscar chofer por nombre, correo, bus o placa..."
+              placeholder="Buscar conductor o empresa por nombre, correo, bus o placa..."
               className="min-h-[42px] w-full rounded-xl border border-zinc-700 bg-zinc-900 pl-9 pr-3 text-xs text-white placeholder:text-zinc-500 focus:border-emerald-400 focus:outline-none"
             />
           </div>
@@ -354,10 +370,10 @@ export const CreatorCompaniesTab: React.FC<CreatorCompaniesTabProps> = ({
             <ShieldCheck className="h-5 w-5 text-emerald-600 shrink-0" />
             <div>
               <h2 className="text-sm font-extrabold text-zinc-950">
-                Tu Contacto para que los Choferes Renueven su Plan
+                Tu Contacto para que Conductores y Empresas Renueven su Plan
               </h2>
               <p className="text-xs text-zinc-600">
-                Cuando terminen sus 7 días gratis, los choferes verán estos datos para escribirte.
+                Cuando terminen sus 7 días gratis, los conductores y empresas verán estos datos para escribirte.
               </p>
             </div>
           </div>
@@ -419,18 +435,18 @@ export const CreatorCompaniesTab: React.FC<CreatorCompaniesTabProps> = ({
         </form>
       )}
 
-      {/* Lista de Choferes Registrados */}
+      {/* Lista de Conductores y Empresas Registradas */}
       <div className="space-y-3">
         {filteredDrivers.length === 0 ? (
           <div className="kronos-surface rounded-2xl border border-zinc-300 p-8 text-center space-y-2">
             <Users className="mx-auto h-8 w-8 text-zinc-400" />
             <p className="text-sm font-bold text-zinc-800">
               {driverLicenses.length === 0
-                ? 'Aún no hay choferes registrados'
-                : 'No hay choferes que coincidan con tu búsqueda'}
+                ? 'Aún no hay conductores ni empresas registradas'
+                : 'No hay conductores que coincidan con tu búsqueda'}
             </p>
             <p className="text-xs text-zinc-500">
-              Apenas un chofer inicie sesión en KRONOS, aparecerá aquí automáticamente con sus 7 días gratis.
+              Apenas un conductor o empresa inicie sesión en KRONOS, aparecerá aquí automáticamente con sus 7 días gratis.
             </p>
           </div>
         ) : (
@@ -507,7 +523,7 @@ export const CreatorCompaniesTab: React.FC<CreatorCompaniesTabProps> = ({
 
                     {lic.renewalRequestedAtMs && lic.renewalRequestedAtMs > 0 && (
                       <div className="mt-1 rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1.5 text-[11px] font-semibold text-amber-950">
-                        {lic.renewalNote || 'El chofer solicitó actualización o renovación de su plan.'}
+                        {lic.renewalNote || 'El conductor o empresa solicitó actualización o renovación de su plan.'}
                       </div>
                     )}
                   </div>
@@ -614,6 +630,16 @@ export const CreatorCompaniesTab: React.FC<CreatorCompaniesTabProps> = ({
         )}
       </div>
 
+      {/* Historial de 6 Meses de Reportes de Garita Firmados y Sellados */}
+      <GaritaArchiveSection
+        signatures={garitaSignatures}
+        buses={buses}
+        records={records}
+        todayStr={todayStr}
+        title="Archivo Histórico de Garita (Últimos 6 Meses)"
+        subtitle="Reportes firmados y sellados de toda la flota en los últimos 180 días"
+      />
+
       {/* Herramientas Avanzadas Plegadas por Defecto */}
       <div className="kronos-surface rounded-2xl border border-zinc-300 overflow-hidden">
         <button
@@ -623,7 +649,7 @@ export const CreatorCompaniesTab: React.FC<CreatorCompaniesTabProps> = ({
         >
           <span className="inline-flex items-center gap-2">
             <SlidersHorizontal className="h-4 w-4 text-zinc-500" />
-            <span>Opciones Avanzadas (Dominio, Bots y Empresas)</span>
+            <span>Opciones Avanzadas (Dominio, Automatización y Empresas)</span>
           </span>
           {showAdvanced ? (
             <ChevronUp className="h-4 w-4 text-zinc-500" />
@@ -650,7 +676,7 @@ export const CreatorCompaniesTab: React.FC<CreatorCompaniesTabProps> = ({
                   className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl border border-zinc-300 bg-white px-3.5 py-2 text-xs font-bold text-zinc-800 hover:bg-zinc-100"
                 >
                   <Webhook className="h-4 w-4" />
-                  <span>Make y Bots</span>
+                  <span>Automatización (Make, Zapier, n8n, Webhook)</span>
                 </button>
               </div>
             )}

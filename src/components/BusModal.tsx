@@ -120,7 +120,7 @@ export const BusModal: React.FC<BusModalProps> = ({
       driverName.trim().length < 2 ||
       route.trim().length < 2
     ) {
-      setErr('Completa el Nombre del Bus, Placa, Chofer y Ruta (mínimo 2 caracteres).');
+      setErr('Completa el Nombre del Bus, Placa, Conductor y Ruta (mínimo 2 caracteres).');
       return;
     }
     setSaving(true);
@@ -134,7 +134,7 @@ export const BusModal: React.FC<BusModalProps> = ({
         cleanedDriverEmail &&
         (!cleanedDriverEmail.includes('@') || cleanedDriverEmail.length < 5)
       ) {
-        setErr('El correo del chofer no es válido.');
+        setErr('El correo del conductor no es válido.');
         setSaving(false);
         return;
       }
@@ -247,13 +247,13 @@ export const BusModal: React.FC<BusModalProps> = ({
             </label>
             <label className="block">
               <span className="text-xs font-bold text-zinc-700">
-                {isDriverSimple ? 'Tu Nombre (Chofer)' : 'Chofer Asignado'}
+                {isDriverSimple ? 'Tu Nombre (Conductor)' : 'Conductor Asignado'}
               </span>
               <input
                 type="text"
                 required
                 minLength={2}
-                placeholder="Nombre del chofer"
+                placeholder="Nombre del conductor"
                 value={driverName}
                 onChange={(e) => setDriverName(e.target.value)}
                 className="mt-1 min-h-[42px] w-full rounded-xl border border-zinc-300 px-3 py-2 text-sm text-zinc-900 focus:border-zinc-900 focus:outline-none"
@@ -264,11 +264,11 @@ export const BusModal: React.FC<BusModalProps> = ({
           {!isDriverSimple && (
             <label className="block">
               <span className="text-xs font-bold text-zinc-700">
-                Correo Google del Chofer (Opcional)
+                Correo del Conductor (Opcional)
               </span>
               <input
                 type="email"
-                placeholder="chofer@gmail.com"
+                placeholder="conductor@gmail.com"
                 value={driverEmail}
                 onChange={(e) => setDriverEmail(e.target.value)}
                 className="mt-1 min-h-[42px] w-full rounded-xl border border-zinc-300 px-3 py-2 text-sm text-zinc-900 focus:border-zinc-900 focus:outline-none"
@@ -321,7 +321,7 @@ export const BusModal: React.FC<BusModalProps> = ({
               <div className="border-t border-zinc-200 p-3 space-y-2.5">
                 <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
                   <label className="block">
-                    <span className="text-[11px] font-semibold text-zinc-600">DNI Chofer</span>
+                    <span className="text-[11px] font-semibold text-zinc-600">DNI Conductor</span>
                     <input
                       type="text"
                       inputMode="numeric"

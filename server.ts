@@ -1252,9 +1252,9 @@ async function startServer() {
     ${
       isPrivacy
         ? `<h2>1. Datos Recopilados</h2>
-    <p>KRONOS recopila exclusivamente los datos necesarios para el control operativo del transporte de personal: correo y nombre de cuenta Google (Firebase Auth), DNI y nombres de trabajadores consultados o registrados por la empresa, datos de unidades (placa, ruta, chofer, RUC), firmas de conformidad de garita y transcripción local de DNI cuando el usuario activa el dictado por voz.</p>
+    <p>KRONOS recopila exclusivamente los datos necesarios para el control operativo del transporte de personal: correo y nombre de cuenta Google (Firebase Auth), DNI y nombres de trabajadores consultados o registrados por la empresa, datos de unidades (placa, ruta, conductor, RUC), firmas de conformidad de garita y transcripción local de DNI cuando el usuario activa el dictado por voz.</p>
     <h2>2. Aislamiento Multi-Empresa</h2>
-    <p>Cada empresa compradora visualiza únicamente su propia flota, sus conductores y sus reportes (WhatsApp, PDF y Excel). Cada chofer accede exclusivamente al bus asignado mediante su clave. KRONOS no vende ni comercializa datos personales con terceros.</p>
+    <p>Cada empresa compradora visualiza únicamente su propia flota, sus conductores y sus reportes (WhatsApp, PDF y Excel). Cada conductor accede exclusivamente al bus asignado mediante su clave. KRONOS no vende ni comercializa datos personales con terceros.</p>
     <h2>3. Solicitud de Eliminación</h2>
     <p>Para solicitar acceso, rectificación o eliminación definitiva de registros, escriba a acunaalachep@gmail.com.</p>`
         : `<h2>1. Uso Autorizado</h2>
@@ -1323,7 +1323,7 @@ async function startServer() {
         'Soy el Bot de Soporte KRONOS. Puedo ayudarte con:\n' +
         '• Instalación del ícono en celular sin barra de Chrome.\n' +
         '• Operación Offline en ruta sin colgarse ni gastar tokens ApisPeru.\n' +
-        '• Claves para Choferes, hojas de Garita PDF/Excel e historial de buses eliminados.\n' +
+        '• Claves para Conductores, hojas de Garita PDF/Excel e historial de buses eliminados.\n' +
         '• Activación, suspensión y renovación de licencias de empresas.'
       );
     };
@@ -1360,7 +1360,7 @@ async function startServer() {
           .join('\n'),
         config: {
           systemInstruction:
-            'Eres el Bot Oficial de Soporte Técnico de KRONOS (Control de Flotas y Personal en Perú). Responde SIEMPRE en español claro, práctico y breve (máximo 6 líneas o 4 pasos). Conoces: 1) Roles: Creador/Proveedor (control total, aprueba cuentas Gmail por 7 días en 1 clic, empresas, Make/Bots y caché ApisPeru), Dueño Empresa (gestiona su flota, claves de choferes, Garita PDF/Excel, WhatsApp y al vencer sus 7 días puede comunicarse directo con el proveedor), Chofer (solo escanea DNI en su bus, ve Garita/Control de su bus, sin acceso a config). 2) Si una empresa borra un bus, el historial de pasajeros queda intacto en Control Histórico y en la pestaña Empresas del Creador. 3) Instalación móvil PWA sin barra de Chrome: abrir enlace público en Chrome (Android) -> menú ⋮ -> Instalar aplicación (WebAPK standalone), o Safari -> Agregar a inicio (iOS). 4) Offline sin colgarse: IndexedDB + caché persistente de Firestore + timeouts cortos de red + Service Worker con caché HTML.',
+            'Eres el Bot Oficial de Soporte Técnico de KRONOS (Control de Flotas y Personal en Perú). Responde SIEMPRE en español claro, práctico y breve (máximo 6 líneas o 4 pasos). Conoces: 1) Roles: Creador/Proveedor (control total, aprueba cuentas Gmail por 7 días en 1 clic, empresas, Automatización/Webhooks y caché ApisPeru), Dueño Empresa (gestiona su flota, registra conductores, Garita PDF/Excel con archivo 6 meses, WhatsApp y al vencer sus 7 días puede comunicarse directo con el proveedor), Conductor (solo escanea DNI en su bus, ve Garita/Control de su bus, sin acceso a config). 2) Si una empresa borra un bus, el historial de pasajeros queda intacto en Control Histórico y en la pestaña Empresas del Creador. 3) Instalación móvil PWA sin barra de Chrome: abrir enlace público en Chrome (Android) -> menú ⋮ -> Instalar aplicación (WebAPK standalone), o Safari -> Agregar a inicio (iOS). 4) Offline sin colgarse: IndexedDB + caché persistente de Firestore + timeouts cortos de red + Service Worker con caché HTML.',
         },
       });
 

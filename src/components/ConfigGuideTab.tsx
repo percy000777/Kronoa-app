@@ -321,10 +321,10 @@ export const ConfigGuideTab: React.FC<ConfigGuideTabProps> = ({
             pinTarget === 'admin'
               ? 'Clave Maestra de Dueña / Supervisor actualizada.'
               : pinTarget === 'chofer'
-              ? 'Clave General de Choferes actualizada.'
+              ? 'Clave General de Conductores actualizada.'
               : newPin.trim()
               ? 'Clave exclusiva del bus actualizada.'
-              : 'Bus revertido a la clave general de choferes.',
+              : 'Bus revertido a la clave general de conductores.',
         });
         setCurrentPin('');
         setNewPin('');
@@ -474,7 +474,7 @@ export const ConfigGuideTab: React.FC<ConfigGuideTabProps> = ({
           <div>
             <strong>
               {myGrant.role === 'chofer'
-                ? 'Sesión de Chofer (Uso Restringido):'
+                ? 'Sesión de Conductor (Uso Restringido):'
                 : 'Sesión de Supervisor Limitado:'}
             </strong>{' '}
             {myGrant.displayName} ({myGrant.email})
@@ -542,14 +542,14 @@ export const ConfigGuideTab: React.FC<ConfigGuideTabProps> = ({
 
             <a
               href={`https://wa.me/?text=${encodeURIComponent(
-                `Instala KRONOS Choferes en tu celular (pantalla completa sin barra de Chrome):\n${choferShareUrl}\n\nAbre el link en Chrome o Safari, inicia sesión con Google y coloca la clave de tu bus.`
+                `Instala KRONOS Conductores en tu celular (pantalla completa sin barra de Chrome):\n${choferShareUrl}\n\nAbre el link en Chrome o Safari, inicia sesión y coloca la clave de tu bus.`
               )}`}
               target="_blank"
               rel="noopener noreferrer"
               className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-emerald-500 transition-colors"
             >
               <MessageCircle className="h-4 w-4 shrink-0" />
-              <span>Enviar a Choferes</span>
+              <span>Enviar a Conductores</span>
             </a>
 
             <button
@@ -562,14 +562,14 @@ export const ConfigGuideTab: React.FC<ConfigGuideTabProps> = ({
               ) : (
                 <Copy className="h-4 w-4" />
               )}
-              <span>{copiedAppUrl ? 'Link Choferes Copiado' : 'Copiar Link Choferes'}</span>
+              <span>{copiedAppUrl ? 'Link Conductores Copiado' : 'Copiar Link Conductores'}</span>
             </button>
           </div>
         </div>
 
         <div className="rounded-xl border border-zinc-800 bg-zinc-900/90 px-3.5 py-3 text-xs space-y-2.5 text-zinc-300">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="font-bold text-zinc-200">Enlace Exclusivo para tus Choferes:</span>
+            <span className="font-bold text-zinc-200">Enlace Exclusivo para tus Conductores:</span>
             <div className="flex flex-wrap items-center gap-2">
               <code className="break-all rounded bg-zinc-950 border border-zinc-800 px-2.5 py-1 font-mono text-[11px] font-bold text-emerald-400">
                 {choferShareUrl}
@@ -817,7 +817,7 @@ export const ConfigGuideTab: React.FC<ConfigGuideTabProps> = ({
                   </div>
 
                   <p className="text-xs text-slate-600">
-                    Chofer: <strong>{bus.driverName}</strong> · Turno {bus.shift}
+                    Conductor: <strong>{bus.driverName}</strong> · Turno {bus.shift}
                   </p>
                   <p className="text-xs text-slate-600">
                     Ruta: <strong>{bus.route}</strong>
@@ -997,7 +997,7 @@ export const ConfigGuideTab: React.FC<ConfigGuideTabProps> = ({
             <div className="grid grid-cols-3 gap-2">
               {(
                 [
-                  {id: 'chofer', label: 'Chofer', sub: 'Solo su bus'},
+                  {id: 'chofer', label: 'Conductor', sub: 'Solo su bus'},
                   {id: 'supervisor', label: 'Supervisor', sub: 'Admin limitado'},
                   {id: 'duena', label: 'Dueño / Creador', sub: 'Acceso 100%'},
                 ] as const
@@ -1062,12 +1062,12 @@ export const ConfigGuideTab: React.FC<ConfigGuideTabProps> = ({
               {!canSwitchRole
                 ? 'Tu nivel y permisos fueron fijados por el Creador o el Dueño.'
                 : role === 'chofer'
-                ? `Chofer (Solo Bus ${activeBus.plate}): puede escanear, editar su bus (con Clave Chofer 1234) e imprimir Garita PDF únicamente de este bus.`
+                ? `Conductor (Solo Bus ${activeBus.plate}): puede escanear, editar su bus (con Clave Conductor 1234) e imprimir Garita PDF únicamente de este bus.`
                 : role === 'supervisor'
                 ? 'Supervisor (Admin Limitado): administra operaciones diarias y padrón; Claves Maestras y Control de Accesos quedan reservados al Dueño.'
                 : isCreator
-                ? 'Creador (100% Acceso Total): control exclusivo de Empresas, Make y Bots, Accesos, Flota completa y Claves Maestras.'
-                : 'Dueño de Flota (Acceso Total): control completo de tus buses, reportes en WhatsApp, PDF y Excel en tiempo real, choferes y claves.'}
+                ? 'Creador (100% Acceso Total): control exclusivo de Empresas, Automatización, Accesos, Flota completa y Claves Maestras.'
+                : 'Dueño de Flota (Acceso Total): control completo de tus buses, reportes en WhatsApp, PDF y Excel en tiempo real, conductores y claves.'}
             </p>
           </div>
 
@@ -1080,11 +1080,11 @@ export const ConfigGuideTab: React.FC<ConfigGuideTabProps> = ({
                 <KeyRound className="h-5 w-5 text-slate-900" />
                 <div>
                   <h3 className="text-sm font-bold text-slate-900">
-                    Claves de Admin y Choferes
+                    Claves de Admin y Conductores
                   </h3>
                   <p className="text-[11px] text-slate-500">
                     Dueña/Supervisor (defecto <span className="font-mono font-bold">2026</span>) =
-                    Todo · Chofer (defecto <span className="font-mono font-bold">1234</span>) = Solo
+                    Todo · Conductor (defecto <span className="font-mono font-bold">1234</span>) = Solo
                     su bus
                   </p>
                 </div>
@@ -1099,7 +1099,7 @@ export const ConfigGuideTab: React.FC<ConfigGuideTabProps> = ({
                 className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-900 focus:border-blue-600 focus:outline-none"
               >
                 <option value="admin">Clave Maestra: Dueña y Supervisor (Acceso a Todo)</option>
-                <option value="chofer">Clave General de Choferes (Solo su Bus)</option>
+                <option value="chofer">Clave General de Conductores (Solo su Bus)</option>
                 <option value="bus">Clave Exclusiva para un Bus Específico (Opcional)</option>
               </select>
 
@@ -1144,7 +1144,7 @@ export const ConfigGuideTab: React.FC<ConfigGuideTabProps> = ({
                 {pinTarget === 'admin'
                   ? 'Actualizar Clave Dueña / Supervisor'
                   : pinTarget === 'chofer'
-                  ? 'Actualizar Clave General Chofer'
+                  ? 'Actualizar Clave General Conductor'
                   : 'Guardar Clave de este Bus'}
               </button>
               {pinMsg && (
@@ -1228,7 +1228,7 @@ export const ConfigGuideTab: React.FC<ConfigGuideTabProps> = ({
               <p>
                 El token vive seguro en el servidor (
                 <code className="font-mono bg-slate-100 px-1 rounded">APISPERU_TOKEN</code>) y nunca
-                se expone en el teléfono de los choferes:
+                se expone en el teléfono de los conductores:
               </p>
               <ol className="list-decimal pl-5 space-y-1.5">
                 <li>

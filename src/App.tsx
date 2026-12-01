@@ -9,14 +9,15 @@ import {
   Cloud,
   Edit3,
   FileText,
+  KeyRound,
   Lock,
   LogOut,
   Mail,
-  MessageCircle,
   QrCode,
   RefreshCw,
   Settings,
   ShieldCheck,
+  UserCheck,
   WifiOff,
 } from 'lucide-react';
 import {BusModal} from './components/BusModal';
@@ -77,28 +78,34 @@ const DriverPlanTab = lazyWithRetry(() =>
 const GaritaTab = lazyWithRetry(() =>
   import('./components/GaritaTab').then((m) => ({default: m.GaritaTab}))
 );
-const WhatsAppTab = lazyWithRetry(() =>
-  import('./components/WhatsAppTab').then((m) => ({default: m.WhatsAppTab}))
+const EmpresaDashboardTab = lazyWithRetry(() =>
+  import('./components/EmpresaDashboardTab').then((m) => ({default: m.EmpresaDashboardTab}))
 );
 import {
   DEFAULT_PLATFORM_SETTINGS,
   OWNER_ADMIN_EMAIL,
   buildRecordAllowedEmails,
   checkIsDelegatedAdmin,
+  claimDriverKey,
   computeCompanyLicenseStatus,
   computeDriverLicenseStatus,
   deleteBusFromFirestore,
   deleteDailyRecordFromFirestore,
   ensureDriverTrialOnLogin,
+  ensureSelfCompanyForOwner,
   isOwnerAdminUser,
   pushDailyRecordToFirestore,
   pushGaritaSignaturesToFirestore,
   refreshMyDriverLicenseFromServer,
   requestDriverLicenseRenewal,
   sanitizeId,
+  subscribeAllAccessGrants,
   subscribeAllDriverLicenses,
+  subscribeCompanies,
   subscribeDailyRecords,
+  subscribeDriverInvites,
   subscribeGaritaSignatures,
+  subscribeMyAccessGrant,
   subscribeMyDriverLicense,
   subscribePlatformSettings,
   subscribeSharedBuses,
@@ -127,6 +134,7 @@ import {
   getAllBusesLocal,
   getAllCachedDnisLocal,
   getAllDailyRecordsLocal,
+  getAllGaritaSignaturesLocal,
   getAllRosterLocal,
   getGaritaSignaturesLocal,
   getMeta,
@@ -139,10 +147,14 @@ import {
 } from './services/offlineDb';
 import {buildGaritaRows} from './services/garitaRows';
 import type {
+  AccessGrant,
   AccessPermissions,
+  AccountType,
   BusUnit,
   CachedDniRecord,
+  CompanyLicense,
   DailyRecord,
+  DriverInvite,
   DriverLicense,
   GaritaPartySignature,
   GaritaReturnReceipt,
@@ -161,7 +173,7 @@ type ActiveTab =
   | 'control'
   | 'garita'
   | 'plan'
-  | 'whatsapp'
+  | 'empresa'
   | 'empresas'
   | 'make'
   | 'config';
@@ -180,7 +192,7 @@ function getInitialTabFromUrl(): ActiveTab {
     param === 'control' ||
     param === 'garita' ||
     param === 'plan' ||
-    param === 'whatsapp' ||
+    param === 'empresa' ||
     param === 'empresas' ||
     param === 'config'
   ) {
@@ -229,6 +241,17 @@ export default function App() {
   const [authDisplayName, setAuthDisplayName] = useState('');
   const [authBusName, setAuthBusName] = useState('');
   const [authBusPlate, setAuthBusPlate] = useState('');
+  const [authAccountType, setAuthAccountType] = useState<AccountType>(() => {
+    if (typeof window !== 'undefined') {
+      const modo = new URLSearchParams(window.location.search).get('modo');
+      if (modo === 'empresa') return 'empresa';
+    }
+    return 'conductor';
+  });
+  const [authCompanyName, setAuthCompanyName] = useState('');
+  const [authCompanyRuc, setAuthCompanyRuc] = useState('');
+  const [authOwnerPhone, setAuthOwnerPhone] = useState('');
+  const [authDriverInviteCode, setAuthDriverInviteCode] = useState('');
   const [isRegisterMode, setIsRegisterMode] = useState(false);
   const [isDelegatedAdmin, setIsDelegatedAdmin] = useState(false);
 
@@ -238,6 +261,10 @@ export default function App() {
   const [driverLicenses, setDriverLicenses] = useState<DriverLicense[]>([]);
   const [myDriverLicense, setMyDriverLicense] = useState<DriverLicense | null>(null);
   const [driverLicenseLoaded, setDriverLicenseLoaded] = useState(false);
+  const [companies, setCompanies] = useState<CompanyLicense[]>([]);
+  const [driverInvites, setDriverInvites] = useState<DriverInvite[]>([]);
+  const [accessGrants, setAccessGrants] = useState<AccessGrant[]>([]);
+  const [myGrant, setMyGrant] = useState<AccessGrant | null>(null);
   const [refreshingLicense, setRefreshingLicense] = useState(false);
   const [requestingRenewal, setRequestingRenewal] = useState(false);
   const [cloudBusesLoaded, setCloudBusesLoaded] = useState(false);
@@ -256,6 +283,7 @@ export default function App() {
     date: todayStr,
     tripNumber: 1,
   });
+  const [allGaritaSignatures, setAllGaritaSignatures] = useState<GaritaSignatures[]>([]);
   const [makeStatus, setMakeStatus] = useState<MakeIntegrationStatus | null>(null);
   const [manualTransferring, setManualTransferring] = useState(false);
   const [sharedAppUrl, setSharedAppUrl] = useState<string>('');
@@ -266,9 +294,17 @@ export default function App() {
   const isCloudFlushingRef = useRef(false);
   const initialBusCloudPushRef = useRef(false);
   const creatorDefaultTabRef = useRef(false);
-  const pendingSignupBusRef = useRef<{driverName?: string; busName?: string; plate?: string} | null>(
-    null
-  );
+  const empresaDefaultTabRef = useRef(false);
+  const pendingSignupBusRef = useRef<{
+    accountType?: AccountType;
+    driverName?: string;
+    busName?: string;
+    plate?: string;
+    companyName?: string;
+    ruc?: string;
+    ownerPhone?: string;
+    driverInviteCode?: string;
+  } | null>(null);
   const activeBusIdRef = useRef(activeBusId);
   activeBusIdRef.current = activeBusId;
   const activeTripNumberRef = useRef(activeTripNumber);
@@ -276,15 +312,42 @@ export default function App() {
 
   const isCreator = useMemo(() => isOwnerAdminUser(user), [user]);
 
-  const activeLicenseStatus = useMemo(
-    () => computeCompanyLicenseStatus(null),
-    []
+  const ownedCompany = useMemo(() => {
+    if (!user || !user.email || isCreator) return null;
+    const email = user.email.toLowerCase();
+    return (
+      companies.find(
+        (c) =>
+          (c.ownerEmail || '').toLowerCase() === email ||
+          (c.buyerConfirmedEmail || '').toLowerCase() === email
+      ) || null
+    );
+  }, [user, isCreator, companies]);
+
+  const isEmpresaOwner = useMemo(
+    () =>
+      Boolean(
+        user &&
+          !isCreator &&
+          (myDriverLicense?.accountType === 'empresa' || ownedCompany)
+      ),
+    [user, isCreator, myDriverLicense?.accountType, ownedCompany]
   );
 
-  const driverLicenseStatus = useMemo(
-    () => computeDriverLicenseStatus(myDriverLicense),
-    [myDriverLicense]
+  const activeLicenseStatus = useMemo(
+    () => computeCompanyLicenseStatus(ownedCompany),
+    [ownedCompany]
   );
+
+  const driverLicenseStatus = useMemo(() => {
+    const base = computeDriverLicenseStatus(myDriverLicense);
+    if (!ownedCompany) return base;
+    const compStatus = computeCompanyLicenseStatus(ownedCompany);
+    if (base.status === 'SUSPENDED' || compStatus.status === 'SUSPENDED') {
+      return base.status === 'SUSPENDED' ? base : compStatus;
+    }
+    return compStatus.effectiveEndsAtMs > base.effectiveEndsAtMs ? compStatus : base;
+  }, [myDriverLicense, ownedCompany]);
 
   const isLicenseBlocked = Boolean(
     user && !isCreator && driverLicenseLoaded && !driverLicenseStatus.active
@@ -302,9 +365,10 @@ export default function App() {
 
   const effectiveRole: UserRole = useMemo(() => {
     if (isAdmin) return 'duena';
+    if (isEmpresaOwner) return 'duena';
     if (user) return 'chofer';
     return role;
-  }, [user, isAdmin, role]);
+  }, [user, isAdmin, isEmpresaOwner, role]);
 
   const isSingleBusScoped = false;
 
@@ -313,11 +377,11 @@ export default function App() {
       canScan: true,
       canViewControl: true,
       canExportGarita: true,
-      canSendWhatsapp: isCreator,
-      canEditRoster: isCreator,
+      canSendWhatsapp: false,
+      canEditRoster: isCreator || isEmpresaOwner,
       canManageBuses: true,
     };
-  }, [isCreator]);
+  }, [isCreator, isEmpresaOwner]);
 
   const visibleBuses = useMemo(() => {
     if (!user) return [];
@@ -326,12 +390,16 @@ export default function App() {
     return buses.filter(
       (b) =>
         (Boolean(b.ownerUid) && b.ownerUid === user.uid) ||
+        (Boolean(ownedCompany?.id) && b.companyId === ownedCompany?.id) ||
         (Boolean(userEmail) &&
           ((b.driverEmail || '').toLowerCase() === userEmail ||
-            (b.creatorEmail || '').toLowerCase() === userEmail))
+            (b.creatorEmail || '').toLowerCase() === userEmail ||
+            (b.companyOwnerEmail || '').toLowerCase() === userEmail)) ||
+        (Boolean(myGrant?.allowedBusIds?.length) && myGrant!.allowedBusIds.includes(b.id))
     );
-  }, [user, isCreator, buses]);
-   const activeBus = useMemo(() => {
+  }, [user, isCreator, buses, ownedCompany?.id, myGrant]);
+
+  const activeBus = useMemo(() => {
     const matched = visibleBuses.find((b) => b.id === activeBusId) || visibleBuses[0];
     if (matched) return matched;
     if (!user || isCreator) {
@@ -339,15 +407,23 @@ export default function App() {
     }
     return {
       ...createDefaultBusUnit({
-        driverName: user.displayName || 'Chofer KRONOS',
+        driverName: user.displayName || 'Conductor KRONOS',
         plate: 'SIN-BUS',
         route: 'Sin Asignar',
-        company: 'KRONOS',
+        company: ownedCompany?.companyName || myDriverLicense?.companyName || 'KRONOS',
         shift: 'MAÑANA',
       }),
       id: 'placeholder_empty',
     };
-  }, [visibleBuses, activeBusId, user, isCreator, buses]);
+  }, [
+    visibleBuses,
+    activeBusId,
+    user,
+    isCreator,
+    buses,
+    ownedCompany?.companyName,
+    myDriverLicense?.companyName,
+  ]);
 
   const visibleRecords = useMemo(() => {
     if (!user || isCreator) return records;
@@ -358,13 +434,29 @@ export default function App() {
       (r) =>
         (r.busId ? allowedBusIdSet.has(r.busId) : false) ||
         (!r.busId && allowedPlateSet.has(r.plate.toUpperCase())) ||
-        (Boolean(userEmail) && (r.driverEmail || '').toLowerCase() === userEmail)
+        (Boolean(ownedCompany?.id) && r.companyId === ownedCompany?.id) ||
+        (Boolean(userEmail) &&
+          ((r.driverEmail || '').toLowerCase() === userEmail ||
+            (r.companyOwnerEmail || '').toLowerCase() === userEmail))
     );
-  }, [user, isCreator, visibleBuses, records]);
+  }, [user, isCreator, visibleBuses, records, ownedCompany?.id]);
+
+  const visibleGaritaSignatures = useMemo(() => {
+    if (!user) return [];
+    if (isCreator) return allGaritaSignatures;
+    const allowedBusIdSet = new Set(visibleBuses.map((b) => b.id));
+    const userEmail = (user.email || '').toLowerCase();
+    return allGaritaSignatures.filter(
+      (s) =>
+        allowedBusIdSet.has(s.busId) ||
+        (Boolean(ownedCompany?.id) && s.companyId === ownedCompany?.id) ||
+        (Boolean(userEmail) && (s.companyOwnerEmail || '').toLowerCase() === userEmail)
+    );
+  }, [user, isCreator, allGaritaSignatures, visibleBuses, ownedCompany?.id]);
 
   const isAuthenticatedDriver = useMemo(
-    () => Boolean(user && !isCreator),
-    [user, isCreator]
+    () => Boolean(user && !isCreator && !isEmpresaOwner),
+    [user, isCreator, isEmpresaOwner]
   );
 
   const canCreateBus = Boolean(user);
@@ -377,12 +469,14 @@ export default function App() {
       const userEmail = (user.email || '').toLowerCase();
       return (
         (Boolean(bus.ownerUid) && bus.ownerUid === user.uid) ||
+        (Boolean(ownedCompany?.id) && bus.companyId === ownedCompany?.id) ||
         (Boolean(userEmail) &&
           ((bus.driverEmail || '').toLowerCase() === userEmail ||
-            (bus.creatorEmail || '').toLowerCase() === userEmail))
+            (bus.creatorEmail || '').toLowerCase() === userEmail ||
+            (bus.companyOwnerEmail || '').toLowerCase() === userEmail))
       );
     },
-    [user, isCreator]
+    [user, isCreator, ownedCompany?.id]
   );
 
   const showToast = useCallback((text: string, tone: 'ok' | 'err' | 'info' = 'info') => {
@@ -435,12 +529,14 @@ export default function App() {
           getAllRosterLocal(),
           getAllDailyRecordsLocal(),
           getAllCachedDnisLocal(),
+          getAllGaritaSignaturesLocal(),
         ])
-          .then(([localRoster, localRecords, localCache]) => {
+          .then(([localRoster, localRecords, localCache, localSignatures]) => {
             if (!mounted) return;
             setRoster(localRoster);
             setRecords(localRecords);
             setCachedDniCount(localCache.length);
+            setAllGaritaSignatures(localSignatures);
           })
           .catch(() => {});
       } catch {
@@ -625,8 +721,13 @@ export default function App() {
         setDriverLicenses([]);
         setMyDriverLicense(null);
         setDriverLicenseLoaded(false);
+        setCompanies([]);
+        setDriverInvites([]);
+        setAccessGrants([]);
+        setMyGrant(null);
         setCloudBusesLoaded(false);
         creatorDefaultTabRef.current = false;
+        empresaDefaultTabRef.current = false;
         initialBusCloudPushRef.current = false;
       }
     );
@@ -654,35 +755,97 @@ export default function App() {
     }
   }, [isCreator]);
 
-  // 1) Suscripción a configuración global y licencias de 7 días (sin carrera en primer login)
+  // Posicionar a la Empresa en su Panel Empresa al iniciar sesión
+  useEffect(() => {
+    if (isEmpresaOwner && !empresaDefaultTabRef.current) {
+      empresaDefaultTabRef.current = true;
+      if (!hasExplicitTabInUrl()) {
+        setActiveTab('empresa');
+      }
+    }
+  }, [isEmpresaOwner]);
+
+  // 1) Suscripción a configuración global, empresas, permisos y licencias de 7 días
   useEffect(() => {
     if (!user || !user.email) {
       setMyDriverLicense(null);
       setDriverLicenseLoaded(false);
+      setCompanies([]);
+      setMyGrant(null);
       return;
     }
 
     let cancelled = false;
     let trialBootstrapped = false;
     const unsubs: Array<() => void> = [];
+    const emailLower = user.email.trim().toLowerCase();
 
     unsubs.push(subscribePlatformSettings(setPlatformSettings, () => {}));
 
     if (isCreator) {
       setDriverLicenseLoaded(true);
       unsubs.push(subscribeAllDriverLicenses(setDriverLicenses, () => {}));
+      unsubs.push(subscribeCompanies(emailLower, true, setCompanies, () => {}));
     } else {
-      const pendingBusName = pendingSignupBusRef.current?.busName
-        ? `${pendingSignupBusRef.current.busName}${
-            pendingSignupBusRef.current.plate ? ` (${pendingSignupBusRef.current.plate})` : ''
-          }`
-        : undefined;
-      ensureDriverTrialOnLogin(user, platformSettings.trialDays || 7, pendingBusName)
-        .then((lic) => {
+      const pending = pendingSignupBusRef.current;
+      const pendingBusName = pending?.busName
+        ? `${pending.busName}${pending.plate ? ` (${pending.plate})` : ''}`
+        : pending?.companyName || undefined;
+
+      ensureDriverTrialOnLogin(user, platformSettings.trialDays || 7, {
+        busName: pendingBusName,
+        displayName: pending?.driverName,
+        phone: pending?.ownerPhone,
+        accountType: pending?.accountType,
+        companyName: pending?.companyName,
+        ruc: pending?.ruc,
+      })
+        .then(async (lic) => {
           if (cancelled) return;
           trialBootstrapped = true;
-          if (lic) setMyDriverLicense((prev) => prev || lic);
-          setDriverLicenseLoaded(true);
+          const resolvedAccountType = pending?.accountType || lic?.accountType || 'conductor';
+          if (resolvedAccountType === 'empresa') {
+            const comp = await ensureSelfCompanyForOwner(user, {
+              companyName:
+                pending?.companyName ||
+                lic?.companyName ||
+                `Flota ${user.displayName || emailLower.split('@')[0]}`,
+              ruc: pending?.ruc || lic?.ruc || '',
+              ownerName:
+                pending?.driverName || lic?.displayName || user.displayName || 'Responsable Empresa',
+              ownerPhone: pending?.ownerPhone || lic?.phone || '',
+              trialDays: platformSettings.trialDays || 7,
+            });
+            if (comp && !cancelled) {
+              setCompanies((prev) =>
+                prev.some((c) => c.id === comp.id) ? prev : [comp, ...prev]
+              );
+            }
+          } else if (pending?.driverInviteCode) {
+            try {
+              const linked = await claimDriverKey({
+                user,
+                inviteCode: pending.driverInviteCode,
+              });
+              if (!cancelled) {
+                showToast(
+                  `Vinculado a ${linked.companyName} · Bus ${linked.busPlate}`,
+                  'ok'
+                );
+              }
+            } catch (err) {
+              if (!cancelled) {
+                showToast(
+                  err instanceof Error ? err.message : 'No se pudo vincular la clave de empresa.',
+                  'err'
+                );
+              }
+            }
+          }
+          if (!cancelled && lic) {
+            setMyDriverLicense((prev) => prev || lic);
+          }
+          if (!cancelled) setDriverLicenseLoaded(true);
         })
         .catch(() => {
           if (cancelled) return;
@@ -711,13 +874,31 @@ export default function App() {
           }
         )
       );
+      unsubs.push(subscribeCompanies(emailLower, false, setCompanies, () => {}));
+      unsubs.push(subscribeMyAccessGrant(emailLower, setMyGrant, () => {}));
     }
 
     return () => {
       cancelled = true;
       for (const u of unsubs) u();
     };
-  }, [user, isCreator, platformSettings.trialDays]);
+  }, [user, isCreator, platformSettings.trialDays, showToast]);
+
+  // Suscripción a Conductores e Invitaciones cuando el usuario es Empresa
+  useEffect(() => {
+    if (!user || !user.email || isCreator || !isEmpresaOwner) {
+      setDriverInvites([]);
+      setAccessGrants([]);
+      return;
+    }
+    const emailLower = user.email.trim().toLowerCase();
+    const unsubs: Array<() => void> = [];
+    unsubs.push(subscribeDriverInvites(emailLower, false, setDriverInvites, () => {}));
+    unsubs.push(subscribeAllAccessGrants(emailLower, false, setAccessGrants, () => {}));
+    return () => {
+      for (const u of unsubs) u();
+    };
+  }, [user, isCreator, isEmpresaOwner]);
 
   // 2) Suscripción en tiempo real a buses, registros y firmas (bloqueada automáticamente si vence la prueba)
   useEffect(() => {
@@ -782,6 +963,8 @@ export default function App() {
               setGaritaSignatures(mergedSig);
             }
           }
+          const refreshedAll = await getAllGaritaSignaturesLocal().catch(() => [] as GaritaSignatures[]);
+          setAllGaritaSignatures(refreshedAll);
         },
         () => {}
       )
@@ -821,30 +1004,52 @@ export default function App() {
     };
   }, [user, isCreator, driverLicenseLoaded, driverLicenseStatus.active, todayStr]);
 
-  // Garantizar de inmediato (incluso offline o antes de Firestore) que todo chofer tenga su propio bus editable
+  // Garantizar de inmediato (incluso offline o antes de Firestore) que cada cuenta tenga su propio bus editable
   useEffect(() => {
     if (loadingLocal || !user || isCreator) return;
     const email = (user.email || '').trim().toLowerCase();
     const scopedId = `bus_${sanitizeId(user.uid).slice(0, 20)}_01`;
     const signupDefaults = pendingSignupBusRef.current;
 
+    // Si es Conductor asignado por una Empresa y aún esperamos los buses de nube, esperar a cloudBusesLoaded
+    if (myGrant && !isEmpresaOwner && !cloudBusesLoaded) return;
+
     const alreadyHasOwned = buses.some(
       (b) =>
         (b.ownerUid && b.ownerUid === user.uid) ||
+        (Boolean(ownedCompany?.id) && b.companyId === ownedCompany?.id) ||
         (email &&
           ((b.driverEmail || '').toLowerCase() === email ||
-            (b.creatorEmail || '').toLowerCase() === email))
+            (b.creatorEmail || '').toLowerCase() === email ||
+            (b.companyOwnerEmail || '').toLowerCase() === email)) ||
+        (Boolean(myGrant?.allowedBusIds?.length) && myGrant!.allowedBusIds.includes(b.id))
     );
-    if (alreadyHasOwned) return;
+    if (alreadyHasOwned) {
+      pendingSignupBusRef.current = null;
+      return;
+    }
 
     const baseBus = buses.find((b) => b.id === 'bus_principal' && !b.ownerUid) || buses[0];
     if (!baseBus && !cloudBusesLoaded) return;
 
+    const resolvedCompany =
+      signupDefaults?.companyName ||
+      ownedCompany?.companyName ||
+      myDriverLicense?.companyName ||
+      signupDefaults?.busName ||
+      baseBus?.clientCompany ||
+      'Mi Bus';
+
     const ownedBus: BusUnit = {
       ...(baseBus || createDefaultBusUnit()),
       id: scopedId,
-      driverName: signupDefaults?.driverName || user.displayName || baseBus?.driverName || 'Chofer KRONOS',
-      clientCompany: signupDefaults?.busName || baseBus?.clientCompany || 'Mi Bus',
+      driverName:
+        signupDefaults?.driverName || user.displayName || baseBus?.driverName || 'Conductor KRONOS',
+      clientCompany: resolvedCompany,
+      companyRuc: signupDefaults?.ruc || ownedCompany?.ruc || baseBus?.companyRuc || '',
+      companyId: ownedCompany?.id || myDriverLicense?.companyId,
+      companyOwnerEmail:
+        ownedCompany?.ownerEmail || (isEmpresaOwner ? email : undefined),
       plate: (signupDefaults?.plate || baseBus?.plate || 'MI-BUS-01').toUpperCase(),
       driverEmail: email,
       creatorEmail: email || OWNER_ADMIN_EMAIL,
@@ -863,9 +1068,23 @@ export default function App() {
       });
       setActiveBusId(scopedId);
     })();
-  }, [loadingLocal, user, isCreator, buses, cloudBusesLoaded]);
+  }, [
+    loadingLocal,
+    user,
+    isCreator,
+    buses,
+    cloudBusesLoaded,
+    myGrant,
+    isEmpresaOwner,
+    ownedCompany?.id,
+    ownedCompany?.companyName,
+    ownedCompany?.ruc,
+    ownedCompany?.ownerEmail,
+    myDriverLicense?.companyId,
+    myDriverLicense?.companyName,
+  ]);
 
-  // Empujar buses locales iniciales a Firestore (aislando cada chofer independiente)
+  // Empujar buses locales iniciales a Firestore (aislando cada Conductor o Empresa)
   useEffect(() => {
     if (
       loadingLocal ||
@@ -888,14 +1107,21 @@ export default function App() {
               ...b,
               driverEmail: (b.driverEmail || email).toLowerCase(),
               creatorEmail: (b.creatorEmail || email || OWNER_ADMIN_EMAIL).toLowerCase(),
+              companyId: b.companyId || ownedCompany?.id,
+              companyOwnerEmail:
+                b.companyOwnerEmail ||
+                ownedCompany?.ownerEmail ||
+                (isEmpresaOwner ? email : undefined),
               ownerUid: b.ownerUid || user.uid,
             }));
         if (busesToPush.length === 0) return;
         await syncAllBusesToFirestore(
           busesToPush,
           user.uid,
-          [],
-          email || OWNER_ADMIN_EMAIL
+          accessGrants,
+          email || OWNER_ADMIN_EMAIL,
+          undefined,
+          ownedCompany?.ownerEmail || (isEmpresaOwner ? email : undefined)
         );
       } catch {
         initialBusCloudPushRef.current = false;
@@ -906,13 +1132,17 @@ export default function App() {
     cloudBusesLoaded,
     user,
     isCreator,
+    isEmpresaOwner,
+    ownedCompany?.id,
+    ownedCompany?.ownerEmail,
+    accessGrants,
     driverLicenseLoaded,
     driverLicenseStatus.active,
     isOnline,
     buses,
   ]);
 
-   // Vaciar cola de registros locales hacia Firestore en tiempo real (Chofer aislado -> Creador)
+  // Vaciar cola de registros locales hacia Firestore en tiempo real (Conductor -> Empresa -> Creador)
   useEffect(() => {
     if (loadingLocal || !user || !isOnline || isLicenseBlocked || isCloudFlushingRef.current) {
       return;
@@ -929,13 +1159,20 @@ export default function App() {
           const targetBus = resolveBusForRecord(rec, buses) || activeBus;
           const enriched: DailyRecord = {
             ...rec,
+            companyId: rec.companyId || targetBus.companyId || ownedCompany?.id,
+            companyOwnerEmail:
+              rec.companyOwnerEmail ||
+              targetBus.companyOwnerEmail ||
+              ownedCompany?.ownerEmail,
             driverEmail: rec.driverEmail || targetBus.driverEmail || actorEmail,
           };
           const allowedEmails = buildRecordAllowedEmails(
             enriched,
             targetBus,
-            [],
-            actorEmail
+            accessGrants,
+            actorEmail,
+            undefined,
+            targetBus.companyOwnerEmail || ownedCompany?.ownerEmail
           );
           await pushDailyRecordToFirestore(enriched, user.uid, allowedEmails, {
             createOnly: false,
@@ -963,6 +1200,9 @@ export default function App() {
     records,
     buses,
     activeBus,
+    ownedCompany?.id,
+    ownedCompany?.ownerEmail,
+    accessGrants,
   ]);
     const handleRoleChange = async (nextRole: UserRole) => {
     setRole(nextRole);
@@ -973,7 +1213,7 @@ export default function App() {
           ? 'Creador (Acceso Total 100%)'
           : nextRole === 'supervisor'
           ? 'Supervisor'
-          : 'Chofer (Solo su Bus)'
+          : 'Conductor (Solo su Bus)'
       }`,
       'info'
     );
@@ -999,11 +1239,22 @@ export default function App() {
   const handleGoogleSignIn = async () => {
     setSigningInGate(true);
     setAuthGateError(null);
+    pendingSignupBusRef.current = {
+      accountType: authAccountType,
+      companyName: authCompanyName.trim() || undefined,
+      ruc: authCompanyRuc.trim() || undefined,
+      ownerPhone: authOwnerPhone.trim() || undefined,
+      driverName: authDisplayName.trim() || undefined,
+      busName: authBusName.trim() || undefined,
+      plate: authBusPlate.trim().toUpperCase() || undefined,
+      driverInviteCode: authDriverInviteCode.trim().toUpperCase() || undefined,
+    };
     try {
       const res = await googleSignIn();
       setUser(res.user);
       showToast('Sesión de Google conectada', 'ok');
     } catch (err) {
+      pendingSignupBusRef.current = null;
       const msg =
         err instanceof Error
           ? err.message
@@ -1021,17 +1272,30 @@ export default function App() {
       setAuthGateError('Ingresa tu correo y una contraseña (mínimo 6 caracteres).');
       return;
     }
+    if (isRegisterMode && authAccountType === 'empresa' && !authCompanyName.trim()) {
+      setAuthGateError('Ingresa el nombre de tu Empresa.');
+      return;
+    }
     setSigningInGate(true);
     setAuthGateError(null);
     try {
       const cleanName = authDisplayName.trim();
       const cleanBus = authBusName.trim();
       const cleanPlate = authBusPlate.trim().toUpperCase();
-      if (isRegisterMode && (cleanName || cleanBus || cleanPlate)) {
+      const cleanCompany = authCompanyName.trim();
+      const cleanRuc = authCompanyRuc.replace(/\D/g, '').trim();
+      const cleanPhone = authOwnerPhone.trim();
+      const cleanInvite = authDriverInviteCode.trim().toUpperCase();
+      if (isRegisterMode || cleanInvite || authAccountType === 'empresa') {
         pendingSignupBusRef.current = {
+          accountType: authAccountType,
           driverName: cleanName || undefined,
           busName: cleanBus || undefined,
           plate: cleanPlate || undefined,
+          companyName: cleanCompany || undefined,
+          ruc: cleanRuc || undefined,
+          ownerPhone: cleanPhone || undefined,
+          driverInviteCode: cleanInvite || undefined,
         };
       }
       const res = await emailSignIn(
@@ -1045,8 +1309,16 @@ export default function App() {
       setAuthDisplayName('');
       setAuthBusName('');
       setAuthBusPlate('');
+      setAuthCompanyName('');
+      setAuthCompanyRuc('');
+      setAuthOwnerPhone('');
+      setAuthDriverInviteCode('');
       showToast(
-        isRegisterMode ? 'Cuenta de chofer creada con éxito (7 días gratis)' : 'Sesión iniciada correctamente',
+        isRegisterMode
+          ? authAccountType === 'empresa'
+            ? 'Cuenta de Empresa creada con éxito (7 días gratis)'
+            : 'Cuenta de Conductor creada con éxito (7 días gratis)'
+          : 'Sesión iniciada correctamente',
         'ok'
       );
     } catch (err) {
@@ -1068,6 +1340,11 @@ export default function App() {
     setDriverLicenses([]);
     setMyDriverLicense(null);
     setDriverLicenseLoaded(false);
+    setCompanies([]);
+    setDriverInvites([]);
+    setAccessGrants([]);
+    setMyGrant(null);
+    setAllGaritaSignatures([]);
     setRecords([]);
     setRoster([]);
     setBuses([createDefaultBusUnit()]);
@@ -1080,9 +1357,14 @@ export default function App() {
     setAuthDisplayName('');
     setAuthBusName('');
     setAuthBusPlate('');
+    setAuthCompanyName('');
+    setAuthCompanyRuc('');
+    setAuthOwnerPhone('');
+    setAuthDriverInviteCode('');
     setIsRegisterMode(false);
     setCloudBusesLoaded(false);
     creatorDefaultTabRef.current = false;
+    empresaDefaultTabRef.current = false;
     initialBusCloudPushRef.current = false;
     pendingSignupBusRef.current = null;
     showToast('Sesión cerrada', 'info');
@@ -1151,6 +1433,11 @@ export default function App() {
     const taggedBus: BusUnit = {
       ...savedBus,
       ownerUid: savedBus.ownerUid || user?.uid || '',
+      companyId: savedBus.companyId || ownedCompany?.id,
+      companyOwnerEmail:
+        savedBus.companyOwnerEmail ||
+        ownedCompany?.ownerEmail ||
+        (isEmpresaOwner ? currentUserEmail : undefined),
       driverEmail: (savedBus.driverEmail || currentUserEmail).toLowerCase(),
       creatorEmail: (savedBus.creatorEmail || currentUserEmail || OWNER_ADMIN_EMAIL).toLowerCase(),
     };
@@ -1158,8 +1445,10 @@ export default function App() {
       await syncBusToFirestore(
         taggedBus,
         user.uid,
-        [],
-        currentUserEmail || OWNER_ADMIN_EMAIL
+        accessGrants,
+        currentUserEmail || OWNER_ADMIN_EMAIL,
+        undefined,
+        taggedBus.companyOwnerEmail
       );
       if (!isCreator) {
         updateMyDriverProfile(user.uid, {
@@ -1221,6 +1510,11 @@ export default function App() {
       driverLicense: data.driverLicense ?? existing?.driverLicense ?? '',
       driverEmail: resolvedDriverEmail,
       creatorEmail: existing?.creatorEmail || currentUserEmail || OWNER_ADMIN_EMAIL,
+      companyId: existing?.companyId || ownedCompany?.id,
+      companyOwnerEmail:
+        existing?.companyOwnerEmail ||
+        ownedCompany?.ownerEmail ||
+        (isEmpresaOwner ? currentUserEmail : undefined),
       ownerUid: existing?.ownerUid || user?.uid || '',
       route: data.route,
       clientCompany: data.clientCompany,
@@ -1229,6 +1523,7 @@ export default function App() {
       serviceRuc: data.serviceRuc ?? existing?.serviceRuc ?? '',
       garitaCheckpoint: data.garitaCheckpoint ?? existing?.garitaCheckpoint ?? '',
       garitaDepartureTime: data.garitaDepartureTime ?? existing?.garitaDepartureTime ?? '',
+      garitaManualDepartureTime: existing?.garitaManualDepartureTime || '',
       garitaNotes: existing?.garitaNotes || '',
       shift: data.shift,
       spreadsheetId: existing?.spreadsheetId || '',
@@ -1236,7 +1531,7 @@ export default function App() {
       createdAt: existing?.createdAt || new Date().toISOString(),
     };
 
-       await persistBusUpdate(nextBus, true);
+    await persistBusUpdate(nextBus, true);
     showToast(`Bus ${nextBus.plate} guardado correctamente.`, 'ok');
   };
 
@@ -1302,12 +1597,14 @@ export default function App() {
         await syncAllBusesToFirestore(
           visibleBuses,
           user.uid,
-          [],
-          user.email || OWNER_ADMIN_EMAIL
+          accessGrants,
+          user.email || OWNER_ADMIN_EMAIL,
+          undefined,
+          ownedCompany?.ownerEmail
         ).catch(() => {});
       }
 
-           let syncedCloudCount = 0;
+      let syncedCloudCount = 0;
       if (user && !isLicenseBlocked) {
         const actorEmail = (user.email || '').toLowerCase();
         const unsyncedCloud = records.filter((r) => !r.syncedToCloud);
@@ -1317,13 +1614,20 @@ export default function App() {
             const targetBus = resolveBusForRecord(rec, buses) || activeBus;
             const enriched: DailyRecord = {
               ...rec,
+              companyId: rec.companyId || targetBus.companyId || ownedCompany?.id,
+              companyOwnerEmail:
+                rec.companyOwnerEmail ||
+                targetBus.companyOwnerEmail ||
+                ownedCompany?.ownerEmail,
               driverEmail: rec.driverEmail || targetBus.driverEmail || actorEmail,
             };
             const allowedEmails = buildRecordAllowedEmails(
               enriched,
               targetBus,
-              [],
-              actorEmail
+              accessGrants,
+              actorEmail,
+              undefined,
+              targetBus.companyOwnerEmail || ownedCompany?.ownerEmail
             );
             await pushDailyRecordToFirestore(enriched, user.uid, allowedEmails, {
               createOnly: false,
@@ -1343,10 +1647,27 @@ export default function App() {
         if (garitaSignatures.driver || garitaSignatures.garita || garitaSignatures.returnReceipt) {
           const sigPayload: GaritaSignatures = {
             ...garitaSignatures,
+            companyId: garitaSignatures.companyId || activeBus.companyId || ownedCompany?.id,
+            companyOwnerEmail:
+              garitaSignatures.companyOwnerEmail ||
+              activeBus.companyOwnerEmail ||
+              ownedCompany?.ownerEmail,
+            plate: garitaSignatures.plate || activeBus.plate,
+            clientCompany: garitaSignatures.clientCompany || activeBus.clientCompany,
+            route: garitaSignatures.route || activeBus.route,
+            driverName: garitaSignatures.driverName || activeBus.driverName,
+            garitaCheckpoint:
+              garitaSignatures.garitaCheckpoint || activeBus.garitaCheckpoint || 'Garita Principal',
+            garitaControlTime:
+              garitaSignatures.garitaControlTime || activeBus.garitaDepartureTime || '',
+            manualDepartureTime:
+              garitaSignatures.manualDepartureTime || activeBus.garitaManualDepartureTime || '',
           };
           const sigAllowed = buildRecordAllowedEmails(
             {
               id: sigPayload.busId,
+              companyId: sigPayload.companyId,
+              companyOwnerEmail: sigPayload.companyOwnerEmail,
               busId: sigPayload.busId,
               date: sigPayload.date,
               time: '00:00:00',
@@ -1363,8 +1684,10 @@ export default function App() {
               tokenSpent: false,
             },
             activeBus,
-            [],
-            actorEmail
+            accessGrants,
+            actorEmail,
+            undefined,
+            activeBus.companyOwnerEmail || ownedCompany?.ownerEmail
           );
           await pushGaritaSignaturesToFirestore(sigPayload, user.uid, sigAllowed).catch(() => {});
         }
@@ -1469,19 +1792,41 @@ export default function App() {
     const activeTripLabel = (
       tripLabelsByBusDate[`${activeBus.id}__${todayStr}`]?.[activeTripNumber] || ''
     ).trim();
+    const passengerCount = buildGaritaRows(
+      visibleRecords,
+      todayStr,
+      activeBus.id,
+      activeBus.plate,
+      activeTripNumber
+    ).length;
     const updated: GaritaSignatures = {
       ...garitaSignatures,
+      companyId: activeBus.companyId || ownedCompany?.id || garitaSignatures.companyId,
+      companyOwnerEmail:
+        activeBus.companyOwnerEmail ||
+        ownedCompany?.ownerEmail ||
+        garitaSignatures.companyOwnerEmail,
       busId: activeBus.id,
       date: todayStr,
       tripNumber: activeTripNumber,
       tripLabel: activeTripLabel || garitaSignatures.tripLabel,
+      plate: activeBus.plate,
+      clientCompany: activeBus.clientCompany,
+      route: activeBus.route,
+      driverName: activeBus.driverName,
+      garitaCheckpoint: activeBus.garitaCheckpoint || 'Garita Principal',
+      garitaControlTime: activeBus.garitaDepartureTime || '',
+      manualDepartureTime: activeBus.garitaManualDepartureTime || '',
+      passengerCount,
       [party]: sig,
     };
     await putGaritaSignaturesLocal(updated);
     setGaritaSignatures(updated);
+    const refreshedAll = await getAllGaritaSignaturesLocal().catch(() => [] as GaritaSignatures[]);
+    setAllGaritaSignatures(refreshedAll);
 
     showToast(
-      `Firma digital ${party === 'driver' ? 'del Chofer' : 'de Garita'} registrada correctamente.`,
+      `Firma digital ${party === 'driver' ? 'del Conductor' : 'de Garita'} registrada correctamente.`,
       'ok'
     );
 
@@ -1490,6 +1835,8 @@ export default function App() {
       const sigAllowed = buildRecordAllowedEmails(
         {
           id: updated.busId,
+          companyId: updated.companyId,
+          companyOwnerEmail: updated.companyOwnerEmail,
           busId: updated.busId,
           date: updated.date,
           time: '00:00:00',
@@ -1506,8 +1853,10 @@ export default function App() {
           tokenSpent: false,
         },
         activeBus,
-        [],
-        actorEmail
+        accessGrants,
+        actorEmail,
+        undefined,
+        activeBus.companyOwnerEmail || ownedCompany?.ownerEmail
       );
       pushGaritaSignaturesToFirestore(updated, user.uid, sigAllowed).catch(() => {});
     }
@@ -1552,16 +1901,38 @@ export default function App() {
     const activeTripLabel = (
       tripLabelsByBusDate[`${activeBus.id}__${todayStr}`]?.[activeTripNumber] || ''
     ).trim();
+    const passengerCount = buildGaritaRows(
+      visibleRecords,
+      todayStr,
+      activeBus.id,
+      activeBus.plate,
+      activeTripNumber
+    ).length;
     const updated: GaritaSignatures = {
       ...garitaSignatures,
+      companyId: activeBus.companyId || ownedCompany?.id || garitaSignatures.companyId,
+      companyOwnerEmail:
+        activeBus.companyOwnerEmail ||
+        ownedCompany?.ownerEmail ||
+        garitaSignatures.companyOwnerEmail,
       busId: activeBus.id,
       date: todayStr,
       tripNumber: activeTripNumber,
       tripLabel: activeTripLabel || garitaSignatures.tripLabel,
+      plate: activeBus.plate,
+      clientCompany: activeBus.clientCompany,
+      route: activeBus.route,
+      driverName: activeBus.driverName,
+      garitaCheckpoint: activeBus.garitaCheckpoint || 'Garita Principal',
+      garitaControlTime: activeBus.garitaDepartureTime || '',
+      manualDepartureTime: activeBus.garitaManualDepartureTime || '',
+      passengerCount,
       returnReceipt: receipt,
     };
     await putGaritaSignaturesLocal(updated);
     setGaritaSignatures(updated);
+    const refreshedAll = await getAllGaritaSignaturesLocal().catch(() => [] as GaritaSignatures[]);
+    setAllGaritaSignatures(refreshedAll);
 
     if (receipt) {
       showToast(
@@ -1579,6 +1950,8 @@ export default function App() {
       const sigAllowed = buildRecordAllowedEmails(
         {
           id: updated.busId,
+          companyId: updated.companyId,
+          companyOwnerEmail: updated.companyOwnerEmail,
           busId: updated.busId,
           date: updated.date,
           time: '00:00:00',
@@ -1595,8 +1968,10 @@ export default function App() {
           tokenSpent: false,
         },
         activeBus,
-        [],
-        actorEmail
+        accessGrants,
+        actorEmail,
+        undefined,
+        activeBus.companyOwnerEmail || ownedCompany?.ownerEmail
       );
       pushGaritaSignaturesToFirestore(updated, user.uid, sigAllowed).catch(() => {});
     }
@@ -1699,6 +2074,9 @@ export default function App() {
     const actorEmail = (user?.email || '').toLowerCase();
     let finalRecord: DailyRecord = {
       ...record,
+      companyId: record.companyId || targetBus.companyId || ownedCompany?.id,
+      companyOwnerEmail:
+        record.companyOwnerEmail || targetBus.companyOwnerEmail || ownedCompany?.ownerEmail,
       driverEmail: record.driverEmail || targetBus.driverEmail || actorEmail || undefined,
     };
 
@@ -1707,8 +2085,10 @@ export default function App() {
         const allowedEmails = buildRecordAllowedEmails(
           finalRecord,
           targetBus,
-          [],
-          actorEmail
+          accessGrants,
+          actorEmail,
+          undefined,
+          targetBus.companyOwnerEmail || ownedCompany?.ownerEmail
         );
         await pushDailyRecordToFirestore(finalRecord, user.uid, allowedEmails, {
           createOnly: false,
@@ -2002,7 +2382,7 @@ export default function App() {
   );
 
   const navItems = useMemo(() => {
-    const isDriverNav = effectiveRole === 'chofer';
+    const isDriverNav = !isCreator && !isEmpresaOwner;
     const items: Array<{id: ActiveTab; label: string; mobileLabel: string; icon: React.ReactNode}> = [];
 
     if (isCreator) {
@@ -2010,6 +2390,13 @@ export default function App() {
         id: 'empresas',
         label: 'Panel Creador',
         mobileLabel: 'Creador',
+        icon: <Building2 className="h-5 w-5 shrink-0 pointer-events-none" />,
+      });
+    } else if (isEmpresaOwner) {
+      items.push({
+        id: 'empresa',
+        label: 'Mi Empresa',
+        mobileLabel: 'Empresa',
         icon: <Building2 className="h-5 w-5 shrink-0 pointer-events-none" />,
       });
     }
@@ -2038,20 +2425,19 @@ export default function App() {
         icon: <FileText className="h-5 w-5 shrink-0 pointer-events-none" />,
       });
     }
-    if (effectivePermissions.canSendWhatsapp) {
-      items.push({
-        id: 'whatsapp',
-        label: 'WhatsApp',
-        mobileLabel: 'WhatsApp',
-        icon: <MessageCircle className="h-5 w-5 shrink-0 pointer-events-none" />,
-      });
-    }
 
     if (isDriverNav) {
       items.push({
         id: 'plan',
         label: 'Renovar Licencia',
         mobileLabel: 'Renovar',
+        icon: <Clock className="h-5 w-5 shrink-0 pointer-events-none" />,
+      });
+    } else if (isEmpresaOwner) {
+      items.push({
+        id: 'plan',
+        label: 'Mi Plan',
+        mobileLabel: 'Plan',
         icon: <Clock className="h-5 w-5 shrink-0 pointer-events-none" />,
       });
     } else if (isCreator) {
@@ -2063,7 +2449,7 @@ export default function App() {
       });
     }
     return items;
-  }, [effectivePermissions, isCreator, effectiveRole]);
+  }, [effectivePermissions, isCreator, isEmpresaOwner]);
 
   // Asegurar que activeTab siempre esté permitido
   useEffect(() => {
@@ -2078,14 +2464,14 @@ export default function App() {
     return subscribeAppUpdates(setAppUpdateState);
   }, []);
 
-  // Puerta de acceso KRONOS: abierta para Choferes (7 días gratis) y Creador
+  // Puerta de acceso KRONOS: abierta para Conductores, Empresas (7 días gratis) y Creador
   const isUnauthenticated = authInitialized && !user;
   const isWaitingAuth = !authInitialized;
   const isBlocked = isUnauthenticated || isWaitingAuth || isLicenseBlocked;
 
   return (
     <div className="min-h-screen w-full max-w-full overflow-x-clip kronos-canvas text-zinc-900 pb-28 md:pb-10">
-      {/* Top Bar: identidad visual diferenciada por rol (Creador / Chofer) */}
+      {/* Top Bar: identidad visual diferenciada por rol (Creador / Empresa / Conductor) */}
       <header
         className={`no-print sticky top-0 z-40 border-b text-white md:backdrop-blur-md pt-safe shadow-md ${
           !isBlocked && effectiveRole === 'chofer'
@@ -2107,18 +2493,27 @@ export default function App() {
               <span className="tracking-wider shrink-0">KRONOS</span>
               {!isBlocked && (
                 <span
-                  className={`rounded-md px-1.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wider truncate max-w-[115px] sm:max-w-[190px] ${
+                  className={`rounded-md px-1.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wider truncate max-w-[125px] sm:max-w-[210px] ${
                     isCreator
                       ? 'bg-zinc-200 text-zinc-950'
+                      : isEmpresaOwner
+                      ? 'bg-emerald-400 text-zinc-950'
                       : 'bg-amber-400 text-zinc-950'
                   }`}
                 >
                   {isCreator ? (
                     'Creador'
+                  ) : isEmpresaOwner ? (
+                    <>
+                      <span className="sm:hidden">Empresa</span>
+                      <span className="hidden sm:inline">
+                        Empresa · {ownedCompany?.companyName || myDriverLicense?.companyName || activeBus.clientCompany}
+                      </span>
+                    </>
                   ) : (
                     <>
-                      <span className="sm:hidden">Chofer</span>
-                      <span className="hidden sm:inline">Chofer · {activeBus.plate}</span>
+                      <span className="sm:hidden">Conductor</span>
+                      <span className="hidden sm:inline">Conductor · {activeBus.plate}</span>
                     </>
                   )}
                 </span>
@@ -2265,12 +2660,68 @@ export default function App() {
                   7 Días Gratis al Ingresar
                 </div>
                 <h1 className="font-display text-2xl font-extrabold tracking-tight text-white">
-                  KRONOS · Control de Buses
+                  KRONOS · Control de Flotas
                 </h1>
-                <p className="mt-2 text-xs leading-relaxed text-zinc-300">
-                  Escanea pasajeros, controla tu bus y genera tu hoja de garita en PDF. Al iniciar
-                  sesión tendrás 7 días de acceso gratis.
+                <p className="mt-1.5 text-xs leading-relaxed text-zinc-300">
+                  Elige tu tipo de cuenta para ingresar o registrarte con 7 días de prueba gratis.
                 </p>
+              </div>
+
+              {/* Selector Dual de Registro / Ingreso: Conductor vs Empresa */}
+              <div className="text-left space-y-1.5">
+                <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-400 text-center">
+                  ¿Cómo deseas ingresar?
+                </div>
+                <div className="grid grid-cols-2 gap-2 rounded-2xl border border-zinc-800 bg-zinc-900/90 p-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAuthAccountType('conductor');
+                      setAuthGateError(null);
+                    }}
+                    className={`min-h-[50px] flex flex-col items-center justify-center gap-0.5 rounded-xl px-2 py-2 text-xs font-extrabold transition-all ${
+                      authAccountType === 'conductor'
+                        ? 'bg-amber-400 text-zinc-950 shadow-sm'
+                        : 'text-zinc-300 hover:bg-zinc-800 hover:text-white'
+                    }`}
+                  >
+                    <span className="inline-flex items-center gap-1.5">
+                      <UserCheck className="h-4 w-4 shrink-0" />
+                      <span>Conductor</span>
+                    </span>
+                    <span
+                      className={`text-[10px] font-semibold ${
+                        authAccountType === 'conductor' ? 'text-zinc-800' : 'text-zinc-400'
+                      }`}
+                    >
+                      Escanear, Control y Garita
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAuthAccountType('empresa');
+                      setAuthGateError(null);
+                    }}
+                    className={`min-h-[50px] flex flex-col items-center justify-center gap-0.5 rounded-xl px-2 py-2 text-xs font-extrabold transition-all ${
+                      authAccountType === 'empresa'
+                        ? 'bg-emerald-500 text-zinc-950 shadow-sm'
+                        : 'text-zinc-300 hover:bg-zinc-800 hover:text-white'
+                    }`}
+                  >
+                    <span className="inline-flex items-center gap-1.5">
+                      <Building2 className="h-4 w-4 shrink-0" />
+                      <span>Empresa</span>
+                    </span>
+                    <span
+                      className={`text-[10px] font-semibold ${
+                        authAccountType === 'empresa' ? 'text-zinc-800' : 'text-zinc-400'
+                      }`}
+                    >
+                      Conductores y Reportes 6m
+                    </span>
+                  </button>
+                </div>
               </div>
 
               {!isStandalone && !isNativeApp && (
@@ -2303,10 +2754,20 @@ export default function App() {
                 onClick={() => {
                   void handleGoogleSignIn();
                 }}
-                className="min-h-[48px] w-full inline-flex items-center justify-center gap-2.5 rounded-xl bg-amber-400 px-5 py-3 text-sm font-extrabold text-zinc-950 shadow-lg hover:bg-amber-300 disabled:opacity-50 transition-all active:scale-[0.98]"
+                className={`min-h-[48px] w-full inline-flex items-center justify-center gap-2.5 rounded-xl px-5 py-3 text-sm font-extrabold text-zinc-950 shadow-lg disabled:opacity-50 transition-all active:scale-[0.98] ${
+                  authAccountType === 'empresa'
+                    ? 'bg-emerald-400 hover:bg-emerald-300'
+                    : 'bg-amber-400 hover:bg-amber-300'
+                }`}
               >
                 <ShieldCheck className="h-5 w-5" />
-                <span>{signingInGate ? 'Conectando...' : 'Ingresar con Gmail'}</span>
+                <span>
+                  {signingInGate
+                    ? 'Conectando...'
+                    : authAccountType === 'empresa'
+                    ? 'Ingresar con Gmail (Empresa)'
+                    : 'Ingresar con Gmail (Conductor)'}
+                </span>
               </button>
 
               <div className="relative flex py-1 items-center">
@@ -2344,7 +2805,7 @@ export default function App() {
                       : 'text-zinc-400 hover:text-white'
                   }`}
                 >
-                  Crear Cuenta (7d Gratis)
+                  Registrarme (7d Gratis)
                 </button>
               </div>
 
@@ -2353,43 +2814,115 @@ export default function App() {
                   <>
                     <div>
                       <label className="block text-[11px] font-bold text-zinc-300 mb-1">
-                        Tu Nombre Completo
+                        {authAccountType === 'empresa'
+                          ? 'Nombre del Responsable / Administrador *'
+                          : 'Nombre Completo del Conductor *'}
                       </label>
                       <input
                         type="text"
                         required
                         value={authDisplayName}
                         onChange={(e) => setAuthDisplayName(e.target.value)}
-                        placeholder="Ej. Juan Pérez"
+                        placeholder={
+                          authAccountType === 'empresa' ? 'Ej. Carlos Mendoza' : 'Ej. Juan Pérez'
+                        }
                         className="w-full min-h-[42px] rounded-xl border border-zinc-700 bg-zinc-900 px-3.5 py-2 text-sm text-white placeholder-zinc-500 focus:border-emerald-400 focus:outline-none"
                       />
                     </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                      <div>
-                        <label className="block text-[11px] font-bold text-zinc-300 mb-1">
-                          Nombre de tu Bus / Empresa
-                        </label>
-                        <input
-                          type="text"
-                          value={authBusName}
-                          onChange={(e) => setAuthBusName(e.target.value)}
-                          placeholder="Ej. Bus Turismo 01"
-                          className="w-full min-h-[42px] rounded-xl border border-zinc-700 bg-zinc-900 px-3 py-2 text-sm text-white placeholder-zinc-500 focus:border-emerald-400 focus:outline-none"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-[11px] font-bold text-zinc-300 mb-1">
-                          Placa del Bus
-                        </label>
-                        <input
-                          type="text"
-                          value={authBusPlate}
-                          onChange={(e) => setAuthBusPlate(e.target.value.toUpperCase())}
-                          placeholder="Ej. ABC-123"
-                          className="w-full min-h-[42px] rounded-xl border border-zinc-700 bg-zinc-900 px-3 py-2 font-mono text-sm uppercase text-white placeholder-zinc-500 focus:border-emerald-400 focus:outline-none"
-                        />
-                      </div>
-                    </div>
+
+                    {authAccountType === 'empresa' ? (
+                      <>
+                        <div>
+                          <label className="block text-[11px] font-bold text-zinc-300 mb-1">
+                            Nombre de tu Empresa / Flota *
+                          </label>
+                          <input
+                            type="text"
+                            required
+                            value={authCompanyName}
+                            onChange={(e) => setAuthCompanyName(e.target.value)}
+                            placeholder="Ej. Transportes del Sur S.A.C."
+                            className="w-full min-h-[42px] rounded-xl border border-zinc-700 bg-zinc-900 px-3.5 py-2 text-sm text-white placeholder-zinc-500 focus:border-emerald-400 focus:outline-none"
+                          />
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                          <div>
+                            <label className="block text-[11px] font-bold text-zinc-300 mb-1">
+                              RUC Empresa (Opcional)
+                            </label>
+                            <input
+                              type="text"
+                              inputMode="numeric"
+                              maxLength={11}
+                              value={authCompanyRuc}
+                              onChange={(e) =>
+                                setAuthCompanyRuc(e.target.value.replace(/\D/g, '').slice(0, 11))
+                              }
+                              placeholder="20XXXXXXXXX"
+                              className="w-full min-h-[42px] rounded-xl border border-zinc-700 bg-zinc-900 px-3 py-2 font-mono text-sm text-white placeholder-zinc-500 focus:border-emerald-400 focus:outline-none"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[11px] font-bold text-zinc-300 mb-1">
+                              Celular / WhatsApp
+                            </label>
+                            <input
+                              type="tel"
+                              value={authOwnerPhone}
+                              onChange={(e) => setAuthOwnerPhone(e.target.value)}
+                              placeholder="987654321"
+                              className="w-full min-h-[42px] rounded-xl border border-zinc-700 bg-zinc-900 px-3 py-2 font-mono text-sm text-white placeholder-zinc-500 focus:border-emerald-400 focus:outline-none"
+                            />
+                          </div>
+                        </div>
+                      </>
+                    ) : (
+                      <>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                          <div>
+                            <label className="block text-[11px] font-bold text-zinc-300 mb-1">
+                              Nombre de tu Bus / Empresa
+                            </label>
+                            <input
+                              type="text"
+                              value={authBusName}
+                              onChange={(e) => setAuthBusName(e.target.value)}
+                              placeholder="Ej. Bus Turismo 01"
+                              className="w-full min-h-[42px] rounded-xl border border-zinc-700 bg-zinc-900 px-3 py-2 text-sm text-white placeholder-zinc-500 focus:border-emerald-400 focus:outline-none"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[11px] font-bold text-zinc-300 mb-1">
+                              Placa del Bus
+                            </label>
+                            <input
+                              type="text"
+                              value={authBusPlate}
+                              onChange={(e) => setAuthBusPlate(e.target.value.toUpperCase())}
+                              placeholder="Ej. ABC-123"
+                              className="w-full min-h-[42px] rounded-xl border border-zinc-700 bg-zinc-900 px-3 py-2 font-mono text-sm uppercase text-white placeholder-zinc-500 focus:border-emerald-400 focus:outline-none"
+                            />
+                          </div>
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-bold text-zinc-300 mb-1">
+                            Clave de Empresa (Opcional si te registró una Empresa)
+                          </label>
+                          <div className="relative">
+                            <KeyRound className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-zinc-400" />
+                            <input
+                              type="text"
+                              value={authDriverInviteCode}
+                              onChange={(e) =>
+                                setAuthDriverInviteCode(e.target.value.toUpperCase().trim())
+                              }
+                              placeholder="Ej. DRXXXXXX"
+                              className="w-full min-h-[42px] rounded-xl border border-zinc-700 bg-zinc-900 pl-9 pr-3.5 py-2 font-mono text-sm uppercase text-white placeholder-zinc-500 focus:border-amber-400 focus:outline-none"
+                            />
+                          </div>
+                        </div>
+                      </>
+                    )}
                   </>
                 )}
                 <div>
@@ -2403,7 +2936,11 @@ export default function App() {
                       required
                       value={authEmail}
                       onChange={(e) => setAuthEmail(e.target.value)}
-                      placeholder="chofer@gmail.com"
+                      placeholder={
+                        authAccountType === 'empresa'
+                          ? 'empresa@gmail.com'
+                          : 'conductor@gmail.com'
+                      }
                       className="w-full min-h-[44px] rounded-xl border border-zinc-700 bg-zinc-900 pl-9 pr-3.5 py-2 text-sm text-white placeholder-zinc-500 focus:border-amber-400 focus:outline-none"
                     />
                   </div>
@@ -2433,7 +2970,9 @@ export default function App() {
                   {signingInGate
                     ? 'Procesando...'
                     : isRegisterMode
-                    ? 'Crear Mi Usuario y Bus (7 Días Gratis)'
+                    ? authAccountType === 'empresa'
+                      ? 'Crear Cuenta de Empresa (7 Días Gratis)'
+                      : 'Crear Mi Usuario Conductor (7 Días Gratis)'
                     : 'Entrar con Correo y Contraseña'}
                 </button>
               </form>
@@ -2477,8 +3016,8 @@ export default function App() {
           ) : null
         ) : (
           <>
-            {/* Barra / Panel Diferenciado por Rol: Creador vs Chofer */}
-            {effectiveRole === 'chofer' ? (
+            {/* Barra / Panel Diferenciado por Rol: Creador vs Empresa vs Conductor */}
+            {!isCreator && !isEmpresaOwner ? (
               <div className="no-print rounded-2xl border border-amber-500/35 bg-zinc-950/92 px-3.5 py-2.5 text-xs text-zinc-100 shadow-sm backdrop-blur-md flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between overflow-hidden min-w-0">
                 <div className="flex flex-wrap items-center gap-2 min-w-0">
                   <span className="inline-flex items-center gap-1 rounded-md bg-amber-400 px-2 py-0.5 text-[10px] font-extrabold uppercase text-zinc-950 shrink-0">
@@ -2514,6 +3053,48 @@ export default function App() {
                     {driverLicenseStatus.inTrial
                       ? `Prueba: ${driverLicenseStatus.daysRemaining}d · Renovar`
                       : `Licencia: ${driverLicenseStatus.daysRemaining}d · Renovar`}
+                  </button>
+                </div>
+              </div>
+            ) : isEmpresaOwner ? (
+              <div className="no-print rounded-2xl border border-emerald-500/35 bg-zinc-950/92 px-3.5 py-2.5 text-xs text-zinc-100 shadow-sm backdrop-blur-md flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between overflow-hidden min-w-0">
+                <div className="flex flex-wrap items-center gap-2 min-w-0">
+                  <span className="inline-flex items-center gap-1 rounded-md bg-emerald-400 px-2 py-0.5 text-[10px] font-extrabold uppercase text-zinc-950 shrink-0">
+                    <Building2 className="h-3 w-3" />
+                    <span>Empresa</span>
+                  </span>
+                  <span className="font-bold text-white truncate max-w-[180px] sm:max-w-xs">
+                    {ownedCompany?.companyName || myDriverLicense?.companyName || activeBus.clientCompany}
+                  </span>
+                  <span className="font-mono rounded bg-zinc-800 px-2 py-0.5 text-[11px] font-bold text-amber-300">
+                    {activeBus.plate}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingBus(activeBus);
+                      setBusModalOpen(true);
+                    }}
+                    className="inline-flex items-center gap-1 rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1 text-[11px] font-bold text-zinc-200 hover:bg-zinc-800 shrink-0"
+                  >
+                    <Edit3 className="h-3 w-3" />
+                    <span>Editar Bus</span>
+                  </button>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between sm:justify-end gap-2 shrink-0 text-[11px]">
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('plan')}
+                    className={`rounded-lg px-2.5 py-1 font-extrabold tabular-nums transition-colors ${
+                      driverLicenseStatus.daysRemaining <= 2
+                        ? 'bg-amber-400 text-zinc-950 hover:bg-amber-300'
+                        : 'border border-emerald-500/40 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25'
+                    }`}
+                  >
+                    {driverLicenseStatus.inTrial
+                      ? `Prueba: ${driverLicenseStatus.daysRemaining}d · Mi Plan`
+                      : `Plan: ${driverLicenseStatus.daysRemaining}d · Renovar`}
                   </button>
                 </div>
               </div>
@@ -2763,20 +3344,37 @@ export default function App() {
                     />
                   )}
 
-                  {activeTab === 'whatsapp' && effectivePermissions.canSendWhatsapp && (
-                    <WhatsAppTab
-                      records={visibleRecords}
+                  {activeTab === 'empresa' && isEmpresaOwner && user && (
+                    <EmpresaDashboardTab
+                      user={user}
+                      company={ownedCompany}
+                      driverLicense={myDriverLicense}
+                      licenseStatus={driverLicenseStatus}
+                      platformSettings={effectivePlatformSettings}
+                      buses={visibleBuses}
                       activeBus={activeBus}
-                      sheetConfig={sheetConfig}
+                      records={visibleRecords}
+                      signatures={visibleGaritaSignatures}
+                      driverInvites={driverInvites}
+                      accessGrants={accessGrants}
                       todayStr={todayStr}
-                      allowAllBusesToggle={!isSingleBusScoped}
-                      onUpdatePhones={(owner, admin) =>
-                        handleSheetConfigUpdate({
-                          ...sheetConfig,
-                          whatsappOwnerPhone: owner,
-                          whatsappAdminPhone: admin,
-                        })
-                      }
+                      isOnline={isOnline}
+                      sharedAppUrl={sharedAppUrl}
+                      requestingRenewal={requestingRenewal}
+                      onSelectBus={handleSelectBus}
+                      onUpdateBusLocal={async (bus) => {
+                        await persistBusUpdate(bus, false);
+                      }}
+                      onOpenNewBus={() => {
+                        setEditingBus(null);
+                        setBusModalOpen(true);
+                      }}
+                      onOpenEditBus={(bus) => {
+                        setEditingBus(bus);
+                        setBusModalOpen(true);
+                      }}
+                      onRequestPlanRenewal={handleRequestPlanRenewal}
+                      onNotify={showToast}
                     />
                   )}
 
@@ -2785,8 +3383,10 @@ export default function App() {
                       creatorEmail={OWNER_ADMIN_EMAIL}
                       platformSettings={effectivePlatformSettings}
                       driverLicenses={driverLicenses}
+                      companies={companies}
                       buses={buses}
                       records={records}
+                      garitaSignatures={allGaritaSignatures}
                       todayStr={todayStr}
                       isOnline={isOnline}
                       sharedAppUrl={sharedAppUrl}

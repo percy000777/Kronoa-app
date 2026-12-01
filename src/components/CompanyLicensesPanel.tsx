@@ -206,7 +206,7 @@ export const CompanyLicensesPanel: React.FC<CompanyLicensesPanelProps> = ({
       );
       onNotify?.(
         suspend
-          ? `Acceso quitado en 1 clic a "${c.companyName}" (Dueño y Choferes bloqueados).`
+          ? `Acceso quitado en 1 clic a "${c.companyName}" (Dueño y Conductores bloqueados).`
           : `Acceso reactivado para "${c.companyName}".`,
         suspend ? 'info' : 'ok'
       );
@@ -280,7 +280,7 @@ export const CompanyLicensesPanel: React.FC<CompanyLicensesPanelProps> = ({
                 </span>
               </div>
               <p className="text-xs text-zinc-600 mt-0.5">
-                Aquí defines el dominio oficial de Render para los enlaces de Empresas, Choferes y la instalación PWA.
+                Aquí defines el dominio oficial de Render para los enlaces de Empresas, Conductores y la instalación PWA.
               </p>
             </div>
           </div>
@@ -431,7 +431,7 @@ export const CompanyLicensesPanel: React.FC<CompanyLicensesPanelProps> = ({
           </div>
           <div className="flex items-center justify-between gap-2 min-w-0 border-t sm:border-t-0 sm:border-l border-zinc-200 pt-2 sm:pt-0 sm:pl-3">
             <div className="min-w-0">
-              <div className="text-[11px] font-bold text-amber-900">Enlace Choferes:</div>
+              <div className="text-[11px] font-bold text-amber-900">Enlace Conductores:</div>
               <div className="font-mono text-[11px] text-zinc-700 truncate">{choferShareUrl}</div>
             </div>
             <button
@@ -465,7 +465,7 @@ export const CompanyLicensesPanel: React.FC<CompanyLicensesPanelProps> = ({
                 Empresas Clientes KRONOS ({companies.length})
               </h3>
               <p className="text-xs text-zinc-500">
-                Cada empresa tiene su propio Dueño (panel aislado), choferes limitados, acceso inicial de {platformSettings.trialDays || 7} días y bloqueo/renovación en 1 clic.
+                Cada empresa tiene su propio Dueño (panel aislado), conductores limitados, acceso inicial de {platformSettings.trialDays || 7} días y bloqueo/renovación en 1 clic.
               </p>
             </div>
           </div>
@@ -608,7 +608,7 @@ export const CompanyLicensesPanel: React.FC<CompanyLicensesPanelProps> = ({
                       c.activationCode
                         ? `\n3. Activa tu cuenta ingresando tu correo Gmail y este código: ${c.activationCode}`
                         : ''
-                    }\n\nPodrás registrar tus buses, generar claves para choferes y ver tu flota en tiempo real.`;
+                    }\n\nPodrás registrar tus buses, registrar a tus conductores y ver tu flota en tiempo real.`;
 
               const smsHref = cleanPhone ? `sms:${cleanPhone}?body=${encodeURIComponent(inviteMessage)}` : '';
               const waHref = `https://wa.me/${waPhone}?text=${encodeURIComponent(inviteMessage)}`;

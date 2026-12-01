@@ -296,10 +296,11 @@ export async function clearTenantDataLocal(): Promise<void> {
 }
 
 export const DEFAULT_TRIP_CONFIG: TripConfig = {
-  driverName: 'Chofer Principal',
+  driverName: 'Conductor Principal',
   plate: 'BUS-01',
   route: 'Ruta Principal',
   company: 'Empresa Cliente 01',
+  garitaManualDepartureTime: '',
   shift: 'MAÑANA',
 };
 
@@ -317,9 +318,10 @@ export function createDefaultBusUnit(trip?: TripConfig, sheet?: SheetConfig): Bu
   return {
     id: 'bus_principal',
     plate: t.plate || 'BUS-01',
-    driverName: t.driverName || 'Chofer Principal',
+    driverName: t.driverName || 'Conductor Principal',
     route: t.route || 'Ruta Principal',
     clientCompany: t.company || 'Empresa Cliente 01',
+    garitaManualDepartureTime: t.garitaManualDepartureTime || '',
     shift: t.shift || 'MAÑANA',
     spreadsheetId: sheet?.spreadsheetId || '',
     spreadsheetTitle: sheet?.spreadsheetTitle || '',

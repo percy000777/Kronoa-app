@@ -265,7 +265,7 @@ export const AccessControlSection: React.FC<AccessControlSectionProps> = ({
   const driverPortalUrl = getRoleShareUrl(publicBaseUrl, 'chofer');
 
   const handleCopyInvite = async () => {
-    const msg = `KRONOS Choferes — Control de Bus:\nIngresa con tu cuenta Google en este enlace exclusivo para choferes:\n${driverPortalUrl}`;
+    const msg = `KRONOS Conductores — Control de Bus:\nIngresa con tu cuenta en este enlace exclusivo para conductores:\n${driverPortalUrl}`;
     try {
       await navigator.clipboard.writeText(msg);
       setCopiedInvite(true);
@@ -276,7 +276,7 @@ export const AccessControlSection: React.FC<AccessControlSectionProps> = ({
   };
 
   const buildDriverKeyMessage = (inv: DriverInvite) => {
-    return `Hola ${inv.driverName}, aquí tienes tu clave de Chofer para KRONOS:\n• Empresa: ${inv.companyName}\n• Bus Asignado: ${inv.busPlate}\n• Clave de Chofer: ${inv.inviteCode}\n\n1. Abre este enlace para Choferes en Chrome o Safari: ${driverPortalUrl}\n2. Ingresa con tu cuenta Google.\n3. Selecciona "Soy Chofer" e ingresa tu clave ${inv.inviteCode}.\n(Solo verás y podrás operar el bus ${inv.busPlate}.)`;
+    return `Hola ${inv.driverName}, aquí tienes tu clave de Conductor para KRONOS:\n• Empresa: ${inv.companyName}\n• Bus Asignado: ${inv.busPlate}\n• Clave de Conductor: ${inv.inviteCode}\n\n1. Abre este enlace para Conductores en Chrome o Safari: ${driverPortalUrl}\n2. Ingresa con tu cuenta.\n3. Selecciona "Conductor" e ingresa tu clave ${inv.inviteCode}.\n(Solo verás y podrás operar el bus ${inv.busPlate}.)`;
   };
 
   const handleCopyDriverInvite = async (inv: DriverInvite) => {
@@ -298,7 +298,7 @@ export const AccessControlSection: React.FC<AccessControlSectionProps> = ({
       setDriverKeyErr('Primero registra al menos un bus en tu flota.');
       return;
     }
-    const cleanName = quickDriverName.trim() || selectedBus.driverName || 'Chofer';
+    const cleanName = quickDriverName.trim() || selectedBus.driverName || 'Conductor';
     setCreatingDriverKey(true);
     try {
       const created = await onCreateDriverInvite(
@@ -310,7 +310,7 @@ export const AccessControlSection: React.FC<AccessControlSectionProps> = ({
       setQuickDriverEmail('');
     } catch (error) {
       setDriverKeyErr(
-        error instanceof Error ? error.message : 'No se pudo generar la clave para este chofer.'
+        error instanceof Error ? error.message : 'No se pudo generar la clave para este conductor.'
       );
     } finally {
       setCreatingDriverKey(false);
@@ -327,22 +327,22 @@ export const AccessControlSection: React.FC<AccessControlSectionProps> = ({
           <div className="min-w-0">
             <h2 className="text-sm sm:text-base font-bold text-slate-900">
               {isCreator
-                ? 'Control KRONOS · Dueños, Claves y Choferes'
-                : 'Mis Choferes, Supervisores y Claves de Bus'}
+                ? 'Control KRONOS · Dueños, Claves y Conductores'
+                : 'Mis Conductores, Supervisores y Claves de Bus'}
             </h2>
             <p className="text-xs text-slate-500 break-words">
               {isCreator ? (
                 <>
                   Creador: <strong className="text-slate-800 break-all">{adminEmail}</strong>
-                  {' · Cada empresa accede solo a sus buses; cada chofer solo a su bus asignado.'}
+                  {' · Cada empresa accede solo a sus buses; cada conductor solo a su bus asignado.'}
                 </>
               ) : activeCompany ? (
                 <>
                   Empresa: <strong className="text-slate-800">{activeCompany.companyName}</strong>
-                  {' · Genera claves únicas para que cada chofer acceda solo a su bus.'}
+                  {' · Genera claves únicas para que cada conductor acceda solo a su bus.'}
                 </>
               ) : (
-                'Cada chofer accede únicamente a su bus asignado.'
+                'Cada conductor accede únicamente a su bus asignado.'
               )}
             </p>
           </div>
@@ -358,17 +358,17 @@ export const AccessControlSection: React.FC<AccessControlSectionProps> = ({
           ) : (
             <Copy className="h-4 w-4" />
           )}
-          <span>{copiedInvite ? 'Link Choferes Copiado' : 'Copiar Link Choferes'}</span>
+          <span>{copiedInvite ? 'Link Conductores Copiado' : 'Copiar Link Conductores'}</span>
         </button>
       </div>
 
-      {/* Bloque Claves Rápidas por Bus para Choferes */}
+      {/* Bloque Claves Rápidas por Bus para Conductores */}
       {onCreateDriverInvite && (
         <div className="rounded-2xl border border-emerald-300 bg-emerald-50/70 p-4 space-y-3 overflow-hidden min-w-0">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2 text-xs font-extrabold text-emerald-950">
               <KeyRound className="h-4 w-4 text-emerald-700 shrink-0" />
-              <span>Generar Clave de Chofer por Bus (1 Bus = 1 Clave)</span>
+              <span>Generar Clave de Conductor por Bus (1 Bus = 1 Clave)</span>
             </div>
             <span className="rounded-md bg-emerald-800 px-2 py-0.5 text-[10px] font-bold text-white uppercase">
               Aislado por Bus
@@ -377,8 +377,8 @@ export const AccessControlSection: React.FC<AccessControlSectionProps> = ({
 
           <p className="text-xs text-emerald-950/90 leading-relaxed">
             Genera una clave única (<strong className="font-mono">DRXXXXXX</strong>) para enviar por
-            WhatsApp o SMS a cada chofer. Al ingresar, ese chofer solo verá la información de{' '}
-            <strong>su bus asignado (sin opción a editarla)</strong> ni acceso a otros buses o empresas.
+            WhatsApp o SMS a cada conductor. Al ingresar, ese conductor solo verá la información de{' '}
+            <strong>su bus asignado</strong> ni acceso a otros buses o empresas.
           </p>
 
           <form onSubmit={handleGenerateDriverInvite} className="space-y-2.5">
@@ -408,7 +408,7 @@ export const AccessControlSection: React.FC<AccessControlSectionProps> = ({
                 type="text"
                 value={quickDriverName}
                 onChange={(e) => setQuickDriverName(e.target.value)}
-                placeholder="Nombre del chofer"
+                placeholder="Nombre del conductor"
                 className="sm:col-span-4 min-h-[42px] rounded-xl border border-emerald-300 bg-white px-3 text-xs text-slate-900 focus:border-emerald-700 focus:outline-none"
               />
               <input
@@ -427,7 +427,7 @@ export const AccessControlSection: React.FC<AccessControlSectionProps> = ({
                 className="min-h-[42px] w-full sm:w-auto inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-700 px-4 py-2 text-xs font-extrabold text-white hover:bg-emerald-800 disabled:opacity-50"
               >
                 <KeyRound className="h-4 w-4" />
-                <span>{creatingDriverKey ? 'Generando Clave...' : 'Generar Clave Chofer'}</span>
+                <span>{creatingDriverKey ? 'Generando Clave...' : 'Generar Clave Conductor'}</span>
               </button>
               {driverKeyErr && (
                 <span className="text-xs font-semibold text-red-700">{driverKeyErr}</span>
@@ -515,7 +515,7 @@ export const AccessControlSection: React.FC<AccessControlSectionProps> = ({
                         ? `Usada por: ${inv.claimedByEmail}`
                         : inv.expectedEmail
                         ? `Reservada para: ${inv.expectedEmail}`
-                        : 'Lista para que tu chofer la active en su primer ingreso'}
+                        : 'Lista para que tu conductor la active en su primer ingreso'}
                     </div>
                   </div>
                   <div className="flex items-center gap-1.5 shrink-0">
@@ -551,7 +551,7 @@ export const AccessControlSection: React.FC<AccessControlSectionProps> = ({
                         type="button"
                         onClick={() => onDeleteDriverInvite(inv.inviteCode)}
                         className="min-h-[34px] rounded-lg border border-slate-200 p-1.5 text-slate-500 hover:bg-red-50 hover:text-red-600"
-                        title="Eliminar clave de chofer"
+                        title="Eliminar clave de conductor"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>
@@ -638,7 +638,7 @@ export const AccessControlSection: React.FC<AccessControlSectionProps> = ({
         </div>
       )}
 
-      {/* Bloque 2: Formulario para autorizar posibles dueños limitados y choferes */}
+      {/* Bloque 2: Formulario para autorizar posibles dueños limitados y conductores */}
       <form
         onSubmit={handleAddPerson}
         className="rounded-2xl border border-slate-200 bg-slate-50 p-4 space-y-4"
@@ -646,10 +646,10 @@ export const AccessControlSection: React.FC<AccessControlSectionProps> = ({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2 text-xs font-bold text-slate-800">
             <UserPlus className="h-4 w-4 text-slate-800" />
-            <span>Agregar Chofer o Supervisor Limitado</span>
+            <span>Agregar Conductor o Supervisor Limitado</span>
           </div>
           <span className="text-[11px] font-medium text-slate-500">
-            Choferes solo acceden a Escanear, Control y Garita (sin Config ni Guía) · Suben datos en tiempo real
+            Conductores solo acceden a Escanear, Control y Garita · Suben datos en tiempo real
           </span>
         </div>
 
@@ -661,7 +661,7 @@ export const AccessControlSection: React.FC<AccessControlSectionProps> = ({
               required
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              placeholder="chofer@gmail.com"
+              placeholder="conductor@gmail.com"
               className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-slate-900 focus:outline-none"
             />
           </label>
@@ -672,7 +672,7 @@ export const AccessControlSection: React.FC<AccessControlSectionProps> = ({
               required
               value={displayName}
               onChange={(e) => setDisplayName(e.target.value)}
-              placeholder="Ej. Juan Pérez (Chofer Bus C4D)"
+              placeholder="Ej. Juan Pérez (Conductor Bus C4D)"
               className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-slate-900 focus:outline-none"
             />
           </label>
@@ -684,7 +684,7 @@ export const AccessControlSection: React.FC<AccessControlSectionProps> = ({
               className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-slate-900 focus:outline-none"
             >
               <option value="chofer">
-                Chofer (Solo Escanear, Control y Garita · sin Config ni Guía)
+                Conductor (Solo Escanear, Control y Garita)
               </option>
               <option value="supervisor">
                 Administrador / Supervisor (Operaciones y Buses)
@@ -697,7 +697,7 @@ export const AccessControlSection: React.FC<AccessControlSectionProps> = ({
         <div className="space-y-2">
           <span className="text-xs font-bold text-slate-700 block">
             {role === 'chofer'
-              ? 'Módulos Permitidos al Chofer (Configuración y Guía bloqueados):'
+              ? 'Módulos Permitidos al Conductor (Configuración y Guía bloqueados):'
               : 'Módulos Permitidos (Marca exactamente qué puede administrar esta persona):'}
           </span>
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-3 lg:grid-cols-6 text-xs">
@@ -786,11 +786,11 @@ export const AccessControlSection: React.FC<AccessControlSectionProps> = ({
       {/* Lista de Personas con Acceso Limitado */}
       <div className="space-y-2">
         <h3 className="text-xs font-bold text-slate-700">
-          Administradores Limitados y Choferes Autorizados ({grants.length})
+          Administradores Limitados y Conductores Autorizados ({grants.length})
         </h3>
         {grants.length === 0 ? (
           <div className="rounded-xl border border-dashed border-slate-200 p-6 text-center text-xs text-slate-500">
-            Aún no has agregado administradores limitados ni choferes. Solo el Creador ({adminEmail})
+            Aún no has agregado administradores limitados ni conductores. Solo el Creador ({adminEmail})
             {ownerDesignation ? ` y el Dueño (${ownerDesignation.ownerEmail})` : ''} tienen acceso.
           </div>
         ) : (
@@ -813,7 +813,7 @@ export const AccessControlSection: React.FC<AccessControlSectionProps> = ({
                     >
                       {g.active
                         ? `ACTIVO · ${
-                            g.role === 'chofer' ? 'CHOFER' : 'ADMIN LIMITADO'
+                            g.role === 'chofer' ? 'CONDUCTOR' : 'ADMIN LIMITADO'
                           }`
                         : 'SUSPENDIDO'}
                     </span>
