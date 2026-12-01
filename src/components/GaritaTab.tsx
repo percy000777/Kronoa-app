@@ -6,6 +6,7 @@ import {
   ChevronUp,
   FileDown,
   FileSpreadsheet,
+  History,
   Lock,
   PenTool,
   Printer,
@@ -24,6 +25,7 @@ import type {
   TripConfig,
 } from '../types';
 import {
+  EXCEL_MIME_TYPE,
   buildGaritaRows,
   exportGaritaToExcel,
   exportGaritaToPdf,
@@ -34,6 +36,7 @@ import {
   getGaritaPdfFilename,
   getSpanishDayLabel,
 } from '../services/pdfExport';
+import {GaritaArchiveSection} from './GaritaArchiveSection';
 import {SignatureModal} from './SignatureModal';
 import {VoiceMicButton} from './VoiceMicButton';
 
@@ -66,6 +69,8 @@ interface GaritaTabProps {
   ) => Promise<void>;
   onSendGaritaToMake?: () => Promise<void>;
   onNotify?: (msg: string, tone?: 'ok' | 'err' | 'info') => void;
+  archiveSignatures?: GaritaSignatures[];
+  buses?: BusUnit[];
 }
 
 interface GaritaDriverReference {
@@ -185,11 +190,14 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
   onSaveReturnReceipt,
   onSendGaritaToMake,
   onNotify,
+  archiveSignatures = [],
+  buses = [],
 }) => {
   const [signingParty, setSigningParty] = useState<'driver' | 'garita' | null>(null);
   const [sendingMake, setSendingMake] = useState(false);
   const [showMetaEditor, setShowMetaEditor] = useState(false);
   const [viewAllDay, setViewAllDay] = useState(false);
+  const [showHistoryContingency, setShowHistoryContingency] = useState(false);
   const [savingMeta, setSavingMeta] = useState(false);
 
   const effectiveTripNumber = viewAllDay ? 0 : activeTripNumber;
@@ -383,6 +391,60 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
     [records, todayStr, activeBus.id, activeBus.plate, effectiveTripNumber]
   );
 
+  const mergedArchiveSignatures = useMemo(() => {
+    const map = new Map<string, GaritaSignatures>();
+    for (const s of archiveSignatures) {
+      const k = s.key || `${s.busId}__${s.date}__v${s.tripNumber ?? 1}`;
+      map.set(k, s);
+    }
+    if (signatures.driver || signatures.garita || signatures.returnReceipt) {
+      const currentKey =
+        signatures.key ||
+        `${signatures.busId || activeBus.id}__${signatures.date || todayStr}__v${
+          signatures.tripNumber ?? (activeTripNumber || 1)
+        }`;
+      map.set(currentKey, {
+        ...signatures,
+        key: currentKey,
+        busId: signatures.busId || activeBus.id,
+        date: signatures.date || todayStr,
+        tripNumber: signatures.tripNumber ?? (activeTripNumber || 1),
+        plate: signatures.plate || trip.plate,
+        clientCompany: signatures.clientCompany || trip.company,
+        route: signatures.route || trip.route,
+        driverName: signatures.driverName || trip.driverName,
+        garitaCheckpoint: signatures.garitaCheckpoint || trip.garitaCheckpoint,
+        garitaControlTime: signatures.garitaControlTime || trip.garitaTime,
+        manualDepartureTime:
+          signatures.manualDepartureTime || trip.garitaManualDepartureTime,
+        passengerCount: signatures.passengerCount ?? garitaRows.length,
+      });
+    }
+    return [...map.values()];
+  }, [
+    archiveSignatures,
+    signatures,
+    activeBus.id,
+    todayStr,
+    activeTripNumber,
+    trip.plate,
+    trip.company,
+    trip.route,
+    trip.driverName,
+    trip.garitaCheckpoint,
+    trip.garitaTime,
+    trip.garitaManualDepartureTime,
+    garitaRows.length,
+  ]);
+
+  const contingencyArchiveCount = useMemo(
+    () =>
+      mergedArchiveSignatures.filter((sig) =>
+        Boolean(sig.driver || sig.garita || sig.returnReceipt)
+      ).length,
+    [mergedArchiveSignatures]
+  );
+
   const whatsappGaritaText = useMemo(() => {
     const driverSigTxt = signatures.driver
       ? `FIRMADO (${signatures.driver.signerName} · ${formatLocalHhMm(signatures.driver.signedAt)})`
@@ -501,25 +563,6 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
     writeDriverReference(busRefKey, snapshot);
     writeDriverReference(lastRefKey, snapshot);
     return snapshot;
-  };
-
-  const handleApplyLastReference = () => {
-    const ref = readDriverReference(lastRefKey) || readDriverReference(busRefKey);
-    if (!ref) {
-      onNotify?.('Aún no hay una referencia anterior guardada en este equipo.', 'info');
-      return;
-    }
-    if (ref.clientCompany) setClientCompany(ref.clientCompany);
-    if (ref.companyRuc !== undefined) setCompanyRuc(ref.companyRuc);
-    if (ref.serviceCompany) setServiceCompany(ref.serviceCompany);
-    if (ref.serviceRuc !== undefined) setServiceRuc(ref.serviceRuc);
-    if (ref.driverName) setDriverName(ref.driverName);
-    if (ref.driverDni !== undefined) setDriverDni(ref.driverDni);
-    if (ref.driverLicense !== undefined) setDriverLicense(ref.driverLicense);
-    if (ref.vehicleType !== undefined) setVehicleType(ref.vehicleType);
-    if (ref.garitaCheckpoint) setGaritaCheckpoint(ref.garitaCheckpoint);
-    if (ref.garitaNotes !== undefined) setGaritaNotes(ref.garitaNotes);
-    onNotify?.('Referencia guardada cargada en Datos de Garita.', 'ok');
   };
 
   const stampDeviceArrivalTime = async () => {
@@ -641,13 +684,17 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
       const filename = isPdf
         ? getGaritaPdfFilename(trip, todayStr)
         : getGaritaExcelFilename(trip, todayStr);
-      const mimeType = isPdf ? 'application/pdf' : 'application/vnd.ms-excel';
+      const mimeType = isPdf ? 'application/pdf' : EXCEL_MIME_TYPE;
       const label = isPdf ? 'PDF' : 'Excel';
 
       const formattedWa = formatWaPhone(waPhone);
       const waHref = formattedWa
         ? `https://wa.me/${formattedWa}?text=${encodeURIComponent(whatsappGaritaText)}`
         : `https://wa.me/?text=${encodeURIComponent(whatsappGaritaText)}`;
+
+      const isMobileDevice =
+        typeof navigator !== 'undefined' &&
+        /Android|iPhone|iPad|iPod/i.test(navigator.userAgent || '');
 
       const navShare =
         typeof navigator !== 'undefined'
@@ -657,7 +704,7 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
             })
           : null;
 
-      if (blob && navShare && typeof navShare.share === 'function') {
+      if (isMobileDevice && blob && navShare && typeof navShare.share === 'function') {
         const files = [new File([blob], filename, {type: mimeType})];
         const supportsFiles = !navShare.canShare || navShare.canShare({files});
         if (supportsFiles) {
@@ -682,11 +729,21 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
       } else {
         exportGaritaToExcel(garitaRows, trip, todayStr, signatures);
       }
-      triggerExternalLink(waHref);
+
+      window.setTimeout(() => {
+        triggerExternalLink(waHref);
+      }, 200);
 
       onNotify?.(
-        `${label} descargado y WhatsApp abierto. Adjunta el archivo ${label} en el chat.`,
+        `${label} (.${isPdf ? 'pdf' : 'xlsx'}) descargado y WhatsApp abierto. Adjunta el archivo en el chat.`,
         'ok'
+      );
+    } catch (err) {
+      onNotify?.(
+        err instanceof Error
+          ? err.message
+          : `No se pudo preparar el archivo ${target === 'pdf' ? 'PDF' : 'Excel'} para WhatsApp.`,
+        'err'
       );
     } finally {
       setSendingWaTarget(null);
@@ -839,6 +896,30 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
                   className={`h-3.5 w-3.5 transition-transform ${viewAllDay ? 'rotate-180' : ''}`}
                 />
               </button>
+
+              <button
+                type="button"
+                onClick={() => setShowHistoryContingency((prev) => !prev)}
+                className={`min-h-[38px] inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1 text-xs font-bold transition-colors ${
+                  showHistoryContingency
+                    ? 'border-slate-900 bg-slate-900 text-white shadow-xs'
+                    : 'border-slate-300 bg-white text-slate-800 hover:bg-slate-100'
+                }`}
+              >
+                <History className="h-3.5 w-3.5 shrink-0" />
+                <span>Históricos</span>
+                {contingencyArchiveCount > 0 && (
+                  <span
+                    className={`rounded-full px-1.5 py-0.5 font-mono text-[10px] font-extrabold leading-none ${
+                      showHistoryContingency
+                        ? 'bg-emerald-400 text-slate-950'
+                        : 'bg-emerald-100 text-emerald-800'
+                    }`}
+                  >
+                    {contingencyArchiveCount}
+                  </span>
+                )}
+              </button>
             </div>
 
             {!isDriverSimple && onSendGaritaToMake && makeConfigured && (
@@ -853,6 +934,19 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
               </button>
             )}
           </div>
+
+          {showHistoryContingency && (
+            <div className="pt-0.5">
+              <GaritaArchiveSection
+                signatures={mergedArchiveSignatures}
+                buses={buses.length > 0 ? buses : [activeBus]}
+                records={records}
+                todayStr={todayStr}
+                title="Históricos de Garita (Contingencia PDF y Excel)"
+                subtitle="PDFs y hojas Excel (.xlsx) guardados como respaldo en caso necesites entregar o reenviar un manifiesto."
+              />
+            </div>
+          )}
 
           {/* Fila 2: Barra Plegable Datos de Garita (RUC, Lic., Hora, Obs.) */}
           <div>
@@ -879,17 +973,10 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
                   onSubmit={handleSaveGaritaMeta}
                   className="mt-3 rounded-2xl border border-slate-200 bg-white p-4 space-y-3 shadow-xs"
                 >
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2 text-[11px] text-slate-600">
+                  <div className="border-b border-slate-100 pb-2 text-[11px] text-slate-600">
                     <span>
-                      Los datos guardados aquí quedan como <strong>referencia automática</strong> para los siguientes viajes y otros días.
+                      Los datos guardados aquí quedan por defecto para los siguientes viajes de este bus y otros días.
                     </span>
-                    <button
-                      type="button"
-                      onClick={handleApplyLastReference}
-                      className="rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1 font-bold text-slate-800 hover:bg-slate-100"
-                    >
-                      Cargar última referencia
-                    </button>
                   </div>
 
                   <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
@@ -1049,7 +1136,7 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
                       className="min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-blue-700 px-4 py-2 text-xs font-bold text-white hover:bg-blue-800 disabled:opacity-60 whitespace-nowrap"
                     >
                       <Save className="h-3.5 w-3.5" />
-                      <span>{savingMeta ? 'Guardando...' : 'Guardar Referencia'}</span>
+                      <span>{savingMeta ? 'Guardando...' : 'Guardar'}</span>
                     </button>
                   </div>
                 </form>

@@ -1,9 +1,13 @@
 import {jsPDF} from 'jspdf';
 import autoTable from 'jspdf-autotable';
+import * as XLSX from 'xlsx';
 import type {DailyRecord, GaritaSignatures, TripConfig} from '../types';
 import {buildGaritaRows, type GaritaPassengerRow} from './garitaRows';
 
 export {buildGaritaRows, type GaritaPassengerRow};
+
+export const EXCEL_MIME_TYPE =
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 
 export function getSpanishDayLabel(dateStr: string): string {
   const parts = dateStr.split('-').map(Number);
@@ -482,17 +486,13 @@ export function exportGaritaToCsv(
   triggerBlobDownload(blob, `Garita_KRONOS_${safeComp}_${safeDate}_${safePlate}${tripSuffix}.csv`);
 }
 
-function escapeXml(val: string | number | undefined): string {
-  return String(val ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&apos;');
-}
-
-function triggerExcelDownload(xmlContent: string, filename: string, returnBlob?: boolean): Blob | void {
-  const blob = new Blob([xmlContent], {type: 'application/vnd.ms-excel;charset=utf-8;'});
+function triggerWorkbookDownload(
+  wb: XLSX.WorkBook,
+  filename: string,
+  returnBlob?: boolean
+): Blob | void {
+  const buffer = XLSX.write(wb, {bookType: 'xlsx', type: 'array'}) as ArrayBuffer;
+  const blob = new Blob([buffer], {type: EXCEL_MIME_TYPE});
   if (returnBlob) return blob;
   triggerBlobDownload(blob, filename);
 }
@@ -502,7 +502,7 @@ export function getGaritaExcelFilename(trip: TripConfig, dateStr: string): strin
   const safePlate = (trip.plate || 'UNIDAD').replace(/[^a-zA-Z0-9-]/g, '');
   const safeComp = (trip.company || 'KRONOS').replace(/[^a-zA-Z0-9]/g, '').slice(0, 16);
   const tripSuffix = trip.tripNumber && trip.tripNumber > 1 ? `_V${trip.tripNumber}` : '';
-  return `Garita_KRONOS_${safeComp}_${safeDate}_${safePlate}${tripSuffix}.xls`;
+  return `Garita_KRONOS_${safeComp}_${safeDate}_${safePlate}${tripSuffix}.xlsx`;
 }
 
 export function exportGaritaToExcel(
@@ -522,90 +522,100 @@ export function exportGaritaToExcel(
     trip.tripNumber && trip.tripNumber >= 1
       ? `Viaje ${trip.tripNumber}${trip.tripLabel ? ` (${trip.tripLabel})` : ''}`
       : trip.tripLabel || 'Día completo';
-  const cell = (v: string | number, styleId = 'Default') =>
-    `<Cell ss:StyleID="${styleId}"><Data ss:Type="String">${escapeXml(v)}</Data></Cell>`;
-  const numCell = (v: number, styleId = 'Center') =>
-    `<Cell ss:StyleID="${styleId}"><Data ss:Type="Number">${v}</Data></Cell>`;
 
-  const infoRows = [
-    `<Row ss:Height="24"><Cell ss:MergeAcross="3" ss:StyleID="Title"><Data ss:Type="String">KRONOS — HOJA DE CONTROL PARA GARITA${escapeXml(trip.tripNumber ? ` (VIAJE ${trip.tripNumber})` : '')}</Data></Cell></Row>`,
-    `<Row>${cell('Empresa Cliente:', 'Label')}${cell(`${trip.company || 'KRONOS'}${trip.companyRuc ? ` (RUC ${trip.companyRuc})` : ''}`)}${cell('Transportista:', 'Label')}${cell(`${trip.serviceCompany || 'KRONOS Flotas'}${trip.serviceRuc ? ` (RUC ${trip.serviceRuc})` : ''}`)}</Row>`,
-    `<Row>${cell('Día / Fecha:', 'Label')}${cell(`${dayLabel ? `${dayLabel} ` : ''}${dateStr} · ${tripText}`)}${cell('Partida / Llegada Garita:', 'Label')}${cell(`Partida: ${departureStr} · Llegada Garita: ${arrivalStr} (${trip.shift})`)}</Row>`,
-    `<Row>${cell('Conductor:', 'Label')}${cell(`${trip.driverName || '-'}${trip.driverDni ? ` · DNI ${trip.driverDni}` : ''}${trip.driverLicense ? ` · Lic ${trip.driverLicense}` : ''}`)}${cell('Placa / Unidad:', 'Label')}${cell(`${trip.plate || '-'}${trip.vehicleType ? ` · ${trip.vehicleType}` : ''}`)}</Row>`,
-    `<Row>${cell('Ruta:', 'Label')}${cell(trip.route || '-')}${cell('Garita / Pax:', 'Label')}${cell(`${trip.garitaCheckpoint || 'Garita Principal'} · ${rows.length} pax`)}</Row>`,
-    ...(trip.garitaNotes?.trim()
-      ? [`<Row>${cell('Observaciones:', 'Label')}<Cell ss:MergeAcross="2" ss:StyleID="Default"><Data ss:Type="String">${escapeXml(trip.garitaNotes.trim())}</Data></Cell></Row>`]
-      : []),
-    ...(hasAnySignatureData
-      ? [
-          `<Row>${cell('Firma Conductor:', 'Label')}${cell(
-            signatures?.driver
-              ? `FIRMADO (${signatures.driver.signerName} · ${formatLocalHhMm(signatures.driver.signedAt)})`
-              : 'Pendiente'
-          )}${cell('V°B° Garita:', 'Label')}${cell(
-            signatures?.garita
-              ? `FIRMADO (${signatures.garita.signerName} · ${formatLocalHhMm(signatures.garita.signedAt)})`
-              : 'Pendiente'
-          )}</Row>`,
-        ]
-      : []),
-    ...(signatures?.returnReceipt
-      ? [
-          `<Row>${cell('Conformidad Garita:', 'Label')}${cell(
-            `${signatures.returnReceipt.status} · ${
-              signatures.returnReceipt.format === 'impresa_devuelta'
-                ? 'HOJA IMPRESA DEVUELTA'
-                : 'HOJA DIGITAL FIRMADA'
-            }${signatures.returnReceipt.photoDataUrl ? ' (CON SELLO)' : ''}`
-          )}${cell('Responsable Garita:', 'Label')}${cell(
-            `${signatures.returnReceipt.returnedByName} (${formatLocalHhMm(signatures.returnReceipt.returnedAt)})`
-          )}</Row>`,
-        ]
-      : []),
-    `<Row ss:Height="10"></Row>`,
-    `<Row ss:Height="20">${cell('N°', 'Header')}${cell('DNI', 'Header')}${cell('Nombres Completos', 'Header')}${cell('Ruta', 'Header')}</Row>`,
+  const sheetData: Array<Array<string | number>> = [
+    [
+      `KRONOS — HOJA DE CONTROL PARA GARITA${trip.tripNumber ? ` (VIAJE ${trip.tripNumber})` : ''}`,
+      '',
+      '',
+      '',
+    ],
+    [
+      'Empresa Cliente:',
+      `${trip.company || 'KRONOS'}${trip.companyRuc ? ` (RUC ${trip.companyRuc})` : ''}`,
+      'Transportista:',
+      `${trip.serviceCompany || 'KRONOS Flotas'}${trip.serviceRuc ? ` (RUC ${trip.serviceRuc})` : ''}`,
+    ],
+    [
+      'Día / Fecha:',
+      `${dayLabel ? `${dayLabel} ` : ''}${dateStr} · ${tripText}`,
+      'Partida / Llegada Garita:',
+      `Partida: ${departureStr} · Llegada Garita: ${arrivalStr} (${trip.shift})`,
+    ],
+    [
+      'Conductor:',
+      `${trip.driverName || '-'}${trip.driverDni ? ` · DNI ${trip.driverDni}` : ''}${
+        trip.driverLicense ? ` · Lic ${trip.driverLicense}` : ''
+      }`,
+      'Placa / Unidad:',
+      `${trip.plate || '-'}${trip.vehicleType ? ` · ${trip.vehicleType}` : ''}`,
+    ],
+    [
+      'Ruta:',
+      trip.route || '-',
+      'Garita / Pax:',
+      `${trip.garitaCheckpoint || 'Garita Principal'} · ${rows.length} pax`,
+    ],
   ];
 
-  const dataRows =
-    rows.length > 0
-      ? rows.map(
-          (r) =>
-            `<Row>${numCell(r.index, 'CellCenter')}${cell(r.dni, 'CellBold')}${cell(r.fullName, 'Cell')}${cell(r.route, 'Cell')}</Row>`
-        )
-      : [`<Row>${cell('-', 'CellCenter')}${cell('-', 'Cell')}${cell('Sin pasajeros registrados en esta fecha', 'Cell')}${cell('-', 'Cell')}</Row>`];
+  const merges: XLSX.Range[] = [{s: {r: 0, c: 0}, e: {r: 0, c: 3}}];
 
-  const xml = `<?xml version="1.0" encoding="UTF-8"?>
-<?mso-application progid="Excel.Sheet"?>
-<Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet"
- xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet">
- <Styles>
-  <Style ss:ID="Default"><Alignment ss:Vertical="Center"/><Font ss:FontName="Calibri" ss:Size="10"/></Style>
-  <Style ss:ID="Title"><Alignment ss:Vertical="Center"/><Font ss:FontName="Calibri" ss:Size="13" ss:Bold="1" ss:Color="#FFFFFF"/><Interior ss:Color="#0F172A" ss:Pattern="Solid"/></Style>
-  <Style ss:ID="Label"><Alignment ss:Vertical="Center"/><Font ss:FontName="Calibri" ss:Size="10" ss:Bold="1" ss:Color="#0F172A"/><Interior ss:Color="#F1F5F9" ss:Pattern="Solid"/></Style>
-  <Style ss:ID="Header"><Alignment ss:Vertical="Center"/><Font ss:FontName="Calibri" ss:Size="10" ss:Bold="1" ss:Color="#FFFFFF"/><Interior ss:Color="#1E293B" ss:Pattern="Solid"/></Style>
-  <Style ss:ID="Cell"><Alignment ss:Vertical="Center"/><Borders><Border ss:Position="Bottom" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Left" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Right" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/></Borders><Font ss:FontName="Calibri" ss:Size="10"/></Style>
-  <Style ss:ID="CellBold"><Alignment ss:Vertical="Center"/><Borders><Border ss:Position="Bottom" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Left" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Right" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/></Borders><Font ss:FontName="Calibri" ss:Size="10" ss:Bold="1"/></Style>
-  <Style ss:ID="CellCenter"><Alignment ss:Horizontal="Center" ss:Vertical="Center"/><Borders><Border ss:Position="Bottom" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Left" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Right" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/></Borders><Font ss:FontName="Calibri" ss:Size="10"/></Style>
-  <Style ss:ID="Center"><Alignment ss:Horizontal="Center" ss:Vertical="Center"/></Style>
- </Styles>
- <Worksheet ss:Name="Hoja_Garita">
-  <Table>
-   <Column ss:Width="45"/>
-   <Column ss:Width="90"/>
-   <Column ss:Width="250"/>
-   <Column ss:Width="165"/>
-   ${infoRows.join('\n   ')}
-   ${dataRows.join('\n   ')}
-  </Table>
- </Worksheet>
-</Workbook>`;
+  if (trip.garitaNotes?.trim()) {
+    const noteRowIdx = sheetData.length;
+    sheetData.push(['Observaciones:', trip.garitaNotes.trim(), '', '']);
+    merges.push({s: {r: noteRowIdx, c: 1}, e: {r: noteRowIdx, c: 3}});
+  }
 
-  return triggerExcelDownload(xml, getGaritaExcelFilename(trip, dateStr), options?.returnBlob);
+  if (hasAnySignatureData) {
+    sheetData.push([
+      'Firma Conductor:',
+      signatures?.driver
+        ? `FIRMADO (${signatures.driver.signerName} · ${formatLocalHhMm(signatures.driver.signedAt)})`
+        : 'Pendiente',
+      'V°B° Garita:',
+      signatures?.garita
+        ? `FIRMADO (${signatures.garita.signerName} · ${formatLocalHhMm(signatures.garita.signedAt)})`
+        : 'Pendiente',
+    ]);
+  }
+
+  if (signatures?.returnReceipt) {
+    sheetData.push([
+      'Conformidad Garita:',
+      `${signatures.returnReceipt.status} · ${
+        signatures.returnReceipt.format === 'impresa_devuelta'
+          ? 'HOJA IMPRESA DEVUELTA'
+          : 'HOJA DIGITAL FIRMADA'
+      }${signatures.returnReceipt.photoDataUrl ? ' (CON SELLO)' : ''}`,
+      'Responsable Garita:',
+      `${signatures.returnReceipt.returnedByName} (${formatLocalHhMm(signatures.returnReceipt.returnedAt)})`,
+    ]);
+  }
+
+  sheetData.push([]);
+  sheetData.push(['N°', 'DNI', 'Nombres Completos', 'Ruta']);
+
+  if (rows.length > 0) {
+    for (const r of rows) {
+      sheetData.push([r.index, r.dni, r.fullName, r.route]);
+    }
+  } else {
+    sheetData.push(['-', '-', 'Sin pasajeros registrados en esta fecha', '-']);
+  }
+
+  const ws = XLSX.utils.aoa_to_sheet(sheetData);
+  ws['!merges'] = merges;
+  ws['!cols'] = [{wch: 22}, {wch: 30}, {wch: 38}, {wch: 32}];
+
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'Hoja_Garita');
+
+  return triggerWorkbookDownload(wb, getGaritaExcelFilename(trip, dateStr), options?.returnBlob);
 }
 
 export function getHistoryExcelFilename(scopeLabel: string, fromDate: string, toDate: string): string {
   const safeScope = (scopeLabel || 'FLOTA').replace(/[^a-zA-Z0-9-]/g, '').slice(0, 20);
-  return `KRONOS_Control_${safeScope}_${fromDate}_a_${toDate}.xls`;
+  return `KRONOS_Control_${safeScope}_${fromDate}_a_${toDate}.xlsx`;
 }
 
 export function exportHistoryToExcel(
@@ -615,8 +625,6 @@ export function exportHistoryToExcel(
   toDate: string,
   options?: {returnBlob?: boolean}
 ): Blob | void {
-  const cell = (v: string, styleId = 'Cell') =>
-    `<Cell ss:StyleID="${styleId}"><Data ss:Type="String">${escapeXml(v)}</Data></Cell>`;
   const modeTxt = (m: DailyRecord['mode']) =>
     m === 'ingreso_manana' ? 'Ingreso Mañana' : m === 'salida_bus' ? 'Salida Bus' : 'Registro';
 
@@ -634,52 +642,58 @@ export function exportHistoryToExcel(
     'Conductor',
     'Observación',
     'Nube',
-  ]
-    .map((h) => cell(h, 'Header'))
-    .join('');
+  ];
 
   const bodyRows = records.map((r) => {
     const statusTxt = r.workerStatus === 'LABORANDO' ? 'TRABAJANDO' : r.workerStatus;
     const tripTxt = `Viaje ${r.tripNumber ?? 1}${r.tripLabel ? ` (${r.tripLabel})` : ''}`;
-    return `<Row>${cell(r.date)}${cell(r.time)}${cell(tripTxt)}${cell(r.dni, 'CellBold')}${cell(r.fullName)}${cell(statusTxt)}${cell(modeTxt(r.mode))}${cell(r.plate)}${cell(r.company)}${cell(r.route)}${cell(r.driverName)}${cell(r.supervisorNote || '')}${cell(r.syncedToCloud ? 'SINCRONIZADO' : 'LOCAL')}</Row>`;
+    return [
+      r.date,
+      r.time,
+      tripTxt,
+      r.dni,
+      r.fullName,
+      statusTxt,
+      modeTxt(r.mode),
+      r.plate,
+      r.company,
+      r.route,
+      r.driverName,
+      r.supervisorNote || '',
+      r.syncedToCloud ? 'SINCRONIZADO' : 'LOCAL',
+    ];
   });
 
-  const xml = `<?xml version="1.0" encoding="UTF-8"?>
-<?mso-application progid="Excel.Sheet"?>
-<Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet"
- xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet">
- <Styles>
-  <Style ss:ID="Default"><Alignment ss:Vertical="Center"/><Font ss:FontName="Calibri" ss:Size="10"/></Style>
-  <Style ss:ID="Title"><Alignment ss:Vertical="Center"/><Font ss:FontName="Calibri" ss:Size="13" ss:Bold="1" ss:Color="#FFFFFF"/><Interior ss:Color="#0F172A" ss:Pattern="Solid"/></Style>
-  <Style ss:ID="Header"><Alignment ss:Vertical="Center"/><Font ss:FontName="Calibri" ss:Size="10" ss:Bold="1" ss:Color="#FFFFFF"/><Interior ss:Color="#1E293B" ss:Pattern="Solid"/></Style>
-  <Style ss:ID="Cell"><Alignment ss:Vertical="Center"/><Borders><Border ss:Position="Bottom" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Left" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Right" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/></Borders><Font ss:FontName="Calibri" ss:Size="10"/></Style>
-  <Style ss:ID="CellBold"><Alignment ss:Vertical="Center"/><Borders><Border ss:Position="Bottom" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Left" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Right" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/></Borders><Font ss:FontName="Calibri" ss:Size="10" ss:Bold="1"/></Style>
- </Styles>
- <Worksheet ss:Name="Control_Historico">
-  <Table>
-   <Column ss:Width="75"/>
-   <Column ss:Width="65"/>
-   <Column ss:Width="95"/>
-   <Column ss:Width="75"/>
-   <Column ss:Width="210"/>
-   <Column ss:Width="105"/>
-   <Column ss:Width="100"/>
-   <Column ss:Width="75"/>
-   <Column ss:Width="140"/>
-   <Column ss:Width="140"/>
-   <Column ss:Width="130"/>
-   <Column ss:Width="140"/>
-   <Column ss:Width="95"/>
-   <Row ss:Height="24"><Cell ss:MergeAcross="12" ss:StyleID="Title"><Data ss:Type="String">KRONOS — CONTROL HISTÓRICO (${escapeXml(scopeLabel)} · ${escapeXml(fromDate)} al ${escapeXml(toDate)})</Data></Cell></Row>
-   <Row ss:Height="8"></Row>
-   <Row ss:Height="20">${headerRow}</Row>
-   ${bodyRows.join('\n   ')}
-  </Table>
- </Worksheet>
-</Workbook>`;
+  const sheetData: Array<Array<string | number>> = [
+    [`KRONOS — CONTROL HISTÓRICO (${scopeLabel} · ${fromDate} al ${toDate})`],
+    [],
+    headerRow,
+    ...bodyRows,
+  ];
 
-  return triggerExcelDownload(
-    xml,
+  const ws = XLSX.utils.aoa_to_sheet(sheetData);
+  ws['!merges'] = [{s: {r: 0, c: 0}, e: {r: 0, c: headerRow.length - 1}}];
+  ws['!cols'] = [
+    {wch: 12},
+    {wch: 10},
+    {wch: 16},
+    {wch: 12},
+    {wch: 32},
+    {wch: 16},
+    {wch: 16},
+    {wch: 12},
+    {wch: 22},
+    {wch: 22},
+    {wch: 22},
+    {wch: 24},
+    {wch: 14},
+  ];
+
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'Control_Historico');
+
+  return triggerWorkbookDownload(
+    wb,
     getHistoryExcelFilename(scopeLabel, fromDate, toDate),
     options?.returnBlob
   );

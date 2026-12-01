@@ -3330,6 +3330,8 @@ export default function App() {
                       onSaveReturnReceipt={handleSaveReturnReceipt}
                       onSendGaritaToMake={handleSendGaritaToMake}
                       onNotify={showToast}
+                      archiveSignatures={visibleGaritaSignatures}
+                      buses={visibleBuses}
                     />
                   )}
 

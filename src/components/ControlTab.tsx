@@ -19,7 +19,7 @@ import {
 } from 'lucide-react';
 import {saveDniEverywhere} from '../services/dniResolver';
 import {getCachedDniLocal} from '../services/offlineDb';
-import {exportHistoryToExcel, getHistoryExcelFilename} from '../services/pdfExport';
+import {EXCEL_MIME_TYPE, exportHistoryToExcel, getHistoryExcelFilename} from '../services/pdfExport';
 import type {
   BusUnit,
   DailyRecord,
@@ -435,7 +435,7 @@ export const ControlTab: React.FC<ControlTabProps> = ({
     const filename = getHistoryExcelFilename(scopeLabel, effectiveHistoryFrom, effectiveHistoryTo);
     if (blob && typeof navigator !== 'undefined' && 'share' in navigator) {
       try {
-        const xlsFile = new File([blob], filename, {type: 'application/vnd.ms-excel'});
+        const xlsFile = new File([blob], filename, {type: EXCEL_MIME_TYPE});
         const navShare = navigator as Navigator & {
           canShare?: (data: ShareData) => boolean;
           share: (data: ShareData) => Promise<void>;
