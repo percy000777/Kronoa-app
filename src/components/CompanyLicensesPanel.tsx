@@ -107,6 +107,7 @@ export const CompanyLicensesPanel: React.FC<CompanyLicensesPanelProps> = ({
     const normalizedUrl = publicAppUrl.trim() ? normalizeDomainUrl(publicAppUrl) : '';
     try {
       await savePlatformSettings(creatorEmail, {
+        ...platformSettings,
         trialDays: Math.max(1, Math.min(365, Math.round(Number(defaultTrialDays) || 7))),
         alertDaysBefore: Math.max(1, Math.min(29, Math.round(Number(alertDaysBefore) || 2))),
         publicAppUrl: normalizedUrl,

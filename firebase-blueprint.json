@@ -77,6 +77,31 @@
           "type": "string",
           "maxLength": 120
         },
+        "driverMonthlyFeePen": {
+          "type": "number"
+        },
+        "extraBusFeePen": {
+          "type": "number"
+        },
+        "companyBasicFeePen": {
+          "type": "number"
+        },
+        "companyBasicBusLimit": {
+          "type": "number"
+        },
+        "companyProFeePen": {
+          "type": "number"
+        },
+        "companyProBusLimit": {
+          "type": "number"
+        },
+        "autoBillOnBusAdd": {
+          "type": "boolean"
+        },
+        "automationWebhookUrl": {
+          "type": "string",
+          "maxLength": 240
+        },
         "updatedByEmail": {
           "type": "string",
           "minLength": 5,
@@ -88,6 +113,73 @@
         }
       },
       "required": ["recipientName", "monthlyFeePen", "trialDays", "updatedByEmail", "updatedAt"]
+    },
+    "PricingPackage": {
+      "title": "PricingPackage",
+      "description": "Configurable KRONOS pricing package for direct drivers or client companies with included bus quota and per-extra-bus fee.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "target": {
+          "type": "string",
+          "enum": ["conductor", "empresa"]
+        },
+        "pricePen": {
+          "type": "number"
+        },
+        "includedBuses": {
+          "type": "number"
+        },
+        "extraBusFeePen": {
+          "type": "number"
+        },
+        "billingDays": {
+          "type": "number"
+        },
+        "active": {
+          "type": "boolean"
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "automationCode": {
+          "type": "string",
+          "maxLength": 48
+        },
+        "sortOrder": {
+          "type": "number"
+        },
+        "updatedByEmail": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 120
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "name",
+        "target",
+        "pricePen",
+        "includedBuses",
+        "extraBusFeePen",
+        "billingDays",
+        "active",
+        "updatedByEmail",
+        "createdAt",
+        "updatedAt"
+      ]
     },
     "AccessRequest": {
       "title": "AccessRequest",
@@ -196,6 +288,24 @@
         },
         "monthlyFeePen": {
           "type": "number"
+        },
+        "packageId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "packageName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "includedBuses": {
+          "type": "number"
+        },
+        "extraBusFeePen": {
+          "type": "number"
+        },
+        "billingExternalId": {
+          "type": "string",
+          "maxLength": 120
         },
         "trialStartedAt": {
           "type": "string",
@@ -900,6 +1010,27 @@
           "type": "string",
           "maxLength": 20
         },
+        "packageId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "packageName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "includedBuses": {
+          "type": "number"
+        },
+        "extraBusFeePen": {
+          "type": "number"
+        },
+        "monthlyFeePen": {
+          "type": "number"
+        },
+        "billingExternalId": {
+          "type": "string",
+          "maxLength": 120
+        },
         "trialStartedAt": {
           "type": "string",
           "format": "date-time"
@@ -1108,7 +1239,13 @@
       "schema": {
         "$ref": "#/entities/PlatformSettings"
       },
-      "description": "Global KRONOS Creator Yape/Plin receiver settings and monthly pricing."
+      "description": "Global KRONOS Creator settings, package defaults, and automation configuration."
+    },
+    "/pricing_packages/{packageId}": {
+      "schema": {
+        "$ref": "#/entities/PricingPackage"
+      },
+      "description": "Creator-configurable pricing packages for drivers and transport companies."
     },
     "/driver_licenses/{uid}": {
       "schema": {

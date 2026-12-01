@@ -18,7 +18,7 @@ import {
 } from 'lucide-react';
 import {
   computeCompanyLicenseStatus,
-  computeDriverLicenseStatus,
+  computePackageBillingSummary,
   createDriverInvite,
   deleteDriverInvite,
   removeAccessGrant,
@@ -35,6 +35,7 @@ import type {
   GaritaSignatures,
   LicenseStatusInfo,
   PlatformSettingsConfig,
+  PricingPackage,
 } from '../types';
 import {getPublicShareUrl, getRoleShareUrl} from '../utils/appUrls';
 import {GaritaArchiveSection} from './GaritaArchiveSection';
@@ -56,6 +57,8 @@ interface EmpresaDashboardTabProps {
   isOnline: boolean;
   sharedAppUrl?: string;
   requestingRenewal?: boolean;
+  pricingPackages?: PricingPackage[];
+  onOpenPackagesSettings?: () => void;
   onSelectBus: (busId: string) => void;
   onUpdateBusLocal: (bus: BusUnit) => Promise<void>;
   onOpenNewBus: () => void;
@@ -80,6 +83,8 @@ export const EmpresaDashboardTab: React.FC<EmpresaDashboardTabProps> = ({
   isOnline,
   sharedAppUrl,
   requestingRenewal = false,
+  pricingPackages = [],
+  onOpenPackagesSettings,
   onSelectBus,
   onUpdateBusLocal,
   onOpenNewBus,
@@ -136,6 +141,19 @@ export const EmpresaDashboardTab: React.FC<EmpresaDashboardTabProps> = ({
       createdByEmail: emailLower,
     };
   }, [company, user, driverLicense, companyName, companyRuc]);
+
+  const billingSummary = useMemo(
+    () =>
+      computePackageBillingSummary({
+        company: effectiveCompany,
+        driverLicense,
+        packages: pricingPackages,
+        platformSettings,
+        activeBusesCount: buses.length,
+        target: 'empresa',
+      }),
+    [effectiveCompany, driverLicense, pricingPackages, platformSettings, buses.length]
+  );
 
   const companyConductoresGrants = useMemo(
     () => accessGrants.filter((g) => g.role === 'chofer'),
@@ -348,6 +366,34 @@ export const EmpresaDashboardTab: React.FC<EmpresaDashboardTabProps> = ({
               {sealedCount}
             </div>
             <div className="text-[11px] font-semibold text-zinc-400">Garitas Selladas</div>
+          </div>
+        </div>
+
+        {/* Resumen de Paquete y Tarifa Mensual de la Flota */}
+        <div className="rounded-xl border border-zinc-800 bg-zinc-900/80 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="min-w-0">
+            <span className="text-zinc-400">Paquete: </span>
+            <span className="font-bold text-white">{billingSummary.packageName}</span>
+            <span className="text-zinc-400">
+              {' '}· Cupo <strong className="font-mono text-white">{billingSummary.activeBuses}/{billingSummary.includedBuses}</strong> buses
+              {billingSummary.extraBuses > 0
+                ? ` · +${billingSummary.extraBuses} adicional(es) (+S/ ${billingSummary.extraTotalPen.toFixed(2)})`
+                : ` · Bus extra S/ ${billingSummary.extraBusFeePen.toFixed(2)}`}
+            </span>
+          </div>
+          <div className="flex items-center gap-2.5 shrink-0">
+            <span className="font-mono font-extrabold tabular-nums text-emerald-400">
+              S/ {billingSummary.totalMonthlyPen.toFixed(2)}/mes
+            </span>
+            {onOpenPackagesSettings && (
+              <button
+                type="button"
+                onClick={onOpenPackagesSettings}
+                className="rounded-lg border border-zinc-700 bg-zinc-800 px-2.5 py-1 text-[11px] font-bold text-zinc-100 hover:bg-zinc-700"
+              >
+                Paquetes
+              </button>
+            )}
           </div>
         </div>
 

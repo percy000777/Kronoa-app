@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  ExternalLink,
   FileDown,
   FileSpreadsheet,
   History,
@@ -35,6 +36,7 @@ import {
   getGaritaExcelFilename,
   getGaritaPdfFilename,
   getSpanishDayLabel,
+  preloadExcelJs,
 } from '../services/pdfExport';
 import {GaritaArchiveSection} from './GaritaArchiveSection';
 import {SignatureModal} from './SignatureModal';
@@ -157,6 +159,20 @@ function triggerExternalLink(url: string): void {
   document.body.removeChild(anchor);
 }
 
+function triggerFileBlobDownload(blob: Blob, filename: string): void {
+  if (typeof document === 'undefined') return;
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  link.rel = 'noopener noreferrer';
+  link.style.display = 'none';
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  window.setTimeout(() => URL.revokeObjectURL(url), 4000);
+}
+
 const WhatsAppLogoIcon: React.FC<{className?: string}> = ({className = 'h-4 w-4 shrink-0'}) => (
   <svg
     viewBox="0 0 24 24"
@@ -223,6 +239,15 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
   const [waPhone, setWaPhone] = useState(garitaPhone || ownerPhone || '');
   const [savingReturn, setSavingReturn] = useState(false);
   const [sendingWaTarget, setSendingWaTarget] = useState<'pdf' | 'excel' | null>(null);
+  const [lastWaShare, setLastWaShare] = useState<{
+    label: string;
+    filename: string;
+    waHref: string;
+  } | null>(null);
+
+  useEffect(() => {
+    void preloadExcelJs();
+  }, []);
 
   const savedRefInitial =
     readDriverReference(busRefKey) || readDriverReference(lastRefKey) || {};
@@ -687,10 +712,11 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
       const mimeType = isPdf ? 'application/pdf' : EXCEL_MIME_TYPE;
       const label = isPdf ? 'PDF' : 'Excel';
 
+      const waMessage = `*${isPdf ? 'MANIFIESTO PDF DE GARITA' : 'HOJA EXCEL DE GARITA'} — ${trip.plate} (${todayStr})*\nArchivo: ${filename}\n\n${whatsappGaritaText}`;
       const formattedWa = formatWaPhone(waPhone);
       const waHref = formattedWa
-        ? `https://wa.me/${formattedWa}?text=${encodeURIComponent(whatsappGaritaText)}`
-        : `https://wa.me/?text=${encodeURIComponent(whatsappGaritaText)}`;
+        ? `https://wa.me/${formattedWa}?text=${encodeURIComponent(waMessage)}`
+        : `https://wa.me/?text=${encodeURIComponent(waMessage)}`;
 
       const isMobileDevice =
         typeof navigator !== 'undefined' &&
@@ -711,31 +737,43 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
           try {
             await navShare.share({
               title: `Garita ${label} · ${trip.plate} (${todayStr})`,
-              text: whatsappGaritaText,
+              text: waMessage,
               files,
             });
-            onNotify?.(`${label} de Garita compartido por WhatsApp correctamente.`, 'ok');
+            setLastWaShare(null);
+            onNotify?.(`${label} de Garita enviado por WhatsApp correctamente.`, 'ok');
             return;
           } catch (err) {
             if (err instanceof DOMException && err.name === 'AbortError') {
               return;
             }
+            try {
+              await navShare.share({files});
+              setLastWaShare(null);
+              onNotify?.(`${label} de Garita enviado por WhatsApp correctamente.`, 'ok');
+              return;
+            } catch (err2) {
+              if (err2 instanceof DOMException && err2.name === 'AbortError') {
+                return;
+              }
+            }
           }
         }
       }
 
-      if (isPdf) {
+      if (blob) {
+        triggerFileBlobDownload(blob, filename);
+      } else if (isPdf) {
         exportGaritaToPdf(garitaRows, trip, todayStr, signatures);
       } else {
         await exportGaritaToExcel(garitaRows, trip, todayStr, signatures);
       }
 
-      window.setTimeout(() => {
-        triggerExternalLink(waHref);
-      }, 200);
+      setLastWaShare({label, filename, waHref});
+      triggerExternalLink(waHref);
 
       onNotify?.(
-        `${label} (.${isPdf ? 'pdf' : 'xlsx'}) descargado y WhatsApp abierto. Adjunta el archivo en el chat.`,
+        `${label} descargado (${filename}) y WhatsApp abierto. Adjunta el archivo descargado en el chat.`,
         'ok'
       );
     } catch (err) {
@@ -1451,6 +1489,23 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
                     <span>{sendingWaTarget === 'excel' ? 'Enviando...' : 'Excel'}</span>
                   </button>
                 </div>
+
+                {lastWaShare && (
+                  <div className="rounded-xl border border-emerald-200 bg-emerald-50/80 px-3 py-2 text-[11px] text-emerald-950 flex flex-wrap items-center justify-between gap-2">
+                    <span className="min-w-0 truncate font-medium">
+                      <strong>{lastWaShare.label}</strong> descargado ({lastWaShare.filename}). Adjúntalo en el chat.
+                    </span>
+                    <a
+                      href={lastWaShare.waHref}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 rounded-full bg-[#15803d] px-3 py-1 text-[11px] font-extrabold text-white hover:bg-[#166534] shrink-0"
+                    >
+                      <span>Abrir WhatsApp</span>
+                      <ExternalLink className="h-3 w-3 shrink-0" />
+                    </a>
+                  </div>
+                )}
               </div>
             </div>
           </div>

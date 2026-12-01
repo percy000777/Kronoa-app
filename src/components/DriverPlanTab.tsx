@@ -15,6 +15,7 @@ import type {
   BusUnit,
   DriverLicense,
   LicenseStatusInfo,
+  PackageBillingSummary,
   PlatformSettingsConfig,
 } from '../types';
 import {ProviderContactCard} from './ProviderContactCard';
@@ -29,6 +30,9 @@ interface DriverPlanTabProps {
   pendingSyncCount: number;
   isOnline: boolean;
   isExpiredGate?: boolean;
+  canCreateBus?: boolean;
+  isSingleBusScoped?: boolean;
+  billingSummary?: PackageBillingSummary;
   syncing?: boolean;
   refreshing?: boolean;
   requestingRenewal?: boolean;
@@ -51,6 +55,9 @@ export const DriverPlanTab: React.FC<DriverPlanTabProps> = ({
   pendingSyncCount,
   isOnline,
   isExpiredGate = false,
+  canCreateBus = false,
+  isSingleBusScoped = true,
+  billingSummary,
   syncing = false,
   refreshing = false,
   requestingRenewal = false,
@@ -153,6 +160,19 @@ export const DriverPlanTab: React.FC<DriverPlanTabProps> = ({
             </div>
           </div>
         </div>
+
+        {billingSummary && (
+          <div className="rounded-xl border border-zinc-800 bg-zinc-900/80 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div>
+              <span className="text-zinc-400">Paquete asignado: </span>
+              <span className="font-bold text-white">{billingSummary.packageName}</span>
+              <span className="text-zinc-400"> · {billingSummary.includedBuses} bus único</span>
+            </div>
+            <div className="font-mono font-extrabold tabular-nums text-emerald-400">
+              S/ {billingSummary.totalMonthlyPen.toFixed(2)} / mes
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Tarjeta para Actualizar Plan / Contactar al Desarrollador */}
@@ -219,25 +239,31 @@ export const DriverPlanTab: React.FC<DriverPlanTabProps> = ({
                 <Bus className="h-4 w-4" />
               </div>
               <div>
-                <h2 className="text-sm font-extrabold text-zinc-950">Mis Buses</h2>
+                <h2 className="text-sm font-extrabold text-zinc-950">
+                  {isSingleBusScoped ? 'Mi Unidad Asignada' : 'Mis Buses'}
+                </h2>
                 <p className="text-xs text-zinc-600">
-                  Cambia el nombre, placa o ruta de tu bus en cualquier momento.
+                  {isSingleBusScoped
+                    ? 'Acceso exclusivo a tu bus asignado sin visibilidad de otras unidades.'
+                    : 'Cambia el nombre, placa o ruta de tus buses en cualquier momento.'}
                 </p>
               </div>
             </div>
 
-            <button
-              type="button"
-              onClick={onOpenNewBus}
-              className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl bg-zinc-900 px-3.5 py-2 text-xs font-extrabold text-white hover:bg-zinc-800 whitespace-nowrap"
-            >
-              <Plus className="h-4 w-4" />
-              <span>Agregar Bus</span>
-            </button>
+            {canCreateBus && !isSingleBusScoped && (
+              <button
+                type="button"
+                onClick={onOpenNewBus}
+                className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl bg-zinc-900 px-3.5 py-2 text-xs font-extrabold text-white hover:bg-zinc-800 whitespace-nowrap"
+              >
+                <Plus className="h-4 w-4" />
+                <span>Agregar Bus</span>
+              </button>
+            )}
           </div>
 
           <div className="divide-y divide-zinc-200 rounded-xl border border-zinc-200 bg-white overflow-hidden">
-            {buses.map((bus) => {
+            {(isSingleBusScoped ? buses.slice(0, 1) : buses).map((bus) => {
               const isSelected = bus.id === activeBus.id;
               return (
                 <div

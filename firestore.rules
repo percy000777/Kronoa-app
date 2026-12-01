@@ -124,6 +124,14 @@ service cloud.firestore {
           'providerName',
           'providerWhatsapp',
           'providerEmail',
+          'driverMonthlyFeePen',
+          'extraBusFeePen',
+          'companyBasicFeePen',
+          'companyBasicBusLimit',
+          'companyProFeePen',
+          'companyProBusLimit',
+          'autoBillOnBusAdd',
+          'automationWebhookUrl',
           'updatedByEmail',
           'updatedAt'
         ]) &&
@@ -140,7 +148,58 @@ service cloud.firestore {
         optStr(data, 'providerName', 80) &&
         optStr(data, 'providerWhatsapp', 24) &&
         optStr(data, 'providerEmail', 120) &&
+        optNum(data, 'driverMonthlyFeePen') &&
+        optNum(data, 'extraBusFeePen') &&
+        optNum(data, 'companyBasicFeePen') &&
+        optNum(data, 'companyBasicBusLimit') &&
+        optNum(data, 'companyProFeePen') &&
+        optNum(data, 'companyProBusLimit') &&
+        optBool(data, 'autoBillOnBusAdd') &&
+        optStr(data, 'automationWebhookUrl', 240) &&
         data.updatedByEmail is string && data.updatedByEmail.size() >= 5 && data.updatedByEmail.size() <= 120 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPricingPackage(data) {
+      return data.keys().hasAll([
+          'name',
+          'target',
+          'pricePen',
+          'includedBuses',
+          'extraBusFeePen',
+          'billingDays',
+          'active',
+          'updatedByEmail',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'name',
+          'target',
+          'pricePen',
+          'includedBuses',
+          'extraBusFeePen',
+          'billingDays',
+          'active',
+          'description',
+          'automationCode',
+          'sortOrder',
+          'updatedByEmail',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+        data.target in ['conductor', 'empresa'] &&
+        data.pricePen is number && data.pricePen >= 0 && data.pricePen <= 10000 &&
+        data.includedBuses is number && data.includedBuses >= 1 && data.includedBuses <= 500 &&
+        data.extraBusFeePen is number && data.extraBusFeePen >= 0 && data.extraBusFeePen <= 5000 &&
+        data.billingDays is number && data.billingDays >= 1 && data.billingDays <= 365 &&
+        data.active is bool &&
+        optStr(data, 'description', 240) &&
+        optStr(data, 'automationCode', 48) &&
+        optNum(data, 'sortOrder') &&
+        data.updatedByEmail is string && data.updatedByEmail.size() >= 5 && data.updatedByEmail.size() <= 120 &&
+        data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
 
@@ -166,6 +225,12 @@ service cloud.firestore {
           'companyId',
           'companyName',
           'ruc',
+          'packageId',
+          'packageName',
+          'includedBuses',
+          'extraBusFeePen',
+          'monthlyFeePen',
+          'billingExternalId',
           'trialStartedAt',
           'trialEndsAt',
           'subscriptionEndsAt',
@@ -185,6 +250,12 @@ service cloud.firestore {
         optStr(data, 'companyId', 128) &&
         optStr(data, 'companyName', 120) &&
         optStr(data, 'ruc', 20) &&
+        optStr(data, 'packageId', 128) &&
+        optStr(data, 'packageName', 80) &&
+        optNum(data, 'includedBuses') &&
+        optNum(data, 'extraBusFeePen') &&
+        optNum(data, 'monthlyFeePen') &&
+        optStr(data, 'billingExternalId', 120) &&
         data.trialStartedAt is timestamp &&
         data.trialEndsAt is timestamp &&
         data.subscriptionEndsAt is timestamp &&
@@ -444,6 +515,11 @@ service cloud.firestore {
           'buyerConfirmedEmail',
           'buyerConfirmedAt',
           'monthlyFeePen',
+          'packageId',
+          'packageName',
+          'includedBuses',
+          'extraBusFeePen',
+          'billingExternalId',
           'trialStartedAt',
           'trialEndsAt',
           'subscriptionEndsAt',
@@ -468,6 +544,11 @@ service cloud.firestore {
         optStr(data, 'buyerConfirmedEmail', 120) &&
         optTimestamp(data, 'buyerConfirmedAt') &&
         data.monthlyFeePen is number && data.monthlyFeePen >= 0 && data.monthlyFeePen <= 10000 &&
+        optStr(data, 'packageId', 128) &&
+        optStr(data, 'packageName', 80) &&
+        optNum(data, 'includedBuses') &&
+        optNum(data, 'extraBusFeePen') &&
+        optStr(data, 'billingExternalId', 120) &&
         data.trialStartedAt is timestamp &&
         data.trialEndsAt is timestamp &&
         data.subscriptionEndsAt is timestamp &&
@@ -661,6 +742,23 @@ service cloud.firestore {
       allow delete: if isValidId(docId) && docId == 'yape_plin' && isOwnerAdminEmail();
     }
 
+    // Paquetes de suscripción y tarifas por bus (configurados por Creador, visibles para usuarios verificados)
+    match /pricing_packages/{packageId} {
+      allow get: if isValidId(packageId) && isVerified();
+      allow list: if isVerified();
+      allow create: if isValidId(packageId) && isOwnerAdminEmail() &&
+        isValidPricingPackage(incoming()) &&
+        isSameCallerEmail(incoming().updatedByEmail) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(packageId) && isOwnerAdminEmail() &&
+        isValidPricingPackage(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        isSameCallerEmail(incoming().updatedByEmail) &&
+        incoming().updatedAt == request.time;
+      allow delete: if isValidId(packageId) && isOwnerAdminEmail();
+    }
+
     // Independent Driver Licenses (7-day automatic free trial + Creator-managed renewals)
     match /driver_licenses/{uid} {
       allow get: if isValidId(uid) && isVerified() &&
@@ -675,6 +773,9 @@ service cloud.firestore {
           (request.auth.uid == uid &&
             isSameCallerEmail(incoming().email) &&
             incoming().manualSuspended == false &&
+            !('packageId' in incoming()) &&
+            !('monthlyFeePen' in incoming()) &&
+            !('billingExternalId' in incoming()) &&
             incoming().trialStartedAt == request.time &&
             incoming().trialEndsAt >= request.time - duration.value(1, 'd') &&
             incoming().trialEndsAt <= request.time + duration.value(8, 'd') &&
@@ -919,6 +1020,8 @@ service cloud.firestore {
           (isSameCallerEmail(incoming().ownerEmail) &&
             isSameCallerEmail(incoming().createdByEmail) &&
             incoming().manualSuspended == false &&
+            !('packageId' in incoming()) &&
+            !('billingExternalId' in incoming()) &&
             incoming().trialEndsAt <= request.time + duration.value(9, 'd') &&
             incoming().subscriptionEndsAt <= incoming().trialEndsAt &&
             isCallerInEmailList(incoming().memberEmails)));

@@ -36,6 +36,36 @@ export interface OwnerDesignation {
   updatedAt?: string;
 }
 
+export type PackageTarget = 'conductor' | 'empresa';
+
+export interface PricingPackage {
+  id: string;
+  name: string;
+  target: PackageTarget;
+  pricePen: number;
+  includedBuses: number;
+  extraBusFeePen: number;
+  billingDays: number;
+  active: boolean;
+  description?: string;
+  automationCode?: string;
+  sortOrder?: number;
+  updatedByEmail?: string;
+  updatedAtMs?: number;
+}
+
+export interface PackageBillingSummary {
+  packageId?: string;
+  packageName: string;
+  includedBuses: number;
+  activeBuses: number;
+  extraBuses: number;
+  basePricePen: number;
+  extraBusFeePen: number;
+  extraTotalPen: number;
+  totalMonthlyPen: number;
+}
+
 export interface PlatformSettingsConfig {
   trialDays: number;
   alertDaysBefore?: number;
@@ -43,6 +73,14 @@ export interface PlatformSettingsConfig {
   providerName?: string;
   providerWhatsapp?: string;
   providerEmail?: string;
+  driverMonthlyFeePen?: number;
+  extraBusFeePen?: number;
+  companyBasicFeePen?: number;
+  companyBasicBusLimit?: number;
+  companyProFeePen?: number;
+  companyProBusLimit?: number;
+  autoBillOnBusAdd?: boolean;
+  automationWebhookUrl?: string;
   updatedByEmail?: string;
   updatedAtMs?: number;
 }
@@ -76,6 +114,12 @@ export interface CompanyLicense {
   buyerConfirmed?: boolean;
   buyerConfirmedEmail?: string;
   buyerConfirmedAtMs?: number;
+  monthlyFeePen?: number;
+  packageId?: string;
+  packageName?: string;
+  includedBuses?: number;
+  extraBusFeePen?: number;
+  billingExternalId?: string;
   trialStartedAtMs: number;
   trialEndsAtMs: number;
   subscriptionEndsAtMs: number;
@@ -136,6 +180,12 @@ export interface DriverLicense {
   companyId?: string;
   companyName?: string;
   ruc?: string;
+  packageId?: string;
+  packageName?: string;
+  includedBuses?: number;
+  extraBusFeePen?: number;
+  monthlyFeePen?: number;
+  billingExternalId?: string;
   trialStartedAtMs: number;
   trialEndsAtMs: number;
   subscriptionEndsAtMs: number;
@@ -310,6 +360,7 @@ export interface MakeIntegrationStatus {
   autoSendScan: boolean;
   autoSendCritical: boolean;
   autoSendGarita: boolean;
+  autoSendBilling?: boolean;
   recentLogs: MakeDispatchLog[];
 }
 

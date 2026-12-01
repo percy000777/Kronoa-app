@@ -32,7 +32,10 @@ import type {
   GaritaSignatures,
   LicenseStatusInfo,
   OwnerDesignation,
+  PackageBillingSummary,
+  PackageTarget,
   PlatformSettingsConfig,
+  PricingPackage,
   ScanMode,
   UserRole,
   WorkerStatus,
@@ -281,6 +284,12 @@ function mapDriverLicenseDoc(uid: string, d: Record<string, unknown>): DriverLic
     companyId: d.companyId ? String(d.companyId) : undefined,
     companyName: d.companyName ? String(d.companyName) : undefined,
     ruc: d.ruc ? String(d.ruc) : undefined,
+    packageId: d.packageId ? String(d.packageId) : undefined,
+    packageName: d.packageName ? String(d.packageName) : undefined,
+    includedBuses: typeof d.includedBuses === 'number' ? Number(d.includedBuses) : undefined,
+    extraBusFeePen: typeof d.extraBusFeePen === 'number' ? Number(d.extraBusFeePen) : undefined,
+    monthlyFeePen: typeof d.monthlyFeePen === 'number' ? Number(d.monthlyFeePen) : undefined,
+    billingExternalId: d.billingExternalId ? String(d.billingExternalId) : undefined,
     trialStartedAtMs: tsToMs(d.trialStartedAt),
     trialEndsAtMs: tsToMs(d.trialEndsAt),
     subscriptionEndsAtMs: tsToMs(d.subscriptionEndsAt),
@@ -551,6 +560,7 @@ export async function grantDriverLicenseDays(
       subscriptionEndsAt: Timestamp.fromMillis(nextEndMs),
       manualSuspended: false,
       suspensionReason: '',
+      renewalRequestedAt: deleteField(),
       renewalNote: '',
       updatedAt: serverTimestamp(),
     });
@@ -618,7 +628,7 @@ export function computeAllowedEmailsForBus(
   return [...emails].slice(0, 50);
 }
 
-// --- PLATFORM SETTINGS (Creador KRONOS) ---
+// --- PLATFORM SETTINGS & PRICING PACKAGES (Creador KRONOS) ---
 
 export const DEFAULT_PLATFORM_SETTINGS: PlatformSettingsConfig = {
   trialDays: 7,
@@ -627,7 +637,124 @@ export const DEFAULT_PLATFORM_SETTINGS: PlatformSettingsConfig = {
   providerName: 'Proveedor KRONOS',
   providerWhatsapp: '',
   providerEmail: OWNER_ADMIN_EMAIL,
+  driverMonthlyFeePen: 19.9,
+  extraBusFeePen: 5,
+  companyBasicFeePen: 30,
+  companyBasicBusLimit: 2,
+  companyProFeePen: 50,
+  companyProBusLimit: 5,
+  autoBillOnBusAdd: true,
+  automationWebhookUrl: '',
 };
+
+export const DEFAULT_PRICING_PACKAGES: PricingPackage[] = [
+  {
+    id: 'pkg_conductor_1',
+    name: 'Conductor Directo',
+    target: 'conductor',
+    pricePen: 19.9,
+    includedBuses: 1,
+    extraBusFeePen: 0,
+    billingDays: 30,
+    active: true,
+    description: 'Acceso individual para 1 bus único sin visibilidad de otras unidades.',
+    automationCode: 'KRONOS_DRIVER_1',
+    sortOrder: 1,
+  },
+  {
+    id: 'pkg_empresa_2',
+    name: 'Empresa Inicio (2 Buses)',
+    target: 'empresa',
+    pricePen: 30,
+    includedBuses: 2,
+    extraBusFeePen: 5,
+    billingDays: 30,
+    active: true,
+    description: 'Flota inicial de hasta 2 buses. Cada bus adicional suma S/ 5.00 al mes.',
+    automationCode: 'KRONOS_EMP_2',
+    sortOrder: 2,
+  },
+  {
+    id: 'pkg_empresa_5',
+    name: 'Empresa Flota (5 Buses)',
+    target: 'empresa',
+    pricePen: 50,
+    includedBuses: 5,
+    extraBusFeePen: 5,
+    billingDays: 30,
+    active: true,
+    description: 'Flota empresarial de hasta 5 buses. Cada bus adicional suma S/ 5.00 al mes.',
+    automationCode: 'KRONOS_EMP_5',
+    sortOrder: 3,
+  },
+];
+
+function roundCurrency(val: number): number {
+  return Math.round((Number.isFinite(val) ? val : 0) * 100) / 100;
+}
+
+export function computePackageBillingSummary(params: {
+  company?: CompanyLicense | null;
+  driverLicense?: DriverLicense | null;
+  packages?: PricingPackage[];
+  platformSettings?: PlatformSettingsConfig;
+  activeBusesCount: number;
+  target: PackageTarget;
+}): PackageBillingSummary {
+  const {company, driverLicense, packages = [], platformSettings, activeBusesCount, target} = params;
+  const effectivePackages = packages.length > 0 ? packages : DEFAULT_PRICING_PACKAGES;
+  const fallbackExtraFee = Number(platformSettings?.extraBusFeePen ?? 5);
+
+  const explicitPkgId = company?.packageId || driverLicense?.packageId;
+  const matchedPkg =
+    (explicitPkgId ? effectivePackages.find((p) => p.id === explicitPkgId) : undefined) ||
+    effectivePackages.find((p) => p.target === target && p.active) ||
+    DEFAULT_PRICING_PACKAGES.find((p) => p.target === target)!;
+
+  const packageName =
+    company?.packageName || driverLicense?.packageName || matchedPkg.name;
+  const includedBuses = Math.max(
+    1,
+    Math.round(
+      company?.includedBuses ??
+        driverLicense?.includedBuses ??
+        matchedPkg.includedBuses ??
+        (target === 'conductor' ? 1 : 2)
+    )
+  );
+  const basePricePen = roundCurrency(
+    company?.monthlyFeePen ??
+      driverLicense?.monthlyFeePen ??
+      matchedPkg.pricePen ??
+      (target === 'conductor' ? 19.9 : 30)
+  );
+  const extraBusFeePen =
+    target === 'conductor'
+      ? 0
+      : roundCurrency(
+          company?.extraBusFeePen ??
+            driverLicense?.extraBusFeePen ??
+            matchedPkg.extraBusFeePen ??
+            fallbackExtraFee
+        );
+
+  const safeActive = Math.max(0, Math.round(activeBusesCount));
+  const extraBuses = target === 'conductor' ? 0 : Math.max(0, safeActive - includedBuses);
+  const extraTotalPen = roundCurrency(extraBuses * extraBusFeePen);
+  const totalMonthlyPen = roundCurrency(basePricePen + extraTotalPen);
+
+  return {
+    packageId: explicitPkgId || matchedPkg.id,
+    packageName,
+    includedBuses,
+    activeBuses: safeActive,
+    extraBuses,
+    basePricePen,
+    extraBusFeePen,
+    extraTotalPen,
+    totalMonthlyPen,
+  };
+}
 
 export function subscribePlatformSettings(
   onUpdate: (cfg: PlatformSettingsConfig) => void,
@@ -650,6 +777,19 @@ export function subscribePlatformSettings(
         providerName: String(d.providerName || d.recipientName || 'Proveedor KRONOS'),
         providerWhatsapp: rawPhone,
         providerEmail: String(d.providerEmail || d.updatedByEmail || OWNER_ADMIN_EMAIL),
+        driverMonthlyFeePen:
+          typeof d.driverMonthlyFeePen === 'number' ? Number(d.driverMonthlyFeePen) : 19.9,
+        extraBusFeePen: typeof d.extraBusFeePen === 'number' ? Number(d.extraBusFeePen) : 5,
+        companyBasicFeePen:
+          typeof d.companyBasicFeePen === 'number' ? Number(d.companyBasicFeePen) : 30,
+        companyBasicBusLimit:
+          typeof d.companyBasicBusLimit === 'number' ? Number(d.companyBasicBusLimit) : 2,
+        companyProFeePen:
+          typeof d.companyProFeePen === 'number' ? Number(d.companyProFeePen) : 50,
+        companyProBusLimit:
+          typeof d.companyProBusLimit === 'number' ? Number(d.companyProBusLimit) : 5,
+        autoBillOnBusAdd: d.autoBillOnBusAdd === undefined ? true : Boolean(d.autoBillOnBusAdd),
+        automationWebhookUrl: String(d.automationWebhookUrl || ''),
         updatedByEmail: String(d.updatedByEmail || ''),
         updatedAtMs: tsToMs(d.updatedAt),
       });
@@ -678,11 +818,14 @@ export async function savePlatformSettings(
     OWNER_ADMIN_EMAIL
   );
   const cleanProviderName = clampStr(config.providerName || 'Proveedor KRONOS', 80, 'Proveedor KRONOS');
-  const payload = {
+  const payload: Record<string, unknown> = {
     yapePhone: cleanProviderWhatsapp,
     plinPhone: '',
     recipientName: cleanProviderName,
-    monthlyFeePen: 50,
+    monthlyFeePen: Math.max(
+      1,
+      Math.min(10000, roundCurrency(Number(config.companyProFeePen ?? 50)))
+    ),
     trialDays: Math.max(1, Math.min(365, Math.round(Number(config.trialDays) || 7))),
     alertDaysBefore: Math.max(1, Math.min(29, Math.round(Number(config.alertDaysBefore) || 2))),
     publicAppUrl: clampStr(config.publicAppUrl || '', 240),
@@ -692,6 +835,32 @@ export async function savePlatformSettings(
     providerName: cleanProviderName,
     providerWhatsapp: cleanProviderWhatsapp,
     providerEmail: cleanProviderEmail,
+    driverMonthlyFeePen: Math.max(
+      0,
+      Math.min(10000, roundCurrency(Number(config.driverMonthlyFeePen ?? 19.9)))
+    ),
+    extraBusFeePen: Math.max(
+      0,
+      Math.min(5000, roundCurrency(Number(config.extraBusFeePen ?? 5)))
+    ),
+    companyBasicFeePen: Math.max(
+      0,
+      Math.min(10000, roundCurrency(Number(config.companyBasicFeePen ?? 30)))
+    ),
+    companyBasicBusLimit: Math.max(
+      1,
+      Math.min(500, Math.round(Number(config.companyBasicBusLimit ?? 2)))
+    ),
+    companyProFeePen: Math.max(
+      0,
+      Math.min(10000, roundCurrency(Number(config.companyProFeePen ?? 50)))
+    ),
+    companyProBusLimit: Math.max(
+      1,
+      Math.min(500, Math.round(Number(config.companyProBusLimit ?? 5)))
+    ),
+    autoBillOnBusAdd: config.autoBillOnBusAdd === undefined ? true : Boolean(config.autoBillOnBusAdd),
+    automationWebhookUrl: clampStr(config.automationWebhookUrl || '', 240),
     updatedByEmail: clampStr(creatorEmail.toLowerCase(), 120, OWNER_ADMIN_EMAIL),
     updatedAt: serverTimestamp(),
   };
@@ -700,6 +869,175 @@ export async function savePlatformSettings(
     await setDoc(doc(db, 'platform_settings', 'yape_plin'), payload, {merge: false});
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export function subscribePricingPackages(
+  onUpdate: (packages: PricingPackage[]) => void,
+  onError?: (err: Error) => void
+): () => void {
+  const path = 'pricing_packages';
+  return onSnapshot(
+    collection(db, path),
+    (snapshot) => {
+      const list: PricingPackage[] = snapshot.docs.map((docSnap) => {
+        const d = docSnap.data() as Record<string, unknown>;
+        return {
+          id: docSnap.id,
+          name: String(d.name || 'Plan KRONOS'),
+          target: d.target === 'conductor' ? 'conductor' : 'empresa',
+          pricePen: Number(d.pricePen ?? 0),
+          includedBuses: Math.max(1, Math.round(Number(d.includedBuses ?? 1))),
+          extraBusFeePen: Number(d.extraBusFeePen ?? 0),
+          billingDays: Math.max(1, Math.round(Number(d.billingDays ?? 30))),
+          active: d.active === undefined ? true : Boolean(d.active),
+          description: d.description ? String(d.description) : undefined,
+          automationCode: d.automationCode ? String(d.automationCode) : undefined,
+          sortOrder: typeof d.sortOrder === 'number' ? Number(d.sortOrder) : 99,
+          updatedByEmail: d.updatedByEmail ? String(d.updatedByEmail) : undefined,
+          updatedAtMs: tsToMs(d.updatedAt),
+        };
+      });
+      list.sort(
+        (a, b) =>
+          (a.sortOrder ?? 99) - (b.sortOrder ?? 99) ||
+          a.target.localeCompare(b.target) ||
+          a.pricePen - b.pricePen
+      );
+      onUpdate(list);
+    },
+    (error) => {
+      const code = (error as {code?: string})?.code;
+      if (code === 'permission-denied') {
+        onUpdate([]);
+        return;
+      }
+      if (onError) onError(error);
+      else handleFirestoreError(error, OperationType.LIST, path);
+    }
+  );
+}
+
+export async function upsertPricingPackage(
+  creatorEmail: string,
+  pkg: Omit<PricingPackage, 'updatedAtMs' | 'updatedByEmail'>
+): Promise<void> {
+  const safeId = sanitizeId(pkg.id || `pkg_${pkg.target}_${Date.now().toString(36)}`);
+  const path = `pricing_packages/${safeId}`;
+  const docRef = doc(db, 'pricing_packages', safeId);
+  const cleanCreator = clampStr(creatorEmail.toLowerCase(), 120, OWNER_ADMIN_EMAIL);
+
+  const basePayload: Record<string, unknown> = {
+    name: clampStr(pkg.name, 80, 'Plan KRONOS'),
+    target: pkg.target === 'conductor' ? 'conductor' : 'empresa',
+    pricePen: Math.max(0, Math.min(10000, roundCurrency(Number(pkg.pricePen) || 0))),
+    includedBuses: Math.max(1, Math.min(500, Math.round(Number(pkg.includedBuses) || 1))),
+    extraBusFeePen:
+      pkg.target === 'conductor'
+        ? 0
+        : Math.max(0, Math.min(5000, roundCurrency(Number(pkg.extraBusFeePen) || 0))),
+    billingDays: Math.max(1, Math.min(365, Math.round(Number(pkg.billingDays) || 30))),
+    active: Boolean(pkg.active),
+    description: clampStr(pkg.description || '', 240),
+    automationCode: clampStr(
+      (pkg.automationCode || safeId).toUpperCase().replace(/[^A-Z0-9_-]/g, '_'),
+      48
+    ),
+    sortOrder: Math.max(0, Math.min(999, Math.round(Number(pkg.sortOrder ?? 10)))),
+    updatedByEmail: cleanCreator,
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    const snap = await getDoc(docRef);
+    if (snap.exists()) {
+      await updateDoc(docRef, basePayload);
+    } else {
+      await setDoc(docRef, {
+        ...basePayload,
+        createdAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function deletePricingPackage(packageId: string): Promise<void> {
+  const safeId = sanitizeId(packageId);
+  const path = `pricing_packages/${safeId}`;
+  try {
+    await deleteDoc(doc(db, 'pricing_packages', safeId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function seedDefaultPricingPackages(creatorEmail: string): Promise<void> {
+  const cleanCreator = clampStr(creatorEmail.toLowerCase(), 120, OWNER_ADMIN_EMAIL);
+  const batch = writeBatch(db);
+  for (const pkg of DEFAULT_PRICING_PACKAGES) {
+    const docRef = doc(db, 'pricing_packages', sanitizeId(pkg.id));
+    batch.set(docRef, {
+      name: pkg.name,
+      target: pkg.target,
+      pricePen: pkg.pricePen,
+      includedBuses: pkg.includedBuses,
+      extraBusFeePen: pkg.extraBusFeePen,
+      billingDays: pkg.billingDays,
+      active: pkg.active,
+      description: pkg.description || '',
+      automationCode: pkg.automationCode || pkg.id.toUpperCase(),
+      sortOrder: pkg.sortOrder ?? 1,
+      updatedByEmail: cleanCreator,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  }
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'pricing_packages');
+  }
+}
+
+export async function assignPackageToCompany(
+  companyId: string,
+  pkg: PricingPackage
+): Promise<void> {
+  const safeId = sanitizeId(companyId);
+  const path = `companies/${safeId}`;
+  try {
+    await updateDoc(doc(db, 'companies', safeId), {
+      packageId: sanitizeId(pkg.id),
+      packageName: clampStr(pkg.name, 80, 'Plan Empresa'),
+      includedBuses: Math.max(1, Math.min(500, Math.round(pkg.includedBuses || 1))),
+      extraBusFeePen: Math.max(0, Math.min(5000, roundCurrency(pkg.extraBusFeePen || 0))),
+      monthlyFeePen: Math.max(0, Math.min(10000, roundCurrency(pkg.pricePen || 0))),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function assignPackageToDriver(
+  uid: string,
+  pkg: PricingPackage
+): Promise<void> {
+  const safeUid = sanitizeId(uid);
+  const path = `driver_licenses/${safeUid}`;
+  try {
+    await updateDoc(doc(db, 'driver_licenses', safeUid), {
+      packageId: sanitizeId(pkg.id),
+      packageName: clampStr(pkg.name, 80, 'Plan Conductor'),
+      includedBuses: Math.max(1, Math.min(500, Math.round(pkg.includedBuses || 1))),
+      extraBusFeePen: Math.max(0, Math.min(5000, roundCurrency(pkg.extraBusFeePen || 0))),
+      monthlyFeePen: Math.max(0, Math.min(10000, roundCurrency(pkg.pricePen || 0))),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }
 
@@ -753,6 +1091,12 @@ function mapCompanyDoc(id: string, d: Record<string, unknown>): CompanyLicense {
       ? String(d.buyerConfirmedEmail).toLowerCase()
       : undefined,
     buyerConfirmedAtMs: tsToMs(d.buyerConfirmedAt),
+    monthlyFeePen: typeof d.monthlyFeePen === 'number' ? Number(d.monthlyFeePen) : 50,
+    packageId: d.packageId ? String(d.packageId) : undefined,
+    packageName: d.packageName ? String(d.packageName) : undefined,
+    includedBuses: typeof d.includedBuses === 'number' ? Number(d.includedBuses) : undefined,
+    extraBusFeePen: typeof d.extraBusFeePen === 'number' ? Number(d.extraBusFeePen) : undefined,
+    billingExternalId: d.billingExternalId ? String(d.billingExternalId) : undefined,
     trialStartedAtMs: tsToMs(d.trialStartedAt),
     trialEndsAtMs: tsToMs(d.trialEndsAt),
     subscriptionEndsAtMs: tsToMs(d.subscriptionEndsAt),

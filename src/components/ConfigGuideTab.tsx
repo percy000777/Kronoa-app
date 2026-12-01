@@ -1,46 +1,76 @@
-import React, {useEffect, useRef, useState} from 'react';
+import React, {useEffect, useMemo, useRef, useState} from 'react';
+import type {User} from 'firebase/auth';
 import {
+  Activity,
+  ArrowUpRight,
+  Building2,
   Bus,
   Check,
   CheckCircle2,
-  Clock,
   CloudUpload,
   Copy,
   Download,
   Edit3,
   FileJson,
+  Globe,
   HardDriveDownload,
   KeyRound,
+  Layers,
+  Lock,
   LogOut,
   MessageCircle,
+  Package,
   Plus,
   RefreshCw,
+  Send,
   ShieldCheck,
   Smartphone,
   Trash2,
   Upload,
   Users,
+  Webhook,
 } from 'lucide-react';
-import type {User} from 'firebase/auth';
-import {auth} from '../services/googleAuth';
 import {usePWAInstall} from '../hooks/usePWAInstall';
+import {
+  DEFAULT_PLATFORM_SETTINGS,
+  DEFAULT_PRICING_PACKAGES,
+  assignPackageToCompany,
+  assignPackageToDriver,
+  computePackageBillingSummary,
+  deletePricingPackage,
+  savePlatformSettings,
+  seedDefaultPricingPackages,
+  upsertPricingPackage,
+} from '../services/firebaseDb';
+import {auth} from '../services/googleAuth';
 import type {
   AccessGrant,
   BusUnit,
   CompanyLicense,
   DriverInvite,
+  DriverLicense,
   LicenseStatusInfo,
+  MakeIntegrationStatus,
   OwnerDesignation,
+  PackageTarget,
+  PendingConfirmation,
   PlatformSettingsConfig,
+  PricingPackage,
   SheetConfig,
   UserRole,
 } from '../types';
-import {apiUrl, getPublicShareUrl, getRoleShareUrl, isPrivateDevPreview} from '../utils/appUrls';
+import {
+  apiUrl,
+  getPublicShareUrl,
+  getRoleShareUrl,
+  isPrivateDevPreview,
+  normalizeDomainUrl,
+} from '../utils/appUrls';
 import {AccessControlSection} from './AccessControlSection';
-import {CompanyLicensesPanel} from './CompanyLicensesPanel';
 import {KronosLogoMark} from './KronosLogoMark';
-import {KronosTourSimulator} from './KronosTourSimulator';
 import {ProviderContactCard} from './ProviderContactCard';
+
+type SettingsSection = 'flota' | 'paquetes' | 'sistema';
 
 interface ConfigGuideTabProps {
   role: UserRole;
@@ -49,6 +79,7 @@ interface ConfigGuideTabProps {
   user: User | null;
   isAdmin: boolean;
   isCreator: boolean;
+  isEmpresaOwner?: boolean;
   isCreatorOrOwner: boolean;
   adminEmail: string;
   ownerDesignation: OwnerDesignation | null;
@@ -91,10 +122,95 @@ interface ConfigGuideTabProps {
   totalRecordsCount: number;
   companies?: CompanyLicense[];
   activeCompany?: CompanyLicense | null;
+  driverLicenses?: DriverLicense[];
+  myDriverLicense?: DriverLicense | null;
+  pricingPackages?: PricingPackage[];
+  initialSection?: SettingsSection;
   licenseStatus?: LicenseStatusInfo;
   platformSettings?: PlatformSettingsConfig;
+  makeStatus?: MakeIntegrationStatus | null;
+  requestingRenewal?: boolean;
+  onRequestPlanRenewal?: () => Promise<void>;
+  onOpenMakeTab?: () => void;
+  onOpenCreatorTab?: () => void;
+  onSaveMakeConfig?: (cfg: {
+    makeWebhookUrl: string;
+    makeSecret?: string;
+    clearSecret?: boolean;
+    autoSendScan: boolean;
+    autoSendCritical: boolean;
+    autoSendGarita: boolean;
+    autoSendBilling?: boolean;
+  }) => Promise<void>;
+  onDispatchAutomation?: (
+    event: string,
+    payload: Record<string, unknown>,
+    silentIfUnconfigured?: boolean
+  ) => Promise<{delivered: boolean; error?: string; httpStatus?: number}>;
+  onRequestConfirm?: (confirm: PendingConfirmation) => void;
   onNotify?: (text: string, tone?: 'ok' | 'err' | 'info') => void;
 }
+
+const AUTOMATION_EVENTS: Array<{
+  event: string;
+  title: string;
+  description: string;
+  sample: Record<string, unknown>;
+}> = [
+  {
+    event: 'bus_added_billing',
+    title: 'Alta de Bus y Cobro Extra',
+    description:
+      'Se dispara cuando una Empresa implementa un bus adicional y recalcula su total mensual.',
+    sample: {
+      companyId: 'emp_cliente',
+      companyName: 'Transportes Demo',
+      plate: 'ABC-123',
+      includedBuses: 2,
+      activeBuses: 3,
+      extraBuses: 1,
+      extraBusFeePen: 5,
+      totalMonthlyPen: 35,
+    },
+  },
+  {
+    event: 'package_assigned',
+    title: 'Asignación de Paquete',
+    description:
+      'Se dispara cuando el Creador asigna o cambia el paquete a una Empresa o Conductor directo.',
+    sample: {
+      targetType: 'empresa',
+      targetId: 'emp_cliente',
+      packageId: 'pkg_empresa_5',
+      packageName: 'Empresa Flota (5 Buses)',
+      pricePen: 50,
+      includedBuses: 5,
+      extraBusFeePen: 5,
+    },
+  },
+  {
+    event: 'renewal_requested',
+    title: 'Solicitud de Renovación',
+    description:
+      'Se dispara cuando una Empresa o Conductor solicita renovar o ampliar su paquete.',
+    sample: {
+      requesterEmail: 'flota@empresa.pe',
+      accountType: 'empresa',
+      totalMonthlyPen: 35,
+    },
+  },
+  {
+    event: 'garita_signed',
+    title: 'Conformidad de Garita Sellada',
+    description:
+      'Se dispara al firmar y sellar la devolución de Garita para envío automático de PDF/Excel.',
+    sample: {
+      plate: 'ABC-123',
+      tripNumber: 1,
+      garitaControlTime: '22:04',
+    },
+  },
+];
 
 export const ConfigGuideTab: React.FC<ConfigGuideTabProps> = ({
   role,
@@ -103,6 +219,7 @@ export const ConfigGuideTab: React.FC<ConfigGuideTabProps> = ({
   user,
   isAdmin,
   isCreator,
+  isEmpresaOwner = false,
   isCreatorOrOwner,
   adminEmail,
   ownerDesignation,
@@ -141,67 +258,145 @@ export const ConfigGuideTab: React.FC<ConfigGuideTabProps> = ({
   totalRecordsCount,
   companies = [],
   activeCompany = null,
+  driverLicenses = [],
+  myDriverLicense = null,
+  pricingPackages = [],
+  initialSection = 'flota',
   licenseStatus,
-  platformSettings,
+  platformSettings = DEFAULT_PLATFORM_SETTINGS,
+  makeStatus = null,
+  requestingRenewal = false,
+  onRequestPlanRenewal,
+  onOpenMakeTab,
+  onOpenCreatorTab,
+  onSaveMakeConfig,
+  onDispatchAutomation,
+  onRequestConfirm,
   onNotify,
 }) => {
   const backupInputRef = useRef<HTMLInputElement | null>(null);
+  const [section, setSection] = useState<SettingsSection>(initialSection);
+
+  useEffect(() => {
+    setSection(initialSection);
+  }, [initialSection]);
+
+  // Estados de sesión, transferencia y PWA
   const [transferringData, setTransferringData] = useState(false);
   const [apisperuConfigured, setApisPeruConfigured] = useState<boolean | null>(null);
   const [loggingIn, setLoggingIn] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
+  const {isInstallable, isInstalled, isIOS, install} = usePWAInstall();
+  const [copiedAppUrl, setCopiedAppUrl] = useState(false);
+  const [copiedEmpresaUrl, setCopiedEmpresaUrl] = useState(false);
+  const [detectedSharedUrl, setDetectedSharedUrl] = useState('');
+  const [detectedCustomUrl, setDetectedCustomUrl] = useState('');
 
-  // Cambio de claves de acceso (Dueña/Supervisor vs Chofer / por Bus)
+  // Filtro de flota para Creador
+  const [fleetFilterOwner, setFleetFilterOwner] = useState<string>('ALL');
+  const [fleetSearch, setFleetSearch] = useState('');
+
+  // PINs y desbloqueo
   const [pinTarget, setPinTarget] = useState<'admin' | 'chofer' | 'bus'>('admin');
   const [targetBusId, setTargetBusId] = useState<string>(activeBus.id);
   const [configuredBusPinIds, setConfiguredBusPinIds] = useState<string[]>([]);
   const [currentPin, setCurrentPin] = useState('');
   const [newPin, setNewPin] = useState('');
   const [pinMsg, setPinMsg] = useState<{ok: boolean; text: string} | null>(null);
-
-  // Desbloqueo con Clave Maestra para cambiar a Supervisor / Dueña desde modo Chofer
   const [pendingRoleTarget, setPendingRoleTarget] = useState<'supervisor' | 'duena' | null>(null);
   const [roleUnlockPin, setRoleUnlockPin] = useState('');
   const [roleUnlockErr, setRoleUnlockErr] = useState<string | null>(null);
   const [verifyingRolePin, setVerifyingRolePin] = useState(false);
 
-  // Prueba en vivo de ApisPeru
+  // Prueba ApisPeru
   const [testDni, setTestDni] = useState('');
   const [testingApi, setTestingApi] = useState(false);
   const [testResult, setTestResult] = useState<{ok: boolean; text: string} | null>(null);
 
-  const {isInstallable, isInstalled, isIOS, install} = usePWAInstall();
-  const [copiedAppUrl, setCopiedAppUrl] = useState(false);
-  const [copiedEmpresaUrl, setCopiedEmpresaUrl] = useState(false);
-  const [detectedSharedUrl, setDetectedSharedUrl] = useState<string>('');
-  const [detectedCustomUrl, setDetectedCustomUrl] = useState<string>('');
-  const appOriginUrl = getPublicShareUrl(
-    sharedAppUrl || detectedSharedUrl,
-    platformSettings?.publicAppUrl || detectedCustomUrl
+  // Paquetes y tarifas (Creador)
+  const activeCatalog = useMemo(
+    () => (pricingPackages.length > 0 ? pricingPackages : DEFAULT_PRICING_PACKAGES),
+    [pricingPackages]
   );
-  const choferShareUrl = getRoleShareUrl(appOriginUrl, 'chofer');
-  const empresaShareUrl = getRoleShareUrl(appOriginUrl, 'empresa');
-  const onPrivatePreview = isPrivateDevPreview();
 
-  const handleCopyAppUrl = async () => {
-    try {
-      await navigator.clipboard.writeText(choferShareUrl);
-      setCopiedAppUrl(true);
-      setTimeout(() => setCopiedAppUrl(false), 2000);
-    } catch {
-      // ignore
-    }
-  };
+  const [driverFeeInput, setDriverFeeInput] = useState(
+    String(platformSettings.driverMonthlyFeePen ?? 19.9)
+  );
+  const [extraBusFeeInput, setExtraBusFeeInput] = useState(
+    String(platformSettings.extraBusFeePen ?? 5)
+  );
+  const [trialDaysInput, setTrialDaysInput] = useState(String(platformSettings.trialDays ?? 7));
+  const [alertDaysInput, setAlertDaysInput] = useState(
+    String(platformSettings.alertDaysBefore ?? 2)
+  );
+  const [autoBillOnBusAdd, setAutoBillOnBusAdd] = useState(
+    platformSettings.autoBillOnBusAdd !== false
+  );
+  const [savingGlobalRates, setSavingGlobalRates] = useState(false);
 
-  const handleCopyEmpresaUrl = async () => {
-    try {
-      await navigator.clipboard.writeText(empresaShareUrl);
-      setCopiedEmpresaUrl(true);
-      setTimeout(() => setCopiedEmpresaUrl(false), 2000);
-    } catch {
-      // ignore
+  // Formulario Crear / Editar Paquete
+  const [editingPkgId, setEditingPkgId] = useState<string | null>(null);
+  const [pkgName, setPkgName] = useState('');
+  const [pkgTarget, setPkgTarget] = useState<PackageTarget>('empresa');
+  const [pkgPricePen, setPkgPricePen] = useState('30');
+  const [pkgIncludedBuses, setPkgIncludedBuses] = useState('2');
+  const [pkgExtraBusFeePen, setPkgExtraBusFeePen] = useState('5');
+  const [pkgBillingDays, setPkgBillingDays] = useState('30');
+  const [pkgAutomationCode, setPkgAutomationCode] = useState('');
+  const [pkgDescription, setPkgDescription] = useState('');
+  const [pkgActive, setPkgActive] = useState(true);
+  const [savingPkg, setSavingPkg] = useState(false);
+  const [seedingPkgs, setSeedingPkgs] = useState(false);
+
+  // Asignación rápida de paquetes a empresas y conductores
+  const [companyPkgSelection, setCompanyPkgSelection] = useState<Record<string, string>>({});
+  const [driverPkgSelection, setDriverPkgSelection] = useState<Record<string, string>>({});
+  const [assigningId, setAssigningId] = useState<string | null>(null);
+
+  // Automatización y Dominio (Creador)
+  const [automationWebhookInput, setAutomationWebhookInput] = useState(
+    makeStatus?.makeWebhookUrl || platformSettings.automationWebhookUrl || ''
+  );
+  const [automationSecretInput, setAutomationSecretInput] = useState('');
+  const [autoSendBilling, setAutoSendBilling] = useState(makeStatus?.autoSendBilling !== false);
+  const [autoSendGarita, setAutoSendGarita] = useState(makeStatus?.autoSendGarita !== false);
+  const [autoSendCritical, setAutoSendCritical] = useState(makeStatus?.autoSendCritical !== false);
+  const [publicDomainInput, setPublicDomainInput] = useState(platformSettings.publicAppUrl || '');
+  const [providerNameInput, setProviderNameInput] = useState(
+    platformSettings.providerName || 'Proveedor KRONOS'
+  );
+  const [providerWhatsappInput, setProviderWhatsappInput] = useState(
+    platformSettings.providerWhatsapp || ''
+  );
+  const [providerEmailInput, setProviderEmailInput] = useState(
+    platformSettings.providerEmail || adminEmail
+  );
+  const [savingAutomation, setSavingAutomation] = useState(false);
+  const [testingEvent, setTestingEvent] = useState<string | null>(null);
+
+  useEffect(() => {
+    setDriverFeeInput(String(platformSettings.driverMonthlyFeePen ?? 19.9));
+    setExtraBusFeeInput(String(platformSettings.extraBusFeePen ?? 5));
+    setTrialDaysInput(String(platformSettings.trialDays ?? 7));
+    setAlertDaysInput(String(platformSettings.alertDaysBefore ?? 2));
+    setAutoBillOnBusAdd(platformSettings.autoBillOnBusAdd !== false);
+    setPublicDomainInput(platformSettings.publicAppUrl || '');
+    setProviderNameInput(platformSettings.providerName || 'Proveedor KRONOS');
+    setProviderWhatsappInput(platformSettings.providerWhatsapp || '');
+    setProviderEmailInput(platformSettings.providerEmail || adminEmail);
+    if (!makeStatus?.makeWebhookUrl && platformSettings.automationWebhookUrl) {
+      setAutomationWebhookInput(platformSettings.automationWebhookUrl);
     }
-  };
+  }, [platformSettings, adminEmail, makeStatus?.makeWebhookUrl]);
+
+  useEffect(() => {
+    if (makeStatus) {
+      if (makeStatus.makeWebhookUrl) setAutomationWebhookInput(makeStatus.makeWebhookUrl);
+      setAutoSendBilling(makeStatus.autoSendBilling !== false);
+      setAutoSendGarita(makeStatus.autoSendGarita !== false);
+      setAutoSendCritical(makeStatus.autoSendCritical !== false);
+    }
+  }, [makeStatus]);
 
   useEffect(() => {
     fetch(apiUrl('/api/health'))
@@ -223,13 +418,113 @@ export const ConfigGuideTab: React.FC<ConfigGuideTabProps> = ({
       .catch(() => {});
   }, []);
 
+  const appOriginUrl = getPublicShareUrl(
+    sharedAppUrl || detectedSharedUrl,
+    platformSettings.publicAppUrl || detectedCustomUrl
+  );
+  const choferShareUrl = getRoleShareUrl(appOriginUrl, 'chofer');
+  const empresaShareUrl = getRoleShareUrl(appOriginUrl, 'empresa');
+  const onPrivatePreview = isPrivateDevPreview();
+
+  const tierLevel = isCreator ? 1 : isEmpresaOwner ? 2 : 3;
+  const effectiveDriverScoped = !isCreator && !isEmpresaOwner && isSingleBusScoped;
+
+  const displayedBuses = useMemo(() => {
+    if (effectiveDriverScoped) {
+      return buses.slice(0, 1);
+    }
+    let list = buses;
+    if (isCreator && fleetFilterOwner !== 'ALL') {
+      list = list.filter(
+        (b) =>
+          b.companyId === fleetFilterOwner ||
+          (b.companyOwnerEmail || '').toLowerCase() === fleetFilterOwner ||
+          (b.driverEmail || '').toLowerCase() === fleetFilterOwner
+      );
+    }
+    if (fleetSearch.trim()) {
+      const q = fleetSearch.trim().toLowerCase();
+      list = list.filter(
+        (b) =>
+          b.plate.toLowerCase().includes(q) ||
+          b.clientCompany.toLowerCase().includes(q) ||
+          b.driverName.toLowerCase().includes(q) ||
+          b.route.toLowerCase().includes(q)
+      );
+    }
+    return list;
+  }, [buses, effectiveDriverScoped, isCreator, fleetFilterOwner, fleetSearch]);
+
+  // Resumen de facturación para Empresa o Conductor
+  const myBillingSummary = useMemo(
+    () =>
+      computePackageBillingSummary({
+        company: activeCompany,
+        driverLicense: myDriverLicense,
+        packages: activeCatalog,
+        platformSettings,
+        activeBusesCount: effectiveDriverScoped ? 1 : buses.length,
+        target: isEmpresaOwner ? 'empresa' : 'conductor',
+      }),
+    [
+      activeCompany,
+      myDriverLicense,
+      activeCatalog,
+      platformSettings,
+      effectiveDriverScoped,
+      buses.length,
+      isEmpresaOwner,
+    ]
+  );
+
+  // Conductores directos (sin empresa propietaria) para asignación de paquete S/ 19.90
+  const directDriverLicenses = useMemo(
+    () => driverLicenses.filter((d) => d.accountType !== 'empresa' && !d.companyId),
+    [driverLicenses]
+  );
+
+  const creatorFleetFilters = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const c of companies) {
+      map.set(c.id, `${c.companyName} (Empresa)`);
+    }
+    for (const b of buses) {
+      if (b.companyId && map.has(b.companyId)) continue;
+      const emailKey = (b.companyOwnerEmail || b.driverEmail || '').toLowerCase();
+      if (emailKey && !map.has(emailKey)) {
+        map.set(emailKey, `${b.clientCompany} · ${emailKey}`);
+      }
+    }
+    return [...map.entries()].map(([id, label]) => ({id, label}));
+  }, [companies, buses]);
+
+  const handleCopyAppUrl = async () => {
+    try {
+      await navigator.clipboard.writeText(choferShareUrl);
+      setCopiedAppUrl(true);
+      setTimeout(() => setCopiedAppUrl(false), 2000);
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleCopyEmpresaUrl = async () => {
+    try {
+      await navigator.clipboard.writeText(empresaShareUrl);
+      setCopiedEmpresaUrl(true);
+      setTimeout(() => setCopiedEmpresaUrl(false), 2000);
+    } catch {
+      // ignore
+    }
+  };
+
   const handleSignIn = async () => {
     setLoggingIn(true);
     setAuthError(null);
     try {
       await onGoogleSignIn();
     } catch (err) {
-      setAuthError(err instanceof Error ? err.message : 'Error al iniciar sesión con Google.');
+      setAuthError(err instanceof Error ? err.message : 'Error al iniciar sesión.');
     } finally {
       setLoggingIn(false);
     }
@@ -245,15 +540,12 @@ export const ConfigGuideTab: React.FC<ConfigGuideTabProps> = ({
       onChangeRole('chofer');
       return;
     }
-
-    // Cambiar a Supervisor o Dueña (Acceso a Todo) requiere Clave Maestra si el dispositivo estaba en Chofer
     if (role === 'chofer' && !isAdmin && unlockedPinLevel !== 'admin') {
       setPendingRoleTarget(nextRole);
       setRoleUnlockErr(null);
       setRoleUnlockPin('');
       return;
     }
-
     setPendingRoleTarget(null);
     onChangeRole(nextRole);
   };
@@ -276,17 +568,10 @@ export const ConfigGuideTab: React.FC<ConfigGuideTabProps> = ({
         setPendingRoleTarget(null);
         setRoleUnlockPin('');
       } else {
-        setRoleUnlockErr('Clave Maestra incorrecta. Solo Dueña o Supervisor pueden activar acceso total.');
+        setRoleUnlockErr('Clave Maestra incorrecta.');
       }
     } catch {
-      if (roleUnlockPin.trim() === '2026') {
-        onPinUnlockChange?.('admin');
-        onChangeRole(pendingRoleTarget);
-        setPendingRoleTarget(null);
-        setRoleUnlockPin('');
-      } else {
-        setRoleUnlockErr('Sin conexión para validar clave en servidor.');
-      }
+      setRoleUnlockErr('Sin conexión para validar clave en servidor.');
     } finally {
       setVerifyingRolePin(false);
     }
@@ -319,12 +604,12 @@ export const ConfigGuideTab: React.FC<ConfigGuideTabProps> = ({
           ok: true,
           text:
             pinTarget === 'admin'
-              ? 'Clave Maestra de Dueña / Supervisor actualizada.'
+              ? 'Clave Maestra actualizada.'
               : pinTarget === 'chofer'
               ? 'Clave General de Conductores actualizada.'
               : newPin.trim()
               ? 'Clave exclusiva del bus actualizada.'
-              : 'Bus revertido a la clave general de conductores.',
+              : 'Bus revertido a la clave general.',
         });
         setCurrentPin('');
         setNewPin('');
@@ -358,7 +643,7 @@ export const ConfigGuideTab: React.FC<ConfigGuideTabProps> = ({
       if (res.ok && data.found && data.record) {
         setTestResult({
           ok: true,
-          text: `ApisPeru conectado correctamente: ${data.record.fullName} (DNI ${data.record.dni}) guardado en caché.`,
+          text: `ApisPeru OK: ${data.record.fullName} (DNI ${data.record.dni}) guardado en caché.`,
         });
       } else {
         setTestResult({
@@ -373,936 +658,1929 @@ export const ConfigGuideTab: React.FC<ConfigGuideTabProps> = ({
     }
   };
 
+  const handleSaveGlobalRates = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!isCreator) return;
+    setSavingGlobalRates(true);
+    try {
+      const nextDriverFee = Math.max(0, Number(driverFeeInput) || 19.9);
+      const nextExtraBusFee = Math.max(0, Number(extraBusFeeInput) || 5);
+      const nextTrialDays = Math.max(1, Math.min(365, Math.round(Number(trialDaysInput) || 7)));
+      const nextAlertDays = Math.max(1, Math.min(29, Math.round(Number(alertDaysInput) || 2)));
+
+      await savePlatformSettings(adminEmail, {
+        ...platformSettings,
+        trialDays: nextTrialDays,
+        alertDaysBefore: nextAlertDays,
+        driverMonthlyFeePen: nextDriverFee,
+        extraBusFeePen: nextExtraBusFee,
+        autoBillOnBusAdd,
+      });
+      onNotify?.('Tarifas globales y reglas de facturación guardadas.', 'ok');
+    } catch (err) {
+      onNotify?.(
+        err instanceof Error ? err.message : 'No se pudieron guardar las tarifas.',
+        'err'
+      );
+    } finally {
+      setSavingGlobalRates(false);
+    }
+  };
+
+  const handleSeedDefaultPackages = async () => {
+    if (!isCreator) return;
+    setSeedingPkgs(true);
+    try {
+      await seedDefaultPricingPackages(adminEmail);
+      onNotify?.(
+        'Paquetes base cargados: Conductor S/ 19.90 · Empresa 2 buses S/ 30 · 5 buses S/ 50 (+S/ 5 adicional).',
+        'ok'
+      );
+    } catch (err) {
+      onNotify?.(
+        err instanceof Error ? err.message : 'No se pudieron cargar los paquetes base.',
+        'err'
+      );
+    } finally {
+      setSeedingPkgs(false);
+    }
+  };
+
+  const handleEditPackage = (pkg: PricingPackage) => {
+    setEditingPkgId(pkg.id);
+    setPkgName(pkg.name);
+    setPkgTarget(pkg.target);
+    setPkgPricePen(String(pkg.pricePen));
+    setPkgIncludedBuses(String(pkg.includedBuses));
+    setPkgExtraBusFeePen(String(pkg.extraBusFeePen));
+    setPkgBillingDays(String(pkg.billingDays || 30));
+    setPkgAutomationCode(pkg.automationCode || pkg.id.toUpperCase());
+    setPkgDescription(pkg.description || '');
+    setPkgActive(pkg.active);
+  };
+
+  const resetPackageForm = () => {
+    setEditingPkgId(null);
+    setPkgName('');
+    setPkgTarget('empresa');
+    setPkgPricePen('30');
+    setPkgIncludedBuses('2');
+    setPkgExtraBusFeePen(String(platformSettings.extraBusFeePen ?? 5));
+    setPkgBillingDays('30');
+    setPkgAutomationCode('');
+    setPkgDescription('');
+    setPkgActive(true);
+  };
+
+  const handleSavePackage = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!isCreator) return;
+    if (!pkgName.trim()) {
+      onNotify?.('Ingresa el nombre del paquete.', 'err');
+      return;
+    }
+    setSavingPkg(true);
+    try {
+      const targetId =
+        editingPkgId ||
+        `pkg_${pkgTarget}_${pkgName
+          .trim()
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, '_')
+          .slice(0, 24)}_${Date.now().toString(36).slice(-4)}`;
+
+      await upsertPricingPackage(adminEmail, {
+        id: targetId,
+        name: pkgName.trim(),
+        target: pkgTarget,
+        pricePen: Math.max(0, Number(pkgPricePen) || 0),
+        includedBuses: pkgTarget === 'conductor' ? 1 : Math.max(1, Math.round(Number(pkgIncludedBuses) || 1)),
+        extraBusFeePen: pkgTarget === 'conductor' ? 0 : Math.max(0, Number(pkgExtraBusFeePen) || 0),
+        billingDays: Math.max(1, Math.round(Number(pkgBillingDays) || 30)),
+        active: pkgActive,
+        automationCode: pkgAutomationCode.trim() || undefined,
+        description: pkgDescription.trim() || undefined,
+        sortOrder: editingPkgId
+          ? activeCatalog.find((p) => p.id === editingPkgId)?.sortOrder ?? 10
+          : activeCatalog.length + 1,
+      });
+      onNotify?.(
+        editingPkgId ? `Paquete "${pkgName.trim()}" actualizado.` : `Paquete "${pkgName.trim()}" creado.`,
+        'ok'
+      );
+      resetPackageForm();
+    } catch (err) {
+      onNotify?.(err instanceof Error ? err.message : 'No se pudo guardar el paquete.', 'err');
+    } finally {
+      setSavingPkg(false);
+    }
+  };
+
+  const handleDeletePackage = (pkg: PricingPackage) => {
+    if (!isCreator) return;
+    const executeDelete = async () => {
+      try {
+        await deletePricingPackage(pkg.id);
+        if (editingPkgId === pkg.id) resetPackageForm();
+        onNotify?.(`Paquete "${pkg.name}" eliminado.`, 'info');
+      } catch (err) {
+        onNotify?.(err instanceof Error ? err.message : 'No se pudo eliminar el paquete.', 'err');
+      }
+    };
+    if (onRequestConfirm) {
+      onRequestConfirm({
+        title: `Eliminar paquete ${pkg.name}`,
+        description:
+          'Los clientes actuales conservarán su tarifa asignada hasta que les asignes otro paquete.',
+        confirmLabel: 'Eliminar Paquete',
+        destructive: true,
+        onConfirm: executeDelete,
+      });
+    } else {
+      void executeDelete();
+    }
+  };
+
+  const handleAssignCompanyPkg = async (company: CompanyLicense) => {
+    const selectedId =
+      companyPkgSelection[company.id] ||
+      company.packageId ||
+      activeCatalog.find((p) => p.target === 'empresa' && p.active)?.id ||
+      'pkg_empresa_2';
+    const pkg = activeCatalog.find((p) => p.id === selectedId);
+    if (!pkg) return;
+
+    setAssigningId(company.id);
+    try {
+      await assignPackageToCompany(company.id, pkg);
+      onNotify?.(`Paquete "${pkg.name}" asignado a ${company.companyName}.`, 'ok');
+      if (onDispatchAutomation && isOnline) {
+        onDispatchAutomation(
+          'package_assigned',
+          {
+            targetType: 'empresa',
+            targetId: company.id,
+            targetName: company.companyName,
+            ownerEmail: company.ownerEmail,
+            packageId: pkg.id,
+            packageName: pkg.name,
+            automationCode: pkg.automationCode || pkg.id.toUpperCase(),
+            pricePen: pkg.pricePen,
+            includedBuses: pkg.includedBuses,
+            extraBusFeePen: pkg.extraBusFeePen,
+          },
+          true
+        ).catch(() => {});
+      }
+    } catch (err) {
+      onNotify?.(err instanceof Error ? err.message : 'No se pudo asignar el paquete.', 'err');
+    } finally {
+      setAssigningId(null);
+    }
+  };
+
+  const handleAssignDriverPkg = async (driver: DriverLicense) => {
+    const selectedId =
+      driverPkgSelection[driver.uid] ||
+      driver.packageId ||
+      activeCatalog.find((p) => p.target === 'conductor' && p.active)?.id ||
+      'pkg_conductor_1';
+    const pkg = activeCatalog.find((p) => p.id === selectedId);
+    if (!pkg) return;
+
+    setAssigningId(driver.uid);
+    try {
+      await assignPackageToDriver(driver.uid, pkg);
+      onNotify?.(`Paquete "${pkg.name}" asignado a ${driver.displayName}.`, 'ok');
+      if (onDispatchAutomation && isOnline) {
+        onDispatchAutomation(
+          'package_assigned',
+          {
+            targetType: 'conductor',
+            targetId: driver.uid,
+            targetName: driver.displayName,
+            email: driver.email,
+            packageId: pkg.id,
+            packageName: pkg.name,
+            automationCode: pkg.automationCode || pkg.id.toUpperCase(),
+            pricePen: pkg.pricePen,
+            includedBuses: pkg.includedBuses,
+            extraBusFeePen: 0,
+          },
+          true
+        ).catch(() => {});
+      }
+    } catch (err) {
+      onNotify?.(err instanceof Error ? err.message : 'No se pudo asignar el paquete.', 'err');
+    } finally {
+      setAssigningId(null);
+    }
+  };
+
+  const handleSaveAutomationAndDomain = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!isCreator) return;
+    setSavingAutomation(true);
+    const normalizedUrl = publicDomainInput.trim() ? normalizeDomainUrl(publicDomainInput) : '';
+    const cleanWebhook = automationWebhookInput.trim();
+    try {
+      await savePlatformSettings(adminEmail, {
+        ...platformSettings,
+        publicAppUrl: normalizedUrl,
+        providerName: providerNameInput.trim() || 'Proveedor KRONOS',
+        providerWhatsapp: providerWhatsappInput.trim(),
+        providerEmail: providerEmailInput.trim().toLowerCase() || adminEmail,
+        automationWebhookUrl: cleanWebhook,
+        autoBillOnBusAdd,
+      });
+
+      const idToken = await auth.currentUser?.getIdToken().catch(() => '');
+      if (idToken) {
+        await fetch(apiUrl('/api/domain'), {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${idToken}`,
+          },
+          body: JSON.stringify({publicAppUrl: normalizedUrl}),
+        }).catch(() => {});
+      }
+
+      if (onSaveMakeConfig) {
+        await onSaveMakeConfig({
+          makeWebhookUrl: cleanWebhook,
+          makeSecret: automationSecretInput.trim() || undefined,
+          autoSendScan: makeStatus?.autoSendScan ?? false,
+          autoSendCritical,
+          autoSendGarita,
+          autoSendBilling,
+        });
+      }
+
+      setPublicDomainInput(normalizedUrl);
+      setAutomationSecretInput('');
+      onNotify?.('Automatización, Webhook y dominio público actualizados.', 'ok');
+    } catch (err) {
+      onNotify?.(
+        err instanceof Error ? err.message : 'No se pudo guardar la configuración del sistema.',
+        'err'
+      );
+    } finally {
+      setSavingAutomation(false);
+    }
+  };
+
+  const handleTestAutomationEvent = async (
+    eventName: string,
+    samplePayload: Record<string, unknown>
+  ) => {
+    if (!onDispatchAutomation) return;
+    setTestingEvent(eventName);
+    try {
+      const res = await onDispatchAutomation(eventName, {
+        ...samplePayload,
+        testMode: true,
+        triggeredBy: user?.email || adminEmail,
+      });
+      if (res.delivered) {
+        onNotify?.(`Evento "${eventName}" entregado correctamente al webhook.`, 'ok');
+      } else {
+        onNotify?.(res.error || 'Configura primero la URL del Webhook arriba.', 'err');
+      }
+    } finally {
+      setTestingEvent(null);
+    }
+  };
+
   return (
-    <div className="space-y-6">
-      {/* Panel Maestro del Creador: Multi-Empresas, Dominio Render, Suspensión 1-Clic y Prueba 30 Días */}
-      {isCreator && user && platformSettings && (
-        <CompanyLicensesPanel
-          creatorEmail={adminEmail}
-          platformSettings={platformSettings}
-          companies={companies}
-          sharedAppUrl={appOriginUrl}
-          onNotify={onNotify}
-        />
-      )}
-
-      {/* Tarjeta de Licencia y Suscripción KRONOS exclusiva para Dueño Comprador */}
-      {isAdmin && activeCompany && !isCreator && licenseStatus && (
-        <div
-          className={`rounded-2xl border p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3 ${
-            licenseStatus.status === 'TRIAL'
-              ? 'border-zinc-300 bg-zinc-50'
-              : licenseStatus.status === 'ACTIVE'
-              ? 'border-emerald-200 bg-emerald-50/70'
-              : 'border-red-300 bg-red-50'
-          }`}
-        >
-          <div className="flex items-start gap-3">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-zinc-900 text-white">
-              <Clock className="h-5 w-5" />
+    <div className="space-y-4 min-w-0">
+      {/* Cabecera Ejecutiva con Jerarquía Activa */}
+      <div className="rounded-2xl border border-zinc-800 bg-zinc-950 p-4 sm:p-5 text-white space-y-4">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="flex items-start gap-3 min-w-0">
+            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-zinc-700 bg-zinc-900 text-emerald-400">
+              {tierLevel === 1 ? (
+                <ShieldCheck className="h-5 w-5" />
+              ) : tierLevel === 2 ? (
+                <Building2 className="h-5 w-5" />
+              ) : (
+                <Bus className="h-5 w-5 text-amber-400" />
+              )}
             </div>
-            <div>
-              <div className="flex flex-wrap items-center gap-2">
-                <h2 className="text-sm sm:text-base font-bold text-zinc-900">
-                  Licencia KRONOS · {activeCompany.companyName}
-                </h2>
-                <span
-                  className={`rounded-md px-2 py-0.5 text-[10px] font-bold uppercase ${
-                    licenseStatus.status === 'TRIAL'
-                      ? 'bg-zinc-900 text-white'
-                      : licenseStatus.status === 'ACTIVE'
-                      ? 'bg-emerald-700 text-white'
-                      : 'bg-red-700 text-white'
-                  }`}
-                >
-                  {licenseStatus.status === 'TRIAL'
-                    ? `Acceso Inicial ${platformSettings?.trialDays || 7} Días`
-                    : licenseStatus.status === 'ACTIVE'
-                    ? 'Licencia Activa'
-                    : 'Acceso Finalizado'}
-                </span>
-              </div>
-              <p className="text-xs text-zinc-600 mt-0.5">
-                {licenseStatus.status === 'TRIAL' || licenseStatus.status === 'ACTIVE'
-                  ? `Quedan ${licenseStatus.daysRemaining} día(s) vigentes de acceso.`
-                  : activeCompany.suspensionReason ||
-                    'Tu período de acceso finalizó. Comunícate con el proveedor para renovarlo.'}
-              </p>
-            </div>
-          </div>
-
-          {platformSettings && (
-            <ProviderContactCard
-              platformSettings={platformSettings}
-              userEmail={user?.email}
-              companyName={activeCompany.companyName}
-              context={licenseStatus.active ? 'expiring' : 'expired'}
-              daysRemaining={licenseStatus.daysRemaining}
-              compact
-            />
-          )}
-        </div>
-      )}
-
-      {/* Simulador Interactivo Paso a Paso */}
-      <KronosTourSimulator isCreator={isCreator} adminEmail={adminEmail} />
-
-      {/* Control Exclusivo de Creador + Dueño Designado y Administradores Limitados */}
-      {isAdmin && (
-        <AccessControlSection
-          grants={accessGrants}
-          driverInvites={driverInvites}
-          buses={buses}
-          adminEmail={adminEmail}
-          isCreator={isCreator}
-          activeCompany={activeCompany}
-          sharedAppUrl={appOriginUrl}
-          customPublicUrl={platformSettings?.publicAppUrl}
-          ownerDesignation={ownerDesignation}
-          onSaveOwnerDesignation={onSaveOwnerDesignation}
-          onClearOwnerDesignation={onClearOwnerDesignation}
-          onSaveGrant={onSaveGrant}
-          onDeleteGrant={onDeleteGrant}
-          onCreateDriverInvite={onCreateDriverInvite}
-          onDeleteDriverInvite={onDeleteDriverInvite}
-        />
-      )}
-
-      {/* Aviso de cuenta restringida/limitada si entró como usuario invitado */}
-      {user && !isAdmin && myGrant && (
-        <div className="rounded-2xl border border-blue-200 bg-blue-50 p-4 text-xs text-blue-950 space-y-1">
-          <div>
-            <strong>
-              {myGrant.role === 'chofer'
-                ? 'Sesión de Conductor (Uso Restringido):'
-                : 'Sesión de Supervisor Limitado:'}
-            </strong>{' '}
-            {myGrant.displayName} ({myGrant.email})
-          </div>
-          <div className="text-blue-800">
-            {myGrant.role === 'chofer'
-              ? 'Tus registros de pasajeros y Garita se envían en tiempo real al Dueño y al Creador. No tienes acceso a Control de Usuarios ni Configuración.'
-              : 'Solo el Dueño de tu empresa tiene acceso a Control de Accesos, Claves Maestras y Eliminación de Buses.'}
-          </div>
-        </div>
-      )}
-
-      {/* Software Offline Instalable (PC / Móvil) y Guía de Enlace KRONOS */}
-      <div className="rounded-2xl border border-zinc-800 bg-gradient-to-br from-[#12161f] via-[#171d29] to-[#0d1017] p-4 sm:p-5 space-y-4 text-white shadow-md overflow-hidden min-w-0">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0 flex-1">
-            <KronosLogoMark className="h-12 w-12 sm:h-14 sm:w-14 rounded-2xl border border-zinc-700 shadow-sm" />
             <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-2">
-                <h2 className="text-base font-bold text-white">
-                  App KRONOS Pantalla Completa y Descargable Offline (PC, Tablet y Celular)
-                </h2>
-                <span
-                  className={`rounded-md px-2 py-0.5 text-[10px] font-bold uppercase ${
-                    isInstalled ? 'bg-emerald-500 text-zinc-950' : 'bg-zinc-800 text-zinc-200 border border-zinc-700'
-                  }`}
-                >
-                  {isInstalled ? 'Software Instalado' : 'Modo Web / Instalable'}
-                </span>
-                <span
-                  className={`rounded-md px-2 py-0.5 text-[10px] font-bold uppercase ${
-                    isOnline ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30' : 'bg-amber-400/20 text-amber-300 border border-amber-400/30'
-                  }`}
-                >
-                  {isOnline ? 'En Línea' : 'Sin Internet (Offline)'}
-                </span>
+              <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
+                Nivel {tierLevel} de 3 ·{' '}
+                {tierLevel === 1
+                  ? 'Creador (Control Absoluto)'
+                  : tierLevel === 2
+                  ? 'Empresa (Gestión de Flota Propia)'
+                  : 'Conductor (Unidad Única Aislada)'}
               </div>
+              <h1 className="font-display text-lg sm:text-xl font-extrabold tracking-tight text-white">
+                Ajustes KRONOS
+              </h1>
               <p className="text-xs text-zinc-400 mt-0.5">
-                Instálalo como app nativa sin barra de Chrome: guarda registros, firmas y padrón localmente y sincroniza en tiempo real.
+                {tierLevel === 1
+                  ? 'Control total sobre flotas, empresas, conductores directos, paquetes de precios y webhooks.'
+                  : tierLevel === 2
+                  ? 'Implementa nuevos buses y administra tu flota propia sin visibilidad de otras empresas.'
+                  : `Acceso aislado exclusivamente para tu unidad ${activeBus.plate}. Sin visibilidad de otros buses.`}
               </p>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            {isInstallable && !isInstalled && (
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {isCreator && onOpenCreatorTab && (
               <button
                 type="button"
-                onClick={install}
-                className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-4 py-2 text-xs font-extrabold text-zinc-950 hover:bg-emerald-400 transition-colors"
+                onClick={onOpenCreatorTab}
+                className="min-h-[38px] inline-flex items-center gap-1.5 rounded-xl border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-xs font-bold text-zinc-100 hover:bg-zinc-800"
               >
-                <Download className="h-4 w-4" />
-                <span>Instalar App KRONOS</span>
+                <Building2 className="h-3.5 w-3.5 text-emerald-400" />
+                <span>Panel Creador</span>
+                <ArrowUpRight className="h-3.5 w-3.5 text-zinc-400" />
               </button>
             )}
-
-            <a
-              href={appOriginUrl || '/'}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl border border-zinc-700 bg-zinc-800/80 px-3.5 py-2 text-xs font-bold text-white hover:bg-zinc-700 transition-colors"
-            >
-              <Smartphone className="h-4 w-4 shrink-0 text-emerald-400" />
-              <span>Abrir Ventana de Instalación</span>
-            </a>
-
-            <a
-              href={`https://wa.me/?text=${encodeURIComponent(
-                `Instala KRONOS Conductores en tu celular (pantalla completa sin barra de Chrome):\n${choferShareUrl}\n\nAbre el link en Chrome o Safari, inicia sesión y coloca la clave de tu bus.`
-              )}`}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-emerald-500 transition-colors"
-            >
-              <MessageCircle className="h-4 w-4 shrink-0" />
-              <span>Enviar a Conductores</span>
-            </a>
-
-            <button
-              type="button"
-              onClick={handleCopyAppUrl}
-              className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl border border-zinc-700 bg-zinc-900 px-3 py-2 text-xs font-bold text-zinc-200 hover:bg-zinc-800 transition-colors"
-            >
-              {copiedAppUrl ? (
-                <Check className="h-4 w-4 text-emerald-400" />
-              ) : (
-                <Copy className="h-4 w-4" />
-              )}
-              <span>{copiedAppUrl ? 'Link Conductores Copiado' : 'Copiar Link Conductores'}</span>
-            </button>
+            <div className="rounded-xl border border-zinc-800 bg-zinc-900 px-3 py-1.5 text-right">
+              <div className="text-[10px] font-bold uppercase text-zinc-400">
+                {isCreator ? 'Flota Global' : isEmpresaOwner ? 'Tu Flota' : 'Unidad'}
+              </div>
+              <div className="font-mono text-sm font-extrabold tabular-nums text-white">
+                {displayedBuses.length} {displayedBuses.length === 1 ? 'bus' : 'buses'}
+              </div>
+            </div>
           </div>
         </div>
 
-        <div className="rounded-xl border border-zinc-800 bg-zinc-900/90 px-3.5 py-3 text-xs space-y-2.5 text-zinc-300">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="font-bold text-zinc-200">Enlace Exclusivo para tus Conductores:</span>
-            <div className="flex flex-wrap items-center gap-2">
-              <code className="break-all rounded bg-zinc-950 border border-zinc-800 px-2.5 py-1 font-mono text-[11px] font-bold text-emerald-400">
-                {choferShareUrl}
-              </code>
-              <button
-                type="button"
-                onClick={handleCopyAppUrl}
-                className="rounded border border-zinc-700 bg-zinc-800 px-2 py-1 text-[11px] font-bold text-zinc-200 hover:bg-zinc-700"
-              >
-                {copiedAppUrl ? 'Copiado' : 'Copiar'}
-              </button>
-            </div>
-          </div>
-          {isCreator && (
-            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-zinc-800/80 pt-2">
-              <span className="font-bold text-sky-200">Enlace para Empresarios Compradores:</span>
-              <div className="flex flex-wrap items-center gap-2">
-                <code className="break-all rounded bg-zinc-950 border border-zinc-800 px-2.5 py-1 font-mono text-[11px] font-bold text-sky-300">
-                  {empresaShareUrl}
-                </code>
-                <button
-                  type="button"
-                  onClick={handleCopyEmpresaUrl}
-                  className="rounded border border-zinc-700 bg-zinc-800 px-2 py-1 text-[11px] font-bold text-zinc-200 hover:bg-zinc-700"
-                >
-                  {copiedEmpresaUrl ? 'Copiado' : 'Copiar'}
-                </button>
-              </div>
-            </div>
-          )}
-          {isCreator && onPrivatePreview && (
-            <p className="text-[11px] font-semibold text-amber-200 bg-amber-500/15 border border-amber-500/30 rounded-lg px-2.5 py-1.5">
-              <strong>¿No les abre el enlace ni sale el ícono al instalar?</strong> En AI Studio entra a{' '}
-              <strong>Share → General access</strong> y cámbialo de <em>Restricted</em> a{' '}
-              <strong>Public: Anyone with the link can view</strong> (y activa <em>Default to fullscreen</em>),
-              o usa la pestaña <strong>Publish</strong> para obtener la URL directa <code className="font-mono">*.run.app</code>{' '}
-              que permite instalar en Celular, Tablet y PC sin barra de Chrome.
-            </p>
-          )}
-          {isCreator && (
-            <div className="rounded-lg border border-zinc-700/80 bg-zinc-950/70 px-3 py-2.5 text-[11px] text-zinc-300 space-y-1">
-              <div className="font-bold text-white">
-                Cambiar tu enlace de Render a <span className="font-mono text-emerald-400">kronos.onrender.com</span>:
-              </div>
-              <p>
-                Entra a tu Web Service en <strong>Render → Settings → Name</strong>, cámbialo a{' '}
-                <code className="font-mono text-emerald-300">kronos-flotas</code> (o <code className="font-mono text-emerald-300">kronos</code>) y guarda. Luego agrega ese nuevo dominio en{' '}
-                <strong>Firebase Authentication → Authorized domains</strong> y en <strong>Environment</strong> verifica tu <code className="font-mono text-emerald-300">GEMINI_API_KEY</code>.
-              </p>
-            </div>
-          )}
-          <p className="text-[11px] text-zinc-400">
-            Importante en celular: si abren el link desde WhatsApp, indícales tocar <strong>⋮ → Abrir en Chrome / Safari</strong> y luego <strong>Instalar aplicación</strong>.
-          </p>
-        </div>
-
-        {/* Control de Transferencia de Datos al estar en línea */}
-        <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <div className="text-xs font-extrabold text-slate-900 uppercase tracking-wide">
-                Transferencia de Datos al Estar en Línea
-              </div>
-              <p className="text-xs text-slate-600 mt-0.5">
-                {sheetConfig.autoSyncOnScan
-                  ? 'ACTIVADA: apenas recuperes internet, los registros offline se envían en tiempo real a la nube KRONOS.'
-                  : 'EN ESPERA (Solo Offline): todo se guarda en la memoria local hasta que actives la transferencia.'}
-              </p>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={() =>
-                  onUpdateSheetConfig({
-                    ...sheetConfig,
-                    autoSyncOnScan: !sheetConfig.autoSyncOnScan,
-                  })
-                }
-                className={`min-h-[40px] rounded-xl px-3.5 py-2 text-xs font-bold border transition-colors ${
-                  sheetConfig.autoSyncOnScan
-                    ? 'border-emerald-300 bg-emerald-50 text-emerald-900 hover:bg-emerald-100'
-                    : 'border-amber-300 bg-amber-50 text-amber-950 hover:bg-amber-100'
-                }`}
-              >
-                {sheetConfig.autoSyncOnScan
-                  ? 'Transferencia Auto: ACTIVADA'
-                  : 'Modo Solo Offline (Pausado)'}
-              </button>
-
-              <button
-                type="button"
-                disabled={transferringData}
-                onClick={async () => {
-                  setTransferringData(true);
-                  try {
-                    await onActivateOnlineTransfer();
-                  } finally {
-                    setTransferringData(false);
-                  }
-                }}
-                className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-4 py-2 text-xs font-bold text-white hover:bg-slate-800 disabled:opacity-50"
-              >
-                <RefreshCw className={`h-4 w-4 ${transferringData ? 'animate-spin' : ''}`} />
-                <span>
-                  {transferringData
-                    ? 'Transfiriendo...'
-                    : `Activar y Transferir Datos (${pendingSyncCount})`}
-                </span>
-              </button>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-3 gap-2 pt-1 text-center text-xs">
-            <div className="rounded-lg bg-slate-50 border border-slate-200 py-2 px-2">
-              <div className="text-[11px] text-slate-500">Pendientes de Subir</div>
-              <div
-                className={`text-base font-extrabold tabular-nums ${
-                  pendingSyncCount > 0 ? 'text-amber-700' : 'text-emerald-700'
-                }`}
-              >
-                {pendingSyncCount}
-              </div>
-            </div>
-            <div className="rounded-lg bg-slate-50 border border-slate-200 py-2 px-2">
-              <div className="text-[11px] text-slate-500">Registros en Software</div>
-              <div className="text-base font-extrabold tabular-nums text-slate-900">
-                {totalRecordsCount}
-              </div>
-            </div>
-            <div className="rounded-lg bg-slate-50 border border-slate-200 py-2 px-2">
-              <div className="text-[11px] text-slate-500">DNIs en Caché Offline</div>
-              <div className="text-base font-extrabold tabular-nums text-blue-800">
-                {cachedDniCount}
-              </div>
-            </div>
-          </div>
-
-          {/* Respaldo Portátil Offline (.kronos.json) */}
-          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
-            <div className="flex items-center gap-2 text-xs text-slate-600">
-              <FileJson className="h-4 w-4 text-slate-700 shrink-0" />
-              <span>
-                Respaldo portátil sin internet: guarda o carga tu base local entre PC y celulares.
+        {/* Matriz Compacta de Jerarquía (3 Niveles) */}
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
+          <div
+            className={`rounded-xl border px-3 py-2.5 ${
+              tierLevel === 1
+                ? 'border-emerald-500/60 bg-emerald-500/10 text-white'
+                : 'border-zinc-800 bg-zinc-900/70 text-zinc-400'
+            }`}
+          >
+            <div className="font-bold flex items-center justify-between gap-2">
+              <span>1. Creador</span>
+              <span className="font-mono text-[10px] uppercase">
+                {tierLevel === 1 ? 'Activo' : 'Total'}
               </span>
             </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={onExportOfflineBackup}
-                className="min-h-[36px] inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold text-slate-800 hover:bg-slate-50"
-              >
-                <HardDriveDownload className="h-3.5 w-3.5" />
-                <span>Guardar Base Offline (.json)</span>
-              </button>
-              <input
-                ref={backupInputRef}
-                type="file"
-                accept=".json,.kronos.json"
-                className="hidden"
-                onChange={async (e) => {
-                  const f = e.target.files?.[0];
-                  e.target.value = '';
-                  if (f) await onImportOfflineBackup(f);
-                }}
-              />
-              <button
-                type="button"
-                onClick={() => backupInputRef.current?.click()}
-                className="min-h-[36px] inline-flex items-center gap-1.5 rounded-lg border border-blue-300 bg-blue-50 px-3 py-1.5 text-xs font-bold text-blue-900 hover:bg-blue-100"
-              >
-                <Upload className="h-3.5 w-3.5" />
-                <span>Cargar Respaldo</span>
-              </button>
+            <div className="text-[11px] opacity-85 mt-0.5">
+              Control absoluto · Empresas · Paquetes · Webhooks
+            </div>
+          </div>
+
+          <div
+            className={`rounded-xl border px-3 py-2.5 ${
+              tierLevel === 2
+                ? 'border-emerald-500/60 bg-emerald-500/10 text-white'
+                : 'border-zinc-800 bg-zinc-900/70 text-zinc-400'
+            }`}
+          >
+            <div className="font-bold flex items-center justify-between gap-2">
+              <span>2. Empresa</span>
+              <span className="font-mono text-[10px] uppercase">
+                {tierLevel === 2 ? 'Activo' : 'Flota'}
+              </span>
+            </div>
+            <div className="text-[11px] opacity-85 mt-0.5">
+              Crea y edita solo buses propios + asigna conductores
+            </div>
+          </div>
+
+          <div
+            className={`rounded-xl border px-3 py-2.5 ${
+              tierLevel === 3
+                ? 'border-amber-400/60 bg-amber-400/10 text-white'
+                : 'border-zinc-800 bg-zinc-900/70 text-zinc-400'
+            }`}
+          >
+            <div className="font-bold flex items-center justify-between gap-2">
+              <span>3. Conductor</span>
+              <span className="font-mono text-[10px] uppercase">
+                {tierLevel === 3 ? 'Activo' : '1 Bus'}
+              </span>
+            </div>
+            <div className="text-[11px] opacity-85 mt-0.5">
+              Ve solo su unidad · Cero acceso a otros buses
             </div>
           </div>
         </div>
 
-        <p className="text-[11px] text-zinc-400">
-          {isInstalled
-            ? 'Ya estás usando KRONOS instalada en pantalla completa con caché local y sincronización en tiempo real.'
-            : isIOS
-            ? 'En iPhone: Safari → Compartir → "Agregar a inicio" para ver KRONOS sin barra de navegación.'
-            : 'En Android: Chrome → "Instalar aplicación" (crea ícono en escritorio y abre sin barra de Chrome). En PC: Chrome/Edge → "Instalar KRONOS".'}
-        </p>
-      </div>
-
-      {/* Sección 0: Gestión de Flota Multi-Bus */}
-      <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-slate-900 text-white">
-              <Bus className="h-5 w-5" />
-            </div>
-            <div>
-              <h2 className="text-base font-bold text-slate-900">Buses KRONOS de tu Flota</h2>
-              <p className="text-xs text-slate-500">
-                {canManageBuses
-                  ? 'Añade o quita buses de tu flota en cualquier momento; tus reportes salen en WhatsApp, PDF y Excel.'
-                  : 'Buses asignados a tu usuario.'}
-              </p>
-            </div>
-          </div>
-
-          {canCreateBus && (
-            <button
-              type="button"
-              onClick={onOpenNewBus}
-              className="min-h-[44px] inline-flex items-center gap-2 rounded-xl bg-blue-700 px-4 py-2 text-xs font-bold text-white hover:bg-blue-800 transition-colors"
-            >
-              <Plus className="h-4 w-4" />
-              <span>+ Nuevo Bus / Empresa</span>
-            </button>
-          )}
-        </div>
-
-        <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3">
-          {buses.map((bus) => {
-            const isActive = bus.id === activeBus.id;
-            const userCanEditThisBus = canEditBus
-              ? canEditBus(bus)
-              : canManageBuses || (isSingleBusScoped && unlockedPinLevel === 'chofer' && isActive);
-            return (
-              <div
-                key={bus.id}
-                className={`rounded-2xl border p-4 flex flex-col justify-between gap-3 transition-all ${
-                  isActive
-                    ? 'border-blue-700 bg-blue-50/40 shadow-xs'
-                    : 'border-slate-200 bg-slate-50/40'
-                }`}
-              >
-                <div className="space-y-1.5">
-                  <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <div className="font-mono text-sm font-extrabold text-slate-950">
-                        {bus.plate}
-                      </div>
-                      <div className="text-xs font-bold text-blue-800">{bus.clientCompany}</div>
-                    </div>
-                    {isActive && (
-                      <span className="rounded-md bg-blue-700 px-2 py-0.5 text-[10px] font-bold text-white">
-                        ACTIVO
-                      </span>
-                    )}
-                  </div>
-
-                  <p className="text-xs text-slate-600">
-                    Conductor: <strong>{bus.driverName}</strong> · Turno {bus.shift}
-                  </p>
-                  <p className="text-xs text-slate-600">
-                    Ruta: <strong>{bus.route}</strong>
-                  </p>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-1.5 border-t border-slate-200/80 pt-3">
-                  {!isActive && !(isSingleBusScoped && unlockedPinLevel === 'chofer') && (
-                    <button
-                      type="button"
-                      onClick={() => onSelectBus(bus.id)}
-                      className="min-h-[38px] flex-1 rounded-lg bg-slate-900 px-2.5 py-1 text-xs font-bold text-white hover:bg-slate-800"
-                    >
-                      Usar Bus
-                    </button>
-                  )}
-
-                  {userCanEditThisBus && (
-                    <button
-                      type="button"
-                      onClick={() => onOpenEditBus(bus)}
-                      className="min-h-[38px] inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-100"
-                      title={canManageBuses ? 'Editar Bus' : 'Editar este bus'}
-                    >
-                      <Edit3 className="h-3.5 w-3.5" />
-                    </button>
-                  )}
-
-                  {isCreatorOrOwner && (
-                    <button
-                      type="button"
-                      onClick={() => onDeleteBus(bus)}
-                      className={`min-h-[38px] inline-flex items-center justify-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-semibold transition-colors ${
-                        buses.length > 1
-                          ? 'border-red-200 bg-red-50 text-red-700 hover:bg-red-100'
-                          : 'border-slate-200 bg-slate-100 text-slate-400 cursor-not-allowed'
-                      }`}
-                      title={
-                        buses.length > 1
-                          ? 'Eliminar Bus de la flota'
-                          : 'Debe quedar al menos 1 bus activo; crea otro bus si deseas quitar este'
-                      }
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                      <span>Quitar</span>
-                    </button>
-                  )}
-                </div>
-              </div>
-            );
-          })}
+        {/* Navegador de Secciones de Ajustes */}
+        <div className="grid grid-cols-3 gap-1.5 rounded-xl border border-zinc-800 bg-zinc-900 p-1">
+          <button
+            type="button"
+            onClick={() => setSection('flota')}
+            className={`min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-lg px-2 py-2 text-xs font-extrabold transition-colors ${
+              section === 'flota'
+                ? 'bg-white text-zinc-950'
+                : 'text-zinc-300 hover:bg-zinc-800 hover:text-white'
+            }`}
+          >
+            <Layers className="h-4 w-4 shrink-0" />
+            <span className="truncate">Flota y Accesos</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setSection('paquetes')}
+            className={`min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-lg px-2 py-2 text-xs font-extrabold transition-colors ${
+              section === 'paquetes'
+                ? 'bg-emerald-500 text-zinc-950'
+                : 'text-zinc-300 hover:bg-zinc-800 hover:text-white'
+            }`}
+          >
+            <Package className="h-4 w-4 shrink-0" />
+            <span className="truncate">Paquetes y Tarifas</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setSection('sistema')}
+            className={`min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-lg px-2 py-2 text-xs font-extrabold transition-colors ${
+              section === 'sistema'
+                ? 'bg-amber-400 text-zinc-950'
+                : 'text-zinc-300 hover:bg-zinc-800 hover:text-white'
+            }`}
+          >
+            <Webhook className="h-4 w-4 shrink-0" />
+            <span className="truncate">
+              {isCreator ? 'Automatización' : 'Nube y App'}
+            </span>
+          </button>
         </div>
       </div>
 
-      {/* Sección 1: Cuenta Google y Nube en Tiempo Real */}
-      <div className="grid grid-cols-1 gap-5 lg:grid-cols-12 min-w-0">
-        <div className="lg:col-span-7 rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 space-y-4 overflow-hidden min-w-0">
-          <div className="flex items-start justify-between gap-3">
-            <div className="flex items-center gap-3">
-              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-600 text-white">
-                <ShieldCheck className="h-5 w-5" />
+      {/* ============================================================
+          SECCIÓN 1: FLOTA, JERARQUÍA Y ACCESOS
+         ============================================================ */}
+      {section === 'flota' && (
+        <div className="space-y-4">
+          {/* Gestión de Flota según Jerarquía */}
+          <div className="rounded-2xl border border-zinc-200 bg-white p-4 sm:p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-zinc-900 text-white">
+                  <Bus className="h-5 w-5" />
+                </div>
+                <div className="min-w-0">
+                  <h2 className="text-sm sm:text-base font-extrabold text-zinc-950">
+                    {effectiveDriverScoped
+                      ? 'Mi Unidad Asignada'
+                      : isEmpresaOwner
+                      ? `Flota Propia de Empresa (${buses.length})`
+                      : `Todas las Flotas KRONOS (${buses.length})`}
+                  </h2>
+                  <p className="text-xs text-zinc-600">
+                    {effectiveDriverScoped
+                      ? 'Solo tienes acceso a este bus. No puedes ver ni agregar otras unidades.'
+                      : isEmpresaOwner
+                      ? `Implementa y edita buses de tu flota. Cupo incluido: ${myBillingSummary.includedBuses} buses · Bus extra: S/ ${myBillingSummary.extraBusFeePen.toFixed(2)}/mes.`
+                      : 'Vista global del Creador: filtra y administra buses de cualquier empresa o conductor directo.'}
+                  </p>
+                </div>
               </div>
-              <div>
-                <h2 className="text-base font-bold text-slate-900">
-                  Cuenta Google KRONOS ({activeBus.plate} · Nube en Tiempo Real)
-                </h2>
-                <p className="text-xs text-slate-500">
-                  Conecta tu cuenta Google para enviar escaneos y hojas de Garita en tiempo real.
-                </p>
-              </div>
+
+              {canCreateBus && !effectiveDriverScoped && (
+                <button
+                  type="button"
+                  onClick={onOpenNewBus}
+                  className="min-h-[42px] inline-flex items-center gap-1.5 rounded-xl bg-zinc-900 px-4 py-2 text-xs font-extrabold text-white hover:bg-zinc-800 whitespace-nowrap"
+                >
+                  <Plus className="h-4 w-4" />
+                  <span>{isEmpresaOwner ? 'Implementar Nuevo Bus' : 'Nuevo Bus'}</span>
+                </button>
+              )}
             </div>
-          </div>
 
-          {!user ? (
-            <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-3">
-              <p className="text-xs leading-relaxed text-slate-600">
-                Conecta tu cuenta Google para sincronizar tus escaneos y registros en tiempo real.
-              </p>
-
-              {/* Botón oficial Sign in with Google */}
-              <button
-                type="button"
-                onClick={handleSignIn}
-                disabled={loggingIn}
-                className="gsi-material-button inline-flex items-center gap-3 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-800 shadow-xs hover:bg-slate-50 transition-colors disabled:opacity-60"
-              >
-                <span className="h-5 w-5 shrink-0">
-                  <svg viewBox="0 0 48 48" className="h-5 w-5 block">
-                    <path
-                      fill="#EA4335"
-                      d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"
-                    />
-                    <path
-                      fill="#4285F4"
-                      d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"
-                    />
-                    <path
-                      fill="#FBBC05"
-                      d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"
-                    />
-                    <path
-                      fill="#34A853"
-                      d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"
-                    />
-                  </svg>
-                </span>
-                <span>{loggingIn ? 'Conectando...' : 'Sign in with Google'}</span>
-              </button>
-
-              {authError && <p className="text-xs font-semibold text-red-600">{authError}</p>}
-            </div>
-          ) : (
-            <div className="space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3">
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <CheckCircle2 className="h-5 w-5 shrink-0 text-emerald-600" />
-                  <div className="min-w-0">
-                    <p className="truncate text-sm font-bold text-emerald-950">
-                      {user.displayName || user.email}
-                    </p>
-                    <p className="truncate text-xs text-emerald-800">
-                      {isAdmin
-                        ? 'Dueño / Creador · Conectado en Nube'
-                        : 'Conectado en Tiempo Real a KRONOS'}
-                    </p>
-                  </div>
+            {isEmpresaOwner && (
+              <div className="rounded-xl border border-zinc-200 bg-zinc-50 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-700">
+                <div>
+                  Plan activo: <strong className="text-zinc-950">{myBillingSummary.packageName}</strong>
+                  {' · '}
+                  Unidades:{' '}
+                  <strong className="font-mono tabular-nums text-zinc-950">
+                    {myBillingSummary.activeBuses}/{myBillingSummary.includedBuses}
+                  </strong>
+                  {myBillingSummary.extraBuses > 0 && (
+                    <span className="text-amber-800 font-semibold">
+                      {' '}· +{myBillingSummary.extraBuses} adicional(es) (+S/{' '}
+                      {myBillingSummary.extraTotalPen.toFixed(2)})
+                    </span>
+                  )}
                 </div>
                 <button
                   type="button"
-                  onClick={onGoogleSignOut}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-300 bg-white px-3 py-1.5 text-xs font-semibold text-emerald-900 hover:bg-emerald-100"
+                  onClick={() => setSection('paquetes')}
+                  className="font-bold text-emerald-700 hover:text-emerald-900 underline underline-offset-2"
                 >
-                  <LogOut className="h-3.5 w-3.5" />
-                  <span>Cerrar sesión</span>
+                  Ver desglose S/ {myBillingSummary.totalMonthlyPen.toFixed(2)}/mes
                 </button>
               </div>
-
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 p-3">
-                <div className="text-xs text-slate-600">
-                  Sincronización en nube para <strong>{activeBus.plate}</strong>
-                </div>
-                <button
-                  type="button"
-                  onClick={onActivateOnlineTransfer}
-                  disabled={pendingSyncCount === 0}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
-                >
-                  <CloudUpload className="h-3.5 w-3.5" />
-                  <span>Subir Pendientes ({pendingSyncCount})</span>
-                </button>
-              </div>
-
-              <label className="flex items-center gap-2.5 text-xs font-medium text-slate-700 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={sheetConfig.autoSyncOnScan}
-                  onChange={(e) =>
-                    onUpdateSheetConfig({...sheetConfig, autoSyncOnScan: e.target.checked})
-                  }
-                  className="h-4 w-4 rounded border-slate-300 text-blue-700"
-                />
-                <span>
-                  Sincronizar automáticamente cada escaneo nuevo en la nube KRONOS
-                </span>
-              </label>
-            </div>
-          )}
-        </div>
-
-        {/* Sección 2: Roles y Claves Diferenciadas */}
-        <div className="lg:col-span-5 space-y-5">
-          <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-3">
-            <div className="flex items-center gap-2.5">
-              <Users className="h-5 w-5 text-blue-700" />
-              <h3 className="text-sm font-bold text-slate-900">Rol Activo en este Dispositivo</h3>
-            </div>
-            <div className="grid grid-cols-3 gap-2">
-              {(
-                [
-                  {id: 'chofer', label: 'Conductor', sub: 'Solo su bus'},
-                  {id: 'supervisor', label: 'Supervisor', sub: 'Admin limitado'},
-                  {id: 'duena', label: 'Dueño / Creador', sub: 'Acceso 100%'},
-                ] as const
-              ).map((r) => (
-                <button
-                  key={r.id}
-                  type="button"
-                  disabled={!canSwitchRole}
-                  onClick={() => handleSelectRoleClick(r.id)}
-                  className={`min-h-[48px] rounded-xl border px-2 py-1.5 text-center transition-colors disabled:opacity-60 ${
-                    role === r.id
-                      ? 'border-blue-700 bg-blue-700 text-white'
-                      : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
-                  }`}
-                >
-                  <div className="text-xs font-bold leading-tight">{r.label}</div>
-                  <div className="text-[10px] opacity-80">{r.sub}</div>
-                </button>
-              ))}
-            </div>
-
-            {pendingRoleTarget && (
-              <form
-                onSubmit={handleVerifyRoleUnlock}
-                className="rounded-xl border border-amber-300 bg-amber-50 p-3 space-y-2"
-              >
-                <p className="text-xs font-bold text-amber-950">
-                  Ingresa Clave Maestra para activar{' '}
-                  {pendingRoleTarget === 'supervisor' ? 'Supervisor' : 'Dueño / Creador'} (defecto 2026):
-                </p>
-                <div className="flex gap-2">
-                  <input
-                    type="password"
-                    autoFocus
-                    value={roleUnlockPin}
-                    onChange={(e) => setRoleUnlockPin(e.target.value)}
-                    placeholder="Clave maestra..."
-                    className="min-h-[38px] flex-1 rounded-lg border border-amber-300 bg-white px-3 font-mono text-xs focus:border-blue-600 focus:outline-none"
-                  />
-                  <button
-                    type="submit"
-                    disabled={verifyingRolePin || !roleUnlockPin.trim()}
-                    className="min-h-[38px] rounded-lg bg-slate-900 px-3 text-xs font-bold text-white hover:bg-slate-800 disabled:opacity-50"
-                  >
-                    {verifyingRolePin ? '...' : 'Activar'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setPendingRoleTarget(null)}
-                    className="min-h-[38px] rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-600"
-                  >
-                    Cancelar
-                  </button>
-                </div>
-                {roleUnlockErr && (
-                  <p className="text-[11px] font-semibold text-red-600">{roleUnlockErr}</p>
-                )}
-              </form>
             )}
 
-            <p className="text-xs text-slate-500">
-              {!canSwitchRole
-                ? 'Tu nivel y permisos fueron fijados por el Creador o el Dueño.'
-                : role === 'chofer'
-                ? `Conductor (Solo Bus ${activeBus.plate}): puede escanear, editar su bus (con Clave Conductor 1234) e imprimir Garita PDF únicamente de este bus.`
-                : role === 'supervisor'
-                ? 'Supervisor (Admin Limitado): administra operaciones diarias y padrón; Claves Maestras y Control de Accesos quedan reservados al Dueño.'
-                : isCreator
-                ? 'Creador (100% Acceso Total): control exclusivo de Empresas, Automatización, Accesos, Flota completa y Claves Maestras.'
-                : 'Dueño de Flota (Acceso Total): control completo de tus buses, reportes en WhatsApp, PDF y Excel en tiempo real, conductores y claves.'}
-            </p>
-          </div>
-
-          {isCreatorOrOwner && (
-            <form
-              onSubmit={handleUpdatePin}
-              className="rounded-2xl border border-slate-200 bg-white p-5 space-y-3"
-            >
-              <div className="flex items-center gap-2.5">
-                <KeyRound className="h-5 w-5 text-slate-900" />
-                <div>
-                  <h3 className="text-sm font-bold text-slate-900">
-                    Claves de Admin y Conductores
-                  </h3>
-                  <p className="text-[11px] text-slate-500">
-                    Dueña/Supervisor (defecto <span className="font-mono font-bold">2026</span>) =
-                    Todo · Conductor (defecto <span className="font-mono font-bold">1234</span>) = Solo
-                    su bus
-                  </p>
-                </div>
-              </div>
-
-              <select
-                value={pinTarget}
-                onChange={(e) => {
-                  setPinTarget(e.target.value as 'admin' | 'chofer' | 'bus');
-                  setPinMsg(null);
-                }}
-                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-900 focus:border-blue-600 focus:outline-none"
-              >
-                <option value="admin">Clave Maestra: Dueña y Supervisor (Acceso a Todo)</option>
-                <option value="chofer">Clave General de Conductores (Solo su Bus)</option>
-                <option value="bus">Clave Exclusiva para un Bus Específico (Opcional)</option>
-              </select>
-
-              {pinTarget === 'bus' && (
+            {isCreator && buses.length > 1 && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <select
-                  value={targetBusId}
-                  onChange={(e) => setTargetBusId(e.target.value)}
-                  className="w-full rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-900 focus:border-blue-600 focus:outline-none"
+                  value={fleetFilterOwner}
+                  onChange={(e) => setFleetFilterOwner(e.target.value)}
+                  className="min-h-[40px] rounded-xl border border-zinc-300 bg-white px-3 text-xs font-semibold text-zinc-900 focus:border-zinc-900 focus:outline-none"
                 >
-                  {buses.map((b) => (
-                    <option key={b.id} value={b.id}>
-                      {b.plate} · {b.clientCompany}{' '}
-                      {configuredBusPinIds.includes(b.id) ? '(Clave propia activa)' : '(Usa clave general)'}
+                  <option value="ALL">Todas las empresas y conductores ({buses.length} buses)</option>
+                  {creatorFleetFilters.map((f) => (
+                    <option key={f.id} value={f.id}>
+                      {f.label}
                     </option>
                   ))}
                 </select>
-              )}
-
-              <div className="grid grid-cols-2 gap-2">
                 <input
-                  type="password"
-                  placeholder="Clave Maestra actual"
-                  value={currentPin}
-                  onChange={(e) => setCurrentPin(e.target.value)}
-                  className="rounded-xl border border-slate-300 px-3 py-2 text-xs font-mono focus:border-blue-600 focus:outline-none"
-                />
-                <input
-                  type="password"
-                  placeholder={
-                    pinTarget === 'bus' ? 'Nueva clave (o vacío=general)' : 'Nueva clave (mín. 4)'
-                  }
-                  value={newPin}
-                  onChange={(e) => setNewPin(e.target.value)}
-                  className="rounded-xl border border-slate-300 px-3 py-2 text-xs font-mono focus:border-blue-600 focus:outline-none"
+                  type="search"
+                  value={fleetSearch}
+                  onChange={(e) => setFleetSearch(e.target.value)}
+                  placeholder="Buscar por placa, empresa, ruta o conductor..."
+                  className="min-h-[40px] rounded-xl border border-zinc-300 bg-white px-3 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none"
                 />
               </div>
-              <button
-                type="submit"
-                disabled={!currentPin || (pinTarget !== 'bus' && newPin.length < 4)}
-                className="min-h-[40px] w-full rounded-xl bg-slate-900 px-4 text-xs font-bold text-white hover:bg-slate-800 disabled:opacity-50"
-              >
-                {pinTarget === 'admin'
-                  ? 'Actualizar Clave Dueña / Supervisor'
-                  : pinTarget === 'chofer'
-                  ? 'Actualizar Clave General Conductor'
-                  : 'Guardar Clave de este Bus'}
-              </button>
-              {pinMsg && (
-                <p
-                  className={`text-xs font-semibold ${
-                    pinMsg.ok ? 'text-emerald-700' : 'text-red-600'
-                  }`}
-                >
-                  {pinMsg.text}
-                </p>
-              )}
-            </form>
-          )}
-        </div>
-      </div>
+            )}
 
-      {/* Sección 3: Estado de Caché y Nube en Tiempo Real */}
-      {isCreator ? (
-        <div className="rounded-2xl border border-slate-200 bg-white p-6 space-y-5">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
-            <div className="flex items-center gap-3">
-              <ShieldCheck className="h-6 w-6 text-blue-700" />
-              <div>
-                <h2 className="text-base font-bold text-slate-900">
-                  Estado de KRONOS: Nube en Tiempo Real y Token de ApisPeru (Solo Creador)
-                </h2>
-                <p className="text-xs text-slate-500">
-                  Estado de Caché Local:{' '}
-                  <strong className="tabular-nums text-slate-900">{cachedDniCount}</strong> DNIs
-                  guardados sin volver a gastar tokens
-                  {' · '}
-                  ApisPeru en Servidor:{' '}
-                  <strong className={apisperuConfigured ? 'text-emerald-700' : 'text-amber-700'}>
-                    {apisperuConfigured === null
-                      ? 'Verificando...'
-                      : apisperuConfigured
-                      ? 'Token Configurado'
-                      : 'Pendiente en Secrets / .env'}
-                  </strong>
-                </p>
-              </div>
+            <div className="divide-y divide-zinc-200 rounded-xl border border-zinc-200 bg-white overflow-hidden">
+              {displayedBuses.length === 0 ? (
+                <div className="p-6 text-center text-xs text-zinc-500">
+                  No se encontraron unidades con el filtro actual.
+                </div>
+              ) : (
+                displayedBuses.map((bus) => {
+                  const isActive = bus.id === activeBus.id;
+                  const userCanEditThisBus = canEditBus
+                    ? canEditBus(bus)
+                    : canManageBuses || (effectiveDriverScoped && isActive);
+                  return (
+                    <div
+                      key={bus.id}
+                      className={`p-3.5 flex flex-wrap items-center justify-between gap-3 ${
+                        isActive ? 'bg-zinc-50' : ''
+                      }`}
+                    >
+                      <div className="min-w-0 flex-1 space-y-0.5">
+                        <div className="flex flex-wrap items-center gap-2 text-xs">
+                          <span className="font-mono font-extrabold text-zinc-950">
+                            {bus.plate}
+                          </span>
+                          <span className="text-zinc-400">·</span>
+                          <span className="font-bold text-zinc-900 truncate">
+                            {bus.clientCompany}
+                          </span>
+                          {isActive && (
+                            <span className="text-[11px] font-extrabold text-emerald-700">
+                              · ACTIVO
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-xs text-zinc-600 truncate">
+                          Conductor: <strong className="text-zinc-900">{bus.driverName}</strong> ·
+                          Ruta: {bus.route} · Turno {bus.shift}
+                          {isCreator && (bus.companyOwnerEmail || bus.driverEmail)
+                            ? ` · ${bus.companyOwnerEmail || bus.driverEmail}`
+                            : ''}
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                        {!isActive && !effectiveDriverScoped && (
+                          <button
+                            type="button"
+                            onClick={() => onSelectBus(bus.id)}
+                            className="min-h-[36px] rounded-xl bg-zinc-900 px-3 py-1.5 text-xs font-bold text-white hover:bg-zinc-800"
+                          >
+                            Usar Bus
+                          </button>
+                        )}
+                        {userCanEditThisBus && (
+                          <button
+                            type="button"
+                            onClick={() => onOpenEditBus(bus)}
+                            className="min-h-[36px] inline-flex items-center gap-1 rounded-xl border border-zinc-300 bg-white px-3 py-1.5 text-xs font-bold text-zinc-800 hover:bg-zinc-100"
+                          >
+                            <Edit3 className="h-3.5 w-3.5" />
+                            <span>Editar</span>
+                          </button>
+                        )}
+                        {isCreatorOrOwner && !effectiveDriverScoped && buses.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={() => onDeleteBus(bus)}
+                            className="min-h-[36px] inline-flex items-center gap-1 rounded-xl border border-red-200 bg-red-50 px-2.5 py-1.5 text-xs font-bold text-red-700 hover:bg-red-100"
+                            title="Quitar bus de la flota"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                            <span>Quitar</span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })
+              )}
             </div>
-
-            <form onSubmit={handleTestApisPeru} className="flex flex-wrap items-center gap-2">
-              <input
-                type="text"
-                inputMode="numeric"
-                maxLength={8}
-                value={testDni}
-                onChange={(e) => setTestDni(e.target.value.replace(/\D/g, ''))}
-                placeholder="DNI de prueba (8 dígitos)"
-                className="min-h-[40px] w-44 rounded-xl border border-slate-300 px-3 font-mono text-xs focus:border-blue-600 focus:outline-none"
-              />
-              <button
-                type="submit"
-                disabled={testingApi || testDni.length !== 8}
-                className="min-h-[40px] rounded-xl bg-blue-700 px-3.5 text-xs font-bold text-white hover:bg-blue-800 disabled:opacity-50"
-              >
-                {testingApi ? 'Probando...' : 'Probar ApisPeru'}
-              </button>
-            </form>
           </div>
 
-          {testResult && (
+          {/* Control de Conductores y Accesos (Solo Creador o Empresa) */}
+          {(isCreator || isEmpresaOwner) && (
+            <AccessControlSection
+              grants={accessGrants}
+              driverInvites={driverInvites}
+              buses={buses}
+              adminEmail={adminEmail}
+              isCreator={isCreator}
+              activeCompany={activeCompany}
+              sharedAppUrl={appOriginUrl}
+              customPublicUrl={platformSettings.publicAppUrl}
+              ownerDesignation={ownerDesignation}
+              onSaveOwnerDesignation={onSaveOwnerDesignation}
+              onClearOwnerDesignation={onClearOwnerDesignation}
+              onSaveGrant={onSaveGrant}
+              onDeleteGrant={onDeleteGrant}
+              onCreateDriverInvite={onCreateDriverInvite}
+              onDeleteDriverInvite={onDeleteDriverInvite}
+            />
+          )}
+
+          {/* Sesión Activa y Claves Operativas */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
             <div
-              className={`rounded-xl border px-4 py-3 text-xs font-semibold ${
-                testResult.ok
-                  ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
-                  : 'border-red-200 bg-red-50 text-red-900'
-              }`}
+              className={`${
+                isCreatorOrOwner ? 'lg:col-span-6' : 'lg:col-span-12'
+              } rounded-2xl border border-zinc-200 bg-white p-4 sm:p-5 space-y-3`}
             >
-              {testResult.text}
-            </div>
-          )}
+              <div className="flex items-center gap-2.5">
+                <ShieldCheck className="h-5 w-5 text-emerald-600 shrink-0" />
+                <div>
+                  <h3 className="text-sm font-extrabold text-zinc-950">Sesión en la Nube</h3>
+                  <p className="text-xs text-zinc-600">
+                    Cuenta vinculada para sincronizar escaneos y reportes en tiempo real.
+                  </p>
+                </div>
+              </div>
 
-          <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
-            <div className="space-y-2.5 text-xs leading-relaxed text-slate-700">
-              <h3 className="text-sm font-bold text-slate-900">
-                1. Token de ApisPeru (Cero gasto repetido)
-              </h3>
-              <p>
-                El token vive seguro en el servidor (
-                <code className="font-mono bg-slate-100 px-1 rounded">APISPERU_TOKEN</code>) y nunca
-                se expone en el teléfono de los conductores:
-              </p>
-              <ol className="list-decimal pl-5 space-y-1.5">
-                <li>
-                  Cuando se escanea un DNI por primera vez, el servidor consulta ApisPeru una única
-                  vez y guarda el resultado en{' '}
-                  <code className="font-mono bg-slate-100 px-1 rounded">data/dni-cache.json</code> y
-                  en la memoria offline del celular.
-                </li>
-                <li>
-                  Los días siguientes y en cualquier bus, el sistema consulta primero la caché usando{' '}
-                  <strong>0 tokens</strong>.
-                </li>
-              </ol>
+              {!user ? (
+                <button
+                  type="button"
+                  onClick={handleSignIn}
+                  disabled={loggingIn}
+                  className="min-h-[42px] inline-flex items-center gap-2 rounded-xl border border-zinc-300 bg-white px-4 py-2 text-xs font-bold text-zinc-800 hover:bg-zinc-50"
+                >
+                  <span>{loggingIn ? 'Conectando...' : 'Iniciar Sesión con Google'}</span>
+                </button>
+              ) : (
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-zinc-200 bg-zinc-50 px-3.5 py-3">
+                  <div className="min-w-0">
+                    <div className="text-sm font-bold text-zinc-950 truncate">
+                      {user.displayName || user.email}
+                    </div>
+                    <div className="font-mono text-xs text-zinc-600 truncate">
+                      {user.email} ·{' '}
+                      {isCreator ? 'Creador' : isEmpresaOwner ? 'Empresa' : 'Conductor'}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={onGoogleSignOut}
+                    className="min-h-[38px] inline-flex items-center gap-1.5 rounded-xl border border-zinc-300 bg-white px-3 py-1.5 text-xs font-bold text-zinc-800 hover:bg-zinc-100"
+                  >
+                    <LogOut className="h-3.5 w-3.5" />
+                    <span>Cerrar Sesión</span>
+                  </button>
+                </div>
+              )}
+              {authError && <p className="text-xs font-semibold text-red-600">{authError}</p>}
+
+              {myGrant && !isCreator && !isEmpresaOwner && (
+                <div className="rounded-xl border border-zinc-200 bg-zinc-50 px-3.5 py-2.5 text-xs text-zinc-700">
+                  <Lock className="inline h-3.5 w-3.5 mr-1 text-zinc-500" />
+                  Unidad vinculada por tu empresa:{' '}
+                  <strong className="font-mono text-zinc-950">{activeBus.plate}</strong>
+                </div>
+              )}
             </div>
 
-            <div className="space-y-2.5 text-xs leading-relaxed text-slate-700">
-              <h3 className="text-sm font-bold text-slate-900">
-                2. Historial Multi-Empresa y Nube en Tiempo Real
-              </h3>
-              <p>
-                Cada empresa mantiene su flota y sus reportes diarios aislados en KRONOS Cloud, con
-                exportación directa en WhatsApp, Hoja de Garita PDF, Excel y respaldo histórico
-                incluso de buses eliminados.
-              </p>
-            </div>
+            {isCreatorOrOwner && (
+              <div className="lg:col-span-6 rounded-2xl border border-zinc-200 bg-white p-4 sm:p-5 space-y-3">
+                <div className="flex items-center gap-2.5">
+                  <KeyRound className="h-5 w-5 text-zinc-900 shrink-0" />
+                  <div>
+                    <h3 className="text-sm font-extrabold text-zinc-950">
+                      {isCreator ? 'Modo de Vista y Claves PIN' : 'Claves PIN de Flota'}
+                    </h3>
+                    <p className="text-xs text-zinc-600">
+                      Dueño/Supervisor (defecto <span className="font-mono font-bold">2026</span>) ·
+                      Conductor (defecto <span className="font-mono font-bold">1234</span>)
+                    </p>
+                  </div>
+                </div>
+
+                {canSwitchRole && (
+                  <div className="grid grid-cols-3 gap-2">
+                    {(
+                      [
+                        {id: 'chofer', label: 'Conductor', sub: '1 bus'},
+                        {id: 'supervisor', label: 'Supervisor', sub: 'Operativo'},
+                        {id: 'duena', label: 'Creador', sub: 'Total'},
+                      ] as const
+                    ).map((r) => (
+                      <button
+                        key={r.id}
+                        type="button"
+                        onClick={() => handleSelectRoleClick(r.id)}
+                        className={`min-h-[44px] rounded-xl border px-2 py-1.5 text-center transition-colors ${
+                          role === r.id
+                            ? 'border-zinc-900 bg-zinc-900 text-white'
+                            : 'border-zinc-200 bg-zinc-50 text-zinc-700 hover:bg-zinc-100'
+                        }`}
+                      >
+                        <div className="text-xs font-bold leading-tight">{r.label}</div>
+                        <div className="text-[10px] opacity-80">{r.sub}</div>
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                {pendingRoleTarget && (
+                  <form
+                    onSubmit={handleVerifyRoleUnlock}
+                    className="rounded-xl border border-amber-300 bg-amber-50 p-3 space-y-2"
+                  >
+                    <p className="text-xs font-bold text-amber-950">
+                      Ingresa Clave Maestra para activar vista {pendingRoleTarget}:
+                    </p>
+                    <div className="flex gap-2">
+                      <input
+                        type="password"
+                        value={roleUnlockPin}
+                        onChange={(e) => setRoleUnlockPin(e.target.value)}
+                        placeholder="Clave maestra"
+                        className="min-h-[36px] flex-1 rounded-lg border border-amber-300 bg-white px-3 font-mono text-xs"
+                      />
+                      <button
+                        type="submit"
+                        disabled={verifyingRolePin || !roleUnlockPin.trim()}
+                        className="min-h-[36px] rounded-lg bg-zinc-900 px-3 text-xs font-bold text-white"
+                      >
+                        {verifyingRolePin ? '...' : 'Activar'}
+                      </button>
+                    </div>
+                    {roleUnlockErr && (
+                      <p className="text-[11px] font-semibold text-red-600">{roleUnlockErr}</p>
+                    )}
+                  </form>
+                )}
+
+                <form onSubmit={handleUpdatePin} className="space-y-2.5 pt-1 border-t border-zinc-100">
+                  <select
+                    value={pinTarget}
+                    onChange={(e) => {
+                      setPinTarget(e.target.value as 'admin' | 'chofer' | 'bus');
+                      setPinMsg(null);
+                    }}
+                    className="w-full min-h-[38px] rounded-xl border border-zinc-300 bg-white px-3 text-xs font-bold text-zinc-900"
+                  >
+                    <option value="admin">Clave Maestra (Administración)</option>
+                    <option value="chofer">Clave General de Conductores</option>
+                    <option value="bus">Clave Exclusiva para un Bus</option>
+                  </select>
+
+                  {pinTarget === 'bus' && (
+                    <select
+                      value={targetBusId}
+                      onChange={(e) => setTargetBusId(e.target.value)}
+                      className="w-full min-h-[38px] rounded-xl border border-zinc-300 bg-zinc-50 px-3 text-xs font-semibold text-zinc-900"
+                    >
+                      {buses.map((b) => (
+                        <option key={b.id} value={b.id}>
+                          {b.plate} · {b.clientCompany}{' '}
+                          {configuredBusPinIds.includes(b.id) ? '(Propia)' : '(General)'}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <input
+                      type="password"
+                      placeholder="Clave actual"
+                      value={currentPin}
+                      onChange={(e) => setCurrentPin(e.target.value)}
+                      className="min-h-[38px] rounded-xl border border-zinc-300 px-3 font-mono text-xs"
+                    />
+                    <input
+                      type="password"
+                      placeholder={pinTarget === 'bus' ? 'Nueva (o vacío)' : 'Nueva (mín. 4)'}
+                      value={newPin}
+                      onChange={(e) => setNewPin(e.target.value)}
+                      className="min-h-[38px] rounded-xl border border-zinc-300 px-3 font-mono text-xs"
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={!currentPin || (pinTarget !== 'bus' && newPin.length < 4)}
+                    className="min-h-[38px] w-full rounded-xl bg-zinc-900 px-4 text-xs font-bold text-white hover:bg-zinc-800 disabled:opacity-50"
+                  >
+                    Guardar Clave PIN
+                  </button>
+                  {pinMsg && (
+                    <p className={`text-xs font-semibold ${pinMsg.ok ? 'text-emerald-700' : 'text-red-600'}`}>
+                      {pinMsg.text}
+                    </p>
+                  )}
+                </form>
+              </div>
+            )}
           </div>
-        </div>
-      ) : (
-        <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-2">
-          <div className="flex items-center gap-2.5">
-            <ShieldCheck className="h-5 w-5 text-emerald-700" />
-            <h2 className="text-sm font-bold text-slate-900">
-              Validación RENIEC y Reportes en Tiempo Real (WhatsApp, PDF y Excel)
-            </h2>
-          </div>
-          <p className="text-xs text-slate-600 leading-relaxed">
-            Caché offline lista con <strong className="text-slate-900">{cachedDniCount}</strong> DNIs
-            para escaneo rápido sin gastar datos ni tokens. Todos tus registros se ven en tiempo real
-            en la app y puedes enviarlos al instante por WhatsApp, Hoja de Garita PDF o archivo Excel.
-          </p>
         </div>
       )}
 
-      {/* Sección 4: Arquitectura lista para Módulos Futuros (Solo Creador) */}
-      {isCreator && (
-        <div className="rounded-2xl border border-slate-800 bg-gradient-to-br from-[#12161f] to-[#0d1017] p-5 text-white shadow-md">
-          <div className="flex items-center gap-2.5">
-            <ShieldCheck className="h-5 w-5 text-emerald-400" />
-            <h3 className="text-sm font-bold">Módulos Preparados para Expansión Futura (KRONOS v2)</h3>
-          </div>
-          <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4 text-xs">
-            <div className="rounded-xl border border-slate-800 bg-slate-800/60 p-3">
-              <div className="font-bold text-white">Labores en Campo y Turno Tarde</div>
-              <p className="mt-1 text-slate-300">
-                Registro de personal que permanece en turno tarde, horas extra y retorno escalonado.
-              </p>
+      {/* ============================================================
+          SECCIÓN 2: PAQUETES Y TARIFAS POR BUS
+         ============================================================ */}
+      {section === 'paquetes' && (
+        <div className="space-y-4">
+          {isCreator ? (
+            <>
+              {/* Tarifas Base & Reglas Globales */}
+              <form
+                onSubmit={handleSaveGlobalRates}
+                className="rounded-2xl border border-zinc-200 bg-white p-4 sm:p-5 space-y-4"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h2 className="text-sm sm:text-base font-extrabold text-zinc-950">
+                      Tarifas Base y Facturación Automática por Bus
+                    </h2>
+                    <p className="text-xs text-zinc-600">
+                      Define la tarifa base de Conductor directo, el costo por bus adicional en Empresas y los días de prueba.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={seedingPkgs || !isOnline}
+                    onClick={handleSeedDefaultPackages}
+                    className="min-h-[38px] inline-flex items-center gap-1.5 rounded-xl border border-zinc-300 bg-zinc-50 px-3 py-1.5 text-xs font-bold text-zinc-800 hover:bg-zinc-100 disabled:opacity-50"
+                  >
+                    <RefreshCw className={`h-3.5 w-3.5 ${seedingPkgs ? 'animate-spin' : ''}`} />
+                    <span>Cargar Paquetes Base (19.90 · 30 · 50 + 5)</span>
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                  <label className="block">
+                    <span className="text-xs font-bold text-zinc-700">Conductor Directo (S/)</span>
+                    <input
+                      type="number"
+                      step="0.10"
+                      min="0"
+                      value={driverFeeInput}
+                      onChange={(e) => setDriverFeeInput(e.target.value)}
+                      className="mt-1 min-h-[40px] w-full rounded-xl border border-zinc-300 px-3 font-mono text-sm font-bold text-zinc-950"
+                    />
+                  </label>
+                  <label className="block">
+                    <span className="text-xs font-bold text-zinc-700">Bus Adicional (S/)</span>
+                    <input
+                      type="number"
+                      step="0.50"
+                      min="0"
+                      value={extraBusFeeInput}
+                      onChange={(e) => setExtraBusFeeInput(e.target.value)}
+                      className="mt-1 min-h-[40px] w-full rounded-xl border border-zinc-300 px-3 font-mono text-sm font-bold text-zinc-950"
+                    />
+                  </label>
+                  <label className="block">
+                    <span className="text-xs font-bold text-zinc-700">Días de Prueba</span>
+                    <input
+                      type="number"
+                      min="1"
+                      max="365"
+                      value={trialDaysInput}
+                      onChange={(e) => setTrialDaysInput(e.target.value)}
+                      className="mt-1 min-h-[40px] w-full rounded-xl border border-zinc-300 px-3 font-mono text-sm font-bold text-zinc-950"
+                    />
+                  </label>
+                  <label className="block">
+                    <span className="text-xs font-bold text-zinc-700">Alerta Venc. (Días)</span>
+                    <input
+                      type="number"
+                      min="1"
+                      max="29"
+                      value={alertDaysInput}
+                      onChange={(e) => setAlertDaysInput(e.target.value)}
+                      className="mt-1 min-h-[40px] w-full rounded-xl border border-zinc-300 px-3 font-mono text-sm font-bold text-zinc-950"
+                    />
+                  </label>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-zinc-100">
+                  <label className="inline-flex items-center gap-2 text-xs font-semibold text-zinc-800 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={autoBillOnBusAdd}
+                      onChange={(e) => setAutoBillOnBusAdd(e.target.checked)}
+                      className="h-4 w-4 rounded border-zinc-300"
+                    />
+                    <span>
+                      Emitir evento automático <code className="font-mono text-emerald-700">bus_added_billing</code> cuando una Empresa implemente un bus adicional
+                    </span>
+                  </label>
+                  <button
+                    type="submit"
+                    disabled={savingGlobalRates || !isOnline}
+                    className="min-h-[40px] rounded-xl bg-zinc-900 px-4 py-2 text-xs font-extrabold text-white hover:bg-zinc-800 disabled:opacity-50"
+                  >
+                    {savingGlobalRates ? 'Guardando...' : 'Guardar Reglas Globales'}
+                  </button>
+                </div>
+              </form>
+
+              {/* Catálogo + Editor de Paquetes */}
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+                <div className="lg:col-span-7 rounded-2xl border border-zinc-200 bg-white p-4 sm:p-5 space-y-3">
+                  <div>
+                    <h2 className="text-sm sm:text-base font-extrabold text-zinc-950">
+                      Paquetes Configurados ({activeCatalog.length})
+                    </h2>
+                    <p className="text-xs text-zinc-600">
+                      Modelos de venta listos para asignar a Conductores directos y Empresas.
+                    </p>
+                  </div>
+
+                  <div className="divide-y divide-zinc-200 rounded-xl border border-zinc-200 overflow-hidden">
+                    {activeCatalog.map((pkg) => (
+                      <div
+                        key={pkg.id}
+                        className={`p-3.5 flex flex-wrap items-center justify-between gap-3 ${
+                          !pkg.active ? 'bg-zinc-50 opacity-75' : 'bg-white'
+                        }`}
+                      >
+                        <div className="min-w-0 flex-1 space-y-0.5">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-sm font-extrabold text-zinc-950">{pkg.name}</span>
+                            <span className="text-[11px] font-bold uppercase text-zinc-500">
+                              · {pkg.target === 'conductor' ? 'Conductor Directo' : 'Empresa'}
+                            </span>
+                            {!pkg.active && (
+                              <span className="text-[11px] font-bold text-amber-700">· Pausado</span>
+                            )}
+                          </div>
+                          <div className="text-xs text-zinc-600 font-mono tabular-nums">
+                            <strong className="text-emerald-700">S/ {pkg.pricePen.toFixed(2)}</strong>
+                            {' · '}
+                            {pkg.includedBuses} {pkg.includedBuses === 1 ? 'bus incluido' : 'buses incluidos'}
+                            {pkg.target === 'empresa' &&
+                              ` · +S/ ${pkg.extraBusFeePen.toFixed(2)} por bus adicional`}
+                            {' · '}
+                            {pkg.billingDays}d
+                            {pkg.automationCode ? ` · ${pkg.automationCode}` : ''}
+                          </div>
+                          {pkg.description && (
+                            <div className="text-[11px] text-zinc-500">{pkg.description}</div>
+                          )}
+                        </div>
+
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => handleEditPackage(pkg)}
+                            className="min-h-[34px] inline-flex items-center gap-1 rounded-lg border border-zinc-300 bg-white px-2.5 text-xs font-bold text-zinc-800 hover:bg-zinc-100"
+                          >
+                            <Edit3 className="h-3.5 w-3.5" />
+                            <span>Editar</span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={!isOnline}
+                            onClick={() => handleDeletePackage(pkg)}
+                            className="min-h-[34px] inline-flex items-center justify-center rounded-lg border border-red-200 bg-red-50 px-2.5 text-red-700 hover:bg-red-100 disabled:opacity-50"
+                            title="Eliminar paquete"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Formulario Crear / Editar Paquete */}
+                <form
+                  onSubmit={handleSavePackage}
+                  className="lg:col-span-5 rounded-2xl border border-zinc-200 bg-white p-4 sm:p-5 space-y-3"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-sm font-extrabold text-zinc-950">
+                      {editingPkgId ? 'Editar Paquete' : 'Crear Nuevo Paquete'}
+                    </h3>
+                    {editingPkgId && (
+                      <button
+                        type="button"
+                        onClick={resetPackageForm}
+                        className="text-xs font-bold text-zinc-600 hover:text-zinc-950 underline"
+                      >
+                        Nuevo
+                      </button>
+                    )}
+                  </div>
+
+                  <label className="block">
+                    <span className="text-xs font-bold text-zinc-700">Nombre del Paquete *</span>
+                    <input
+                      type="text"
+                      required
+                      value={pkgName}
+                      onChange={(e) => setPkgName(e.target.value)}
+                      placeholder="Ej. Empresa Flota (5 Buses)"
+                      className="mt-1 min-h-[38px] w-full rounded-xl border border-zinc-300 px-3 text-xs text-zinc-900"
+                    />
+                  </label>
+
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <label className="block">
+                      <span className="text-xs font-bold text-zinc-700">Dirigido a</span>
+                      <select
+                        value={pkgTarget}
+                        onChange={(e) => setPkgTarget(e.target.value as PackageTarget)}
+                        className="mt-1 min-h-[38px] w-full rounded-xl border border-zinc-300 bg-white px-2.5 text-xs font-bold text-zinc-900"
+                      >
+                        <option value="empresa">Empresa (Flota)</option>
+                        <option value="conductor">Conductor Directo</option>
+                      </select>
+                    </label>
+                    <label className="block">
+                      <span className="text-xs font-bold text-zinc-700">Precio Mensual (S/)</span>
+                      <input
+                        type="number"
+                        step="0.10"
+                        min="0"
+                        required
+                        value={pkgPricePen}
+                        onChange={(e) => setPkgPricePen(e.target.value)}
+                        className="mt-1 min-h-[38px] w-full rounded-xl border border-zinc-300 px-3 font-mono text-xs font-bold text-zinc-950"
+                      />
+                    </label>
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-2">
+                    <label className="block">
+                      <span className="text-xs font-bold text-zinc-700">Buses Incl.</span>
+                      <input
+                        type="number"
+                        min="1"
+                        max="500"
+                        disabled={pkgTarget === 'conductor'}
+                        value={pkgTarget === 'conductor' ? '1' : pkgIncludedBuses}
+                        onChange={(e) => setPkgIncludedBuses(e.target.value)}
+                        className="mt-1 min-h-[38px] w-full rounded-xl border border-zinc-300 px-2.5 font-mono text-xs font-bold text-zinc-950 disabled:bg-zinc-100"
+                      />
+                    </label>
+                    <label className="block">
+                      <span className="text-xs font-bold text-zinc-700">Extra / Bus (S/)</span>
+                      <input
+                        type="number"
+                        step="0.50"
+                        min="0"
+                        disabled={pkgTarget === 'conductor'}
+                        value={pkgTarget === 'conductor' ? '0' : pkgExtraBusFeePen}
+                        onChange={(e) => setPkgExtraBusFeePen(e.target.value)}
+                        className="mt-1 min-h-[38px] w-full rounded-xl border border-zinc-300 px-2.5 font-mono text-xs font-bold text-zinc-950 disabled:bg-zinc-100"
+                      />
+                    </label>
+                    <label className="block">
+                      <span className="text-xs font-bold text-zinc-700">Ciclo (Días)</span>
+                      <input
+                        type="number"
+                        min="1"
+                        max="365"
+                        value={pkgBillingDays}
+                        onChange={(e) => setPkgBillingDays(e.target.value)}
+                        className="mt-1 min-h-[38px] w-full rounded-xl border border-zinc-300 px-2.5 font-mono text-xs font-bold text-zinc-950"
+                      />
+                    </label>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <label className="block">
+                      <span className="text-xs font-bold text-zinc-700">Código Automatización</span>
+                      <input
+                        type="text"
+                        value={pkgAutomationCode}
+                        onChange={(e) => setPkgAutomationCode(e.target.value.toUpperCase())}
+                        placeholder="KRONOS_EMP_5"
+                        className="mt-1 min-h-[38px] w-full rounded-xl border border-zinc-300 px-3 font-mono text-xs uppercase text-zinc-900"
+                      />
+                    </label>
+                    <label className="flex items-end pb-2 gap-2 text-xs font-bold text-zinc-800 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={pkgActive}
+                        onChange={(e) => setPkgActive(e.target.checked)}
+                        className="h-4 w-4 rounded border-zinc-300"
+                      />
+                      <span>Paquete visible y activo</span>
+                    </label>
+                  </div>
+
+                  <label className="block">
+                    <span className="text-xs font-bold text-zinc-700">Descripción breve</span>
+                    <input
+                      type="text"
+                      value={pkgDescription}
+                      onChange={(e) => setPkgDescription(e.target.value)}
+                      placeholder="Ej. Incluye 5 buses y S/ 5 por cada bus adicional."
+                      className="mt-1 min-h-[38px] w-full rounded-xl border border-zinc-300 px-3 text-xs text-zinc-900"
+                    />
+                  </label>
+
+                  <button
+                    type="submit"
+                    disabled={savingPkg || !isOnline}
+                    className="min-h-[40px] w-full rounded-xl bg-emerald-600 px-4 text-xs font-extrabold text-white hover:bg-emerald-700 disabled:opacity-50"
+                  >
+                    {savingPkg
+                      ? 'Guardando...'
+                      : editingPkgId
+                      ? 'Actualizar Paquete'
+                      : 'Crear Paquete'}
+                  </button>
+                </form>
+              </div>
+
+              {/* Asignación en Vivo a Empresas y Conductores Directos */}
+              <div className="rounded-2xl border border-zinc-200 bg-white p-4 sm:p-5 space-y-4">
+                <div>
+                  <h2 className="text-sm sm:text-base font-extrabold text-zinc-950">
+                    Asignación de Paquetes y Cálculo Mensual en Vivo
+                  </h2>
+                  <p className="text-xs text-zinc-600">
+                    Asigna un paquete a cada Empresa o Conductor directo; KRONOS calcula automáticamente los buses extras.
+                  </p>
+                </div>
+
+                {/* Empresas */}
+                <div className="space-y-2">
+                  <div className="text-xs font-extrabold uppercase tracking-wider text-zinc-500">
+                    Empresas ({companies.length})
+                  </div>
+                  {companies.length === 0 ? (
+                    <div className="rounded-xl border border-dashed border-zinc-300 p-4 text-center text-xs text-zinc-500">
+                      Aún no hay empresas registradas.
+                    </div>
+                  ) : (
+                    <div className="divide-y divide-zinc-200 rounded-xl border border-zinc-200 overflow-hidden">
+                      {companies.map((comp) => {
+                        const compBusCount = buses.filter(
+                          (b) =>
+                            b.companyId === comp.id ||
+                            (b.companyOwnerEmail &&
+                              comp.ownerEmail &&
+                              b.companyOwnerEmail.toLowerCase() === comp.ownerEmail.toLowerCase())
+                        ).length;
+                        const summary = computePackageBillingSummary({
+                          company: comp,
+                          packages: activeCatalog,
+                          platformSettings,
+                          activeBusesCount: compBusCount,
+                          target: 'empresa',
+                        });
+                        const selectedPkgId =
+                          companyPkgSelection[comp.id] ||
+                          comp.packageId ||
+                          summary.packageId ||
+                          'pkg_empresa_2';
+
+                        return (
+                          <div
+                            key={comp.id}
+                            className="p-3.5 flex flex-wrap items-center justify-between gap-3"
+                          >
+                            <div className="min-w-0 flex-1 space-y-0.5">
+                              <div className="text-sm font-extrabold text-zinc-950 truncate">
+                                {comp.companyName}
+                              </div>
+                              <div className="text-xs text-zinc-600 font-mono tabular-nums">
+                                Flota: <strong>{summary.activeBuses}</strong> bus(es) · Incluidos:{' '}
+                                <strong>{summary.includedBuses}</strong>
+                                {summary.extraBuses > 0
+                                  ? ` · +${summary.extraBuses} extra (S/ ${summary.extraTotalPen.toFixed(2)})`
+                                  : ''}
+                                {' · '}
+                                <strong className="text-emerald-700">
+                                  Total S/ {summary.totalMonthlyPen.toFixed(2)}/mes
+                                </strong>
+                              </div>
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-2 shrink-0">
+                              <select
+                                value={selectedPkgId}
+                                onChange={(e) =>
+                                  setCompanyPkgSelection((prev) => ({
+                                    ...prev,
+                                    [comp.id]: e.target.value,
+                                  }))
+                                }
+                                className="min-h-[36px] rounded-xl border border-zinc-300 bg-white px-2.5 text-xs font-bold text-zinc-900"
+                              >
+                                {activeCatalog
+                                  .filter((p) => p.target === 'empresa')
+                                  .map((p) => (
+                                    <option key={p.id} value={p.id}>
+                                      {p.name} · S/ {p.pricePen.toFixed(2)} ({p.includedBuses}b)
+                                    </option>
+                                  ))}
+                              </select>
+                              <button
+                                type="button"
+                                disabled={assigningId === comp.id || !isOnline}
+                                onClick={() => void handleAssignCompanyPkg(comp)}
+                                className="min-h-[36px] rounded-xl bg-zinc-900 px-3 text-xs font-bold text-white hover:bg-zinc-800 disabled:opacity-50"
+                              >
+                                {assigningId === comp.id ? '...' : 'Asignar'}
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+
+                {/* Conductores Directos */}
+                <div className="space-y-2 pt-2">
+                  <div className="text-xs font-extrabold uppercase tracking-wider text-zinc-500">
+                    Conductores Directos ({directDriverLicenses.length})
+                  </div>
+                  {directDriverLicenses.length === 0 ? (
+                    <div className="rounded-xl border border-dashed border-zinc-300 p-4 text-center text-xs text-zinc-500">
+                      No hay conductores directos registrados todavía.
+                    </div>
+                  ) : (
+                    <div className="divide-y divide-zinc-200 rounded-xl border border-zinc-200 overflow-hidden">
+                      {directDriverLicenses.map((drv) => {
+                        const drvSummary = computePackageBillingSummary({
+                          driverLicense: drv,
+                          packages: activeCatalog,
+                          platformSettings,
+                          activeBusesCount: 1,
+                          target: 'conductor',
+                        });
+                        const selectedPkgId =
+                          driverPkgSelection[drv.uid] ||
+                          drv.packageId ||
+                          drvSummary.packageId ||
+                          'pkg_conductor_1';
+
+                        return (
+                          <div
+                            key={drv.uid}
+                            className="p-3.5 flex flex-wrap items-center justify-between gap-3"
+                          >
+                            <div className="min-w-0 flex-1 space-y-0.5">
+                              <div className="text-sm font-extrabold text-zinc-950 truncate">
+                                {drv.displayName}
+                              </div>
+                              <div className="text-xs text-zinc-600 font-mono tabular-nums truncate">
+                                {drv.email} · {drvSummary.packageName} ·{' '}
+                                <strong className="text-emerald-700">
+                                  S/ {drvSummary.totalMonthlyPen.toFixed(2)}/mes
+                                </strong>
+                              </div>
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-2 shrink-0">
+                              <select
+                                value={selectedPkgId}
+                                onChange={(e) =>
+                                  setDriverPkgSelection((prev) => ({
+                                    ...prev,
+                                    [drv.uid]: e.target.value,
+                                  }))
+                                }
+                                className="min-h-[36px] rounded-xl border border-zinc-300 bg-white px-2.5 text-xs font-bold text-zinc-900"
+                              >
+                                {activeCatalog
+                                  .filter((p) => p.target === 'conductor')
+                                  .map((p) => (
+                                    <option key={p.id} value={p.id}>
+                                      {p.name} · S/ {p.pricePen.toFixed(2)}
+                                    </option>
+                                  ))}
+                              </select>
+                              <button
+                                type="button"
+                                disabled={assigningId === drv.uid || !isOnline}
+                                onClick={() => void handleAssignDriverPkg(drv)}
+                                className="min-h-[36px] rounded-xl bg-zinc-900 px-3 text-xs font-bold text-white hover:bg-zinc-800 disabled:opacity-50"
+                              >
+                                {assigningId === drv.uid ? '...' : 'Asignar'}
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </>
+          ) : (
+            /* Vista Empresa o Conductor: Mi Paquete Activo y Catálogo KRONOS */
+            <div className="space-y-4">
+              <div className="rounded-2xl border border-zinc-200 bg-white p-4 sm:p-5 space-y-4">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-500">
+                      {isEmpresaOwner ? 'Suscripción de Flota Empresarial' : 'Suscripción Conductor Directo'}
+                    </div>
+                    <h2 className="text-base sm:text-lg font-extrabold text-zinc-950">
+                      {myBillingSummary.packageName}
+                    </h2>
+                    <p className="text-xs text-zinc-600 mt-0.5">
+                      {isEmpresaOwner
+                        ? `Tu tarifa base cubre ${myBillingSummary.includedBuses} bus(es). Cada bus adicional tiene un costo de S/ ${myBillingSummary.extraBusFeePen.toFixed(2)}/mes.`
+                        : 'Plan individual para operar tu unidad asignada de forma aislada.'}
+                    </p>
+                  </div>
+                  <div className="rounded-xl border border-zinc-200 bg-zinc-50 px-4 py-2.5 text-right shrink-0">
+                    <div className="text-[10px] font-bold uppercase text-zinc-500">Total Mensual</div>
+                    <div className="font-mono text-xl font-extrabold tabular-nums text-emerald-700">
+                      S/ {myBillingSummary.totalMonthlyPen.toFixed(2)}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
+                  <div className="rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2.5">
+                    <div className="text-[10px] font-bold uppercase text-zinc-500">Tarifa Base</div>
+                    <div className="mt-0.5 font-mono text-sm font-extrabold tabular-nums text-zinc-950">
+                      S/ {myBillingSummary.basePricePen.toFixed(2)}
+                    </div>
+                  </div>
+                  <div className="rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2.5">
+                    <div className="text-[10px] font-bold uppercase text-zinc-500">Buses Activos</div>
+                    <div className="mt-0.5 font-mono text-sm font-extrabold tabular-nums text-zinc-950">
+                      {myBillingSummary.activeBuses} / {myBillingSummary.includedBuses} incl.
+                    </div>
+                  </div>
+                  <div className="rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2.5">
+                    <div className="text-[10px] font-bold uppercase text-zinc-500">Buses Extras</div>
+                    <div className="mt-0.5 font-mono text-sm font-extrabold tabular-nums text-zinc-950">
+                      {myBillingSummary.extraBuses} × S/ {myBillingSummary.extraBusFeePen.toFixed(2)}
+                    </div>
+                  </div>
+                  <div className="rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2.5">
+                    <div className="text-[10px] font-bold uppercase text-zinc-500">Vigencia</div>
+                    <div className="mt-0.5 font-mono text-sm font-extrabold tabular-nums text-zinc-950">
+                      {licenseStatus ? `${licenseStatus.daysRemaining} día(s)` : 'Activa'}
+                    </div>
+                  </div>
+                </div>
+
+                <ProviderContactCard
+                  platformSettings={platformSettings}
+                  userEmail={user?.email}
+                  companyName={
+                    isEmpresaOwner
+                      ? `${activeCompany?.companyName || activeBus.clientCompany} (${myBillingSummary.packageName})`
+                      : `${activeBus.clientCompany} (${activeBus.plate})`
+                  }
+                  context={
+                    licenseStatus && !licenseStatus.active
+                      ? 'expired'
+                      : licenseStatus && licenseStatus.daysRemaining <= 2
+                      ? 'expiring'
+                      : 'upgrade'
+                  }
+                  daysRemaining={licenseStatus?.daysRemaining}
+                  onRequestPlanRenewal={onRequestPlanRenewal}
+                  renewalRequestedAtMs={myDriverLicense?.renewalRequestedAtMs}
+                  requestingRenewal={requestingRenewal}
+                />
+              </div>
+
+              {/* Catálogo de Referencia */}
+              <div className="rounded-2xl border border-zinc-200 bg-white p-4 sm:p-5 space-y-3">
+                <h3 className="text-sm font-extrabold text-zinc-950">
+                  Paquetes Disponibles en KRONOS
+                </h3>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  {activeCatalog
+                    .filter((p) => p.active)
+                    .map((pkg) => {
+                      const isCurrent = pkg.id === myBillingSummary.packageId;
+                      return (
+                        <div
+                          key={pkg.id}
+                          className={`rounded-xl border p-3.5 space-y-1.5 ${
+                            isCurrent
+                              ? 'border-emerald-500 bg-emerald-50/40'
+                              : 'border-zinc-200 bg-zinc-50/60'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-extrabold text-zinc-950">{pkg.name}</span>
+                            {isCurrent && (
+                              <span className="text-[10px] font-extrabold uppercase text-emerald-700">
+                                Actual
+                              </span>
+                            )}
+                          </div>
+                          <div className="font-mono text-lg font-extrabold tabular-nums text-zinc-950">
+                            S/ {pkg.pricePen.toFixed(2)}
+                            <span className="text-xs font-normal text-zinc-500"> / mes</span>
+                          </div>
+                          <div className="text-xs text-zinc-700">
+                            {pkg.includedBuses} {pkg.includedBuses === 1 ? 'bus incluido' : 'buses incluidos'}
+                            {pkg.target === 'empresa' &&
+                              ` · +S/ ${pkg.extraBusFeePen.toFixed(2)} por bus adicional`}
+                          </div>
+                          {pkg.description && (
+                            <p className="text-[11px] text-zinc-500">{pkg.description}</p>
+                          )}
+                        </div>
+                      );
+                    })}
+                </div>
+              </div>
             </div>
-            <div className="rounded-xl border border-slate-800 bg-slate-800/60 p-3">
-              <div className="font-bold text-white">Control de Almuerzos y Refrigerios</div>
-              <p className="mt-1 text-slate-300">
-                Escaneo rápido de raciones diarias por DNI enlazado al mismo padrón cacheado.
-              </p>
+          )}
+        </div>
+      )}
+
+      {/* ============================================================
+          SECCIÓN 3: AUTOMATIZACIÓN, DOMINIO, APISPERU, PWA Y NUBE
+         ============================================================ */}
+      {section === 'sistema' && (
+        <div className="space-y-4">
+          {isCreator && (
+            <>
+              {/* Centro Listo para Automatización Futura */}
+              <form
+                onSubmit={handleSaveAutomationAndDomain}
+                className="rounded-2xl border border-zinc-200 bg-white p-4 sm:p-5 space-y-4"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-3">
+                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-zinc-900 text-amber-400">
+                      <Webhook className="h-5 w-5" />
+                    </div>
+                    <div>
+                      <h2 className="text-sm sm:text-base font-extrabold text-zinc-950">
+                        Centro de Automatización y Dominio Público
+                      </h2>
+                      <p className="text-xs text-zinc-600">
+                        Conecta Make, n8n, Zapier o tu pasarela futura. Todos los eventos operativos y de cobro por bus quedan listos.
+                      </p>
+                    </div>
+                  </div>
+                  {onOpenMakeTab && (
+                    <button
+                      type="button"
+                      onClick={onOpenMakeTab}
+                      className="min-h-[36px] inline-flex items-center gap-1.5 rounded-xl border border-zinc-300 bg-white px-3 py-1.5 text-xs font-bold text-zinc-800 hover:bg-zinc-100"
+                    >
+                      <Activity className="h-3.5 w-3.5" />
+                      <span>Consola Make y Bots</span>
+                    </button>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  <label className="block">
+                    <span className="text-xs font-bold text-zinc-700">
+                      Webhook de Automatización (Make / n8n / Zapier)
+                    </span>
+                    <input
+                      type="url"
+                      value={automationWebhookInput}
+                      onChange={(e) => setAutomationWebhookInput(e.target.value)}
+                      placeholder="https://hook.us1.make.com/..."
+                      className="mt-1 min-h-[40px] w-full rounded-xl border border-zinc-300 px-3 font-mono text-xs text-zinc-900"
+                    />
+                  </label>
+                  <label className="block">
+                    <span className="text-xs font-bold text-zinc-700">
+                      Token Secreto Webhook {makeStatus?.hasSecret ? '(Configurado)' : '(Opcional)'}
+                    </span>
+                    <input
+                      type="password"
+                      value={automationSecretInput}
+                      onChange={(e) => setAutomationSecretInput(e.target.value)}
+                      placeholder={
+                        makeStatus?.hasSecret
+                          ? 'Dejar vacío para mantener el secreto actual'
+                          : 'Header x-krono-secret'
+                      }
+                      className="mt-1 min-h-[40px] w-full rounded-xl border border-zinc-300 px-3 font-mono text-xs text-zinc-900"
+                    />
+                  </label>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
+                  <label className="flex items-center gap-2 rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2.5 font-semibold text-zinc-800 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={autoSendBilling}
+                      onChange={(e) => setAutoSendBilling(e.target.checked)}
+                      className="h-4 w-4 rounded border-zinc-300"
+                    />
+                    <span>Eventos de Facturación y Buses</span>
+                  </label>
+                  <label className="flex items-center gap-2 rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2.5 font-semibold text-zinc-800 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={autoSendGarita}
+                      onChange={(e) => setAutoSendGarita(e.target.checked)}
+                      className="h-4 w-4 rounded border-zinc-300"
+                    />
+                    <span>Garita Sellada Automática</span>
+                  </label>
+                  <label className="flex items-center gap-2 rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2.5 font-semibold text-zinc-800 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={autoSendCritical}
+                      onChange={(e) => setAutoSendCritical(e.target.checked)}
+                      className="h-4 w-4 rounded border-zinc-300"
+                    />
+                    <span>Alertas Críticas de Seguridad</span>
+                  </label>
+                </div>
+
+                {/* Dominio Público y Contacto Proveedor */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-2 border-t border-zinc-100">
+                  <label className="sm:col-span-2 block">
+                    <span className="text-xs font-bold text-zinc-700 inline-flex items-center gap-1">
+                      <Globe className="h-3.5 w-3.5 text-zinc-500" />
+                      <span>Dominio Público (Render / Hosting)</span>
+                    </span>
+                    <input
+                      type="url"
+                      value={publicDomainInput}
+                      onChange={(e) => setPublicDomainInput(e.target.value)}
+                      placeholder="https://kronos-flotas.onrender.com"
+                      className="mt-1 min-h-[40px] w-full rounded-xl border border-zinc-300 px-3 font-mono text-xs text-zinc-900"
+                    />
+                  </label>
+                  <label className="block">
+                    <span className="text-xs font-bold text-zinc-700">WhatsApp Proveedor</span>
+                    <input
+                      type="tel"
+                      value={providerWhatsappInput}
+                      onChange={(e) => setProviderWhatsappInput(e.target.value)}
+                      placeholder="9XXXXXXXX"
+                      className="mt-1 min-h-[40px] w-full rounded-xl border border-zinc-300 px-3 font-mono text-xs text-zinc-900"
+                    />
+                  </label>
+                  <label className="block">
+                    <span className="text-xs font-bold text-zinc-700">Nombre / Correo Soporte</span>
+                    <input
+                      type="text"
+                      value={providerNameInput}
+                      onChange={(e) => setProviderNameInput(e.target.value)}
+                      placeholder="Proveedor KRONOS"
+                      className="mt-1 min-h-[40px] w-full rounded-xl border border-zinc-300 px-3 text-xs text-zinc-900"
+                    />
+                  </label>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-[11px] text-zinc-500 font-mono">
+                    Endpoint entrante disponible: <code className="text-zinc-800">/api/bot/inbound</code>
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={savingAutomation || !isOnline}
+                    className="min-h-[40px] rounded-xl bg-zinc-900 px-4 py-2 text-xs font-extrabold text-white hover:bg-zinc-800 disabled:opacity-50"
+                  >
+                    {savingAutomation ? 'Guardando...' : 'Guardar Automatización y Dominio'}
+                  </button>
+                </div>
+              </form>
+
+              {/* Contratos JSON de Eventos para Automatización Futura */}
+              <div className="rounded-2xl border border-zinc-200 bg-white p-4 sm:p-5 space-y-3">
+                <div>
+                  <h3 className="text-sm font-extrabold text-zinc-950">
+                    Eventos Preparados para Automatización Futura
+                  </h3>
+                  <p className="text-xs text-zinc-600">
+                    Cada evento envía un JSON uniforme listo para facturación automática, WhatsApp o CRM.
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  {AUTOMATION_EVENTS.map((item) => (
+                    <div
+                      key={item.event}
+                      className="rounded-xl border border-zinc-200 bg-zinc-50 p-3.5 space-y-2"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div>
+                          <div className="font-mono text-xs font-extrabold text-zinc-950">
+                            {item.event}
+                          </div>
+                          <div className="text-[11px] font-bold text-zinc-600">{item.title}</div>
+                        </div>
+                        {onDispatchAutomation && (
+                          <button
+                            type="button"
+                            disabled={testingEvent === item.event || !isOnline}
+                            onClick={() => void handleTestAutomationEvent(item.event, item.sample)}
+                            className="min-h-[32px] inline-flex items-center gap-1 rounded-lg border border-zinc-300 bg-white px-2.5 text-[11px] font-bold text-zinc-800 hover:bg-zinc-100 disabled:opacity-50"
+                          >
+                            <Send className="h-3 w-3" />
+                            <span>{testingEvent === item.event ? '...' : 'Probar'}</span>
+                          </button>
+                        )}
+                      </div>
+                      <p className="text-[11px] text-zinc-600">{item.description}</p>
+                      <pre className="overflow-x-auto rounded-lg bg-zinc-950 p-2 font-mono text-[10px] text-emerald-300">
+                        {JSON.stringify(item.sample, null, 2)}
+                      </pre>
+                    </div>
+                  ))}
+                </div>
+
+                {makeStatus?.recentLogs && makeStatus.recentLogs.length > 0 && (
+                  <div className="pt-2 border-t border-zinc-100 space-y-1.5">
+                    <div className="text-xs font-bold text-zinc-700">Últimos envíos de Webhook</div>
+                    <div className="divide-y divide-zinc-200 rounded-xl border border-zinc-200 overflow-hidden text-xs">
+                      {makeStatus.recentLogs.slice(0, 5).map((log) => (
+                        <div
+                          key={log.id}
+                          className="px-3 py-2 flex items-center justify-between gap-2"
+                        >
+                          <span className="font-mono font-bold text-zinc-900">{log.event}</span>
+                          <span
+                            className={`font-mono text-[11px] font-bold ${
+                              log.delivered ? 'text-emerald-700' : 'text-red-600'
+                            }`}
+                          >
+                            {log.delivered
+                              ? `OK ${log.httpStatus || 200}`
+                              : log.error || 'Error'}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* ApisPeru RENIEC (Solo Creador) */}
+              <div className="rounded-2xl border border-zinc-200 bg-white p-4 sm:p-5 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h3 className="text-sm font-extrabold text-zinc-950">
+                      ApisPeru RENIEC y Caché Global
+                    </h3>
+                    <p className="text-xs text-zinc-600">
+                      Caché local: <strong className="font-mono">{cachedDniCount}</strong> DNIs · Estado:{' '}
+                      <strong className={apisperuConfigured ? 'text-emerald-700' : 'text-amber-700'}>
+                        {apisperuConfigured === null
+                          ? 'Verificando...'
+                          : apisperuConfigured
+                          ? 'Token Activo'
+                          : 'Pendiente en .env'}
+                      </strong>
+                    </p>
+                  </div>
+
+                  <form onSubmit={handleTestApisPeru} className="flex flex-wrap items-center gap-2">
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      maxLength={8}
+                      value={testDni}
+                      onChange={(e) => setTestDni(e.target.value.replace(/\D/g, ''))}
+                      placeholder="DNI 8 dígitos"
+                      className="min-h-[38px] w-40 rounded-xl border border-zinc-300 px-3 font-mono text-xs"
+                    />
+                    <button
+                      type="submit"
+                      disabled={testingApi || testDni.length !== 8}
+                      className="min-h-[38px] rounded-xl bg-zinc-900 px-3.5 text-xs font-bold text-white hover:bg-zinc-800 disabled:opacity-50"
+                    >
+                      {testingApi ? 'Probando...' : 'Probar ApisPeru'}
+                    </button>
+                  </form>
+                </div>
+
+                {testResult && (
+                  <div
+                    className={`rounded-xl border px-3 py-2 text-xs font-semibold ${
+                      testResult.ok
+                        ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
+                        : 'border-red-200 bg-red-50 text-red-900'
+                    }`}
+                  >
+                    {testResult.text}
+                  </div>
+                )}
+              </div>
+            </>
+          )}
+
+          {/* Sincronización en la Nube, Enlaces PWA y Respaldo */}
+          <div className="rounded-2xl border border-zinc-200 bg-white p-4 sm:p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <KronosLogoMark className="h-11 w-11 rounded-xl border border-zinc-200" />
+                <div>
+                  <h2 className="text-sm sm:text-base font-extrabold text-zinc-950">
+                    Sincronización Nube y App Instalable
+                  </h2>
+                  <p className="text-xs text-zinc-600">
+                    {isInstalled
+                      ? 'Aplicación instalada en modo pantalla completa.'
+                      : isIOS
+                      ? 'Safari → Compartir → Agregar a inicio para instalar sin barra.'
+                      : 'Instala KRONOS en tu celular o PC con caché offline automática.'}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                {isInstallable && !isInstalled && (
+                  <button
+                    type="button"
+                    onClick={install}
+                    className="min-h-[38px] inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-extrabold text-white hover:bg-emerald-700"
+                  >
+                    <Download className="h-4 w-4" />
+                    <span>Instalar App</span>
+                  </button>
+                )}
+                <a
+                  href={appOriginUrl || '/'}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="min-h-[38px] inline-flex items-center gap-1.5 rounded-xl border border-zinc-300 bg-white px-3 py-2 text-xs font-bold text-zinc-800 hover:bg-zinc-100"
+                >
+                  <Smartphone className="h-4 w-4 text-emerald-600" />
+                  <span>Abrir PWA</span>
+                </a>
+              </div>
             </div>
-            <div className="rounded-xl border border-slate-800 bg-slate-800/60 p-3">
-              <div className="font-bold text-white">Rendimientos y Base RRHH</div>
-              <p className="mt-1 text-slate-300">
-                Conexión directa a base de datos propia de RRHH para productividad, asistencias y ceses automáticos.
-              </p>
+
+            {/* Enlaces de Acceso (solo Creador o Empresa) */}
+            {(isCreator || isEmpresaOwner) && (
+              <div className="rounded-xl border border-zinc-200 bg-zinc-50 p-3.5 space-y-2.5 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-bold text-zinc-800">Enlace para Conductores:</span>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <code className="break-all rounded bg-white border border-zinc-200 px-2 py-1 font-mono text-[11px] text-zinc-900">
+                      {choferShareUrl}
+                    </code>
+                    <button
+                      type="button"
+                      onClick={handleCopyAppUrl}
+                      className="min-h-[32px] inline-flex items-center gap-1 rounded-lg border border-zinc-300 bg-white px-2.5 text-[11px] font-bold text-zinc-800"
+                    >
+                      {copiedAppUrl ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
+                      <span>{copiedAppUrl ? 'Copiado' : 'Copiar'}</span>
+                    </button>
+                    <a
+                      href={`https://wa.me/?text=${encodeURIComponent(
+                        `Instala KRONOS Conductores:\n${choferShareUrl}`
+                      )}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="min-h-[32px] inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 text-[11px] font-bold text-white"
+                    >
+                      <MessageCircle className="h-3.5 w-3.5" />
+                      <span>WhatsApp</span>
+                    </a>
+                  </div>
+                </div>
+
+                {isCreator && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-zinc-200">
+                    <span className="font-bold text-zinc-800">Enlace para Empresas Compradoras:</span>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <code className="break-all rounded bg-white border border-zinc-200 px-2 py-1 font-mono text-[11px] text-zinc-900">
+                        {empresaShareUrl}
+                      </code>
+                      <button
+                        type="button"
+                        onClick={handleCopyEmpresaUrl}
+                        className="min-h-[32px] inline-flex items-center gap-1 rounded-lg border border-zinc-300 bg-white px-2.5 text-[11px] font-bold text-zinc-800"
+                      >
+                        {copiedEmpresaUrl ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
+                        <span>{copiedEmpresaUrl ? 'Copiado' : 'Copiar'}</span>
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {isCreator && onPrivatePreview && (
+                  <p className="text-[11px] text-amber-800 pt-1">
+                    Si estás en vista previa privada, configura un Dominio Público arriba para compartir e instalar la app móvil sin restricciones.
+                  </p>
+                )}
+              </div>
+            )}
+
+            {/* Estado de Transferencia */}
+            <div className="grid grid-cols-3 gap-2 text-center text-xs">
+              <div className="rounded-xl border border-zinc-200 bg-zinc-50 py-2.5 px-2">
+                <div className="text-[11px] text-zinc-500">Pendientes</div>
+                <div
+                  className={`font-mono text-base font-extrabold tabular-nums ${
+                    pendingSyncCount > 0 ? 'text-amber-700' : 'text-emerald-700'
+                  }`}
+                >
+                  {pendingSyncCount}
+                </div>
+              </div>
+              <div className="rounded-xl border border-zinc-200 bg-zinc-50 py-2.5 px-2">
+                <div className="text-[11px] text-zinc-500">Registros</div>
+                <div className="font-mono text-base font-extrabold tabular-nums text-zinc-950">
+                  {totalRecordsCount}
+                </div>
+              </div>
+              <div className="rounded-xl border border-zinc-200 bg-zinc-50 py-2.5 px-2">
+                <div className="text-[11px] text-zinc-500">DNIs Offline</div>
+                <div className="font-mono text-base font-extrabold tabular-nums text-zinc-950">
+                  {cachedDniCount}
+                </div>
+              </div>
             </div>
-            <div className="rounded-xl border border-slate-800 bg-slate-800/60 p-3">
-              <div className="font-bold text-white">Alertas WhatsApp Automáticas</div>
-              <p className="mt-1 text-slate-300">
-                Envío automático en segundo plano a la Dueña cuando se detecta personal cesado o ajeno.
-              </p>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-zinc-100">
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() =>
+                    onUpdateSheetConfig({
+                      ...sheetConfig,
+                      autoSyncOnScan: !sheetConfig.autoSyncOnScan,
+                    })
+                  }
+                  className={`min-h-[38px] rounded-xl border px-3 py-1.5 text-xs font-bold ${
+                    sheetConfig.autoSyncOnScan
+                      ? 'border-emerald-300 bg-emerald-50 text-emerald-900'
+                      : 'border-amber-300 bg-amber-50 text-amber-950'
+                  }`}
+                >
+                  {sheetConfig.autoSyncOnScan ? 'Sync Auto: ACTIVADO' : 'Solo Offline (Pausado)'}
+                </button>
+                <button
+                  type="button"
+                  disabled={transferringData}
+                  onClick={async () => {
+                    setTransferringData(true);
+                    try {
+                      await onActivateOnlineTransfer();
+                    } finally {
+                      setTransferringData(false);
+                    }
+                  }}
+                  className="min-h-[38px] inline-flex items-center gap-1.5 rounded-xl bg-zinc-900 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-zinc-800 disabled:opacity-50"
+                >
+                  <CloudUpload className="h-3.5 w-3.5" />
+                  <span>{transferringData ? 'Sincronizando...' : `Sincronizar (${pendingSyncCount})`}</span>
+                </button>
+              </div>
+
+              {(isCreator || isEmpresaOwner) && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={onExportOfflineBackup}
+                    className="min-h-[38px] inline-flex items-center gap-1.5 rounded-xl border border-zinc-300 bg-white px-3 py-1.5 text-xs font-bold text-zinc-800 hover:bg-zinc-100"
+                  >
+                    <HardDriveDownload className="h-3.5 w-3.5" />
+                    <span>Respaldo .json</span>
+                  </button>
+                  <input
+                    ref={backupInputRef}
+                    type="file"
+                    accept=".json,.kronos.json"
+                    className="hidden"
+                    onChange={async (e) => {
+                      const f = e.target.files?.[0];
+                      e.target.value = '';
+                      if (f) await onImportOfflineBackup(f);
+                    }}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => backupInputRef.current?.click()}
+                    className="min-h-[38px] inline-flex items-center gap-1.5 rounded-xl border border-zinc-300 bg-white px-3 py-1.5 text-xs font-bold text-zinc-800 hover:bg-zinc-100"
+                  >
+                    <Upload className="h-3.5 w-3.5" />
+                    <span>Cargar</span>
+                  </button>
+                </div>
+              )}
             </div>
           </div>
         </div>

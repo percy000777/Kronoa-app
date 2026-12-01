@@ -11,6 +11,7 @@ interface BusModalProps {
   defaultDriverName?: string;
   isDriverSimple?: boolean;
   canDelete?: boolean;
+  quotaNotice?: string;
   onDelete?: (bus: BusUnit) => void;
   onClose: () => void;
   onSave: (
@@ -43,6 +44,7 @@ export const BusModal: React.FC<BusModalProps> = ({
   defaultDriverName = '',
   isDriverSimple = false,
   canDelete = false,
+  quotaNotice,
   onDelete,
   onClose,
   onSave,
@@ -199,6 +201,12 @@ export const BusModal: React.FC<BusModalProps> = ({
             <X className="h-5 w-5" />
           </button>
         </div>
+
+        {!editingBus && quotaNotice && (
+          <div className="mt-3 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-950">
+            {quotaNotice}
+          </div>
+        )}
 
         <form onSubmit={handleSubmit} className="mt-4 space-y-3.5">
           <div className={isDriverSimple ? 'block' : 'grid grid-cols-1 gap-3 sm:grid-cols-3'}>

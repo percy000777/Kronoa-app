@@ -83,20 +83,25 @@ const EmpresaDashboardTab = lazyWithRetry(() =>
 );
 import {
   DEFAULT_PLATFORM_SETTINGS,
+  DEFAULT_PRICING_PACKAGES,
   OWNER_ADMIN_EMAIL,
   buildRecordAllowedEmails,
   checkIsDelegatedAdmin,
   claimDriverKey,
   computeCompanyLicenseStatus,
   computeDriverLicenseStatus,
+  computePackageBillingSummary,
+  createDriverInvite,
   deleteBusFromFirestore,
   deleteDailyRecordFromFirestore,
+  deleteDriverInvite,
   ensureDriverTrialOnLogin,
   ensureSelfCompanyForOwner,
   isOwnerAdminUser,
   pushDailyRecordToFirestore,
   pushGaritaSignaturesToFirestore,
   refreshMyDriverLicenseFromServer,
+  removeAccessGrant,
   requestDriverLicenseRenewal,
   sanitizeId,
   subscribeAllAccessGrants,
@@ -108,11 +113,13 @@ import {
   subscribeMyAccessGrant,
   subscribeMyDriverLicense,
   subscribePlatformSettings,
+  subscribePricingPackages,
   subscribeSharedBuses,
   syncAllBusesToFirestore,
   syncBusToFirestore,
   testFirestoreConnection,
   updateMyDriverProfile,
+  upsertAccessGrant,
 } from './services/firebaseDb';
 import {
   emailSignIn,
@@ -163,6 +170,7 @@ import type {
   MakeIntegrationStatus,
   PendingConfirmation,
   PlatformSettingsConfig,
+  PricingPackage,
   RosterMember,
   SheetConfig,
   TripConfig,
@@ -259,6 +267,12 @@ export default function App() {
   const [platformSettings, setPlatformSettings] = useState<PlatformSettingsConfig>(
     DEFAULT_PLATFORM_SETTINGS
   );
+  const [pricingPackages, setPricingPackages] = useState<PricingPackage[]>(
+    DEFAULT_PRICING_PACKAGES
+  );
+  const [configInitialSection, setConfigInitialSection] = useState<
+    'flota' | 'paquetes' | 'sistema'
+  >('flota');
   const [driverLicenses, setDriverLicenses] = useState<DriverLicense[]>([]);
   const [myDriverLicense, setMyDriverLicense] = useState<DriverLicense | null>(null);
   const [driverLicenseLoaded, setDriverLicenseLoaded] = useState(false);
@@ -371,7 +385,18 @@ export default function App() {
     return role;
   }, [user, isAdmin, isEmpresaOwner, role]);
 
-  const isSingleBusScoped = false;
+  const isAuthenticatedDriver = useMemo(
+    () => Boolean(user && !isCreator && !isEmpresaOwner),
+    [user, isCreator, isEmpresaOwner]
+  );
+
+  // Jerarquía estricta:
+  // Nivel 1: Creador (control total)
+  // Nivel 2: Empresa (su propia flota, puede crear/editar sus buses)
+  // Nivel 3: Conductor (solo su bus asignado, sin acceso a otros buses ni alta de unidades)
+  const isSingleBusScoped = isAuthenticatedDriver;
+
+  const canCreateBus = isCreator || isEmpresaOwner;
 
   const effectivePermissions: AccessPermissions = useMemo(() => {
     return {
@@ -380,7 +405,7 @@ export default function App() {
       canExportGarita: true,
       canSendWhatsapp: false,
       canEditRoster: isCreator || isEmpresaOwner,
-      canManageBuses: true,
+      canManageBuses: isCreator || isEmpresaOwner,
     };
   }, [isCreator, isEmpresaOwner]);
 
@@ -388,7 +413,7 @@ export default function App() {
     if (!user) return [];
     if (isCreator) return buses;
     const userEmail = (user.email || '').toLowerCase();
-    return buses.filter(
+    const matched = buses.filter(
       (b) =>
         (Boolean(b.ownerUid) && b.ownerUid === user.uid) ||
         (Boolean(ownedCompany?.id) && b.companyId === ownedCompany?.id) ||
@@ -398,7 +423,16 @@ export default function App() {
             (b.companyOwnerEmail || '').toLowerCase() === userEmail)) ||
         (Boolean(myGrant?.allowedBusIds?.length) && myGrant!.allowedBusIds.includes(b.id))
     );
-  }, [user, isCreator, buses, ownedCompany?.id, myGrant]);
+    if (isAuthenticatedDriver) {
+      if (matched.length === 0) return [];
+      if (myGrant?.allowedBusIds?.length) {
+        const granted = matched.find((b) => myGrant.allowedBusIds.includes(b.id));
+        if (granted) return [granted];
+      }
+      return [matched[0]];
+    }
+    return matched;
+  }, [user, isCreator, isAuthenticatedDriver, buses, ownedCompany?.id, myGrant]);
 
   const activeBus = useMemo(() => {
     const matched = visibleBuses.find((b) => b.id === activeBusId) || visibleBuses[0];
@@ -455,18 +489,39 @@ export default function App() {
     );
   }, [user, isCreator, allGaritaSignatures, visibleBuses, ownedCompany?.id]);
 
-  const isAuthenticatedDriver = useMemo(
-    () => Boolean(user && !isCreator && !isEmpresaOwner),
-    [user, isCreator, isEmpresaOwner]
+  const empresaBillingSummary = useMemo(
+    () =>
+      computePackageBillingSummary({
+        company: ownedCompany,
+        driverLicense: myDriverLicense,
+        packages: pricingPackages,
+        platformSettings,
+        activeBusesCount: visibleBuses.length,
+        target: 'empresa',
+      }),
+    [visibleBuses.length, pricingPackages, ownedCompany, myDriverLicense, platformSettings]
   );
 
-  const canCreateBus = Boolean(user);
+  const driverBillingSummary = useMemo(
+    () =>
+      computePackageBillingSummary({
+        driverLicense: myDriverLicense,
+        packages: pricingPackages,
+        platformSettings,
+        activeBusesCount: Math.max(1, visibleBuses.length),
+        target: 'conductor',
+      }),
+    [visibleBuses.length, pricingPackages, myDriverLicense, platformSettings]
+  );
 
   const canEditBus = useCallback(
     (bus: BusUnit) => {
       if (!user) return false;
       if (isCreator) return true;
       if (bus.id === 'placeholder_empty' || bus.id === 'bus_principal') return true;
+      if (isAuthenticatedDriver) {
+        return visibleBuses.some((vb) => vb.id === bus.id);
+      }
       const userEmail = (user.email || '').toLowerCase();
       return (
         (Boolean(bus.ownerUid) && bus.ownerUid === user.uid) ||
@@ -478,7 +533,7 @@ export default function App() {
         (Boolean(myGrant?.allowedBusIds?.length) && myGrant!.allowedBusIds.includes(bus.id))
       );
     },
-    [user, isCreator, ownedCompany?.id, myGrant]
+    [user, isCreator, isAuthenticatedDriver, visibleBuses, ownedCompany?.id, myGrant]
   );
 
   const showToast = useCallback((text: string, tone: 'ok' | 'err' | 'info' = 'info') => {
@@ -783,11 +838,19 @@ export default function App() {
     const emailLower = user.email.trim().toLowerCase();
 
     unsubs.push(subscribePlatformSettings(setPlatformSettings, () => {}));
+    unsubs.push(
+      subscribePricingPackages(
+        (pkgs) => setPricingPackages(pkgs.length > 0 ? pkgs : DEFAULT_PRICING_PACKAGES),
+        () => {}
+      )
+    );
 
     if (isCreator) {
       setDriverLicenseLoaded(true);
       unsubs.push(subscribeAllDriverLicenses(setDriverLicenses, () => {}));
       unsubs.push(subscribeCompanies(emailLower, true, setCompanies, () => {}));
+      unsubs.push(subscribeDriverInvites(emailLower, true, setDriverInvites, () => {}));
+      unsubs.push(subscribeAllAccessGrants(emailLower, true, setAccessGrants, () => {}));
     } else {
       const pending = pendingSignupBusRef.current;
       const pendingBusName = pending?.busName
@@ -1416,6 +1479,25 @@ export default function App() {
             }
           : prev
       );
+      dispatchToMake(
+        'renewal_requested',
+        {
+          accountType: isEmpresaOwner ? 'empresa' : 'conductor',
+          userEmail: user.email || '',
+          companyId: ownedCompany?.id || '',
+          companyName: ownedCompany?.companyName || activeBus.clientCompany,
+          plate: activeBus.plate,
+          activeBuses: visibleBuses.length,
+          packageName: isEmpresaOwner
+            ? empresaBillingSummary.packageName
+            : driverBillingSummary.packageName,
+          totalMonthlyPen: isEmpresaOwner
+            ? empresaBillingSummary.totalMonthlyPen
+            : driverBillingSummary.totalMonthlyPen,
+          requestedAt: new Date().toISOString(),
+        },
+        true
+      ).catch(() => {});
       showToast(
         'Solicitud enviada al desarrollador. También puedes escribirle directo por WhatsApp.',
         'ok'
@@ -1534,7 +1616,111 @@ export default function App() {
     };
 
     await persistBusUpdate(nextBus, true);
+    if (!existing && isEmpresaOwner && (platformSettings.autoBillOnBusAdd ?? true)) {
+      const nextCount = visibleBuses.some((b) => b.id === nextBus.id)
+        ? visibleBuses.length
+        : visibleBuses.length + 1;
+      const nextBilling = computePackageBillingSummary({
+        company: ownedCompany,
+        driverLicense: myDriverLicense,
+        packages: pricingPackages,
+        platformSettings,
+        activeBusesCount: nextCount,
+        target: 'empresa',
+      });
+      dispatchToMake(
+        'bus_added_billing',
+        {
+          companyId: ownedCompany?.id || '',
+          companyName: ownedCompany?.companyName || nextBus.clientCompany,
+          ownerEmail: user?.email || '',
+          plate: nextBus.plate,
+          packageName: nextBilling.packageName,
+          includedBuses: nextBilling.includedBuses,
+          activeBuses: nextBilling.activeBuses,
+          extraBuses: nextBilling.extraBuses,
+          extraBusFeePen: nextBilling.extraBusFeePen,
+          totalMonthlyPen: nextBilling.totalMonthlyPen,
+          addedAt: new Date().toISOString(),
+        },
+        true
+      ).catch(() => {});
+    }
     showToast(`Bus ${nextBus.plate} guardado correctamente.`, 'ok');
+  };
+
+  const handleSaveAccessGrant = async (grant: Omit<AccessGrant, 'id' | 'ownerUid'>) => {
+    if (!user) return;
+    await upsertAccessGrant(
+      user.uid,
+      grant,
+      visibleBuses,
+      accessGrants,
+      undefined,
+      ownedCompany
+    );
+    showToast(`Acceso actualizado para ${grant.email}.`, 'ok');
+  };
+
+  const handleDeleteAccessGrant = (grant: AccessGrant) => {
+    if (!user) return;
+    setPendingConfirm({
+      title: `Revocar acceso a ${grant.displayName || grant.email}`,
+      description: `¿Deseas quitar el permiso de acceso de ${grant.email} en esta flota?`,
+      confirmLabel: 'Revocar acceso',
+      destructive: true,
+      onConfirm: async () => {
+        await removeAccessGrant(
+          user.uid,
+          grant.id,
+          visibleBuses,
+          accessGrants,
+          undefined,
+          ownedCompany
+        );
+        showToast(`Acceso revocado para ${grant.email}.`, 'info');
+      },
+    });
+  };
+
+  const handleCreateDriverInviteConfig = async (
+    bus: BusUnit,
+    driverName: string,
+    expectedEmail?: string
+  ): Promise<DriverInvite> => {
+    if (!user) {
+      throw new Error('Debes iniciar sesión para generar claves de conductor.');
+    }
+    const matchedCompany: CompanyLicense =
+      ownedCompany ||
+      companies.find((c) => c.id === bus.companyId) || {
+        id: bus.companyId || `emp_${sanitizeId(user.uid)}`,
+        companyName: bus.clientCompany || 'KRONOS Flotas',
+        ruc: bus.companyRuc || '',
+        ownerName: user.displayName || 'Administrador KRONOS',
+        ownerEmail: (user.email || OWNER_ADMIN_EMAIL).toLowerCase(),
+        ownerPhone: '',
+        trialStartedAtMs: Date.now(),
+        trialEndsAtMs: Date.now() + 365 * 86400000,
+        subscriptionEndsAtMs: Date.now() + 365 * 86400000,
+        manualSuspended: false,
+        memberEmails: [(user.email || OWNER_ADMIN_EMAIL).toLowerCase()],
+        createdByEmail: (user.email || OWNER_ADMIN_EMAIL).toLowerCase(),
+      };
+    const invite = await createDriverInvite({
+      actorUid: user.uid,
+      company: matchedCompany,
+      bus,
+      driverName,
+      expectedEmail,
+    });
+    showToast(`Clave ${invite.inviteCode} creada para ${bus.plate}.`, 'ok');
+    return invite;
+  };
+
+  const handleDeleteDriverInviteConfig = async (inviteCode: string) => {
+    await deleteDriverInvite(inviteCode);
+    showToast(`Clave ${inviteCode} eliminada.`, 'info');
   };
 
   const handleDeleteBus = (bus: BusUnit) => {
@@ -1751,7 +1937,8 @@ export default function App() {
     const dispatchToMake = useCallback(
     async (
       event: string,
-      payload: Record<string, unknown>
+      payload: Record<string, unknown>,
+      silentIfUnconfigured = false
     ): Promise<{delivered: boolean; error?: string; httpStatus?: number}> => {
       if (!isOnline) {
         return {delivered: false, error: 'Sin conexión a internet'};
@@ -1760,7 +1947,7 @@ export default function App() {
         const res = await fetch(apiUrl('/api/integrations/make/dispatch'), {
           method: 'POST',
           headers: {'Content-Type': 'application/json'},
-          body: JSON.stringify({event, payload}),
+          body: JSON.stringify({event, payload, silentIfUnconfigured}),
         });
         const data = (await res.json()) as {
           delivered?: boolean;
@@ -2069,6 +2256,7 @@ export default function App() {
     autoSendScan: boolean;
     autoSendCritical: boolean;
     autoSendGarita: boolean;
+    autoSendBilling?: boolean;
   }) => {
     const res = await fetch(apiUrl('/api/integrations/make'), {
       method: 'POST',
@@ -2081,7 +2269,7 @@ export default function App() {
     }
     const updated = (await res.json()) as MakeIntegrationStatus;
     setMakeStatus(updated);
-    showToast('Conexión con Make y Bots actualizada correctamente.', 'ok');
+    showToast('Conexión de automatización y webhooks actualizada correctamente.', 'ok');
   };
 
   const handleRecordAdded = async (record: DailyRecord, newRosterMember?: RosterMember) => {
@@ -2444,18 +2632,17 @@ export default function App() {
     if (isDriverNav) {
       items.push({
         id: 'plan',
-        label: 'Renovar Licencia',
-        mobileLabel: 'Renovar',
-        icon: <Clock className="h-5 w-5 shrink-0 pointer-events-none" />,
-      });
-    } else if (isEmpresaOwner) {
-      items.push({
-        id: 'plan',
         label: 'Mi Plan',
         mobileLabel: 'Plan',
         icon: <Clock className="h-5 w-5 shrink-0 pointer-events-none" />,
       });
-    } else if (isCreator) {
+      items.push({
+        id: 'config',
+        label: 'Ajustes',
+        mobileLabel: 'Ajustes',
+        icon: <Settings className="h-5 w-5 shrink-0 pointer-events-none" />,
+      });
+    } else {
       items.push({
         id: 'config',
         label: 'Ajustes',
@@ -3100,7 +3287,10 @@ export default function App() {
                 <div className="flex flex-wrap items-center justify-between sm:justify-end gap-2 shrink-0 text-[11px]">
                   <button
                     type="button"
-                    onClick={() => setActiveTab('plan')}
+                    onClick={() => {
+                      setConfigInitialSection('paquetes');
+                      setActiveTab('config');
+                    }}
                     className={`rounded-lg px-2.5 py-1 font-extrabold tabular-nums transition-colors ${
                       driverLicenseStatus.daysRemaining <= 2
                         ? 'bg-amber-400 text-zinc-950 hover:bg-amber-300'
@@ -3108,8 +3298,8 @@ export default function App() {
                     }`}
                   >
                     {driverLicenseStatus.inTrial
-                      ? `Prueba: ${driverLicenseStatus.daysRemaining}d · Mi Plan`
-                      : `Plan: ${driverLicenseStatus.daysRemaining}d · Renovar`}
+                      ? `Prueba: ${driverLicenseStatus.daysRemaining}d · S/ ${empresaBillingSummary.totalMonthlyPen.toFixed(2)}/mes`
+                      : `Plan: ${driverLicenseStatus.daysRemaining}d · S/ ${empresaBillingSummary.totalMonthlyPen.toFixed(2)}/mes`}
                   </button>
                 </div>
               </div>
@@ -3345,6 +3535,9 @@ export default function App() {
                       activeBus={activeBus}
                       pendingSyncCount={pendingSyncCount}
                       isOnline={isOnline}
+                      canCreateBus={canCreateBus}
+                      isSingleBusScoped={isSingleBusScoped}
+                      billingSummary={isEmpresaOwner ? empresaBillingSummary : driverBillingSummary}
                       syncing={manualTransferring}
                       refreshing={refreshingLicense}
                       requestingRenewal={requestingRenewal}
@@ -3381,6 +3574,11 @@ export default function App() {
                       isOnline={isOnline}
                       sharedAppUrl={sharedAppUrl}
                       requestingRenewal={requestingRenewal}
+                      pricingPackages={pricingPackages}
+                      onOpenPackagesSettings={() => {
+                        setConfigInitialSection('paquetes');
+                        setActiveTab('config');
+                      }}
                       onSelectBus={handleSelectBus}
                       onUpdateBusLocal={async (bus) => {
                         await persistBusUpdate(bus, false);
@@ -3427,7 +3625,7 @@ export default function App() {
                     />
                   )}
 
-                  {activeTab === 'config' && isCreator && (
+                  {activeTab === 'config' && (
                     <ConfigGuideTab
                       role={effectiveRole}
                       canSwitchRole={isCreator}
@@ -3435,26 +3633,25 @@ export default function App() {
                       user={user}
                       isAdmin={isAdmin}
                       isCreator={isCreator}
+                      isEmpresaOwner={isEmpresaOwner}
                       isCreatorOrOwner={isCreatorOrOwner}
                       adminEmail={OWNER_ADMIN_EMAIL}
                       ownerDesignation={null}
                       onSaveOwnerDesignation={async () => {}}
                       onClearOwnerDesignation={async () => {}}
-                      canManageBuses={true}
+                      canManageBuses={effectivePermissions.canManageBuses}
                       canCreateBus={canCreateBus}
                       canEditBus={canEditBus}
-                      isSingleBusScoped={false}
+                      isSingleBusScoped={isSingleBusScoped}
                       unlockedPinLevel={unlockedPinLevel}
                       onPinUnlockChange={setUnlockedPinLevel}
-                      accessGrants={[]}
-                      driverInvites={[]}
-                      myGrant={null}
-                      onSaveGrant={async () => {}}
-                      onDeleteGrant={() => {}}
-                      onCreateDriverInvite={async () => {
-                        throw new Error('No disponible');
-                      }}
-                      onDeleteDriverInvite={async () => {}}
+                      accessGrants={accessGrants}
+                      driverInvites={driverInvites}
+                      myGrant={myGrant}
+                      onSaveGrant={handleSaveAccessGrant}
+                      onDeleteGrant={handleDeleteAccessGrant}
+                      onCreateDriverInvite={handleCreateDriverInviteConfig}
+                      onDeleteDriverInvite={handleDeleteDriverInviteConfig}
                       isOnline={isOnline}
                       onGoogleSignIn={handleGoogleSignIn}
                       onGoogleSignOut={handleGoogleSignOut}
@@ -3479,10 +3676,22 @@ export default function App() {
                       cachedDniCount={cachedDniCount}
                       pendingSyncCount={pendingSyncCount}
                       totalRecordsCount={visibleRecords.length}
-                      companies={[]}
-                      activeCompany={null}
-                      licenseStatus={activeLicenseStatus}
+                      companies={isCreator ? companies : ownedCompany ? [ownedCompany] : []}
+                      activeCompany={ownedCompany}
+                      driverLicenses={isCreator ? driverLicenses : []}
+                      myDriverLicense={myDriverLicense}
+                      pricingPackages={pricingPackages}
+                      initialSection={configInitialSection}
+                      licenseStatus={isEmpresaOwner ? activeLicenseStatus : driverLicenseStatus}
                       platformSettings={effectivePlatformSettings}
+                      makeStatus={makeStatus}
+                      requestingRenewal={requestingRenewal}
+                      onRequestPlanRenewal={handleRequestPlanRenewal}
+                      onOpenMakeTab={() => setActiveTab('make')}
+                      onOpenCreatorTab={() => setActiveTab('empresas')}
+                      onSaveMakeConfig={handleSaveMakeConfig}
+                      onDispatchAutomation={dispatchToMake}
+                      onRequestConfirm={setPendingConfirm}
                       onNotify={showToast}
                     />
                   )}
@@ -3588,8 +3797,15 @@ export default function App() {
           )}
           onDelete={handleDeleteBus}
           currentUserEmail={user?.email || ''}
-          defaultCompanyName=""
-          defaultCompanyRuc=""
+          defaultCompanyName={ownedCompany?.companyName || myDriverLicense?.companyName || ''}
+          defaultCompanyRuc={ownedCompany?.ruc || myDriverLicense?.ruc || ''}
+          quotaNotice={
+            isEmpresaOwner && !editingBus
+              ? visibleBuses.length >= empresaBillingSummary.includedBuses
+                ? `Tu paquete ${empresaBillingSummary.packageName} incluye ${empresaBillingSummary.includedBuses} bus(es). Al agregar una nueva unidad se aplicará +S/ ${empresaBillingSummary.extraBusFeePen.toFixed(2)}/mes por bus adicional (total proyectado: S/ ${(empresaBillingSummary.totalMonthlyPen + empresaBillingSummary.extraBusFeePen).toFixed(2)}/mes).`
+                : `Cupo incluido en ${empresaBillingSummary.packageName}: ${visibleBuses.length} de ${empresaBillingSummary.includedBuses} bus(es) ocupados (sin cargo adicional).`
+              : undefined
+          }
           onClose={() => {
             setBusModalOpen(false);
             setEditingBus(null);

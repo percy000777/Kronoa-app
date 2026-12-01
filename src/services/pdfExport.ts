@@ -487,8 +487,27 @@ export function exportGaritaToCsv(
 }
 
 async function loadExcelJs(): Promise<typeof ExcelJSType> {
-  const mod = await import('exceljs');
-  return (mod.default ?? mod) as typeof ExcelJSType;
+  const mod = (await import('exceljs')) as unknown as {
+    Workbook?: typeof ExcelJSType.Workbook;
+    default?: typeof ExcelJSType & {Workbook?: typeof ExcelJSType.Workbook};
+  };
+  const winExcel =
+    typeof window !== 'undefined'
+      ? (window as unknown as {ExcelJS?: typeof ExcelJSType}).ExcelJS
+      : undefined;
+  const candidate = mod?.Workbook
+    ? (mod as unknown as typeof ExcelJSType)
+    : mod?.default?.Workbook
+      ? mod.default
+      : winExcel;
+  if (!candidate?.Workbook) {
+    throw new Error('No se pudo inicializar el motor Excel.');
+  }
+  return candidate;
+}
+
+export async function preloadExcelJs(): Promise<void> {
+  await loadExcelJs().catch(() => {});
 }
 
 function styleRange(

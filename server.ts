@@ -293,6 +293,7 @@ interface IntegrationsStore {
   autoSendScan: boolean;
   autoSendCritical: boolean;
   autoSendGarita: boolean;
+  autoSendBilling: boolean;
   recentLogs: MakeDispatchLogEntry[];
   updatedAt: string;
 }
@@ -372,6 +373,7 @@ function readIntegrations(): IntegrationsStore {
     autoSendScan: false,
     autoSendCritical: true,
     autoSendGarita: true,
+    autoSendBilling: true,
     recentLogs: [],
     updatedAt: new Date().toISOString(),
   };
@@ -385,6 +387,7 @@ function readIntegrations(): IntegrationsStore {
       autoSendScan: Boolean(parsed.autoSendScan),
       autoSendCritical: parsed.autoSendCritical !== undefined ? Boolean(parsed.autoSendCritical) : true,
       autoSendGarita: parsed.autoSendGarita !== undefined ? Boolean(parsed.autoSendGarita) : true,
+      autoSendBilling: parsed.autoSendBilling !== undefined ? Boolean(parsed.autoSendBilling) : true,
       recentLogs: Array.isArray(parsed.recentLogs) ? parsed.recentLogs.slice(0, 20) : [],
       updatedAt: parsed.updatedAt || defaults.updatedAt,
     };
@@ -1017,6 +1020,7 @@ async function startServer() {
       autoSendScan: store.autoSendScan,
       autoSendCritical: store.autoSendCritical,
       autoSendGarita: store.autoSendGarita,
+      autoSendBilling: store.autoSendBilling,
       recentLogs: store.recentLogs,
     });
   });
@@ -1029,6 +1033,7 @@ async function startServer() {
       autoSendScan?: boolean;
       autoSendCritical?: boolean;
       autoSendGarita?: boolean;
+      autoSendBilling?: boolean;
     };
 
     const nextUrl = String(body.makeWebhookUrl || '').trim();
@@ -1057,6 +1062,8 @@ async function startServer() {
         body.autoSendCritical !== undefined ? Boolean(body.autoSendCritical) : store.autoSendCritical,
       autoSendGarita:
         body.autoSendGarita !== undefined ? Boolean(body.autoSendGarita) : store.autoSendGarita,
+      autoSendBilling:
+        body.autoSendBilling !== undefined ? Boolean(body.autoSendBilling) : store.autoSendBilling,
       updatedAt: new Date().toISOString(),
     };
     writeIntegrations(updated);
@@ -1068,6 +1075,7 @@ async function startServer() {
       autoSendScan: updated.autoSendScan,
       autoSendCritical: updated.autoSendCritical,
       autoSendGarita: updated.autoSendGarita,
+      autoSendBilling: updated.autoSendBilling,
       recentLogs: updated.recentLogs,
     });
   });
@@ -1208,11 +1216,88 @@ async function startServer() {
     }
 
     const store = readIntegrations();
+    if (action === 'contract' || action === 'events') {
+      res.json({
+        ok: true,
+        app: 'KRONOS',
+        version: '2.0',
+        events: [
+          {
+            event: 'bus_added_billing',
+            description: 'Se dispara cuando una empresa agrega un bus y actualiza su total mensual.',
+            sample: {
+              companyId: 'emp_demo',
+              companyName: 'Transportes Demo',
+              plate: 'ABC-123',
+              packageId: 'pkg_empresa_2',
+              includedBuses: 2,
+              activeBuses: 3,
+              extraBuses: 1,
+              extraBusFeePen: 5,
+              totalMonthlyPen: 35,
+            },
+          },
+          {
+            event: 'package_assigned',
+            description: 'Se dispara cuando el Creador asigna o cambia el paquete de una empresa o conductor.',
+            sample: {
+              targetType: 'empresa',
+              targetId: 'emp_demo',
+              packageId: 'pkg_empresa_5',
+              packageName: 'Empresa Flota (5 Buses)',
+              pricePen: 50,
+              includedBuses: 5,
+              extraBusFeePen: 5,
+            },
+          },
+          {
+            event: 'renewal_requested',
+            description: 'Se dispara cuando una empresa o conductor solicita renovación o cambio de plan.',
+            sample: {
+              requesterEmail: 'flota@empresa.pe',
+              accountType: 'empresa',
+              companyId: 'emp_demo',
+              totalMonthlyPen: 35,
+            },
+          },
+          {
+            event: 'garita_signed',
+            description: 'Se dispara al sellar la conformidad digital de garita.',
+            sample: {
+              busId: 'bus_1',
+              plate: 'ABC-123',
+              date: '2026-12-01',
+              tripNumber: 1,
+              garitaControlTime: '22:04',
+            },
+          },
+          {
+            event: 'security_alert',
+            description: 'Se dispara en alertas de seguridad (CESADO / NO_PERTENECE).',
+            sample: {
+              dni: '12345678',
+              workerStatus: 'NO_PERTENECE',
+              plate: 'ABC-123',
+            },
+          },
+        ],
+      });
+      return;
+    }
+
     res.json({
       ok: true,
       app: 'KRONOS',
       cachedDniCount: Object.keys(cache).length,
       makeConfigured: Boolean(store.makeWebhookUrl),
+      autoSendBilling: store.autoSendBilling,
+      supportedEvents: [
+        'bus_added_billing',
+        'package_assigned',
+        'renewal_requested',
+        'garita_signed',
+        'security_alert',
+      ],
     });
   });
 
