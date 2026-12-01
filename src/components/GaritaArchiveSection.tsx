@@ -16,6 +16,7 @@ import {
   buildGaritaRows,
   exportGaritaToExcel,
   exportGaritaToPdf,
+  formatLocalDateTime,
 } from '../services/pdfExport';
 import type {
   BusUnit,
@@ -50,7 +51,9 @@ export const GaritaArchiveSection: React.FC<GaritaArchiveSectionProps> = ({
   subtitle = 'Historial de hojas de garita con firma del Conductor, V°B° Garita y sello fotográfico (180 días).',
 }) => {
   const [search, setSearch] = useState('');
-  const [statusFilter, setStatusFilter] = useState<'ALL' | 'CONFORME' | 'OBSERVADO' | 'SEALED'>('ALL');
+  const [statusFilter, setStatusFilter] = useState<
+    'ALL' | 'CONFORMITY' | 'CONFORME' | 'OBSERVADO' | 'SEALED'
+  >('ALL');
   const [monthFilter, setMonthFilter] = useState<string>('ALL');
   const [selectedSig, setSelectedSig] = useState<GaritaSignatures | null>(null);
 
@@ -154,6 +157,7 @@ export const GaritaArchiveSection: React.FC<GaritaArchiveSectionProps> = ({
     const q = search.trim().toLowerCase();
     return archiveItems.filter((sig) => {
       if (monthFilter !== 'ALL' && !sig.date.startsWith(monthFilter)) return false;
+      if (statusFilter === 'CONFORMITY' && !sig.returnReceipt) return false;
       if (statusFilter === 'CONFORME' && sig.returnReceipt?.status !== 'CONFORME') return false;
       if (statusFilter === 'OBSERVADO' && sig.returnReceipt?.status !== 'OBSERVADO') return false;
       if (statusFilter === 'SEALED' && !sig.returnReceipt?.photoDataUrl) return false;
@@ -212,7 +216,8 @@ export const GaritaArchiveSection: React.FC<GaritaArchiveSectionProps> = ({
           onChange={(e) => setStatusFilter(e.target.value as typeof statusFilter)}
           className="sm:col-span-3 min-h-[40px] rounded-xl border border-zinc-300 bg-white px-3 text-xs font-bold text-zinc-800 focus:border-emerald-600 focus:outline-none"
         >
-          <option value="ALL">Todos los estados</option>
+          <option value="ALL">Todos (Firmados y Sellados)</option>
+          <option value="CONFORMITY">Solo Sellados (Conformidad)</option>
           <option value="CONFORME">Conforme</option>
           <option value="OBSERVADO">Observado</option>
           <option value="SEALED">Con foto de sello</option>
@@ -437,7 +442,7 @@ export const GaritaArchiveSection: React.FC<GaritaArchiveSectionProps> = ({
                       {selectedSig.returnReceipt.returnedByName}
                     </span>
                     <span className="font-mono text-[11px] text-emerald-800">
-                      {selectedSig.returnReceipt.returnedAt}
+                      {formatLocalDateTime(selectedSig.returnReceipt.returnedAt)}
                     </span>
                   </div>
                   {selectedSig.returnReceipt.notes && (
@@ -466,7 +471,7 @@ export const GaritaArchiveSection: React.FC<GaritaArchiveSectionProps> = ({
                         className="h-24 w-full rounded-lg border border-zinc-200 bg-white object-contain"
                       />
                       <div className="text-[11px] text-zinc-600">
-                        {selectedSig.driver.signerName} · {selectedSig.driver.signedAt}
+                        {selectedSig.driver.signerName} · {formatLocalDateTime(selectedSig.driver.signedAt)}
                       </div>
                     </>
                   ) : (
@@ -484,7 +489,7 @@ export const GaritaArchiveSection: React.FC<GaritaArchiveSectionProps> = ({
                         className="h-24 w-full rounded-lg border border-zinc-200 bg-white object-contain"
                       />
                       <div className="text-[11px] text-zinc-600">
-                        {selectedSig.garita.signerName} · {selectedSig.garita.signedAt}
+                        {selectedSig.garita.signerName} · {formatLocalDateTime(selectedSig.garita.signedAt)}
                       </div>
                     </>
                   ) : (

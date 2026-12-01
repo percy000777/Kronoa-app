@@ -4,7 +4,6 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
-  Clock,
   FileDown,
   FileSpreadsheet,
   Lock,
@@ -28,6 +27,9 @@ import {
   buildGaritaRows,
   exportGaritaToExcel,
   exportGaritaToPdf,
+  formatLocalDateTime,
+  formatLocalHhMm,
+  getDeviceHhMm,
   getGaritaExcelFilename,
   getGaritaPdfFilename,
   getSpanishDayLabel,
@@ -113,7 +115,7 @@ function formatWaPhone(raw: string): string {
 }
 
 function getNowHhMm(): string {
-  return new Date().toTimeString().slice(0, 5);
+  return getDeviceHhMm();
 }
 
 function readLocalSealName(storageKey: string): string {
@@ -383,10 +385,10 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
 
   const whatsappGaritaText = useMemo(() => {
     const driverSigTxt = signatures.driver
-      ? `FIRMADO (${signatures.driver.signerName} · ${signatures.driver.signedAt.slice(11, 16)})`
+      ? `FIRMADO (${signatures.driver.signerName} · ${formatLocalHhMm(signatures.driver.signedAt)})`
       : 'Pendiente';
     const garitaSigTxt = signatures.garita
-      ? `FIRMADO (${signatures.garita.signerName} · ${signatures.garita.signedAt.slice(11, 16)})`
+      ? `FIRMADO (${signatures.garita.signerName} · ${formatLocalHhMm(signatures.garita.signedAt)})`
       : 'Pendiente';
 
     const driverExtra = [
@@ -426,7 +428,7 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
               signatures.returnReceipt.format === 'impresa_devuelta'
                 ? 'Hoja Impresa Devuelta'
                 : 'Hoja Digital Firmada'
-            }) · ${signatures.returnReceipt.returnedByName} (${signatures.returnReceipt.returnedAt.slice(11, 16)})`,
+            }) · ${signatures.returnReceipt.returnedByName} (${formatLocalHhMm(signatures.returnReceipt.returnedAt)})`,
             ...(signatures.returnReceipt.notes
               ? [`Obs. Devolución: ${signatures.returnReceipt.notes}`]
               : []),
@@ -535,11 +537,6 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
       ).catch(() => {});
     }
     return {arrivalNow, cleanDeparture};
-  };
-
-  const handleStampNow = async () => {
-    const {arrivalNow} = await stampDeviceArrivalTime();
-    onNotify?.(`Hora de llegada a Garita sellada (${arrivalNow}).`, 'ok');
   };
 
   const handleSaveReturnSubmit = async (e: React.FormEvent) => {
@@ -1077,15 +1074,6 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
             )}
           </div>
 
-          {isConformitySaved && (
-            <div className="flex items-center gap-2 rounded-xl border border-emerald-300 bg-emerald-50 px-3.5 py-2.5 text-xs font-bold text-emerald-950">
-              <Lock className="h-4 w-4 text-emerald-700 shrink-0" />
-              <span>
-                Conformidad sellada: el PDF exportado queda no editable. En Garita puedes seguir editando si necesitas corregir algún dato.
-              </span>
-            </div>
-          )}
-
           {/* Fila 3: Hora de Partida (Manual) PRIMERO + Llegada a Garita (Auto reloj equipo) SEGUNDO */}
           <div className="flex flex-wrap items-center justify-between gap-2.5 px-0.5">
             <div className="flex flex-wrap items-center gap-3">
@@ -1119,16 +1107,6 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
                 </span>
               </div>
             </div>
-            <button
-              type="button"
-              onClick={() => {
-                void handleStampNow();
-              }}
-              className="min-h-[36px] inline-flex items-center gap-1.5 rounded-full border border-blue-200 bg-blue-50 px-3.5 py-1.5 text-xs font-bold text-blue-800 hover:bg-blue-100 transition-colors shadow-2xs"
-            >
-              <Clock className="h-3.5 w-3.5 shrink-0" />
-              <span>Sellar Hora Actual</span>
-            </button>
           </div>
 
           {/* Fila 4: Grid de 2 Columnas exacto al diseño */}
@@ -1319,17 +1297,7 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
                 </button>
 
                 {signatures.returnReceipt && (
-                  <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5 text-[11px]">
-                    <span
-                      className={`rounded-full px-2.5 py-0.5 font-extrabold ${
-                        signatures.returnReceipt.status === 'CONFORME'
-                          ? 'bg-emerald-100 text-emerald-900'
-                          : 'bg-amber-100 text-amber-900'
-                      }`}
-                    >
-                      Sellado: {signatures.returnReceipt.status} · Llegada{' '}
-                      {garitaTime || signatures.returnReceipt.returnedAt.slice(11, 16)}
-                    </span>
+                  <div className="flex items-center justify-end pt-0.5 text-[11px]">
                     <button
                       type="button"
                       onClick={() => onSaveReturnReceipt(undefined)}
@@ -1547,7 +1515,7 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
         </div>
 
         {/* Firmas Digitales de Ambos: Conductor + Responsable de Garita */}
-        <div className="mt-8 grid grid-cols-1 gap-6 pt-4 text-center text-xs text-slate-600 sm:mt-10 sm:grid-cols-2 sm:gap-8">
+        <div className="print-keep-together mt-8 grid grid-cols-1 gap-6 pt-4 text-center text-xs text-slate-600 sm:mt-10 sm:grid-cols-2 sm:gap-8">
           <div className="flex flex-col items-center space-y-2 min-w-0">
             {signatures.driver?.dataUrl ? (
               <img
@@ -1568,7 +1536,7 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
                 <div className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700">
                   <CheckCircle2 className="h-3 w-3 shrink-0" />
                   <span>
-                    Firmado digitalmente · {signatures.driver.signedAt.slice(11, 16)}
+                    Firmado digitalmente · {formatLocalHhMm(signatures.driver.signedAt)}
                   </span>
                 </div>
               )}
@@ -1604,7 +1572,7 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
                 <div className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700">
                   <CheckCircle2 className="h-3 w-3 shrink-0" />
                   <span>
-                    Firmado digitalmente · {signatures.garita.signedAt.slice(11, 16)}
+                    Firmado digitalmente · {formatLocalHhMm(signatures.garita.signedAt)}
                   </span>
                 </div>
               )}
@@ -1622,7 +1590,7 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
 
         {/* Cargo Imprimible / Digital de Devolución y Conformidad de Garita */}
         <div
-          className={`mt-6 rounded-xl border p-3.5 text-xs ${
+          className={`print-keep-together mt-6 rounded-xl border p-3.5 text-xs ${
             signatures.returnReceipt
               ? signatures.returnReceipt.status === 'CONFORME'
                 ? 'border-emerald-600 bg-emerald-50/70'
@@ -1654,7 +1622,7 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
                   <strong>{signatures.returnReceipt.returnedByName}</strong> · Llegada Garita:{' '}
                   <strong className="font-mono">{trip.garitaTime || 'Sellada'}</strong> · Devuelto el{' '}
                   <span className="font-mono">
-                    {signatures.returnReceipt.returnedAt.slice(0, 16).replace('T', ' ')}
+                    {formatLocalDateTime(signatures.returnReceipt.returnedAt)}
                   </span>
                 </p>
                 {signatures.returnReceipt.notes && (
@@ -1683,12 +1651,6 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
             </div>
           )}
         </div>
-
-        {isConformitySaved && (
-          <div className="mt-3 rounded-lg border border-slate-300 bg-slate-100 px-3 py-1.5 text-center font-mono text-[10px] font-extrabold tracking-wider text-slate-700 uppercase">
-            CONFORMIDAD SELLADA · PDF OFICIAL NO EDITABLE · PARTIDA: {trip.garitaManualDepartureTime || 'NO REGISTRADA'} · LLEGADA GARITA: {trip.garitaTime || 'PENDIENTE'}
-          </div>
-        )}
       </div>
 
       <SignatureModal

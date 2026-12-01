@@ -11,6 +11,7 @@ import {
   MessageCircle,
   Plus,
   ShieldCheck,
+  Stamp,
   Trash2,
   UserPlus,
   Users,
@@ -95,6 +96,12 @@ export const EmpresaDashboardTab: React.FC<EmpresaDashboardTabProps> = ({
   const [savingDriver, setSavingDriver] = useState(false);
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
   const [showPlanContact, setShowPlanContact] = useState(false);
+  const [panelView, setPanelView] = useState<'main' | 'vault'>('main');
+
+  const sealedCount = useMemo(
+    () => signatures.filter((s) => Boolean(s.driver || s.garita || s.returnReceipt)).length,
+    [signatures]
+  );
 
   const companyName =
     company?.companyName ||
@@ -338,10 +345,38 @@ export const EmpresaDashboardTab: React.FC<EmpresaDashboardTabProps> = ({
           </div>
           <div className="rounded-xl border border-zinc-800 bg-zinc-900/90 p-3">
             <div className="font-mono text-xl font-extrabold tabular-nums text-sky-300">
-              {signatures.filter((s) => s.driver || s.garita || s.returnReceipt).length}
+              {sealedCount}
             </div>
-            <div className="text-[11px] font-semibold text-zinc-400">Garitas Firmadas</div>
+            <div className="text-[11px] font-semibold text-zinc-400">Garitas Selladas</div>
           </div>
+        </div>
+
+        {/* Selector exclusivo de Empresa: Gestión vs Repositorio PDF y Excel Sellados */}
+        <div className="grid grid-cols-2 gap-2 rounded-xl border border-zinc-800 bg-zinc-900 p-1">
+          <button
+            type="button"
+            onClick={() => setPanelView('main')}
+            className={`min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-extrabold transition-colors ${
+              panelView === 'main'
+                ? 'bg-emerald-500 text-zinc-950 shadow-sm'
+                : 'text-zinc-300 hover:bg-zinc-800 hover:text-white'
+            }`}
+          >
+            <Users className="h-4 w-4 shrink-0" />
+            <span>Conductores y Flota</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setPanelView('vault')}
+            className={`min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-extrabold transition-colors ${
+              panelView === 'vault'
+                ? 'bg-amber-400 text-zinc-950 shadow-sm'
+                : 'text-zinc-300 hover:bg-zinc-800 hover:text-white'
+            }`}
+          >
+            <Stamp className="h-4 w-4 shrink-0" />
+            <span>PDF y Excel Sellados ({sealedCount})</span>
+          </button>
         </div>
       </div>
 
@@ -364,7 +399,18 @@ export const EmpresaDashboardTab: React.FC<EmpresaDashboardTabProps> = ({
         />
       )}
 
-      {/* Registrar Conductores de la Empresa */}
+      {panelView === 'vault' ? (
+        <GaritaArchiveSection
+          signatures={signatures}
+          buses={buses}
+          records={records}
+          todayStr={todayStr}
+          title="PDF y Excel Sellados de Garita — Mi Empresa"
+          subtitle="Repositorio exclusivo para Empresa con todos los manifiestos sellados y firmados (últimos 6 meses)."
+        />
+      ) : (
+        <>
+          {/* Registrar Conductores de la Empresa */}
       <div className="kronos-surface rounded-2xl border border-zinc-300 p-4 sm:p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2.5">
@@ -685,6 +731,8 @@ export const EmpresaDashboardTab: React.FC<EmpresaDashboardTabProps> = ({
         title="Historial de Garita Firmados y Sellados — Mi Empresa (6 Meses)"
         subtitle="Consulta todos los manifiestos de tus conductores firmados y sellados en los últimos 180 días."
       />
+        </>
+      )}
     </div>
   );
 };

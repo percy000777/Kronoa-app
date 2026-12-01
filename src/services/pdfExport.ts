@@ -13,6 +13,37 @@ export function getSpanishDayLabel(dateStr: string): string {
   return days[dt.getDay()] || '';
 }
 
+export function getDeviceHhMm(date = new Date()): string {
+  const hh = String(date.getHours()).padStart(2, '0');
+  const mm = String(date.getMinutes()).padStart(2, '0');
+  return `${hh}:${mm}`;
+}
+
+export function formatLocalHhMm(value?: string): string {
+  if (!value) return '';
+  const trimmed = value.trim();
+  if (/^\d{2}:\d{2}(:\d{2})?$/.test(trimmed)) {
+    return trimmed.slice(0, 5);
+  }
+  const dt = new Date(trimmed);
+  if (Number.isNaN(dt.getTime())) {
+    return trimmed.slice(11, 16);
+  }
+  return getDeviceHhMm(dt);
+}
+
+export function formatLocalDateTime(value?: string): string {
+  if (!value) return '';
+  const dt = new Date(value);
+  if (Number.isNaN(dt.getTime())) {
+    return value.slice(0, 16).replace('T', ' ');
+  }
+  const yyyy = dt.getFullYear();
+  const mo = String(dt.getMonth() + 1).padStart(2, '0');
+  const dd = String(dt.getDate()).padStart(2, '0');
+  return `${yyyy}-${mo}-${dd} ${getDeviceHhMm(dt)}`;
+}
+
 export function getGaritaPdfFilename(trip: TripConfig, dateStr: string): string {
   const safeDate = dateStr.replace(/[^0-9-]/g, '');
   const safePlate = (trip.plate || 'UNIDAD').replace(/[^a-zA-Z0-9-]/g, '');
@@ -38,6 +69,24 @@ function triggerBlobDownload(blob: Blob, filename: string): void {
 
 function getDataUrlImageFormat(dataUrl: string): 'PNG' | 'JPEG' {
   return dataUrl.startsWith('data:image/png') ? 'PNG' : 'JPEG';
+}
+
+function fitPdfText(doc: jsPDF, text: string, maxWidthMm: number): string {
+  const clean = String(text || '').replace(/\s+/g, ' ').trim();
+  if (!clean || doc.getTextWidth(clean) <= maxWidthMm) return clean;
+  const ellipsis = '...';
+  let lo = 0;
+  let hi = clean.length;
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2);
+    const candidate = `${clean.slice(0, mid).trimEnd()}${ellipsis}`;
+    if (doc.getTextWidth(candidate) <= maxWidthMm) {
+      lo = mid;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  return lo > 0 ? `${clean.slice(0, lo).trimEnd()}${ellipsis}` : clean.slice(0, 1);
 }
 
 export function exportGaritaToPdf(
@@ -69,108 +118,132 @@ export function exportGaritaToPdf(
     .filter(Boolean)
     .join(' · ');
 
-  // Encabezado oficial KRONOS
+  doc.setProperties({
+    title: `Manifiesto Garita ${trip.plate || ''} - ${dateStr}`,
+    subject: 'Manifiesto de Control para Garita KRONOS',
+    creator: 'KRONOS Control de Flotas',
+  });
+
+  // Encabezado oficial KRONOS (A4 ancho útil 182mm)
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8.2);
+  const headerSubtitleRaw = `Transportista: ${serviceName}${
+    trip.serviceRuc ? ` · RUC ${trip.serviceRuc}` : ''
+  }  |  ${dayLabel ? `${dayLabel} ` : ''}${dateStr} · Partida: ${departureStr} · Llegada Garita: ${arrivalStr} · Turno: ${trip.shift}`;
+  const headerSubtitleLines = doc.splitTextToSize(headerSubtitleRaw, 172) as string[];
+  const headerExtraLines = Math.max(0, Math.min(2, headerSubtitleLines.length) - 1);
+  const headerHeight = 20 + headerExtraLines * 4.2;
+
   doc.setFillColor(15, 23, 42);
-  doc.rect(14, 12, 182, 21, 'F');
+  doc.rect(14, 12, 182, headerHeight, 'F');
   doc.setTextColor(255, 255, 255);
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(13);
+  doc.setFontSize(12.5);
   doc.text(
-    `KRONOS — MANIFIESTO DE CONTROL PARA GARITA${
-      trip.tripNumber ? ` · VIAJE ${trip.tripNumber}` : ''
-    }`,
+    fitPdfText(
+      doc,
+      `KRONOS — MANIFIESTO DE CONTROL PARA GARITA${
+        trip.tripNumber ? ` · VIAJE ${trip.tripNumber}` : ''
+      }`,
+      172
+    ),
     19,
-    20
+    19.5
   );
   doc.setFontSize(8.2);
   doc.setFont('helvetica', 'normal');
-  doc.text(
-    `Transportista: ${serviceName}${trip.serviceRuc ? ` · RUC ${trip.serviceRuc}` : ''}   |   ${
-      dayLabel ? `${dayLabel} ` : ''
-    }${dateStr} · Partida: ${departureStr} · Llegada Garita: ${arrivalStr} · Turno: ${trip.shift}`.slice(0, 108),
-    19,
-    27.5
-  );
+  doc.text(headerSubtitleLines.slice(0, 2), 19, 26.5);
 
-  // Caja de datos obligatorios para Garita
-  const hasNotes = Boolean(trip.garitaNotes?.trim());
-  const boxHeight = hasNotes ? 38 : 31;
+  // Caja de datos obligatorios para Garita (2 columnas limpias sin superposiciones)
+  const boxTop = 12 + headerHeight + 3;
+  const cleanNotes = (trip.garitaNotes || '').trim();
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8.5);
+  const noteLines = cleanNotes
+    ? (doc.splitTextToSize(cleanNotes, 148) as string[]).slice(0, 2)
+    : [];
+  const boxHeight = noteLines.length > 0 ? 31 + noteLines.length * 4.5 + 3 : 31;
+
   doc.setTextColor(15, 23, 42);
   doc.setDrawColor(203, 213, 225);
   doc.setFillColor(248, 250, 252);
-  doc.rect(14, 35, 182, boxHeight, 'FD');
+  doc.rect(14, boxTop, 182, boxHeight, 'FD');
 
-  doc.setFontSize(8.5);
+  const drawField = (
+    label: string,
+    value: string,
+    x: number,
+    y: number,
+    maxRightX: number
+  ) => {
+    doc.setFont('helvetica', 'bold');
+    doc.text(label, x, y);
+    const valX = x + doc.getTextWidth(label) + 1.8;
+    doc.setFont('helvetica', 'normal');
+    doc.text(fitPdfText(doc, value, Math.max(12, maxRightX - valX)), valX, y);
+  };
 
   // Fila 1
+  drawField('Empresa Cliente:', trip.company || 'KRONOS', 18, boxTop + 6.5, 108);
+  drawField('RUC Cliente:', trip.companyRuc || '-', 112, boxTop + 6.5, 160);
   doc.setFont('helvetica', 'bold');
-  doc.text('Empresa Cliente:', 18, 41.5);
-  doc.text('RUC Cliente:', 112, 41.5);
-  doc.text('Total Pax:', 165, 41.5);
-  doc.setFont('helvetica', 'normal');
-  doc.text((trip.company || 'KRONOS').slice(0, 34), 46, 41.5);
-  doc.text(trip.companyRuc || '-', 134, 41.5);
-  doc.setFont('helvetica', 'bold');
-  doc.text(`${rows.length}`, 183, 41.5);
+  doc.text(`Total Pax: ${rows.length}`, 192, boxTop + 6.5, {align: 'right'});
 
   // Fila 2
-  doc.setFont('helvetica', 'bold');
-  doc.text('Conductor:', 18, 48.5);
-  doc.text('Placa / Unidad:', 112, 48.5);
-  doc.setFont('helvetica', 'normal');
-  doc.text(
-    `${trip.driverName || '-'}${driverExtra ? ` (${driverExtra})` : ''}`.slice(0, 42),
-    38,
-    48.5
+  drawField(
+    'Conductor:',
+    `${trip.driverName || '-'}${driverExtra ? ` (${driverExtra})` : ''}`,
+    18,
+    boxTop + 13.5,
+    108
   );
-  doc.text(
-    `${trip.plate || '-'}${trip.vehicleType ? ` · ${trip.vehicleType}` : ''}`.slice(0, 30),
-    138,
-    48.5
+  drawField(
+    'Placa / Unidad:',
+    `${trip.plate || '-'}${trip.vehicleType ? ` · ${trip.vehicleType}` : ''}`,
+    112,
+    boxTop + 13.5,
+    192
   );
 
   // Fila 3
-  doc.setFont('helvetica', 'bold');
-  doc.text('Ruta:', 18, 55.5);
-  doc.text('Garita / Control:', 112, 55.5);
-  doc.setFont('helvetica', 'normal');
-  doc.text((trip.route || '-').slice(0, 46), 30, 55.5);
-  doc.text((trip.garitaCheckpoint || 'Garita Principal').slice(0, 28), 140, 55.5);
+  drawField('Ruta:', trip.route || '-', 18, boxTop + 20.5, 108);
+  drawField('Garita / Control:', trip.garitaCheckpoint || 'Garita Principal', 112, boxTop + 20.5, 192);
 
-  // Fila 4 (Hora de Partida ANTES de Hora de Llegada a Garita)
-  doc.setFont('helvetica', 'bold');
-  doc.text('Partida / Llegada:', 18, 62.5);
-  doc.text('Transportista:', 112, 62.5);
-  doc.setFont('helvetica', 'normal');
-  doc.text(
-    `${dayLabel ? `${dayLabel} ` : ''}${dateStr} · Partida ${departureStr} · Llegada ${arrivalStr}${
+  // Fila 4 (Limpia: Transportista a la izquierda, Fecha/Turno/Viaje a la derecha)
+  drawField(
+    'Transportista:',
+    `${serviceName}${trip.serviceRuc ? ` · RUC ${trip.serviceRuc}` : ''}`,
+    18,
+    boxTop + 27.5,
+    108
+  );
+  drawField(
+    'Fecha / Turno:',
+    `${dayLabel ? `${dayLabel} ` : ''}${dateStr} · ${trip.shift}${
       tripText ? ` · ${tripText}` : ''
-    }`.slice(0, 54),
-    48,
-    62.5
-  );
-  doc.text(
-    `${serviceName}${trip.serviceRuc ? ` (${trip.serviceRuc})` : ''}`.slice(0, 32),
-    136,
-    62.5
+    }`,
+    112,
+    boxTop + 27.5,
+    192
   );
 
-  if (hasNotes) {
+  if (noteLines.length > 0) {
     doc.setFont('helvetica', 'bold');
-    doc.text('Observaciones:', 18, 69.5);
+    doc.text('Observaciones:', 18, boxTop + 34.5);
     doc.setFont('helvetica', 'normal');
-    doc.text((trip.garitaNotes || '').slice(0, 92), 45, 69.5);
+    doc.text(noteLines, 43, boxTop + 34.5);
   }
 
   // Tabla exclusivamente con N°, DNI, Nombres Completos y Ruta
   autoTable(doc, {
-    startY: 37 + boxHeight,
+    startY: boxTop + boxHeight + 3.5,
     head: [['N°', 'DNI', 'Nombres Completos', 'Ruta']],
     body:
       rows.length > 0
         ? rows.map((r) => [String(r.index), r.dni, r.fullName, r.route])
         : [['-', '-', 'Sin pasajeros registrados en esta fecha', '-']],
     theme: 'grid',
+    showHead: 'everyPage',
     headStyles: {
       fillColor: [30, 41, 59],
       textColor: 255,
@@ -189,19 +262,25 @@ export function exportGaritaToPdf(
       2: {cellWidth: 96},
       3: {cellWidth: 48},
     },
-    margin: {left: 14, right: 14},
+    margin: {left: 14, right: 14, bottom: 14},
   });
 
   const finalY = (doc as unknown as {lastAutoTable?: {finalY: number}}).lastAutoTable?.finalY || 120;
   const hasSealPhoto = Boolean(signatures?.returnReceipt?.photoDataUrl);
-  const neededBottomSpace = signatures?.returnReceipt ? (hasSealPhoto ? 64 : 46) : isSealed ? 36 : 26;
-  let sigY = Math.max(finalY + 24, 155);
-  if (sigY + neededBottomSpace > 284) {
+  const neededBottomSpace = signatures?.returnReceipt
+    ? hasSealPhoto
+      ? 44
+      : 33
+    : isSealed
+    ? 18
+    : 16;
+  let sigY = Math.max(finalY + 25, 155);
+  if (sigY + neededBottomSpace > 282) {
     doc.addPage();
     sigY = 38;
   }
 
-  // Firmas digitales incrustadas (PNG) sobre las líneas de firma
+  // Firmas digitales incrustadas sobre las líneas de firma
   if (signatures?.driver?.dataUrl) {
     try {
       doc.addImage(
@@ -245,18 +324,28 @@ export function exportGaritaToPdf(
   doc.setFontSize(7.5);
   doc.setTextColor(71, 85, 105);
   if (signatures?.driver?.signerName) {
+    const driverTime = formatLocalHhMm(signatures.driver.signedAt);
     doc.text(
-      `${signatures.driver.signerName} (${signatures.driver.signedAt.slice(11, 16)})`,
+      fitPdfText(
+        doc,
+        `${signatures.driver.signerName}${driverTime ? ` (${driverTime})` : ''}`,
+        70
+      ),
       22,
       sigY + 10
     );
   } else {
-    doc.text(trip.driverName || '-', 22, sigY + 10);
+    doc.text(fitPdfText(doc, trip.driverName || '-', 70), 22, sigY + 10);
   }
 
   if (signatures?.garita?.signerName) {
+    const garitaSigTime = formatLocalHhMm(signatures.garita.signedAt);
     doc.text(
-      `${signatures.garita.signerName} (${signatures.garita.signedAt.slice(11, 16)})`,
+      fitPdfText(
+        doc,
+        `${signatures.garita.signerName}${garitaSigTime ? ` (${garitaSigTime})` : ''}`,
+        70
+      ),
       122,
       sigY + 10
     );
@@ -264,13 +353,14 @@ export function exportGaritaToPdf(
     doc.text('Pendiente de firma digital', 122, sigY + 10);
   }
 
-  let footerY = sigY + 16;
-
   if (signatures?.returnReceipt) {
     const rec = signatures.returnReceipt;
-    const boxH = rec.photoDataUrl ? 24 : 13;
-    const badgeY = Math.min(sigY + 15, 284 - boxH - 8);
+    const boxH = rec.photoDataUrl ? 24 : 14;
+    const badgeY = Math.min(sigY + 15, 283 - boxH);
     const isOk = rec.status === 'CONFORME';
+    const maxReceiptTextWidth = rec.photoDataUrl ? 138 : 174;
+    const sealedLocalTime = formatLocalHhMm(rec.returnedAt) || arrivalStr;
+
     doc.setFillColor(isOk ? 236 : 254, isOk ? 253 : 243, isOk ? 245 : 199);
     doc.setDrawColor(isOk ? 16 : 217, isOk ? 185 : 119, isOk ? 129 : 6);
     doc.rect(14, badgeY, 182, boxH, 'FD');
@@ -280,19 +370,27 @@ export function exportGaritaToPdf(
     const formatText =
       rec.format === 'impresa_devuelta' ? 'HOJA IMPRESA DEVUELTA' : 'HOJA DIGITAL FIRMADA';
     doc.text(
-      `CONSTANCIA DE DEVOLUCIÓN GARITA: ${rec.status} · ${formatText}`,
+      fitPdfText(doc, `CONSTANCIA DE DEVOLUCIÓN GARITA: ${rec.status} · ${formatText}`, maxReceiptTextWidth),
       18,
       badgeY + 5.2
     );
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(7.5);
     doc.text(
-      `Responsable: ${rec.returnedByName} · Llegada Garita: ${arrivalStr} · Sellado: ${rec.returnedAt.slice(11, 16)}`,
+      fitPdfText(
+        doc,
+        `Responsable: ${rec.returnedByName} · Llegada Garita: ${arrivalStr} · Sellado: ${sealedLocalTime}`,
+        maxReceiptTextWidth
+      ),
       18,
       badgeY + 10.2
     );
     if (rec.notes) {
-      doc.text(`Obs.: ${rec.notes.slice(0, 78)}`, 18, badgeY + 15.2);
+      doc.text(
+        fitPdfText(doc, `Obs.: ${rec.notes}`, maxReceiptTextWidth),
+        18,
+        badgeY + 15.2
+      );
     }
     if (rec.photoDataUrl) {
       try {
@@ -308,24 +406,6 @@ export function exportGaritaToPdf(
         // ignore invalid seal image
       }
     }
-    footerY = badgeY + boxH + 3;
-  }
-
-  const isConformitySealed = Boolean(signatures?.returnReceipt);
-
-  if (isConformitySealed) {
-    const sealBarY = Math.min(footerY, 286);
-    doc.setFillColor(241, 245, 249);
-    doc.setDrawColor(148, 163, 184);
-    doc.rect(14, sealBarY, 182, 6.5, 'FD');
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(7.2);
-    doc.setTextColor(30, 41, 59);
-    doc.text(
-      `CONFORMIDAD SELLADA · PDF OFICIAL NO EDITABLE   |   PARTIDA: ${departureStr}   |   LLEGADA GARITA: ${arrivalStr}`,
-      18,
-      sealBarY + 4.4
-    );
   }
 
   if (options?.returnBlob) {
@@ -460,11 +540,11 @@ export function exportGaritaToExcel(
       ? [
           `<Row>${cell('Firma Conductor:', 'Label')}${cell(
             signatures?.driver
-              ? `FIRMADO (${signatures.driver.signerName} · ${signatures.driver.signedAt.slice(11, 16)})`
+              ? `FIRMADO (${signatures.driver.signerName} · ${formatLocalHhMm(signatures.driver.signedAt)})`
               : 'Pendiente'
           )}${cell('V°B° Garita:', 'Label')}${cell(
             signatures?.garita
-              ? `FIRMADO (${signatures.garita.signerName} · ${signatures.garita.signedAt.slice(11, 16)})`
+              ? `FIRMADO (${signatures.garita.signerName} · ${formatLocalHhMm(signatures.garita.signedAt)})`
               : 'Pendiente'
           )}</Row>`,
         ]
@@ -478,7 +558,7 @@ export function exportGaritaToExcel(
                 : 'HOJA DIGITAL FIRMADA'
             }${signatures.returnReceipt.photoDataUrl ? ' (CON SELLO)' : ''}`
           )}${cell('Responsable Garita:', 'Label')}${cell(
-            `${signatures.returnReceipt.returnedByName} (${signatures.returnReceipt.returnedAt.slice(11, 16)})`
+            `${signatures.returnReceipt.returnedByName} (${formatLocalHhMm(signatures.returnReceipt.returnedAt)})`
           )}</Row>`,
         ]
       : []),

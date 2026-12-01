@@ -3,6 +3,7 @@ import {
   Timestamp,
   collection,
   deleteDoc,
+  deleteField,
   doc,
   getDoc,
   getDocFromServer,
@@ -2483,6 +2484,14 @@ export async function pushGaritaSignaturesToFirestore(
     const snap = await getDoc(docRef);
     if (snap.exists()) {
       const {busId: _b, date: _d, ...updateFields} = payload;
+      if (!sig.returnReceipt) {
+        updateFields.returnStatus = deleteField();
+        updateFields.returnFormat = deleteField();
+        updateFields.returnByName = deleteField();
+        updateFields.returnAt = deleteField();
+        updateFields.returnNotes = deleteField();
+        updateFields.returnPhotoDataUrl = deleteField();
+      }
       await updateDoc(docRef, updateFields);
     } else {
       await setDoc(docRef, {

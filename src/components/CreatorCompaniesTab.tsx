@@ -14,6 +14,7 @@ import {
   Settings,
   ShieldCheck,
   SlidersHorizontal,
+  Stamp,
   Trash2,
   Users,
   Webhook,
@@ -84,6 +85,12 @@ export const CreatorCompaniesTab: React.FC<CreatorCompaniesTabProps> = ({
   const [busyUid, setBusyUid] = useState<string | null>(null);
   const [showContactCard, setShowContactCard] = useState(false);
   const [showAdvanced, setShowAdvanced] = useState(false);
+  const [panelView, setPanelView] = useState<'main' | 'vault'>('main');
+
+  const sealedCount = useMemo(
+    () => garitaSignatures.filter((s) => Boolean(s.driver || s.garita || s.returnReceipt)).length,
+    [garitaSignatures]
+  );
 
   // Configuración simple de contacto del Creador
   const [providerName, setProviderName] = useState(
@@ -358,6 +365,34 @@ export const CreatorCompaniesTab: React.FC<CreatorCompaniesTabProps> = ({
             <option value="BLOCKED">Vencidos / Pausados ({kpis.blockedCount})</option>
           </select>
         </div>
+
+        {/* Selector exclusivo del Creador: Gestión vs Repositorio PDF y Excel Sellados */}
+        <div className="grid grid-cols-2 gap-2 rounded-xl border border-zinc-800 bg-zinc-900 p-1">
+          <button
+            type="button"
+            onClick={() => setPanelView('main')}
+            className={`min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-extrabold transition-colors ${
+              panelView === 'main'
+                ? 'bg-emerald-500 text-zinc-950 shadow-sm'
+                : 'text-zinc-300 hover:bg-zinc-800 hover:text-white'
+            }`}
+          >
+            <Users className="h-4 w-4 shrink-0" />
+            <span>Empresas y Conductores</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setPanelView('vault')}
+            className={`min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-extrabold transition-colors ${
+              panelView === 'vault'
+                ? 'bg-amber-400 text-zinc-950 shadow-sm'
+                : 'text-zinc-300 hover:bg-zinc-800 hover:text-white'
+            }`}
+          >
+            <Stamp className="h-4 w-4 shrink-0" />
+            <span>PDF y Excel Sellados ({sealedCount})</span>
+          </button>
+        </div>
       </div>
 
       {/* Mi Contacto para Renovaciones (desplegable) */}
@@ -435,8 +470,19 @@ export const CreatorCompaniesTab: React.FC<CreatorCompaniesTabProps> = ({
         </form>
       )}
 
-      {/* Lista de Conductores y Empresas Registradas */}
-      <div className="space-y-3">
+      {panelView === 'vault' ? (
+        <GaritaArchiveSection
+          signatures={garitaSignatures}
+          buses={buses}
+          records={records}
+          todayStr={todayStr}
+          title="PDF y Excel Sellados de Garita — Creador"
+          subtitle="Repositorio completo de manifiestos de garita firmados y sellados de todas las empresas (últimos 6 meses)."
+        />
+      ) : (
+        <>
+          {/* Lista de Conductores y Empresas Registradas */}
+          <div className="space-y-3">
         {filteredDrivers.length === 0 ? (
           <div className="kronos-surface rounded-2xl border border-zinc-300 p-8 text-center space-y-2">
             <Users className="mx-auto h-8 w-8 text-zinc-400" />
@@ -691,6 +737,8 @@ export const CreatorCompaniesTab: React.FC<CreatorCompaniesTabProps> = ({
           </div>
         )}
       </div>
+        </>
+      )}
     </div>
   );
 };

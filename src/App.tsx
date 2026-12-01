@@ -146,6 +146,7 @@ import {
   setMeta,
 } from './services/offlineDb';
 import {buildGaritaRows} from './services/garitaRows';
+import {getDeviceHhMm} from './services/pdfExport';
 import type {
   AccessGrant,
   AccessPermissions,
@@ -1802,9 +1803,7 @@ export default function App() {
       activeTripNumber
     ).length;
     const stampedControlTime =
-      meta?.garitaControlTime ??
-      activeBus.garitaDepartureTime ??
-      new Date().toTimeString().slice(0, 5);
+      meta?.garitaControlTime || getDeviceHhMm();
     const stampedDepartureTime =
       meta?.manualDepartureTime ?? activeBus.garitaManualDepartureTime ?? '';
     const updated: GaritaSignatures = {
@@ -1919,10 +1918,9 @@ export default function App() {
       activeBus.plate,
       activeTripNumber
     ).length;
-    const stampedControlTime =
-      meta?.garitaControlTime ??
-      activeBus.garitaDepartureTime ??
-      new Date().toTimeString().slice(0, 5);
+    const stampedControlTime = receipt
+      ? meta?.garitaControlTime || getDeviceHhMm()
+      : garitaSignatures.garitaControlTime || '';
     const stampedDepartureTime =
       meta?.manualDepartureTime ?? activeBus.garitaManualDepartureTime ?? '';
     const updated: GaritaSignatures = {
