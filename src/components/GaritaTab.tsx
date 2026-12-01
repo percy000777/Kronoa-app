@@ -8,7 +8,6 @@ import {
   FileDown,
   FileSpreadsheet,
   Lock,
-  MessageCircle,
   PenTool,
   Printer,
   RotateCcw,
@@ -151,6 +150,17 @@ function triggerExternalLink(url: string): void {
   document.body.removeChild(anchor);
 }
 
+const WhatsAppLogoIcon: React.FC<{className?: string}> = ({className = 'h-4 w-4 shrink-0'}) => (
+  <svg
+    viewBox="0 0 24 24"
+    fill="currentColor"
+    className={className}
+    aria-hidden="true"
+  >
+    <path d="M12.031 2c-5.516 0-9.969 4.453-9.969 9.969 0 1.766.469 3.484 1.344 5l-1.406 5.156 5.281-1.375c1.469.797 3.109 1.219 4.75 1.219 5.516 0 9.969-4.453 9.969-9.969S17.547 2 12.031 2zm5.813 14.125c-.25.703-1.438 1.344-2 1.422-.516.078-1.172.109-1.891-.125-.438-.141-1-.328-1.719-.641-3.016-1.297-4.984-4.328-5.141-4.531-.141-.203-1.234-1.641-1.234-3.125s.781-2.219 1.063-2.516c.266-.297.594-.375.797-.375.203 0 .391.016.563.016.188 0 .438-.078.688.516.25.609.859 2.094.938 2.25.078.156.125.344.016.547-.109.203-.156.344-.313.516-.156.188-.328.406-.469.547-.156.156-.328.328-.141.641.188.313.844 1.391 1.813 2.25 1.25 1.109 2.297 1.453 2.609 1.609.313.156.5.125.688-.078.188-.219.797-.922 1.016-1.234.203-.313.422-.266.703-.156.297.109 1.844.875 2.156 1.031.313.156.516.234.594.359.078.125.078.734-.172 1.438z" />
+  </svg>
+);
+
 export const GaritaTab: React.FC<GaritaTabProps> = ({
   records,
   activeBus,
@@ -202,7 +212,7 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
   const [sealFileName, setSealFileName] = useState(() => readLocalSealName(sealStorageKey));
   const [waPhone, setWaPhone] = useState(garitaPhone || ownerPhone || '');
   const [savingReturn, setSavingReturn] = useState(false);
-  const [sendingBundle, setSendingBundle] = useState(false);
+  const [sendingWaTarget, setSendingWaTarget] = useState<'pdf' | 'excel' | null>(null);
 
   const savedRefInitial =
     readDriverReference(busRefKey) || readDriverReference(lastRefKey) || {};
@@ -624,13 +634,18 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
     }
   };
 
-  const handleSendPdfAndExcelWhatsApp = async () => {
-    setSendingBundle(true);
+  const handleSendSingleFileWhatsApp = async (target: 'pdf' | 'excel') => {
+    setSendingWaTarget(target);
     try {
-      const pdfBlob = exportGaritaToPdf(garitaRows, trip, todayStr, signatures, {returnBlob: true});
-      const xlsBlob = exportGaritaToExcel(garitaRows, trip, todayStr, signatures, {returnBlob: true});
-      const pdfName = getGaritaPdfFilename(trip, todayStr);
-      const xlsName = getGaritaExcelFilename(trip, todayStr);
+      const isPdf = target === 'pdf';
+      const blob = isPdf
+        ? exportGaritaToPdf(garitaRows, trip, todayStr, signatures, {returnBlob: true})
+        : exportGaritaToExcel(garitaRows, trip, todayStr, signatures, {returnBlob: true});
+      const filename = isPdf
+        ? getGaritaPdfFilename(trip, todayStr)
+        : getGaritaExcelFilename(trip, todayStr);
+      const mimeType = isPdf ? 'application/pdf' : 'application/vnd.ms-excel';
+      const label = isPdf ? 'PDF' : 'Excel';
 
       const formattedWa = formatWaPhone(waPhone);
       const waHref = formattedWa
@@ -645,20 +660,17 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
             })
           : null;
 
-      if (pdfBlob && xlsBlob && navShare && typeof navShare.share === 'function') {
-        const files = [
-          new File([pdfBlob], pdfName, {type: 'application/pdf'}),
-          new File([xlsBlob], xlsName, {type: 'application/vnd.ms-excel'}),
-        ];
+      if (blob && navShare && typeof navShare.share === 'function') {
+        const files = [new File([blob], filename, {type: mimeType})];
         const supportsFiles = !navShare.canShare || navShare.canShare({files});
         if (supportsFiles) {
           try {
             await navShare.share({
-              title: `Garita ${trip.plate} (${todayStr})`,
+              title: `Garita ${label} · ${trip.plate} (${todayStr})`,
               text: whatsappGaritaText,
               files,
             });
-            onNotify?.('PDF y Excel de Garita compartidos por WhatsApp correctamente.', 'ok');
+            onNotify?.(`${label} de Garita compartido por WhatsApp correctamente.`, 'ok');
             return;
           } catch (err) {
             if (err instanceof DOMException && err.name === 'AbortError') {
@@ -668,18 +680,19 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
         }
       }
 
-      exportGaritaToPdf(garitaRows, trip, todayStr, signatures);
-      window.setTimeout(() => {
+      if (isPdf) {
+        exportGaritaToPdf(garitaRows, trip, todayStr, signatures);
+      } else {
         exportGaritaToExcel(garitaRows, trip, todayStr, signatures);
-      }, 180);
+      }
       triggerExternalLink(waHref);
 
       onNotify?.(
-        'PDF y Excel descargados. Se abrió WhatsApp con el manifiesto listo; adjunta ambos archivos descargados en el chat.',
+        `${label} descargado y WhatsApp abierto. Adjunta el archivo ${label} en el chat.`,
         'ok'
       );
     } finally {
-      setSendingBundle(false);
+      setSendingWaTarget(null);
     }
   };
 
@@ -1329,7 +1342,7 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
                 )}
               </div>
 
-              {/* Tarjeta Derecha Inferior: WhatsApp Dueño / Garita + Enviar PDF y Excel */}
+              {/* Tarjeta Derecha Inferior: WhatsApp Dueño / Garita + Botones separados PDF / Excel */}
               <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm space-y-3">
                 <div>
                   <label
@@ -1352,19 +1365,35 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
                   />
                 </div>
 
-                <button
-                  type="button"
-                  disabled={sendingBundle}
-                  onClick={() => {
-                    void handleSendPdfAndExcelWhatsApp();
-                  }}
-                  className="min-h-[48px] w-full inline-flex items-center justify-center gap-2 rounded-full bg-[#134e4a] px-5 py-2.5 text-xs sm:text-sm font-extrabold text-white shadow-sm hover:bg-[#0f3f3c] disabled:opacity-60 transition-colors text-center leading-tight"
-                >
-                  <MessageCircle className="h-4 w-4 shrink-0" />
-                  <span>
-                    {sendingBundle ? 'Generando archivos...' : 'Enviar PDF y Excel por WhatsApp'}
-                  </span>
-                </button>
+                <div className="grid grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    disabled={sendingWaTarget !== null}
+                    onClick={() => {
+                      void handleSendSingleFileWhatsApp('pdf');
+                    }}
+                    title="Enviar PDF por WhatsApp"
+                    aria-label="Enviar PDF por WhatsApp"
+                    className="min-h-[46px] w-full inline-flex items-center justify-center gap-2 rounded-full bg-[#15803d] px-4 py-2.5 text-sm font-extrabold text-white shadow-sm hover:bg-[#166534] disabled:opacity-60 transition-colors whitespace-nowrap"
+                  >
+                    <WhatsAppLogoIcon className="h-4 w-4 shrink-0" />
+                    <span>{sendingWaTarget === 'pdf' ? 'Enviando...' : 'PDF'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={sendingWaTarget !== null}
+                    onClick={() => {
+                      void handleSendSingleFileWhatsApp('excel');
+                    }}
+                    title="Enviar Excel por WhatsApp"
+                    aria-label="Enviar Excel por WhatsApp"
+                    className="min-h-[46px] w-full inline-flex items-center justify-center gap-2 rounded-full bg-[#134e4a] px-4 py-2.5 text-sm font-extrabold text-white shadow-sm hover:bg-[#0f3f3c] disabled:opacity-60 transition-colors whitespace-nowrap"
+                  >
+                    <WhatsAppLogoIcon className="h-4 w-4 shrink-0" />
+                    <span>{sendingWaTarget === 'excel' ? 'Enviando...' : 'Excel'}</span>
+                  </button>
+                </div>
               </div>
             </div>
           </div>
