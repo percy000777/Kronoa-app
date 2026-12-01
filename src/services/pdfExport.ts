@@ -311,7 +311,9 @@ export function exportGaritaToPdf(
     footerY = badgeY + boxH + 3;
   }
 
-  if (isSealed) {
+  const isConformitySealed = Boolean(signatures?.returnReceipt);
+
+  if (isConformitySealed) {
     const sealBarY = Math.min(footerY, 286);
     doc.setFillColor(241, 245, 249);
     doc.setDrawColor(148, 163, 184);
@@ -320,7 +322,7 @@ export function exportGaritaToPdf(
     doc.setFontSize(7.2);
     doc.setTextColor(30, 41, 59);
     doc.text(
-      `DOCUMENTO FIRMADO Y SELLADO · NO EDITABLE   |   PARTIDA: ${departureStr}   |   LLEGADA GARITA: ${arrivalStr}`,
+      `CONFORMIDAD SELLADA · PDF OFICIAL NO EDITABLE   |   PARTIDA: ${departureStr}   |   LLEGADA GARITA: ${arrivalStr}`,
       18,
       sealBarY + 4.4
     );
@@ -433,7 +435,9 @@ export function exportGaritaToExcel(
   const dayLabel = trip.garitaDayLabel || getSpanishDayLabel(dateStr);
   const departureStr = trip.garitaManualDepartureTime?.trim() || 'No registrada';
   const arrivalStr = trip.garitaTime?.trim() || 'Pendiente';
-  const isSealed = Boolean(signatures?.driver || signatures?.garita || signatures?.returnReceipt);
+  const hasAnySignatureData = Boolean(
+    signatures?.driver || signatures?.garita || signatures?.returnReceipt
+  );
   const tripText =
     trip.tripNumber && trip.tripNumber >= 1
       ? `Viaje ${trip.tripNumber}${trip.tripLabel ? ` (${trip.tripLabel})` : ''}`
@@ -445,11 +449,6 @@ export function exportGaritaToExcel(
 
   const infoRows = [
     `<Row ss:Height="24"><Cell ss:MergeAcross="3" ss:StyleID="Title"><Data ss:Type="String">KRONOS — HOJA DE CONTROL PARA GARITA${escapeXml(trip.tripNumber ? ` (VIAJE ${trip.tripNumber})` : '')}</Data></Cell></Row>`,
-    ...(isSealed
-      ? [
-          `<Row ss:Height="18"><Cell ss:MergeAcross="3" ss:StyleID="SealedBanner"><Data ss:Type="String">DOCUMENTO FIRMADO Y SELLADO · HOJA PROTEGIDA (SOLO LECTURA / NO EDITABLE)</Data></Cell></Row>`,
-        ]
-      : []),
     `<Row>${cell('Empresa Cliente:', 'Label')}${cell(`${trip.company || 'KRONOS'}${trip.companyRuc ? ` (RUC ${trip.companyRuc})` : ''}`)}${cell('Transportista:', 'Label')}${cell(`${trip.serviceCompany || 'KRONOS Flotas'}${trip.serviceRuc ? ` (RUC ${trip.serviceRuc})` : ''}`)}</Row>`,
     `<Row>${cell('Día / Fecha:', 'Label')}${cell(`${dayLabel ? `${dayLabel} ` : ''}${dateStr} · ${tripText}`)}${cell('Partida / Llegada Garita:', 'Label')}${cell(`Partida: ${departureStr} · Llegada Garita: ${arrivalStr} (${trip.shift})`)}</Row>`,
     `<Row>${cell('Conductor:', 'Label')}${cell(`${trip.driverName || '-'}${trip.driverDni ? ` · DNI ${trip.driverDni}` : ''}${trip.driverLicense ? ` · Lic ${trip.driverLicense}` : ''}`)}${cell('Placa / Unidad:', 'Label')}${cell(`${trip.plate || '-'}${trip.vehicleType ? ` · ${trip.vehicleType}` : ''}`)}</Row>`,
@@ -457,7 +456,7 @@ export function exportGaritaToExcel(
     ...(trip.garitaNotes?.trim()
       ? [`<Row>${cell('Observaciones:', 'Label')}<Cell ss:MergeAcross="2" ss:StyleID="Default"><Data ss:Type="String">${escapeXml(trip.garitaNotes.trim())}</Data></Cell></Row>`]
       : []),
-    ...(isSealed
+    ...(hasAnySignatureData
       ? [
           `<Row>${cell('Firma Conductor:', 'Label')}${cell(
             signatures?.driver
@@ -495,28 +494,21 @@ export function exportGaritaToExcel(
         )
       : [`<Row>${cell('-', 'CellCenter')}${cell('-', 'Cell')}${cell('Sin pasajeros registrados en esta fecha', 'Cell')}${cell('-', 'Cell')}</Row>`];
 
-  const worksheetProtectionXml = isSealed
-    ? `\n  <WorksheetOptions xmlns="urn:schemas-microsoft-com:office:excel">\n   <ProtectContents>True</ProtectContents>\n   <ProtectObjects>True</ProtectObjects>\n   <ProtectScenarios>True</ProtectScenarios>\n  </WorksheetOptions>`
-    : '';
-
   const xml = `<?xml version="1.0" encoding="UTF-8"?>
 <?mso-application progid="Excel.Sheet"?>
 <Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet"
- xmlns:o="urn:schemas-microsoft-com:office:office"
- xmlns:x="urn:schemas-microsoft-com:office:excel"
  xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet">
  <Styles>
-  <Style ss:ID="Default"><Alignment ss:Vertical="Center"/><Font ss:FontName="Calibri" ss:Size="10"/><Protection ss:Protected="1"/></Style>
-  <Style ss:ID="Title"><Alignment ss:Vertical="Center"/><Font ss:FontName="Calibri" ss:Size="13" ss:Bold="1" ss:Color="#FFFFFF"/><Interior ss:Color="#0F172A" ss:Pattern="Solid"/><Protection ss:Protected="1"/></Style>
-  <Style ss:ID="SealedBanner"><Alignment ss:Horizontal="Center" ss:Vertical="Center"/><Font ss:FontName="Calibri" ss:Size="10" ss:Bold="1" ss:Color="#065F46"/><Interior ss:Color="#D1FAE5" ss:Pattern="Solid"/><Protection ss:Protected="1"/></Style>
-  <Style ss:ID="Label"><Alignment ss:Vertical="Center"/><Font ss:FontName="Calibri" ss:Size="10" ss:Bold="1" ss:Color="#0F172A"/><Interior ss:Color="#F1F5F9" ss:Pattern="Solid"/><Protection ss:Protected="1"/></Style>
-  <Style ss:ID="Header"><Alignment ss:Vertical="Center"/><Font ss:FontName="Calibri" ss:Size="10" ss:Bold="1" ss:Color="#FFFFFF"/><Interior ss:Color="#1E293B" ss:Pattern="Solid"/><Protection ss:Protected="1"/></Style>
-  <Style ss:ID="Cell"><Alignment ss:Vertical="Center"/><Borders><Border ss:Position="Bottom" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Left" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Right" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/></Borders><Font ss:FontName="Calibri" ss:Size="10"/><Protection ss:Protected="1"/></Style>
-  <Style ss:ID="CellBold"><Alignment ss:Vertical="Center"/><Borders><Border ss:Position="Bottom" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Left" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Right" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/></Borders><Font ss:FontName="Calibri" ss:Size="10" ss:Bold="1"/><Protection ss:Protected="1"/></Style>
-  <Style ss:ID="CellCenter"><Alignment ss:Horizontal="Center" ss:Vertical="Center"/><Borders><Border ss:Position="Bottom" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Left" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Right" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/></Borders><Font ss:FontName="Calibri" ss:Size="10"/><Protection ss:Protected="1"/></Style>
-  <Style ss:ID="Center"><Alignment ss:Horizontal="Center" ss:Vertical="Center"/><Protection ss:Protected="1"/></Style>
+  <Style ss:ID="Default"><Alignment ss:Vertical="Center"/><Font ss:FontName="Calibri" ss:Size="10"/></Style>
+  <Style ss:ID="Title"><Alignment ss:Vertical="Center"/><Font ss:FontName="Calibri" ss:Size="13" ss:Bold="1" ss:Color="#FFFFFF"/><Interior ss:Color="#0F172A" ss:Pattern="Solid"/></Style>
+  <Style ss:ID="Label"><Alignment ss:Vertical="Center"/><Font ss:FontName="Calibri" ss:Size="10" ss:Bold="1" ss:Color="#0F172A"/><Interior ss:Color="#F1F5F9" ss:Pattern="Solid"/></Style>
+  <Style ss:ID="Header"><Alignment ss:Vertical="Center"/><Font ss:FontName="Calibri" ss:Size="10" ss:Bold="1" ss:Color="#FFFFFF"/><Interior ss:Color="#1E293B" ss:Pattern="Solid"/></Style>
+  <Style ss:ID="Cell"><Alignment ss:Vertical="Center"/><Borders><Border ss:Position="Bottom" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Left" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Right" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/></Borders><Font ss:FontName="Calibri" ss:Size="10"/></Style>
+  <Style ss:ID="CellBold"><Alignment ss:Vertical="Center"/><Borders><Border ss:Position="Bottom" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Left" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Right" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/></Borders><Font ss:FontName="Calibri" ss:Size="10" ss:Bold="1"/></Style>
+  <Style ss:ID="CellCenter"><Alignment ss:Horizontal="Center" ss:Vertical="Center"/><Borders><Border ss:Position="Bottom" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Left" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Right" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/></Borders><Font ss:FontName="Calibri" ss:Size="10"/></Style>
+  <Style ss:ID="Center"><Alignment ss:Horizontal="Center" ss:Vertical="Center"/></Style>
  </Styles>
- <Worksheet ss:Name="Hoja_Garita"${isSealed ? ' ss:Protected="1"' : ''}>
+ <Worksheet ss:Name="Hoja_Garita">
   <Table>
    <Column ss:Width="45"/>
    <Column ss:Width="90"/>
@@ -524,7 +516,7 @@ export function exportGaritaToExcel(
    <Column ss:Width="165"/>
    ${infoRows.join('\n   ')}
    ${dataRows.join('\n   ')}
-  </Table>${worksheetProtectionXml}
+  </Table>
  </Worksheet>
 </Workbook>`;
 

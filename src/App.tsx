@@ -1791,10 +1791,6 @@ export default function App() {
     sig: GaritaPartySignature,
     meta?: {garitaControlTime?: string; manualDepartureTime?: string}
   ) => {
-    if (garitaSignatures.returnReceipt || garitaSignatures[party]) {
-      showToast('Esta firma ya fue sellada y bloqueada; no se puede editar.', 'info');
-      return;
-    }
     const activeTripLabel = (
       tripLabelsByBusDate[`${activeBus.id}__${todayStr}`]?.[activeTripNumber] || ''
     ).trim();
@@ -1913,10 +1909,6 @@ export default function App() {
     receipt: GaritaReturnReceipt | undefined,
     meta?: {garitaControlTime?: string; manualDepartureTime?: string}
   ) => {
-    if (garitaSignatures.returnReceipt) {
-      showToast('Este documento de Garita ya fue firmado y sellado; no se puede modificar.', 'info');
-      return;
-    }
     const activeTripLabel = (
       tripLabelsByBusDate[`${activeBus.id}__${todayStr}`]?.[activeTripNumber] || ''
     ).trim();
@@ -3307,6 +3299,7 @@ export default function App() {
                       activeBus={activeBus}
                       todayStr={todayStr}
                       isOnline={isOnline}
+                      currentUserKey={(user?.email || user?.uid || 'local').toLowerCase()}
                       canEditBusDetails={canEditBus(activeBus)}
                       isDriverSimple={!isCreator}
                       garitaPhone={sheetConfig.whatsappGaritaPhone || ''}

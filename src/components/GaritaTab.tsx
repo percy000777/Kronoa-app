@@ -11,6 +11,7 @@ import {
   MessageCircle,
   PenTool,
   Printer,
+  RotateCcw,
   Save,
   SlidersHorizontal,
   Trash2,
@@ -47,6 +48,7 @@ interface GaritaTabProps {
   availableTrips: number[];
   tripLabels?: Record<number, string>;
   onSelectTrip: (trip: number) => void;
+  currentUserKey?: string;
   makeConfigured?: boolean;
   canEditBusDetails?: boolean;
   isDriverSimple?: boolean;
@@ -63,6 +65,43 @@ interface GaritaTabProps {
   ) => Promise<void>;
   onSendGaritaToMake?: () => Promise<void>;
   onNotify?: (msg: string, tone?: 'ok' | 'err' | 'info') => void;
+}
+
+interface GaritaDriverReference {
+  clientCompany?: string;
+  companyRuc?: string;
+  serviceCompany?: string;
+  serviceRuc?: string;
+  driverName?: string;
+  driverDni?: string;
+  driverLicense?: string;
+  plate?: string;
+  vehicleType?: string;
+  route?: string;
+  garitaCheckpoint?: string;
+  garitaManualDepartureTime?: string;
+  garitaNotes?: string;
+  updatedAt?: string;
+}
+
+function readDriverReference(storageKey: string): GaritaDriverReference | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(storageKey);
+    if (!raw) return null;
+    return JSON.parse(raw) as GaritaDriverReference;
+  } catch {
+    return null;
+  }
+}
+
+function writeDriverReference(storageKey: string, ref: GaritaDriverReference): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(storageKey, JSON.stringify({...ref, updatedAt: new Date().toISOString()}));
+  } catch {
+    // ignore storage quota errors
+  }
 }
 
 function formatWaPhone(raw: string): string {
@@ -124,6 +163,7 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
   availableTrips,
   tripLabels = {},
   onSelectTrip,
+  currentUserKey = 'local',
   makeConfigured = false,
   canEditBusDetails = true,
   isDriverSimple = false,
@@ -142,6 +182,8 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
 
   const effectiveTripNumber = viewAllDay ? 0 : activeTripNumber;
   const sealStorageKey = `kronos_seal_name__${activeBus.id}__${todayStr}__${effectiveTripNumber}`;
+  const busRefKey = `kronos_garita_ref__${currentUserKey}__bus__${activeBus.id}`;
+  const lastRefKey = `kronos_garita_ref__${currentUserKey}__last`;
 
   // Devolución y Conformidad de Garita
   const [returnFormat, setReturnFormat] = useState<GaritaReturnReceipt['format']>(
@@ -162,56 +204,78 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
   const [savingReturn, setSavingReturn] = useState(false);
   const [sendingBundle, setSendingBundle] = useState(false);
 
-  // Campos de Datos de Garita (sincronizables al Bus)
-  const [clientCompany, setClientCompany] = useState(activeBus.clientCompany);
-  const [companyRuc, setCompanyRuc] = useState(activeBus.companyRuc || '');
-  const [serviceCompany, setServiceCompany] = useState(
-    activeBus.serviceCompany || 'KRONOS Flotas'
+  const savedRefInitial =
+    readDriverReference(busRefKey) || readDriverReference(lastRefKey) || {};
+
+  // Campos de Datos de Garita (sincronizables al Bus y guardados como referencia del conductor)
+  const [clientCompany, setClientCompany] = useState(
+    activeBus.clientCompany || savedRefInitial.clientCompany || ''
   );
-  const [serviceRuc, setServiceRuc] = useState(activeBus.serviceRuc || '');
-  const [driverName, setDriverName] = useState(activeBus.driverName);
-  const [driverDni, setDriverDni] = useState(activeBus.driverDni || '');
-  const [driverLicense, setDriverLicense] = useState(activeBus.driverLicense || '');
-  const [plate, setPlate] = useState(activeBus.plate);
-  const [vehicleType, setVehicleType] = useState(activeBus.vehicleType || '');
-  const [route, setRoute] = useState(activeBus.route);
+  const [companyRuc, setCompanyRuc] = useState(
+    activeBus.companyRuc || savedRefInitial.companyRuc || ''
+  );
+  const [serviceCompany, setServiceCompany] = useState(
+    activeBus.serviceCompany || savedRefInitial.serviceCompany || 'KRONOS Flotas'
+  );
+  const [serviceRuc, setServiceRuc] = useState(
+    activeBus.serviceRuc || savedRefInitial.serviceRuc || ''
+  );
+  const [driverName, setDriverName] = useState(
+    activeBus.driverName || savedRefInitial.driverName || ''
+  );
+  const [driverDni, setDriverDni] = useState(
+    activeBus.driverDni || savedRefInitial.driverDni || ''
+  );
+  const [driverLicense, setDriverLicense] = useState(
+    activeBus.driverLicense || savedRefInitial.driverLicense || ''
+  );
+  const [plate, setPlate] = useState(activeBus.plate || savedRefInitial.plate || '');
+  const [vehicleType, setVehicleType] = useState(
+    activeBus.vehicleType || savedRefInitial.vehicleType || ''
+  );
+  const [route, setRoute] = useState(activeBus.route || savedRefInitial.route || '');
   const [garitaCheckpoint, setGaritaCheckpoint] = useState(
-    activeBus.garitaCheckpoint || 'Garita Principal'
+    activeBus.garitaCheckpoint || savedRefInitial.garitaCheckpoint || 'Garita Principal'
   );
   const [garitaTime, setGaritaTime] = useState(signatures.garitaControlTime || '');
   const [garitaManualDepartureTime, setGaritaManualDepartureTime] = useState(
-    signatures.manualDepartureTime ?? activeBus.garitaManualDepartureTime ?? ''
+    signatures.manualDepartureTime ??
+      activeBus.garitaManualDepartureTime ??
+      savedRefInitial.garitaManualDepartureTime ??
+      ''
   );
-  const [garitaNotes, setGaritaNotes] = useState(activeBus.garitaNotes || '');
+  const [garitaNotes, setGaritaNotes] = useState(
+    activeBus.garitaNotes || savedRefInitial.garitaNotes || ''
+  );
 
   const isConformitySaved = Boolean(signatures.returnReceipt);
-  const isDriverSigLocked = Boolean(signatures.driver) || isConformitySaved;
-  const isGaritaSigLocked = Boolean(signatures.garita) || isConformitySaved;
-  const isMetadataLocked =
-    isConformitySaved || Boolean(signatures.driver && signatures.garita);
-  const isAnySigned = Boolean(
-    signatures.driver || signatures.garita || signatures.returnReceipt
-  );
 
   useEffect(() => {
-    setClientCompany(activeBus.clientCompany);
-    setCompanyRuc(activeBus.companyRuc || '');
-    setServiceCompany(activeBus.serviceCompany || 'KRONOS Flotas');
-    setServiceRuc(activeBus.serviceRuc || '');
-    setDriverName(activeBus.driverName);
-    setDriverDni(activeBus.driverDni || '');
-    setDriverLicense(activeBus.driverLicense || '');
-    setPlate(activeBus.plate);
-    setVehicleType(activeBus.vehicleType || '');
-    setRoute(activeBus.route);
-    setGaritaCheckpoint(activeBus.garitaCheckpoint || 'Garita Principal');
-    setGaritaNotes(activeBus.garitaNotes || '');
-  }, [activeBus]);
+    const ref = readDriverReference(busRefKey) || readDriverReference(lastRefKey) || {};
+    setClientCompany(activeBus.clientCompany || ref.clientCompany || '');
+    setCompanyRuc(activeBus.companyRuc || ref.companyRuc || '');
+    setServiceCompany(
+      activeBus.serviceCompany || ref.serviceCompany || 'KRONOS Flotas'
+    );
+    setServiceRuc(activeBus.serviceRuc || ref.serviceRuc || '');
+    setDriverName(activeBus.driverName || ref.driverName || '');
+    setDriverDni(activeBus.driverDni || ref.driverDni || '');
+    setDriverLicense(activeBus.driverLicense || ref.driverLicense || '');
+    setPlate(activeBus.plate || ref.plate || '');
+    setVehicleType(activeBus.vehicleType || ref.vehicleType || '');
+    setRoute(activeBus.route || ref.route || '');
+    setGaritaCheckpoint(
+      activeBus.garitaCheckpoint || ref.garitaCheckpoint || 'Garita Principal'
+    );
+    setGaritaNotes(activeBus.garitaNotes || ref.garitaNotes || '');
+  }, [activeBus, busRefKey, lastRefKey]);
 
   useEffect(() => {
+    const ref = readDriverReference(busRefKey) || readDriverReference(lastRefKey) || {};
     setGaritaTime(signatures.garitaControlTime || '');
     setGaritaManualDepartureTime(
-      signatures.manualDepartureTime ?? activeBus.garitaManualDepartureTime ?? ''
+      signatures.manualDepartureTime ??
+        (activeBus.garitaManualDepartureTime || ref.garitaManualDepartureTime || '')
     );
   }, [
     activeBus.id,
@@ -219,6 +283,8 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
     activeTripNumber,
     signatures.garitaControlTime,
     signatures.manualDepartureTime,
+    busRefKey,
+    lastRefKey,
   ]);
 
   useEffect(() => {
@@ -404,10 +470,51 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
     writeLocalSealName(sealStorageKey, '');
   };
 
+  const persistDriverReferenceSnapshot = (overrideDeparture?: string) => {
+    const snapshot: GaritaDriverReference = {
+      clientCompany: clientCompany.trim() || activeBus.clientCompany,
+      companyRuc: companyRuc.trim(),
+      serviceCompany: serviceCompany.trim() || 'KRONOS Flotas',
+      serviceRuc: serviceRuc.trim(),
+      driverName: driverName.trim() || activeBus.driverName,
+      driverDni: driverDni.trim(),
+      driverLicense: driverLicense.trim().toUpperCase(),
+      plate: plate.trim().toUpperCase() || activeBus.plate,
+      vehicleType: vehicleType.trim(),
+      route: route.trim() || activeBus.route,
+      garitaCheckpoint: garitaCheckpoint.trim() || 'Garita Principal',
+      garitaManualDepartureTime: (overrideDeparture ?? garitaManualDepartureTime).trim(),
+      garitaNotes: garitaNotes.trim(),
+    };
+    writeDriverReference(busRefKey, snapshot);
+    writeDriverReference(lastRefKey, snapshot);
+    return snapshot;
+  };
+
+  const handleApplyLastReference = () => {
+    const ref = readDriverReference(lastRefKey) || readDriverReference(busRefKey);
+    if (!ref) {
+      onNotify?.('Aún no hay una referencia anterior guardada en este equipo.', 'info');
+      return;
+    }
+    if (ref.clientCompany) setClientCompany(ref.clientCompany);
+    if (ref.companyRuc !== undefined) setCompanyRuc(ref.companyRuc);
+    if (ref.serviceCompany) setServiceCompany(ref.serviceCompany);
+    if (ref.serviceRuc !== undefined) setServiceRuc(ref.serviceRuc);
+    if (ref.driverName) setDriverName(ref.driverName);
+    if (ref.driverDni !== undefined) setDriverDni(ref.driverDni);
+    if (ref.driverLicense !== undefined) setDriverLicense(ref.driverLicense);
+    if (ref.vehicleType !== undefined) setVehicleType(ref.vehicleType);
+    if (ref.garitaCheckpoint) setGaritaCheckpoint(ref.garitaCheckpoint);
+    if (ref.garitaNotes !== undefined) setGaritaNotes(ref.garitaNotes);
+    onNotify?.('Referencia guardada cargada en Datos de Garita.', 'ok');
+  };
+
   const stampDeviceArrivalTime = async () => {
     const arrivalNow = getNowHhMm();
     const cleanDeparture = garitaManualDepartureTime.trim();
     setGaritaTime(arrivalNow);
+    persistDriverReferenceSnapshot(cleanDeparture);
     if (canEditBusDetails) {
       await onUpdateBusDetails(
         {
@@ -421,20 +528,12 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
   };
 
   const handleStampNow = async () => {
-    if (isMetadataLocked) {
-      onNotify?.('Documento ya sellado; la hora de llegada no se puede modificar.', 'info');
-      return;
-    }
     const {arrivalNow} = await stampDeviceArrivalTime();
     onNotify?.(`Hora de llegada a Garita sellada (${arrivalNow}).`, 'ok');
   };
 
   const handleSaveReturnSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (isConformitySaved) {
-      onNotify?.('Este documento ya fue firmado y sellado; no se puede editar.', 'info');
-      return;
-    }
     const officerName = (returnedByName || signatures.garita?.signerName || '').trim();
     if (!officerName) {
       onNotify?.('Ingresa el nombre del responsable de Garita o Puerta.', 'err');
@@ -472,29 +571,30 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
 
   const handleSaveGaritaMeta = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (isMetadataLocked) {
-      onNotify?.('Documento firmado y sellado; no se puede editar.', 'info');
-      return;
-    }
     setSavingMeta(true);
     try {
+      const snapshot = persistDriverReferenceSnapshot();
       await onUpdateBusDetails({
-        clientCompany: clientCompany.trim() || activeBus.clientCompany,
-        companyRuc: companyRuc.trim(),
-        serviceCompany: serviceCompany.trim() || 'KRONOS Flotas',
-        serviceRuc: serviceRuc.trim(),
-        driverName: driverName.trim() || activeBus.driverName,
-        driverDni: driverDni.trim(),
-        driverLicense: driverLicense.trim().toUpperCase(),
-        plate: plate.trim().toUpperCase() || activeBus.plate,
-        vehicleType: vehicleType.trim(),
-        route: route.trim() || activeBus.route,
-        garitaCheckpoint: garitaCheckpoint.trim(),
+        clientCompany: snapshot.clientCompany || activeBus.clientCompany,
+        companyRuc: snapshot.companyRuc || '',
+        serviceCompany: snapshot.serviceCompany || 'KRONOS Flotas',
+        serviceRuc: snapshot.serviceRuc || '',
+        driverName: snapshot.driverName || activeBus.driverName,
+        driverDni: snapshot.driverDni || '',
+        driverLicense: snapshot.driverLicense || '',
+        plate: snapshot.plate || activeBus.plate,
+        vehicleType: snapshot.vehicleType || '',
+        route: snapshot.route || activeBus.route,
+        garitaCheckpoint: snapshot.garitaCheckpoint || 'Garita Principal',
         garitaDepartureTime: garitaTime.trim(),
-        garitaManualDepartureTime: garitaManualDepartureTime.trim(),
-        garitaNotes: garitaNotes.trim(),
+        garitaManualDepartureTime: snapshot.garitaManualDepartureTime || '',
+        garitaNotes: snapshot.garitaNotes || '',
       });
       setShowMetaEditor(false);
+      onNotify?.(
+        'Datos de Garita guardados como referencia para los siguientes viajes y otros días.',
+        'ok'
+      );
     } finally {
       setSavingMeta(false);
     }
@@ -646,10 +746,10 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
             <span className="text-xs font-bold uppercase tracking-wide text-slate-300">
               {garitaRows.length} PASAJERO{garitaRows.length === 1 ? '' : 'S'}
             </span>
-            {isAnySigned && (
+            {isConformitySaved && (
               <span className="inline-flex items-center gap-1 rounded-full border border-emerald-400/45 bg-emerald-500/20 px-2.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wide text-emerald-200">
                 <Lock className="h-3 w-3 shrink-0" />
-                <span>{isConformitySaved ? 'Firmado y Sellado' : 'Firma Bloqueada'}</span>
+                <span>Conformidad Sellada · PDF No Editable</span>
               </span>
             )}
           </div>
@@ -764,11 +864,24 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
             </button>
 
             {showMetaEditor && (
-              canEditBusDetails && !isMetadataLocked ? (
+              canEditBusDetails ? (
                 <form
                   onSubmit={handleSaveGaritaMeta}
                   className="mt-3 rounded-2xl border border-slate-200 bg-white p-4 space-y-3 shadow-xs"
                 >
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2 text-[11px] text-slate-600">
+                    <span>
+                      Los datos guardados aquí quedan como <strong>referencia automática</strong> para los siguientes viajes y otros días.
+                    </span>
+                    <button
+                      type="button"
+                      onClick={handleApplyLastReference}
+                      className="rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1 font-bold text-slate-800 hover:bg-slate-100"
+                    >
+                      Cargar última referencia
+                    </button>
+                  </div>
+
                   <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
                     <label className="block">
                       <span className="text-[11px] font-bold text-slate-600">Empresa Cliente</span>
@@ -895,13 +1008,13 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
                     </label>
                     <label className="block">
                       <span className="text-[11px] font-bold text-slate-600">
-                        Llegada a Garita (Auto al firmar)
+                        Llegada a Garita (Editable / Auto)
                       </span>
                       <input
-                        type="text"
-                        readOnly
-                        value={garitaTime || 'Se sella al firmar / conformidad'}
-                        className="mt-1 w-full rounded-xl border border-slate-200 bg-slate-100 px-3 py-2 font-mono text-xs text-slate-700"
+                        type="time"
+                        value={garitaTime}
+                        onChange={(e) => setGaritaTime(e.target.value)}
+                        className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 font-mono text-xs text-slate-900"
                       />
                     </label>
                   </div>
@@ -926,7 +1039,7 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
                       className="min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-blue-700 px-4 py-2 text-xs font-bold text-white hover:bg-blue-800 disabled:opacity-60 whitespace-nowrap"
                     >
                       <Save className="h-3.5 w-3.5" />
-                      <span>{savingMeta ? 'Guardando...' : 'Guardar en Bus y Garita'}</span>
+                      <span>{savingMeta ? 'Guardando...' : 'Guardar Referencia'}</span>
                     </button>
                   </div>
                 </form>
@@ -955,7 +1068,7 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
             <div className="flex items-center gap-2 rounded-xl border border-emerald-300 bg-emerald-50 px-3.5 py-2.5 text-xs font-bold text-emerald-950">
               <Lock className="h-4 w-4 text-emerald-700 shrink-0" />
               <span>
-                Documento firmado y sellado: los datos, firmas y archivos PDF / Excel quedan bloqueados (solo lectura, no editable).
+                Conformidad sellada: el PDF exportado queda no editable. En Garita puedes seguir editando si necesitas corregir algún dato.
               </span>
             </div>
           )}
@@ -963,17 +1076,10 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
           {/* Fila 3: Hora de Partida (Manual) PRIMERO + Llegada a Garita (Auto reloj equipo) SEGUNDO */}
           <div className="flex flex-wrap items-center justify-between gap-2.5 px-0.5">
             <div className="flex flex-wrap items-center gap-3">
-              <label
-                className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-bold ${
-                  isMetadataLocked
-                    ? 'border-slate-200 bg-slate-100 text-slate-600'
-                    : 'border-slate-300 bg-white text-slate-800'
-                }`}
-              >
+              <label className="inline-flex items-center gap-1.5 rounded-full border border-slate-300 bg-white px-3 py-1 text-xs font-bold text-slate-800">
                 <span className="whitespace-nowrap">Hora de Partida:</span>
                 <input
                   type="time"
-                  disabled={isMetadataLocked || !canEditBusDetails}
                   value={garitaManualDepartureTime}
                   onChange={(e) => {
                     const nextVal = e.target.value;
@@ -981,14 +1087,15 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
                   }}
                   onBlur={(e) => {
                     const nextVal = e.target.value.trim();
-                    if (canEditBusDetails && !isMetadataLocked) {
+                    persistDriverReferenceSnapshot(nextVal);
+                    if (canEditBusDetails) {
                       void onUpdateBusDetails(
                         {garitaManualDepartureTime: nextVal},
                         {silent: true}
                       ).catch(() => {});
                     }
                   }}
-                  className="bg-transparent font-mono text-xs font-extrabold text-slate-900 focus:outline-none disabled:cursor-not-allowed"
+                  className="bg-transparent font-mono text-xs font-extrabold text-slate-900 focus:outline-none"
                 />
               </label>
 
@@ -1001,14 +1108,13 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
             </div>
             <button
               type="button"
-              disabled={isMetadataLocked}
               onClick={() => {
                 void handleStampNow();
               }}
-              className="min-h-[36px] inline-flex items-center gap-1.5 rounded-full border border-blue-200 bg-blue-50 px-3.5 py-1.5 text-xs font-bold text-blue-800 hover:bg-blue-100 disabled:opacity-50 disabled:cursor-not-allowed transition-colors shadow-2xs"
+              className="min-h-[36px] inline-flex items-center gap-1.5 rounded-full border border-blue-200 bg-blue-50 px-3.5 py-1.5 text-xs font-bold text-blue-800 hover:bg-blue-100 transition-colors shadow-2xs"
             >
               <Clock className="h-3.5 w-3.5 shrink-0" />
-              <span>{isMetadataLocked ? 'Hora Sellada' : 'Sellar Hora Actual'}</span>
+              <span>Sellar Hora Actual</span>
             </button>
           </div>
 
@@ -1024,9 +1130,8 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
               <div className="grid grid-cols-2 rounded-full border border-slate-200 bg-slate-100 p-1">
                 <button
                   type="button"
-                  disabled={isConformitySaved}
                   onClick={() => setReturnStatus('CONFORME')}
-                  className={`min-h-[38px] rounded-full px-3 py-1.5 text-xs font-extrabold tracking-wide transition-all disabled:opacity-75 disabled:cursor-not-allowed ${
+                  className={`min-h-[38px] rounded-full px-3 py-1.5 text-xs font-extrabold tracking-wide transition-all ${
                     returnStatus === 'CONFORME'
                       ? 'bg-[#0d4d3a] text-white shadow-xs'
                       : 'text-slate-600 hover:text-slate-900'
@@ -1036,9 +1141,8 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
                 </button>
                 <button
                   type="button"
-                  disabled={isConformitySaved}
                   onClick={() => setReturnStatus('OBSERVADO')}
-                  className={`min-h-[38px] rounded-full px-3 py-1.5 text-xs font-extrabold tracking-wide transition-all disabled:opacity-75 disabled:cursor-not-allowed ${
+                  className={`min-h-[38px] rounded-full px-3 py-1.5 text-xs font-extrabold tracking-wide transition-all ${
                     returnStatus === 'OBSERVADO'
                       ? 'bg-amber-500 text-slate-950 shadow-xs'
                       : 'text-slate-600 hover:text-slate-900'
@@ -1058,7 +1162,7 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
                 </label>
                 <div
                   className={`min-h-[42px] flex items-center gap-1.5 rounded-full border pl-3.5 pr-1.5 transition-colors ${
-                    returnStatus === 'CONFORME' || isConformitySaved
+                    returnStatus === 'CONFORME'
                       ? 'border-slate-300 bg-slate-200/85 text-slate-500'
                       : 'border-slate-300 bg-white text-slate-900 focus-within:border-emerald-600'
                   }`}
@@ -1067,7 +1171,7 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
                     id="garita-return-notes"
                     type="text"
                     maxLength={180}
-                    disabled={returnStatus === 'CONFORME' || isConformitySaved}
+                    disabled={returnStatus === 'CONFORME'}
                     value={returnStatus === 'CONFORME' ? '' : returnNotes}
                     onChange={(e) => setReturnNotes(e.target.value)}
                     placeholder={
@@ -1080,7 +1184,7 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
                   <VoiceMicButton
                     compact
                     label=""
-                    disabled={returnStatus === 'CONFORME' || isConformitySaved}
+                    disabled={returnStatus === 'CONFORME'}
                     title={
                       returnStatus === 'CONFORME'
                         ? 'Cambia a OBSERVADO para dictar observaciones por voz'
@@ -1108,11 +1212,10 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
                 <input
                   id="garita-responsible-input"
                   type="text"
-                  disabled={isConformitySaved}
                   value={returnedByName}
                   onChange={(e) => setReturnedByName(e.target.value)}
                   placeholder="Nombre del agente o responsable"
-                  className="min-h-[42px] w-full rounded-full border border-slate-300 bg-white px-4 text-xs sm:text-sm font-medium text-slate-900 placeholder:text-slate-400 focus:border-emerald-600 focus:outline-none disabled:bg-slate-100 disabled:text-slate-600 disabled:cursor-not-allowed"
+                  className="min-h-[42px] w-full rounded-full border border-slate-300 bg-white px-4 text-xs sm:text-sm font-medium text-slate-900 placeholder:text-slate-400 focus:border-emerald-600 focus:outline-none"
                 />
               </div>
 
@@ -1122,9 +1225,8 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
                 <div className="inline-flex rounded-full border border-slate-200 bg-slate-100 p-0.5 gap-1">
                   <button
                     type="button"
-                    disabled={isConformitySaved}
                     onClick={() => setReturnFormat('digital_firmada')}
-                    className={`rounded-full px-2.5 py-1 text-[11px] font-bold transition-colors disabled:opacity-75 disabled:cursor-not-allowed ${
+                    className={`rounded-full px-2.5 py-1 text-[11px] font-bold transition-colors ${
                       returnFormat === 'digital_firmada'
                         ? 'bg-slate-900 text-white'
                         : 'text-slate-600 hover:text-slate-900'
@@ -1134,9 +1236,8 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
                   </button>
                   <button
                     type="button"
-                    disabled={isConformitySaved}
                     onClick={() => setReturnFormat('impresa_devuelta')}
-                    className={`rounded-full px-2.5 py-1 text-[11px] font-bold transition-colors disabled:opacity-75 disabled:cursor-not-allowed ${
+                    className={`rounded-full px-2.5 py-1 text-[11px] font-bold transition-colors ${
                       returnFormat === 'impresa_devuelta'
                         ? 'bg-slate-900 text-white'
                         : 'text-slate-600 hover:text-slate-900'
@@ -1152,26 +1253,13 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
             <div className="space-y-4">
               {/* Tarjeta Derecha Superior: Subir Sello y Guardar Conformidad */}
               <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm space-y-3">
-                <label
-                  className={`min-h-[42px] w-full flex items-center justify-center gap-2 rounded-full border-2 border-dashed px-4 py-2 text-xs sm:text-sm font-bold transition-colors ${
-                    isConformitySaved
-                      ? 'border-slate-200 bg-slate-100 text-slate-400 cursor-not-allowed'
-                      : 'cursor-pointer border-slate-300 bg-slate-50/70 text-slate-800 hover:bg-slate-100'
-                  }`}
-                >
-                  <Camera className="h-4 w-4 shrink-0" />
-                  <span>
-                    {isConformitySaved
-                      ? 'Sello Bloqueado'
-                      : returnPhotoDataUrl
-                      ? 'Cambiar Sello'
-                      : 'Subir Sello'}
-                  </span>
+                <label className="min-h-[42px] w-full flex cursor-pointer items-center justify-center gap-2 rounded-full border-2 border-dashed border-slate-300 bg-slate-50/70 px-4 py-2 text-xs sm:text-sm font-bold text-slate-800 hover:bg-slate-100 transition-colors">
+                  <Camera className="h-4 w-4 text-slate-700 shrink-0" />
+                  <span>{returnPhotoDataUrl ? 'Cambiar Sello' : 'Subir Sello'}</span>
                   <input
                     type="file"
                     accept="image/*"
                     capture="environment"
-                    disabled={isConformitySaved}
                     onChange={handleReturnPhotoChange}
                     className="hidden"
                   />
@@ -1189,36 +1277,30 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
                         {sealFileName || 'sello_garita.jpg'}
                       </span>
                     </div>
-                    {!isConformitySaved && (
-                      <button
-                        type="button"
-                        onClick={handleRemoveSealPhoto}
-                        className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-full border border-red-200 bg-white text-red-600 hover:bg-red-50 shrink-0"
-                        title="Quitar sello"
-                        aria-label="Quitar foto del sello"
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </button>
-                    )}
+                    <button
+                      type="button"
+                      onClick={handleRemoveSealPhoto}
+                      className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-full border border-red-200 bg-white text-red-600 hover:bg-red-50 shrink-0"
+                      title="Quitar sello"
+                      aria-label="Quitar foto del sello"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
                   </div>
                 )}
 
                 <button
                   type="submit"
                   form="garita-conformity-form"
-                  disabled={savingReturn || isConformitySaved}
-                  className="min-h-[44px] w-full inline-flex items-center justify-center gap-2 rounded-full bg-[#0d7a56] px-4 py-2.5 text-sm font-extrabold text-white shadow-sm hover:bg-[#0a6345] disabled:opacity-70 disabled:cursor-not-allowed transition-colors"
+                  disabled={savingReturn}
+                  className="min-h-[44px] w-full inline-flex items-center justify-center gap-2 rounded-full bg-[#0d7a56] px-4 py-2.5 text-sm font-extrabold text-white shadow-sm hover:bg-[#0a6345] disabled:opacity-60 transition-colors"
                 >
-                  {isConformitySaved ? (
-                    <Lock className="h-4 w-4 shrink-0" />
-                  ) : (
-                    <CheckCircle2 className="h-4 w-4 shrink-0" />
-                  )}
+                  <CheckCircle2 className="h-4 w-4 shrink-0" />
                   <span>
-                    {isConformitySaved
-                      ? 'Conformidad Sellada · Bloqueado'
-                      : savingReturn
+                    {savingReturn
                       ? 'Guardando...'
+                      : isConformitySaved
+                      ? 'Actualizar Conformidad'
                       : 'Guardar Conformidad'}
                   </span>
                 </button>
@@ -1235,10 +1317,14 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
                       Sellado: {signatures.returnReceipt.status} · Llegada{' '}
                       {garitaTime || signatures.returnReceipt.returnedAt.slice(11, 16)}
                     </span>
-                    <span className="inline-flex items-center gap-1 font-bold text-slate-500">
-                      <Lock className="h-3 w-3" />
-                      <span>No editable</span>
-                    </span>
+                    <button
+                      type="button"
+                      onClick={() => onSaveReturnReceipt(undefined)}
+                      className="inline-flex items-center gap-1 font-semibold text-slate-500 hover:text-slate-900"
+                    >
+                      <RotateCcw className="h-3 w-3" />
+                      <span>Limpiar</span>
+                    </button>
                   </div>
                 )}
               </div>
@@ -1458,21 +1544,14 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
                 </div>
               )}
             </div>
-            {isDriverSigLocked ? (
-              <div className="no-print min-h-[40px] inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-1.5 text-xs font-bold text-emerald-800">
-                <Lock className="h-3.5 w-3.5" />
-                <span>{signatures.driver ? 'Firma Conductor Bloqueada' : 'Documento Cerrado'}</span>
-              </div>
-            ) : (
-              <button
-                type="button"
-                onClick={() => setSigningParty('driver')}
-                className="no-print min-h-[40px] inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-slate-50 px-3.5 py-1.5 text-xs font-bold text-slate-800 hover:bg-slate-100"
-              >
-                <PenTool className="h-3.5 w-3.5" />
-                <span>Firmar como Conductor</span>
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={() => setSigningParty('driver')}
+              className="no-print min-h-[40px] inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-slate-50 px-3.5 py-1.5 text-xs font-bold text-slate-800 hover:bg-slate-100"
+            >
+              <PenTool className="h-3.5 w-3.5" />
+              <span>{signatures.driver ? 'Volver a Firmar (Conductor)' : 'Firmar como Conductor'}</span>
+            </button>
           </div>
 
           <div className="flex flex-col items-center space-y-2 min-w-0">
@@ -1501,21 +1580,14 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
                 </div>
               )}
             </div>
-            {isGaritaSigLocked ? (
-              <div className="no-print min-h-[40px] inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-1.5 text-xs font-bold text-emerald-800">
-                <Lock className="h-3.5 w-3.5" />
-                <span>{signatures.garita ? 'Firma Garita Bloqueada' : 'Documento Cerrado'}</span>
-              </div>
-            ) : (
-              <button
-                type="button"
-                onClick={() => setSigningParty('garita')}
-                className="no-print min-h-[40px] inline-flex items-center gap-1.5 rounded-xl border border-blue-700 bg-blue-50 px-3.5 py-1.5 text-xs font-bold text-blue-900 hover:bg-blue-100"
-              >
-                <PenTool className="h-3.5 w-3.5" />
-                <span>Firmar como Garita</span>
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={() => setSigningParty('garita')}
+              className="no-print min-h-[40px] inline-flex items-center gap-1.5 rounded-xl border border-blue-700 bg-blue-50 px-3.5 py-1.5 text-xs font-bold text-blue-900 hover:bg-blue-100"
+            >
+              <PenTool className="h-3.5 w-3.5" />
+              <span>{signatures.garita ? 'Volver a Firmar (Garita)' : 'Firmar como Garita'}</span>
+            </button>
           </div>
         </div>
 
@@ -1583,9 +1655,9 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
           )}
         </div>
 
-        {isAnySigned && (
+        {isConformitySaved && (
           <div className="mt-3 rounded-lg border border-slate-300 bg-slate-100 px-3 py-1.5 text-center font-mono text-[10px] font-extrabold tracking-wider text-slate-700 uppercase">
-            DOCUMENTO FIRMADO Y SELLADO · NO EDITABLE · PARTIDA: {trip.garitaManualDepartureTime || 'NO REGISTRADA'} · LLEGADA GARITA: {trip.garitaTime || 'PENDIENTE'}
+            CONFORMIDAD SELLADA · PDF OFICIAL NO EDITABLE · PARTIDA: {trip.garitaManualDepartureTime || 'NO REGISTRADA'} · LLEGADA GARITA: {trip.garitaTime || 'PENDIENTE'}
           </div>
         )}
       </div>
@@ -1598,13 +1670,6 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
         onClose={() => setSigningParty(null)}
         onSave={async (sig) => {
           if (!signingParty) return;
-          const locked =
-            isConformitySaved ||
-            (signingParty === 'driver' ? Boolean(signatures.driver) : Boolean(signatures.garita));
-          if (locked) {
-            onNotify?.('Esta firma ya fue sellada y no se puede editar.', 'info');
-            return;
-          }
           const {arrivalNow, cleanDeparture} = await stampDeviceArrivalTime();
           await onSaveSignature(signingParty, sig, {
             garitaControlTime: arrivalNow,
