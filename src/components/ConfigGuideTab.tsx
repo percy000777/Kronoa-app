@@ -4,8 +4,10 @@ import {
   Activity,
   AlertTriangle,
   ArrowUpRight,
+  Bluetooth,
   Building2,
   Bus,
+  Camera,
   Check,
   CheckCircle2,
   CloudUpload,
@@ -13,7 +15,6 @@ import {
   CreditCard,
   Download,
   Edit3,
-  FileJson,
   Globe,
   HardDriveDownload,
   KeyRound,
@@ -24,6 +25,7 @@ import {
   Package,
   Plus,
   RefreshCw,
+  ScanBarcode,
   Send,
   ShieldCheck,
   Smartphone,
@@ -42,12 +44,15 @@ import {
   computePackageBillingSummary,
   deletePricingPackage,
   savePlatformSettings,
+  schedulePlanDowngradeOrBusReduction,
   seedDefaultPricingPackages,
   upsertPricingPackage,
 } from '../services/firebaseDb';
 import {auth} from '../services/googleAuth';
+import {getOrCreateDeviceIdSync} from '../services/offlineDb';
 import type {
   AccessGrant,
+  BillingCycle,
   BusUnit,
   CompanyLicense,
   DriverInvite,
@@ -56,11 +61,14 @@ import type {
   MakeIntegrationStatus,
   OwnerDesignation,
   PackageTarget,
+  PaymentGatewayProvider,
+  PaymentOperationType,
   PaymentRequest,
   PendingConfirmation,
   PlatformSettingsConfig,
   PlanQuotaStatus,
   PricingPackage,
+  ScannerPreferenceMode,
   SheetConfig,
   UserRole,
 } from '../types';
@@ -290,6 +298,42 @@ export const ConfigGuideTab: React.FC<ConfigGuideTabProps> = ({
   const [paymentModalOpen, setPaymentModalOpen] = useState(false);
   const [selectedPlanForModal, setSelectedPlanForModal] = useState<PricingPackage | null>(null);
   const [selectedExtraForModal, setSelectedExtraForModal] = useState<number>(0);
+  const [paymentModalOpType, setPaymentModalOpType] = useState<PaymentOperationType>('renovacion');
+  const [selectedCycleForModal, setSelectedCycleForModal] = useState<BillingCycle>('mensual');
+  const [downgradeTargetPkg, setDowngradeTargetPkg] = useState<PricingPackage | null>(null);
+  const [downgradeReductionCount, setDowngradeReductionCount] = useState<string>('0');
+  const [savingDowngrade, setSavingDowngrade] = useState(false);
+
+  const deviceId = useMemo(() => getOrCreateDeviceIdSync(), []);
+  const scannerStorageKey = `kronos_scanner_mode_${deviceId}`;
+  const [scannerMode, setScannerMode] = useState<ScannerPreferenceMode>(() => {
+    try {
+      const saved = localStorage.getItem(`kronos_scanner_mode_${getOrCreateDeviceIdSync()}`);
+      if (saved === 'camera' || saved === 'bluetooth' || saved === 'auto') return saved;
+    } catch {
+      // ignore
+    }
+    return 'auto';
+  });
+  const [showBluetoothGuide, setShowBluetoothGuide] = useState(false);
+
+  const handleChangeScannerMode = (nextMode: ScannerPreferenceMode) => {
+    setScannerMode(nextMode);
+    try {
+      localStorage.setItem(scannerStorageKey, nextMode);
+      window.dispatchEvent(new Event('kronos:scanner-mode-changed'));
+    } catch {
+      // ignore
+    }
+    onNotify?.(
+      nextMode === 'bluetooth'
+        ? 'Método de escaneo fijado en Escáner Bluetooth 2D.'
+        : nextMode === 'camera'
+        ? 'Método de escaneo fijado en Cámara.'
+        : 'Método de escaneo en modo Automático (Cámara + Bluetooth).',
+      'info'
+    );
+  };
 
   useEffect(() => {
     setSection(initialSection);
@@ -334,17 +378,44 @@ export const ConfigGuideTab: React.FC<ConfigGuideTabProps> = ({
   );
 
   const [driverFeeInput, setDriverFeeInput] = useState(
-    String(platformSettings.driverMonthlyFeePen ?? 19.9)
+    String(platformSettings.driverMonthlyFeePen ?? 10)
   );
   const [extraBusFeeInput, setExtraBusFeeInput] = useState(
     String(platformSettings.extraBusFeePen ?? 5)
+  );
+  const [minOpFeeInput, setMinOpFeeInput] = useState(
+    String(platformSettings.minOperationFeePen ?? 2)
+  );
+  const [billingPeriodDaysInput, setBillingPeriodDaysInput] = useState(
+    String(platformSettings.billingPeriodDays ?? 30)
   );
   const [trialDaysInput, setTrialDaysInput] = useState(String(platformSettings.trialDays ?? 7));
   const [alertDaysInput, setAlertDaysInput] = useState(
     String(platformSettings.alertDaysBefore ?? 3)
   );
+  const [longPeriodsEnabledInput, setLongPeriodsEnabledInput] = useState(
+    platformSettings.longPeriodsEnabled !== false
+  );
+  const [quarterlyDiscountInput, setQuarterlyDiscountInput] = useState(
+    String(platformSettings.quarterlyDiscountPct ?? 10)
+  );
+  const [annualDiscountInput, setAnnualDiscountInput] = useState(
+    String(platformSettings.annualDiscountPct ?? 20)
+  );
   const [autoBillOnBusAdd, setAutoBillOnBusAdd] = useState(
     platformSettings.autoBillOnBusAdd !== false
+  );
+  const [autoGatewayEnabledInput, setAutoGatewayEnabledInput] = useState(
+    Boolean(platformSettings.automaticGatewayEnabled)
+  );
+  const [manualPaymentEnabledInput, setManualPaymentEnabledInput] = useState(
+    platformSettings.manualPaymentEnabled !== false
+  );
+  const [autoActivationEnabledInput, setAutoActivationEnabledInput] = useState(
+    Boolean(platformSettings.autoActivationEnabled)
+  );
+  const [gatewayProviderInput, setGatewayProviderInput] = useState<PaymentGatewayProvider>(
+    platformSettings.gatewayProvider || 'yape_directo'
   );
   const [savingGlobalRates, setSavingGlobalRates] = useState(false);
 
@@ -353,12 +424,13 @@ export const ConfigGuideTab: React.FC<ConfigGuideTabProps> = ({
   const [pkgName, setPkgName] = useState('');
   const [pkgTarget, setPkgTarget] = useState<PackageTarget>('empresa');
   const [pkgPricePen, setPkgPricePen] = useState('30');
-  const [pkgIncludedBuses, setPkgIncludedBuses] = useState('2');
+  const [pkgIncludedBuses, setPkgIncludedBuses] = useState('3');
   const [pkgExtraBusFeePen, setPkgExtraBusFeePen] = useState('5');
   const [pkgBillingDays, setPkgBillingDays] = useState('30');
   const [pkgAutomationCode, setPkgAutomationCode] = useState('');
   const [pkgDescription, setPkgDescription] = useState('');
   const [pkgActive, setPkgActive] = useState(true);
+  const [pkgIsPopular, setPkgIsPopular] = useState(false);
   const [savingPkg, setSavingPkg] = useState(false);
   const [seedingPkgs, setSeedingPkgs] = useState(false);
 
@@ -389,11 +461,20 @@ export const ConfigGuideTab: React.FC<ConfigGuideTabProps> = ({
   const [testingEvent, setTestingEvent] = useState<string | null>(null);
 
   useEffect(() => {
-    setDriverFeeInput(String(platformSettings.driverMonthlyFeePen ?? 19.9));
+    setDriverFeeInput(String(platformSettings.driverMonthlyFeePen ?? 10));
     setExtraBusFeeInput(String(platformSettings.extraBusFeePen ?? 5));
+    setMinOpFeeInput(String(platformSettings.minOperationFeePen ?? 2));
+    setBillingPeriodDaysInput(String(platformSettings.billingPeriodDays ?? 30));
     setTrialDaysInput(String(platformSettings.trialDays ?? 7));
     setAlertDaysInput(String(platformSettings.alertDaysBefore ?? 3));
+    setLongPeriodsEnabledInput(platformSettings.longPeriodsEnabled !== false);
+    setQuarterlyDiscountInput(String(platformSettings.quarterlyDiscountPct ?? 10));
+    setAnnualDiscountInput(String(platformSettings.annualDiscountPct ?? 20));
     setAutoBillOnBusAdd(platformSettings.autoBillOnBusAdd !== false);
+    setAutoGatewayEnabledInput(Boolean(platformSettings.automaticGatewayEnabled));
+    setManualPaymentEnabledInput(platformSettings.manualPaymentEnabled !== false);
+    setAutoActivationEnabledInput(Boolean(platformSettings.autoActivationEnabled));
+    setGatewayProviderInput(platformSettings.gatewayProvider || 'yape_directo');
     setPublicDomainInput(platformSettings.publicAppUrl || '');
     setProviderNameInput(platformSettings.providerName || 'Proveedor KRONOS');
     setProviderWhatsappInput(platformSettings.providerWhatsapp || '');
@@ -442,6 +523,16 @@ export const ConfigGuideTab: React.FC<ConfigGuideTabProps> = ({
 
   const tierLevel = isCreator ? 1 : isEmpresaOwner ? 2 : 3;
   const effectiveDriverScoped = !isCreator && !isEmpresaOwner && isSingleBusScoped;
+  const isCompanyAssignedDriver =
+    !isCreator &&
+    !isEmpresaOwner &&
+    Boolean(myGrant?.companyId || myDriverLicense?.companyId || activeCompany?.id);
+
+  useEffect(() => {
+    if (isCompanyAssignedDriver && section === 'paquetes') {
+      setSection('flota');
+    }
+  }, [isCompanyAssignedDriver, section]);
 
   const displayedBuses = useMemo(() => {
     if (effectiveDriverScoped) {
@@ -677,10 +768,26 @@ export const ConfigGuideTab: React.FC<ConfigGuideTabProps> = ({
     if (!isCreator) return;
     setSavingGlobalRates(true);
     try {
-      const nextDriverFee = Math.max(0, Number(driverFeeInput) || 19.9);
+      const nextDriverFee = Math.max(0, Number(driverFeeInput) || 10);
       const nextExtraBusFee = Math.max(0, Number(extraBusFeeInput) || 5);
+      const nextMinOpFee = Math.max(0, Number(minOpFeeInput) || 2);
+      const nextBillingPeriodDays = Math.max(
+        1,
+        Math.min(365, Math.round(Number(billingPeriodDaysInput) || 30))
+      );
       const nextTrialDays = Math.max(1, Math.min(365, Math.round(Number(trialDaysInput) || 7)));
       const nextAlertDays = Math.max(1, Math.min(29, Math.round(Number(alertDaysInput) || 3)));
+      const nextQuarterlyDiscount = Math.max(
+        0,
+        Math.min(80, Number(quarterlyDiscountInput) || 0)
+      );
+      const nextAnnualDiscount = Math.max(0, Math.min(80, Number(annualDiscountInput) || 0));
+
+      if (!autoGatewayEnabledInput && !manualPaymentEnabledInput) {
+        onNotify?.('Debes mantener al menos un método de pago activo (manual o pasarela).', 'err');
+        setSavingGlobalRates(false);
+        return;
+      }
 
       await savePlatformSettings(adminEmail, {
         ...platformSettings,
@@ -688,9 +795,18 @@ export const ConfigGuideTab: React.FC<ConfigGuideTabProps> = ({
         alertDaysBefore: nextAlertDays,
         driverMonthlyFeePen: nextDriverFee,
         extraBusFeePen: nextExtraBusFee,
+        minOperationFeePen: nextMinOpFee,
+        billingPeriodDays: nextBillingPeriodDays,
+        longPeriodsEnabled: longPeriodsEnabledInput,
+        quarterlyDiscountPct: nextQuarterlyDiscount,
+        annualDiscountPct: nextAnnualDiscount,
         autoBillOnBusAdd,
+        automaticGatewayEnabled: autoGatewayEnabledInput,
+        manualPaymentEnabled: manualPaymentEnabledInput,
+        autoActivationEnabled: autoActivationEnabledInput,
+        gatewayProvider: gatewayProviderInput,
       });
-      onNotify?.('Tarifas globales y reglas de facturación guardadas.', 'ok');
+      onNotify?.('Tarifas globales, descuentos y pasarela guardados.', 'ok');
     } catch (err) {
       onNotify?.(
         err instanceof Error ? err.message : 'No se pudieron guardar las tarifas.',
@@ -707,7 +823,7 @@ export const ConfigGuideTab: React.FC<ConfigGuideTabProps> = ({
     try {
       await seedDefaultPricingPackages(adminEmail);
       onNotify?.(
-        'Paquetes base cargados: Conductor S/ 19.90 · Empresa 2 buses S/ 30 · 5 buses S/ 50 (+S/ 5 adicional).',
+        'Paquetes base cargados: Conductor S/ 10 · Planes Empresa S/ 30 a S/ 180 (+S/ 5 adicional).',
         'ok'
       );
     } catch (err) {
@@ -731,6 +847,7 @@ export const ConfigGuideTab: React.FC<ConfigGuideTabProps> = ({
     setPkgAutomationCode(pkg.automationCode || pkg.id.toUpperCase());
     setPkgDescription(pkg.description || '');
     setPkgActive(pkg.active);
+    setPkgIsPopular(Boolean(pkg.isPopular));
   };
 
   const resetPackageForm = () => {
@@ -738,12 +855,13 @@ export const ConfigGuideTab: React.FC<ConfigGuideTabProps> = ({
     setPkgName('');
     setPkgTarget('empresa');
     setPkgPricePen('30');
-    setPkgIncludedBuses('2');
+    setPkgIncludedBuses('3');
     setPkgExtraBusFeePen(String(platformSettings.extraBusFeePen ?? 5));
-    setPkgBillingDays('30');
+    setPkgBillingDays(String(platformSettings.billingPeriodDays ?? 30));
     setPkgAutomationCode('');
     setPkgDescription('');
     setPkgActive(true);
+    setPkgIsPopular(false);
   };
 
   const handleSavePackage = async (e: React.FormEvent) => {
@@ -768,10 +886,13 @@ export const ConfigGuideTab: React.FC<ConfigGuideTabProps> = ({
         name: pkgName.trim(),
         target: pkgTarget,
         pricePen: Math.max(0, Number(pkgPricePen) || 0),
-        includedBuses: pkgTarget === 'conductor' ? 1 : Math.max(1, Math.round(Number(pkgIncludedBuses) || 1)),
-        extraBusFeePen: pkgTarget === 'conductor' ? 0 : Math.max(0, Number(pkgExtraBusFeePen) || 0),
+        includedBuses:
+          pkgTarget === 'conductor' ? 1 : Math.max(1, Math.round(Number(pkgIncludedBuses) || 1)),
+        extraBusFeePen:
+          pkgTarget === 'conductor' ? 0 : Math.max(0, Number(pkgExtraBusFeePen) || 0),
         billingDays: Math.max(1, Math.round(Number(pkgBillingDays) || 30)),
         active: pkgActive,
+        isPopular: pkgTarget === 'empresa' ? pkgIsPopular : false,
         automationCode: pkgAutomationCode.trim() || undefined,
         description: pkgDescription.trim() || undefined,
         sortOrder: editingPkgId
@@ -820,7 +941,7 @@ export const ConfigGuideTab: React.FC<ConfigGuideTabProps> = ({
       companyPkgSelection[company.id] ||
       company.packageId ||
       activeCatalog.find((p) => p.target === 'empresa' && p.active)?.id ||
-      'pkg_empresa_2';
+      'pkg_empresa_basico';
     const pkg = activeCatalog.find((p) => p.id === selectedId);
     if (!pkg) return;
 
@@ -1084,7 +1205,11 @@ export const ConfigGuideTab: React.FC<ConfigGuideTabProps> = ({
         </div>
 
         {/* Navegador de Secciones de Ajustes */}
-        <div className="grid grid-cols-3 gap-1.5 rounded-xl border border-zinc-800 bg-zinc-900 p-1">
+        <div
+          className={`grid ${
+            isCompanyAssignedDriver ? 'grid-cols-2' : 'grid-cols-3'
+          } gap-1.5 rounded-xl border border-zinc-800 bg-zinc-900 p-1`}
+        >
           <button
             type="button"
             onClick={() => setSection('flota')}
@@ -1097,18 +1222,20 @@ export const ConfigGuideTab: React.FC<ConfigGuideTabProps> = ({
             <Layers className="h-4 w-4 shrink-0" />
             <span className="truncate">Flota y Accesos</span>
           </button>
-          <button
-            type="button"
-            onClick={() => setSection('paquetes')}
-            className={`min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-lg px-2 py-2 text-xs font-extrabold transition-colors ${
-              section === 'paquetes'
-                ? 'bg-emerald-500 text-zinc-950'
-                : 'text-zinc-300 hover:bg-zinc-800 hover:text-white'
-            }`}
-          >
-            <Package className="h-4 w-4 shrink-0" />
-            <span className="truncate">Paquetes y Tarifas</span>
-          </button>
+          {!isCompanyAssignedDriver && (
+            <button
+              type="button"
+              onClick={() => setSection('paquetes')}
+              className={`min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-lg px-2 py-2 text-xs font-extrabold transition-colors ${
+                section === 'paquetes'
+                  ? 'bg-emerald-500 text-zinc-950'
+                  : 'text-zinc-300 hover:bg-zinc-800 hover:text-white'
+              }`}
+            >
+              <Package className="h-4 w-4 shrink-0" />
+              <span className="truncate">Paquetes y Tarifas</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setSection('sistema')}
@@ -1525,17 +1652,106 @@ export const ConfigGuideTab: React.FC<ConfigGuideTabProps> = ({
               </div>
             )}
           </div>
+
+          {/* Método de Escaneo en este dispositivo (Cámara vs Escáner Bluetooth 2D HID) */}
+          <div className="rounded-2xl border border-zinc-200 bg-white p-4 sm:p-5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5">
+                <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-zinc-900 text-amber-400 shrink-0">
+                  <ScanBarcode className="h-4 w-4" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-extrabold text-zinc-950">
+                    Método de Escaneo en este Dispositivo
+                  </h3>
+                  <p className="text-xs text-zinc-600">
+                    Elige si en este equipo usarás Cámara, Escáner Bluetooth 2D (HID) o ambos.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowBluetoothGuide((v) => !v)}
+                className="min-h-[34px] rounded-lg border border-zinc-300 bg-zinc-50 px-3 text-[11px] font-bold text-zinc-800 hover:bg-zinc-100"
+              >
+                {showBluetoothGuide ? 'Ocultar guía Bluetooth' : 'Cómo emparejar escáner 2D'}
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              {(
+                [
+                  {
+                    id: 'auto',
+                    label: 'Automático',
+                    desc: 'Cámara + Escáner Bluetooth activos',
+                    Icon: ScanBarcode,
+                  },
+                  {
+                    id: 'camera',
+                    label: 'Solo Cámara',
+                    desc: 'Lectura PDF417 con la cámara',
+                    Icon: Camera,
+                  },
+                  {
+                    id: 'bluetooth',
+                    label: 'Escáner Bluetooth',
+                    desc: 'Lector físico 2D en segundo plano',
+                    Icon: Bluetooth,
+                  },
+                ] as const
+              ).map(({id, label, desc, Icon}) => {
+                const active = scannerMode === id;
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => handleChangeScannerMode(id)}
+                    className={`min-h-[56px] rounded-xl border p-3 text-left transition-colors ${
+                      active
+                        ? 'border-emerald-600 bg-emerald-50 text-emerald-950'
+                        : 'border-zinc-200 bg-zinc-50 text-zinc-800 hover:bg-zinc-100'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2 text-xs font-extrabold">
+                      <span className="inline-flex items-center gap-1.5">
+                        <Icon className="h-4 w-4 shrink-0" />
+                        <span>{label}</span>
+                      </span>
+                      {active && (
+                        <span className="rounded bg-emerald-600 px-1.5 py-0.5 text-[9px] uppercase text-white">
+                          Activo
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-[11px] opacity-80 mt-0.5">{desc}</div>
+                  </button>
+                );
+              })}
+            </div>
+
+            {showBluetoothGuide && (
+              <div className="rounded-xl border border-zinc-200 bg-zinc-50 p-3 text-xs text-zinc-700 space-y-1">
+                <div className="font-extrabold text-zinc-950">
+                  Guía rápida para lector 2D Bluetooth (HID):
+                </div>
+                <p>1. Enciende el lector en modo <strong>Bluetooth HID (teclado)</strong> y emparéjalo desde los ajustes Bluetooth del celular o laptop.</p>
+                <p>2. Verifica que el lector envíe sufijo <strong>Enter</strong> después de leer el código PDF417 del DNI.</p>
+                <p>3. En KRONOS verás el indicador <strong>&ldquo;Escáner listo&rdquo;</strong>; solo apunta al reverso del DNI sin tocar ningún campo.</p>
+              </div>
+            )}
+          </div>
         </div>
       )}
 
       {/* ============================================================
           SECCIÓN 2: PAQUETES Y TARIFAS POR BUS
          ============================================================ */}
-      {section === 'paquetes' && (
+      {section === 'paquetes' && !isCompanyAssignedDriver && (
         <div className="space-y-4">
           {isCreator ? (
             <>
-              {/* Tarifas Base & Reglas Globales */}
+              {/* Tarifas Base, Descuentos & Pasarelas */}
               <form
                 onSubmit={handleSaveGlobalRates}
                 className="rounded-2xl border border-zinc-200 bg-white p-4 sm:p-5 space-y-4"
@@ -1543,10 +1759,10 @@ export const ConfigGuideTab: React.FC<ConfigGuideTabProps> = ({
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
                     <h2 className="text-sm sm:text-base font-extrabold text-zinc-950">
-                      Tarifas Base y Facturación Automática por Bus
+                      Tarifas Base, Ciclos, Descuentos y Pasarelas
                     </h2>
                     <p className="text-xs text-zinc-600">
-                      Define la tarifa base de Conductor directo, el costo por bus adicional en Empresas y los días de prueba.
+                      Configura todos los precios, límites de prueba, descuentos Trimestral/Anual, comisión mínima y modos de pago.
                     </p>
                   </div>
                   <button
@@ -1556,16 +1772,16 @@ export const ConfigGuideTab: React.FC<ConfigGuideTabProps> = ({
                     className="min-h-[38px] inline-flex items-center gap-1.5 rounded-xl border border-zinc-300 bg-zinc-50 px-3 py-1.5 text-xs font-bold text-zinc-800 hover:bg-zinc-100 disabled:opacity-50"
                   >
                     <RefreshCw className={`h-3.5 w-3.5 ${seedingPkgs ? 'animate-spin' : ''}`} />
-                    <span>Cargar Paquetes Base (19.90 · 30 · 50 + 5)</span>
+                    <span>Cargar Paquetes Base (S/ 10 Chofer · S/ 30 a S/ 180 Empresas)</span>
                   </button>
                 </div>
 
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
                   <label className="block">
-                    <span className="text-xs font-bold text-zinc-700">Conductor Directo (S/)</span>
+                    <span className="text-xs font-bold text-zinc-700">Conductor (S/)</span>
                     <input
                       type="number"
-                      step="0.10"
+                      step="0.50"
                       min="0"
                       value={driverFeeInput}
                       onChange={(e) => setDriverFeeInput(e.target.value)}
@@ -1573,7 +1789,7 @@ export const ConfigGuideTab: React.FC<ConfigGuideTabProps> = ({
                     />
                   </label>
                   <label className="block">
-                    <span className="text-xs font-bold text-zinc-700">Bus Adicional (S/)</span>
+                    <span className="text-xs font-bold text-zinc-700">Bus Extra (S/)</span>
                     <input
                       type="number"
                       step="0.50"
@@ -1584,7 +1800,29 @@ export const ConfigGuideTab: React.FC<ConfigGuideTabProps> = ({
                     />
                   </label>
                   <label className="block">
-                    <span className="text-xs font-bold text-zinc-700">Días de Prueba</span>
+                    <span className="text-xs font-bold text-zinc-700">Mínimo Op. (S/)</span>
+                    <input
+                      type="number"
+                      step="0.50"
+                      min="0"
+                      value={minOpFeeInput}
+                      onChange={(e) => setMinOpFeeInput(e.target.value)}
+                      className="mt-1 min-h-[40px] w-full rounded-xl border border-zinc-300 px-3 font-mono text-sm font-bold text-zinc-950"
+                    />
+                  </label>
+                  <label className="block">
+                    <span className="text-xs font-bold text-zinc-700">Período (Días)</span>
+                    <input
+                      type="number"
+                      min="1"
+                      max="365"
+                      value={billingPeriodDaysInput}
+                      onChange={(e) => setBillingPeriodDaysInput(e.target.value)}
+                      className="mt-1 min-h-[40px] w-full rounded-xl border border-zinc-300 px-3 font-mono text-sm font-bold text-zinc-950"
+                    />
+                  </label>
+                  <label className="block">
+                    <span className="text-xs font-bold text-zinc-700">Prueba (Días)</span>
                     <input
                       type="number"
                       min="1"
@@ -1605,6 +1843,101 @@ export const ConfigGuideTab: React.FC<ConfigGuideTabProps> = ({
                       className="mt-1 min-h-[40px] w-full rounded-xl border border-zinc-300 px-3 font-mono text-sm font-bold text-zinc-950"
                     />
                   </label>
+                </div>
+
+                {/* Descuentos Trimestral/Anual + Pasarela Intercambiable */}
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-2 border-t border-zinc-100">
+                  <div className="rounded-xl border border-zinc-200 bg-zinc-50 p-3 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-extrabold text-zinc-900">
+                        Ciclos Largos y Descuentos
+                      </span>
+                      <label className="inline-flex items-center gap-1.5 text-xs font-bold text-zinc-800 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={longPeriodsEnabledInput}
+                          onChange={(e) => setLongPeriodsEnabledInput(e.target.checked)}
+                          className="h-4 w-4 rounded border-zinc-300"
+                        />
+                        <span>Habilitar Trimestral / Anual</span>
+                      </label>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <label className="block">
+                        <span className="text-[11px] font-bold text-zinc-700">Dcto Trimestral (%)</span>
+                        <input
+                          type="number"
+                          min="0"
+                          max="80"
+                          step="1"
+                          value={quarterlyDiscountInput}
+                          onChange={(e) => setQuarterlyDiscountInput(e.target.value)}
+                          className="mt-1 min-h-[38px] w-full rounded-xl border border-zinc-300 bg-white px-3 font-mono text-xs font-bold text-zinc-950"
+                        />
+                      </label>
+                      <label className="block">
+                        <span className="text-[11px] font-bold text-zinc-700">Dcto Anual (%)</span>
+                        <input
+                          type="number"
+                          min="0"
+                          max="80"
+                          step="1"
+                          value={annualDiscountInput}
+                          onChange={(e) => setAnnualDiscountInput(e.target.value)}
+                          className="mt-1 min-h-[38px] w-full rounded-xl border border-zinc-300 bg-white px-3 font-mono text-xs font-bold text-zinc-950"
+                        />
+                      </label>
+                    </div>
+                  </div>
+
+                  <div className="rounded-xl border border-zinc-200 bg-zinc-50 p-3 space-y-2.5">
+                    <div className="text-xs font-extrabold text-zinc-900">
+                      Pasarela y Flujo de Activación
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+                      <label className="inline-flex items-center gap-2 font-semibold text-zinc-800 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={autoGatewayEnabledInput}
+                          onChange={(e) => setAutoGatewayEnabledInput(e.target.checked)}
+                          className="h-4 w-4 rounded border-zinc-300"
+                        />
+                        <span>Pago automático (Pasarela)</span>
+                      </label>
+                      <label className="inline-flex items-center gap-2 font-semibold text-zinc-800 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={manualPaymentEnabledInput}
+                          onChange={(e) => setManualPaymentEnabledInput(e.target.checked)}
+                          className="h-4 w-4 rounded border-zinc-300"
+                        />
+                        <span>Pago manual (Yape/Plin)</span>
+                      </label>
+                      <label className="inline-flex items-center gap-2 font-semibold text-zinc-800 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={autoActivationEnabledInput}
+                          onChange={(e) => setAutoActivationEnabledInput(e.target.checked)}
+                          className="h-4 w-4 rounded border-zinc-300"
+                        />
+                        <span>Activación automática</span>
+                      </label>
+                      <label className="block">
+                        <select
+                          value={gatewayProviderInput}
+                          onChange={(e) =>
+                            setGatewayProviderInput(e.target.value as PaymentGatewayProvider)
+                          }
+                          className="min-h-[34px] w-full rounded-lg border border-zinc-300 bg-white px-2.5 text-xs font-bold text-zinc-900"
+                        >
+                          <option value="yape_directo">Proveedor: Yape Directo</option>
+                          <option value="culqi">Proveedor: Culqi</option>
+                          <option value="niubiz">Proveedor: Niubiz</option>
+                          <option value="kushki">Proveedor: Kushki</option>
+                        </select>
+                      </label>
+                    </div>
+                  </div>
                 </div>
 
                 <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-zinc-100">
@@ -1637,7 +1970,7 @@ export const ConfigGuideTab: React.FC<ConfigGuideTabProps> = ({
                       Paquetes Configurados ({activeCatalog.length})
                     </h2>
                     <p className="text-xs text-zinc-600">
-                      Modelos de venta listos para asignar a Conductores directos y Empresas.
+                      Modelos de venta editables listos para Conductores independientes y Empresas.
                     </p>
                   </div>
 
@@ -1653,8 +1986,13 @@ export const ConfigGuideTab: React.FC<ConfigGuideTabProps> = ({
                           <div className="flex flex-wrap items-center gap-2">
                             <span className="text-sm font-extrabold text-zinc-950">{pkg.name}</span>
                             <span className="text-[11px] font-bold uppercase text-zinc-500">
-                              · {pkg.target === 'conductor' ? 'Conductor Directo' : 'Empresa'}
+                              · {pkg.target === 'conductor' ? 'Conductor' : `Empresa (${pkg.includedBuses + 1} usuarios)`}
                             </span>
+                            {pkg.isPopular && (
+                              <span className="rounded bg-amber-300 px-1.5 py-0.5 text-[10px] font-extrabold uppercase text-zinc-950">
+                                Más popular
+                              </span>
+                            )}
                             {!pkg.active && (
                               <span className="text-[11px] font-bold text-amber-700">· Pausado</span>
                             )}
@@ -1662,9 +2000,9 @@ export const ConfigGuideTab: React.FC<ConfigGuideTabProps> = ({
                           <div className="text-xs text-zinc-600 font-mono tabular-nums">
                             <strong className="text-emerald-700">S/ {pkg.pricePen.toFixed(2)}</strong>
                             {' · '}
-                            {pkg.includedBuses} {pkg.includedBuses === 1 ? 'bus incluido' : 'buses incluidos'}
+                            {pkg.includedBuses} {pkg.includedBuses === 1 ? 'bus' : 'buses'}
                             {pkg.target === 'empresa' &&
-                              ` · +S/ ${pkg.extraBusFeePen.toFixed(2)} por bus adicional`}
+                              ` · +S/ ${pkg.extraBusFeePen.toFixed(2)} bus extra`}
                             {' · '}
                             {pkg.billingDays}d
                             {pkg.automationCode ? ` · ${pkg.automationCode}` : ''}
@@ -1725,7 +2063,7 @@ export const ConfigGuideTab: React.FC<ConfigGuideTabProps> = ({
                       required
                       value={pkgName}
                       onChange={(e) => setPkgName(e.target.value)}
-                      placeholder="Ej. Empresa Flota (5 Buses)"
+                      placeholder="Ej. Plan Estándar"
                       className="mt-1 min-h-[38px] w-full rounded-xl border border-zinc-300 px-3 text-xs text-zinc-900"
                     />
                   </label>
@@ -1801,19 +2139,32 @@ export const ConfigGuideTab: React.FC<ConfigGuideTabProps> = ({
                         type="text"
                         value={pkgAutomationCode}
                         onChange={(e) => setPkgAutomationCode(e.target.value.toUpperCase())}
-                        placeholder="KRONOS_EMP_5"
+                        placeholder="KRONOS_EMP_ESTANDAR"
                         className="mt-1 min-h-[38px] w-full rounded-xl border border-zinc-300 px-3 font-mono text-xs uppercase text-zinc-900"
                       />
                     </label>
-                    <label className="flex items-end pb-2 gap-2 text-xs font-bold text-zinc-800 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={pkgActive}
-                        onChange={(e) => setPkgActive(e.target.checked)}
-                        className="h-4 w-4 rounded border-zinc-300"
-                      />
-                      <span>Paquete visible y activo</span>
-                    </label>
+                    <div className="flex flex-col justify-end gap-1.5 pb-1">
+                      <label className="flex items-center gap-2 text-xs font-bold text-zinc-800 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={pkgActive}
+                          onChange={(e) => setPkgActive(e.target.checked)}
+                          className="h-4 w-4 rounded border-zinc-300"
+                        />
+                        <span>Paquete visible y activo</span>
+                      </label>
+                      {pkgTarget === 'empresa' && (
+                        <label className="flex items-center gap-2 text-xs font-bold text-amber-900 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={pkgIsPopular}
+                            onChange={(e) => setPkgIsPopular(e.target.checked)}
+                            className="h-4 w-4 rounded border-zinc-300"
+                          />
+                          <span>Destacar como &ldquo;Más popular&rdquo;</span>
+                        </label>
+                      )}
+                    </div>
                   </div>
 
                   <label className="block">
@@ -1822,7 +2173,7 @@ export const ConfigGuideTab: React.FC<ConfigGuideTabProps> = ({
                       type="text"
                       value={pkgDescription}
                       onChange={(e) => setPkgDescription(e.target.value)}
-                      placeholder="Ej. Incluye 5 buses y S/ 5 por cada bus adicional."
+                      placeholder="Ej. 7 usuarios totales (1 dueño + 6 buses)."
                       className="mt-1 min-h-[38px] w-full rounded-xl border border-zinc-300 px-3 text-xs text-zinc-900"
                     />
                   </label>
@@ -2055,6 +2406,9 @@ export const ConfigGuideTab: React.FC<ConfigGuideTabProps> = ({
                   empresaPkgs.find((p) => p.id === (activeCompany?.packageId || quotaStatus?.packageId)) ||
                   empresaPkgs[0] ||
                   null;
+                const smallerPackages = currentEmpresaPkg
+                  ? empresaPkgs.filter((p) => p.includedBuses < currentEmpresaPkg.includedBuses)
+                  : [];
 
                 return (
                   <>
@@ -2088,9 +2442,10 @@ export const ConfigGuideTab: React.FC<ConfigGuideTabProps> = ({
                         <button
                           type="button"
                           onClick={() => {
+                            setPaymentModalOpType('buses_extra');
                             setSelectedPlanForModal(currentEmpresaPkg);
                             setSelectedExtraForModal(
-                              Math.max(1, activeBusesCount - (currentEmpresaPkg?.includedBuses || 2))
+                              Math.max(1, activeBusesCount - (currentEmpresaPkg?.includedBuses || 3))
                             );
                             setPaymentModalOpen(true);
                           }}
@@ -2195,6 +2550,7 @@ export const ConfigGuideTab: React.FC<ConfigGuideTabProps> = ({
                         <button
                           type="button"
                           onClick={() => {
+                            setPaymentModalOpType('renovacion');
                             setSelectedPlanForModal(currentEmpresaPkg);
                             setSelectedExtraForModal(
                               Math.max(0, activeCompany?.extraBusesPurchased ?? 0)
@@ -2210,10 +2566,9 @@ export const ConfigGuideTab: React.FC<ConfigGuideTabProps> = ({
                         <button
                           type="button"
                           onClick={() => {
+                            setPaymentModalOpType('buses_extra');
                             setSelectedPlanForModal(currentEmpresaPkg);
-                            setSelectedExtraForModal(
-                              Math.max(1, (activeCompany?.extraBusesPurchased ?? 0) + 1)
-                            );
+                            setSelectedExtraForModal(1);
                             setPaymentModalOpen(true);
                           }}
                           className="min-h-[42px] inline-flex items-center gap-2 rounded-xl border border-zinc-300 bg-white px-4 py-2 text-xs font-extrabold text-zinc-900 hover:bg-zinc-100"
@@ -2221,8 +2576,111 @@ export const ConfigGuideTab: React.FC<ConfigGuideTabProps> = ({
                           <Plus className="h-4 w-4 text-emerald-700" />
                           <span>Agregar más unidades (+S/ {extraBusFee.toFixed(2)}/bus)</span>
                         </button>
+
+                        {smallerPackages.length > 0 && activeCompany && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setDowngradeTargetPkg(smallerPackages[0]);
+                              setDowngradeReductionCount('0');
+                            }}
+                            className="min-h-[42px] inline-flex items-center gap-1.5 rounded-xl border border-zinc-200 bg-zinc-50 px-3.5 py-2 text-xs font-bold text-zinc-700 hover:bg-zinc-100"
+                          >
+                            <span>Cambiar a plan menor</span>
+                          </button>
+                        )}
                       </div>
                     </div>
+
+                    {/* Modal confirmación para bajar de plan o reducir buses */}
+                    {downgradeTargetPkg && activeCompany && (
+                      <div className="rounded-2xl border-2 border-zinc-300 bg-zinc-50 p-4 space-y-3">
+                        <div className="flex items-start justify-between gap-2">
+                          <div>
+                            <h4 className="text-xs sm:text-sm font-extrabold text-zinc-950">
+                              Programar cambio a plan menor para tu próxima renovación
+                            </h4>
+                            <p className="text-xs text-zinc-600 mt-0.5">
+                              Sin reembolso automático y conservando todos tus buses y registros. Si superas el límite del nuevo plan, solo se bloqueará agregar unidades nuevas.
+                            </p>
+                          </div>
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                          <label className="block">
+                            <span className="font-bold text-zinc-700">Plan destino</span>
+                            <select
+                              value={downgradeTargetPkg.id}
+                              onChange={(e) => {
+                                const found = smallerPackages.find((p) => p.id === e.target.value);
+                                if (found) setDowngradeTargetPkg(found);
+                              }}
+                              className="mt-1 min-h-[38px] w-full rounded-xl border border-zinc-300 bg-white px-3 font-bold text-zinc-900"
+                            >
+                              {smallerPackages.map((p) => (
+                                <option key={p.id} value={p.id}>
+                                  {p.name} ({p.includedBuses} buses · S/ {p.pricePen.toFixed(2)})
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                          <label className="block">
+                            <span className="font-bold text-zinc-700">Reducir buses extra</span>
+                            <input
+                              type="number"
+                              min="0"
+                              max={Math.max(0, activeCompany.extraBusesPurchased ?? 0)}
+                              value={downgradeReductionCount}
+                              onChange={(e) => setDowngradeReductionCount(e.target.value)}
+                              className="mt-1 min-h-[38px] w-full rounded-xl border border-zinc-300 bg-white px-3 font-mono font-bold text-zinc-900"
+                            />
+                          </label>
+                        </div>
+                        <div className="flex flex-wrap items-center justify-end gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setDowngradeTargetPkg(null)}
+                            className="min-h-[36px] rounded-xl border border-zinc-300 bg-white px-3 text-xs font-bold text-zinc-800"
+                          >
+                            Cancelar
+                          </button>
+                          <button
+                            type="button"
+                            disabled={savingDowngrade || !isOnline}
+                            onClick={async () => {
+                              setSavingDowngrade(true);
+                              try {
+                                await schedulePlanDowngradeOrBusReduction({
+                                  company: activeCompany,
+                                  targetPackageId: downgradeTargetPkg.id,
+                                  targetPackageName: downgradeTargetPkg.name,
+                                  busReductionCount: Math.max(
+                                    0,
+                                    Math.round(Number(downgradeReductionCount) || 0)
+                                  ),
+                                });
+                                onNotify?.(
+                                  `Cambio a ${downgradeTargetPkg.name} programado para tu próxima renovación.`,
+                                  'ok'
+                                );
+                                setDowngradeTargetPkg(null);
+                              } catch (err) {
+                                onNotify?.(
+                                  err instanceof Error
+                                    ? err.message
+                                    : 'No se pudo programar el cambio.',
+                                  'err'
+                                );
+                              } finally {
+                                setSavingDowngrade(false);
+                              }
+                            }}
+                            className="min-h-[36px] rounded-xl bg-zinc-900 px-4 text-xs font-extrabold text-white hover:bg-zinc-800 disabled:opacity-50"
+                          >
+                            {savingDowngrade ? 'Guardando...' : 'Programar para próxima renovación'}
+                          </button>
+                        </div>
+                      </div>
+                    )}
 
                     {/* Tarifario SaaS de Empresas */}
                     <div className="rounded-2xl border border-zinc-200 bg-white p-4 sm:p-5 space-y-4">
@@ -2241,7 +2699,26 @@ export const ConfigGuideTab: React.FC<ConfigGuideTabProps> = ({
                         currentPackageId={activeCompany?.packageId}
                         currentExtraBuses={activeCompany?.extraBusesPurchased ?? 0}
                         defaultExtraBusFeePen={extraBusFee}
-                        onSelectPlan={(pkg, extraBuses) => {
+                        billingCycle={selectedCycleForModal}
+                        onBillingCycleChange={setSelectedCycleForModal}
+                        platformSettings={platformSettings}
+                        desiredTotalBuses={activeBusesCount}
+                        onSelectPlan={(pkg, extraBuses, _totalPen, cycle) => {
+                          if (cycle) setSelectedCycleForModal(cycle);
+                          if (
+                            currentEmpresaPkg &&
+                            pkg.includedBuses < currentEmpresaPkg.includedBuses &&
+                            activeCompany
+                          ) {
+                            setDowngradeTargetPkg(pkg);
+                            setDowngradeReductionCount('0');
+                            return;
+                          }
+                          setPaymentModalOpType(
+                            currentEmpresaPkg && pkg.id !== currentEmpresaPkg.id
+                              ? 'mejora_plan'
+                              : 'renovacion'
+                          );
                           setSelectedPlanForModal(pkg);
                           setSelectedExtraForModal(extraBuses);
                           setPaymentModalOpen(true);
@@ -2290,7 +2767,14 @@ export const ConfigGuideTab: React.FC<ConfigGuideTabProps> = ({
                         tipo="empresa"
                         packages={activeCatalog}
                         initialPackage={selectedPlanForModal}
+                        currentPackage={currentEmpresaPkg}
                         initialExtraBuses={selectedExtraForModal}
+                        initialOperationType={paymentModalOpType}
+                        initialCycle={selectedCycleForModal}
+                        effectiveEndsAtMs={endsAtMs}
+                        inTrial={Boolean(quotaStatus?.inTrial)}
+                        activeBusesCount={activeBusesCount}
+                        currentExtraBuses={activeCompany?.extraBusesPurchased ?? 0}
                         platformSettings={platformSettings}
                         onClose={() => setPaymentModalOpen(false)}
                         onSubmitted={() => setPaymentModalOpen(false)}

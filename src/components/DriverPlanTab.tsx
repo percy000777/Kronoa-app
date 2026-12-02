@@ -1,4 +1,4 @@
-import React, {useMemo, useState} from 'react';
+import React, {useEffect, useMemo, useState} from 'react';
 import type {User} from 'firebase/auth';
 import {
   AlertTriangle,
@@ -15,6 +15,8 @@ import {
   Sparkles,
 } from 'lucide-react';
 import type {
+  ApisPeruQuotaInfo,
+  BillingCycle,
   BusUnit,
   DriverLicense,
   LicenseStatusInfo,
@@ -23,6 +25,7 @@ import type {
   PlatformSettingsConfig,
   PricingPackage,
 } from '../types';
+import {fetchMyApisPeruQuota} from '../services/dniResolver';
 import {DEFAULT_PRICING_PACKAGES} from '../services/firebaseDb';
 import {PaymentHistoryList, PaymentReportModal} from './PaymentReportModal';
 import {PricingCardsSection} from './PricingCardsSection';
@@ -94,6 +97,19 @@ export const DriverPlanTab: React.FC<DriverPlanTabProps> = ({
   const [paymentModalOpen, setPaymentModalOpen] = useState(false);
   const [selectedPlanForModal, setSelectedPlanForModal] = useState<PricingPackage | null>(null);
   const [selectedExtraBuses, setSelectedExtraBuses] = useState<number>(0);
+  const [selectedCycle, setSelectedCycle] = useState<BillingCycle>('mensual');
+  const [apisPeruQuota, setApisPeruQuota] = useState<ApisPeruQuotaInfo | null>(null);
+
+  useEffect(() => {
+    if (!isOnline || isCompanyAssignedDriver || !user) return;
+    let cancelled = false;
+    void fetchMyApisPeruQuota().then((q) => {
+      if (!cancelled && q) setApisPeruQuota(q);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [isOnline, isCompanyAssignedDriver, user]);
 
   const isEmpresaMode = accountType === 'empresa';
   const driverEmail = user?.email || license?.email || '';
@@ -204,9 +220,14 @@ export const DriverPlanTab: React.FC<DriverPlanTabProps> = ({
         desc: `Vence el ${endsDateStr}. Puedes renovar anticipadamente en cualquier momento; los días nuevos se suman a tu fecha vigente.`,
       };
 
-  const handleOpenPaymentModal = (pkg?: PricingPackage, extraBuses = 0) => {
+  const handleOpenPaymentModal = (
+    pkg?: PricingPackage,
+    extraBuses = 0,
+    cycleOverride?: BillingCycle
+  ) => {
     setSelectedPlanForModal(pkg || driverPackages[0] || null);
     setSelectedExtraBuses(isEmpresaMode ? Math.max(0, extraBuses) : 0);
+    if (cycleOverride) setSelectedCycle(cycleOverride);
     setPaymentModalOpen(true);
   };
 
@@ -224,6 +245,20 @@ export const DriverPlanTab: React.FC<DriverPlanTabProps> = ({
               vigente hasta el <strong>{endsDateStr}</strong>.
             </p>
           </div>
+        </div>
+      )}
+
+      {license?.renewalScheduledStartMs && license?.renewalScheduledEndMs && (
+        <div className="rounded-2xl border border-blue-200 bg-blue-50 px-4 py-3 text-xs text-blue-950">
+          <p className="font-extrabold">
+            Renovación anticipada programada ({license.scheduledPlanName || billingSummary?.packageName || 'Plan Conductor'})
+          </p>
+          <p className="text-[11px] text-blue-800">
+            Inicia el{' '}
+            <strong>{new Date(license.renewalScheduledStartMs).toLocaleDateString('es-PE')}</strong>{' '}
+            y vence el{' '}
+            <strong>{new Date(license.renewalScheduledEndMs).toLocaleDateString('es-PE')}</strong>.
+          </p>
         </div>
       )}
 
@@ -358,14 +393,31 @@ export const DriverPlanTab: React.FC<DriverPlanTabProps> = ({
               </p>
             </div>
           </div>
+          {apisPeruQuota && (
+            <span
+              className={`rounded-lg border px-2.5 py-1 font-mono text-[11px] font-extrabold tabular-nums ${
+                apisPeruQuota.userBlocked || apisPeruQuota.globalBlocked
+                  ? 'border-amber-300 bg-amber-50 text-amber-900'
+                  : 'border-emerald-200 bg-emerald-50 text-emerald-900'
+              }`}
+            >
+              Consultas: {apisPeruQuota.used} de {apisPeruQuota.limit}
+            </span>
+          )}
         </div>
 
         <PricingCardsSection
           target={accountType}
           packages={driverPackages}
           currentPackageId={license?.packageId || billingSummary?.packageId}
+          billingCycle={selectedCycle}
+          onBillingCycleChange={setSelectedCycle}
+          platformSettings={platformSettings}
+          desiredTotalBuses={isEmpresaMode ? buses.length : 1}
           actionLabelOverride={licenseStatus.active ? 'Renovar o elegir plan' : 'Elegir plan y reportar pago'}
-          onSelectPlan={(pkg, extraBuses) => handleOpenPaymentModal(pkg, extraBuses)}
+          onSelectPlan={(pkg, extraBuses, _totalPen, cycle) =>
+            handleOpenPaymentModal(pkg, extraBuses, cycle)
+          }
         />
 
         {myPayments.length > 0 && (
@@ -530,6 +582,10 @@ export const DriverPlanTab: React.FC<DriverPlanTabProps> = ({
           packages={driverPackages}
           initialPackage={selectedPlanForModal}
           initialExtraBuses={isEmpresaMode ? selectedExtraBuses : 0}
+          initialCycle={selectedCycle}
+          effectiveEndsAtMs={licenseStatus.effectiveEndsAtMs}
+          inTrial={licenseStatus.inTrial}
+          activeBusesCount={isEmpresaMode ? buses.length : 1}
           platformSettings={platformSettings}
           onClose={() => setPaymentModalOpen(false)}
           onSubmitted={() => {

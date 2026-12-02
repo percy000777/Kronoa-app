@@ -8,6 +8,24 @@ import path from 'path';
 import {Readable} from 'stream';
 import type {ReadableStream as NodeWebReadableStream} from 'stream/web';
 import {fileURLToPath} from 'url';
+import {
+  calcularCambioDePlan,
+  calcularCobroBusesAdicionales,
+  sugerirMejorPlan,
+} from './src/services/billingMath';
+import type {
+  BillingCycle,
+  PaymentGatewayProvider,
+  PaymentOperationType,
+  PlatformSettingsConfig,
+  PricingPackage,
+} from './src/types';
+import {
+  consultarEstado as consultarEstadoPasarela,
+  crearCobro as crearCobroPasarela,
+  getConfiguredGatewaysSummary,
+  procesarWebhook as procesarWebhookPasarela,
+} from './server/paymentGateways';
 
 const __filename =
   typeof import.meta?.url === 'string' ? fileURLToPath(import.meta.url) : __filenameFallback();
@@ -29,6 +47,8 @@ const DEVICE_SYNC_FILE = path.join(DATA_DIR, 'device-sync-status.json');
 const SETTINGS_FILE = path.join(DATA_DIR, 'server-settings.json');
 const INTEGRATIONS_FILE = path.join(DATA_DIR, 'integrations.json');
 const PAYMENT_WEBHOOKS_FILE = path.join(DATA_DIR, 'payment-webhooks.json');
+const PAYMENT_GATEWAY_TX_FILE = path.join(DATA_DIR, 'payment-gateway-tx.json');
+const TRIAL_CLAIMS_FILE = path.join(DATA_DIR, 'trial-claims.json');
 
 function getFirebaseConfig(): {apiKey: string; projectId: string; firestoreDatabaseId: string} {
   try {
@@ -262,6 +282,30 @@ async function isAuthorizedKronosUser(
     authorizedUserCache.delete(cacheKey);
   }
   return {allowed, isCreator: false, isDriver, isTrial};
+}
+
+async function requireSignedInFirebaseUser(
+  req: express.Request,
+  res: express.Response
+): Promise<VerifiedFirebaseUser | null> {
+  const authHeader = String(req.headers.authorization || '').trim();
+  const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+  if (!token) {
+    res.status(401).json({
+      error: 'Acceso exclusivo KRONOS. Inicia sesión con una cuenta autorizada.',
+    });
+    return null;
+  }
+
+  const verified = await verifyFirebaseIdToken(token);
+  if (!verified) {
+    res.status(401).json({error: 'Sesión inválida o expirada.'});
+    return null;
+  }
+  return {
+    ...verified,
+    isCreator: verified.email === CREATOR_ADMIN_EMAIL && verified.emailVerified,
+  };
 }
 
 async function requireAuthorizedKronosUser(
@@ -717,7 +761,14 @@ async function startServer() {
       },
     })
   );
-  app.use(express.json({limit: '8mb'}));
+  app.use(
+    express.json({
+      limit: '8mb',
+      verify: (req, _res, buf) => {
+        (req as express.Request & {rawBody?: string}).rawBody = buf.toString('utf-8');
+      },
+    })
+  );
 
   // CORS for Capacitor Android/iOS APK, Firebase Hosting, Render, and Web origins
   app.use((req, res, next) => {
@@ -2317,17 +2368,416 @@ async function startServer() {
   });
 
   // =========================================================================
-  // CONEXIÓN BOT FUTURO: Webhook receptor de pagos (Yape / Plin / Transferencia)
-  // Valida secreto, monto, código de operación y duplicados para disparar activarPlan(pagoId, 'bot')
+  // REGISTRO ANTI-ABUSO DE PRUEBA GRATUITA (1 prueba por RUC, DNI o teléfono)
+  // =========================================================================
+  interface TrialClaimsStore {
+    rucs: Record<string, {email: string; accountType: string; claimedAt: string}>;
+    dnis: Record<string, {email: string; accountType: string; claimedAt: string}>;
+    phones: Record<string, {email: string; accountType: string; claimedAt: string}>;
+    abuseLogs: Array<{
+      id: string;
+      matchedField: 'ruc' | 'dni' | 'phone';
+      matchedValue: string;
+      attemptedEmail: string;
+      accountType: 'conductor' | 'empresa';
+      at: string;
+    }>;
+  }
+
+  function readTrialClaims(): TrialClaimsStore {
+    const empty: TrialClaimsStore = {rucs: {}, dnis: {}, phones: {}, abuseLogs: []};
+    try {
+      if (!fs.existsSync(TRIAL_CLAIMS_FILE)) return empty;
+      const parsed = JSON.parse(fs.readFileSync(TRIAL_CLAIMS_FILE, 'utf-8')) as Partial<TrialClaimsStore>;
+      return {
+        rucs: parsed.rucs && typeof parsed.rucs === 'object' ? parsed.rucs : {},
+        dnis: parsed.dnis && typeof parsed.dnis === 'object' ? parsed.dnis : {},
+        phones: parsed.phones && typeof parsed.phones === 'object' ? parsed.phones : {},
+        abuseLogs: Array.isArray(parsed.abuseLogs) ? parsed.abuseLogs.slice(0, 150) : [],
+      };
+    } catch {
+      return empty;
+    }
+  }
+
+  function writeTrialClaims(store: TrialClaimsStore): void {
+    ensureDataDir();
+    fs.writeFileSync(
+      TRIAL_CLAIMS_FILE,
+      JSON.stringify({...store, abuseLogs: store.abuseLogs.slice(0, 150)}, null, 2),
+      'utf-8'
+    );
+  }
+
+  function maskEmailShort(email: string): string {
+    const parts = email.split('@');
+    if (parts.length !== 2) return '***';
+    const user = parts[0];
+    return `${user.slice(0, 2)}***@${parts[1]}`;
+  }
+
+  app.post('/api/trial/check', async (req, res) => {
+    const user = await requireSignedInFirebaseUser(req, res);
+    if (!user) return;
+    if (user.isCreator) {
+      res.json({ok: true, eligible: true});
+      return;
+    }
+    const body = (req.body || {}) as {
+      ruc?: string;
+      dni?: string;
+      phone?: string;
+      accountType?: 'conductor' | 'empresa';
+    };
+    const ruc = String(body.ruc || '').replace(/\D/g, '').slice(0, 20);
+    const dni = String(body.dni || '').replace(/\D/g, '').slice(0, 16);
+    const phone = String(body.phone || '').replace(/\D/g, '').slice(-9);
+    const accountType: 'conductor' | 'empresa' =
+      body.accountType === 'empresa' ? 'empresa' : 'conductor';
+
+    const store = readTrialClaims();
+    const checkMatch = (
+      field: 'ruc' | 'dni' | 'phone',
+      value: string,
+      map: Record<string, {email: string; accountType: string; claimedAt: string}>
+    ) => {
+      if (!value || value.length < 6) return null;
+      const existing = map[value];
+      if (existing && existing.email.toLowerCase() !== user.email.toLowerCase()) {
+        return {field, value, ownerEmail: existing.email};
+      }
+      return null;
+    };
+
+    const dup =
+      checkMatch('ruc', ruc, store.rucs) ||
+      checkMatch('dni', dni, store.dnis) ||
+      checkMatch('phone', phone, store.phones);
+
+    if (dup) {
+      store.abuseLogs = [
+        {
+          id: `ab_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
+          matchedField: dup.field,
+          matchedValue: dup.value,
+          attemptedEmail: user.email,
+          accountType,
+          at: new Date().toISOString(),
+        },
+        ...store.abuseLogs,
+      ].slice(0, 150);
+      writeTrialClaims(store);
+      const label =
+        dup.field === 'ruc' ? 'RUC' : dup.field === 'dni' ? 'DNI' : 'teléfono';
+      res.json({
+        ok: true,
+        eligible: false,
+        matchedField: dup.field,
+        existingOwnerEmailMasked: maskEmailShort(dup.ownerEmail),
+        reason: `Este ${label} ya utilizó su prueba gratuita de 7 días con otra cuenta (${maskEmailShort(dup.ownerEmail)}). Adquiere un plan para continuar.`,
+      });
+      return;
+    }
+
+    res.json({ok: true, eligible: true});
+  });
+
+  app.post('/api/trial/claim', async (req, res) => {
+    const user = await requireSignedInFirebaseUser(req, res);
+    if (!user || user.isCreator) {
+      if (user?.isCreator) res.json({ok: true});
+      return;
+    }
+    const body = (req.body || {}) as {
+      ruc?: string;
+      dni?: string;
+      phone?: string;
+      accountType?: 'conductor' | 'empresa';
+    };
+    const ruc = String(body.ruc || '').replace(/\D/g, '').slice(0, 20);
+    const dni = String(body.dni || '').replace(/\D/g, '').slice(0, 16);
+    const phone = String(body.phone || '').replace(/\D/g, '').slice(-9);
+    const accountType = body.accountType === 'empresa' ? 'empresa' : 'conductor';
+    const nowIso = new Date().toISOString();
+
+    const store = readTrialClaims();
+    if (ruc.length >= 11 && !store.rucs[ruc]) {
+      store.rucs[ruc] = {email: user.email, accountType, claimedAt: nowIso};
+    }
+    if (dni.length >= 8 && !store.dnis[dni]) {
+      store.dnis[dni] = {email: user.email, accountType, claimedAt: nowIso};
+    }
+    if (phone.length >= 6 && !store.phones[phone]) {
+      store.phones[phone] = {email: user.email, accountType, claimedAt: nowIso};
+    }
+    writeTrialClaims(store);
+    res.json({ok: true});
+  });
+
+  app.get('/api/trial/abuse-logs', async (req, res) => {
+    const user = await requireSignedInFirebaseUser(req, res);
+    if (!user) return;
+    if (!user.isCreator) {
+      res.status(403).json({ok: false, error: 'Solo el Super Admin puede consultar intentos duplicados.'});
+      return;
+    }
+    const store = readTrialClaims();
+    res.json({
+      ok: true,
+      claimedCounts: {
+        rucs: Object.keys(store.rucs).length,
+        dnis: Object.keys(store.dnis).length,
+        phones: Object.keys(store.phones).length,
+      },
+      abuseLogs: store.abuseLogs,
+    });
+  });
+
+  // =========================================================================
+  // CÁLCULO AUTORITATIVO DE COBRO Y PASARELAS INTERCAMBIABLES
+  // =========================================================================
+  interface StoredGatewayTx {
+    transactionId: string;
+    pagoId: string;
+    provider: PaymentGatewayProvider;
+    userEmail: string;
+    amountPen: number;
+    commissionPen: number;
+    netPen: number;
+    status: 'PENDING' | 'PAID' | 'FAILED' | 'REQUIRES_REVIEW';
+    createdAt: string;
+    updatedAt: string;
+  }
+
+  function readGatewayTxMap(): Record<string, StoredGatewayTx> {
+    try {
+      if (!fs.existsSync(PAYMENT_GATEWAY_TX_FILE)) return {};
+      const parsed = JSON.parse(fs.readFileSync(PAYMENT_GATEWAY_TX_FILE, 'utf-8'));
+      return parsed && typeof parsed === 'object' ? parsed : {};
+    } catch {
+      return {};
+    }
+  }
+
+  function writeGatewayTxMap(map: Record<string, StoredGatewayTx>): void {
+    ensureDataDir();
+    fs.writeFileSync(PAYMENT_GATEWAY_TX_FILE, JSON.stringify(map, null, 2), 'utf-8');
+  }
+
+  app.post('/api/pagos/calcular', async (req, res) => {
+    const user = await requireSignedInFirebaseUser(req, res);
+    if (!user) return;
+    const body = (req.body || {}) as {
+      operationType?: PaymentOperationType;
+      cycle?: BillingCycle;
+      effectiveEndsAtMs?: number;
+      inTrial?: boolean;
+      addBusesCount?: number;
+      currentTotalBuses?: number;
+      currentExtraBuses?: number;
+      extraBusesCount?: number;
+      targetPkg?: PricingPackage;
+      currentPkg?: PricingPackage | null;
+      packages?: PricingPackage[];
+      settings?: Partial<PlatformSettingsConfig> | null;
+    };
+
+    const op: PaymentOperationType = body.operationType || 'renovacion';
+    const cycle: BillingCycle = body.cycle || 'mensual';
+    const settings = body.settings || {};
+    const targetPkg = body.targetPkg;
+    if (!targetPkg || typeof targetPkg.pricePen !== 'number') {
+      res.status(400).json({ok: false, error: 'Se requiere targetPkg válido.'});
+      return;
+    }
+
+    const calculation =
+      op === 'buses_extra'
+        ? calcularCobroBusesAdicionales({
+            effectiveEndsAtMs: Number(body.effectiveEndsAtMs || Date.now()),
+            inTrial: Boolean(body.inTrial),
+            addBusesCount: Math.max(1, Number(body.addBusesCount || 1)),
+            currentTotalBuses: Math.max(1, Number(body.currentTotalBuses || targetPkg.includedBuses)),
+            currentExtraBuses: Math.max(0, Number(body.currentExtraBuses || 0)),
+            basePlanPricePen: Number(body.currentPkg?.pricePen ?? targetPkg.pricePen),
+            extraBusFeePen: Number(settings.extraBusFeePen ?? targetPkg.extraBusFeePen ?? 5),
+            minOperationFeePen: Number(settings.minOperationFeePen ?? 2),
+            billingPeriodDays: Number(settings.billingPeriodDays ?? 30),
+            cycle,
+            settings,
+          })
+        : calcularCambioDePlan({
+            currentEndsAtMs: Number(body.effectiveEndsAtMs || Date.now()),
+            inTrial: Boolean(body.inTrial),
+            operationType: op,
+            targetPkg,
+            currentPkg: body.currentPkg || null,
+            extraBusesCount: Math.max(0, Number(body.extraBusesCount || 0)),
+            billingPeriodDays: Number(settings.billingPeriodDays ?? targetPkg.billingDays ?? 30),
+            cycle,
+            settings,
+          });
+
+    const desiredBuses =
+      op === 'buses_extra'
+        ? Math.max(1, Number(body.currentTotalBuses || 1) + Number(body.addBusesCount || 1))
+        : targetPkg.includedBuses + Math.max(0, Number(body.extraBusesCount || 0));
+
+    const suggestion =
+      Array.isArray(body.packages) && body.packages.length > 0
+        ? sugerirMejorPlan({
+            target: targetPkg.target,
+            currentPackageId: body.currentPkg?.id || targetPkg.id,
+            desiredTotalBuses: desiredBuses,
+            packages: body.packages,
+            extraBusFeePen: Number(settings.extraBusFeePen ?? 5),
+          })
+        : null;
+
+    res.json({ok: true, calculation, suggestion});
+  });
+
+  app.get('/api/pagos/gateway/providers', async (req, res) => {
+    const user = await requireSignedInFirebaseUser(req, res);
+    if (!user) return;
+    res.json({ok: true, providers: getConfiguredGatewaysSummary()});
+  });
+
+  app.post('/api/pagos/gateway/create', async (req, res) => {
+    const user = await requireSignedInFirebaseUser(req, res);
+    if (!user) return;
+    const body = (req.body || {}) as {
+      provider?: PaymentGatewayProvider;
+      pagoId?: string;
+      operationType?: PaymentOperationType;
+      cycle?: BillingCycle;
+      effectiveEndsAtMs?: number;
+      inTrial?: boolean;
+      addBusesCount?: number;
+      currentTotalBuses?: number;
+      currentExtraBuses?: number;
+      extraBusesCount?: number;
+      targetPkg?: PricingPackage;
+      currentPkg?: PricingPackage | null;
+      settings?: Partial<PlatformSettingsConfig> | null;
+      customerName?: string;
+    };
+
+    const provider: PaymentGatewayProvider =
+      body.provider === 'culqi' || body.provider === 'niubiz' || body.provider === 'kushki'
+        ? body.provider
+        : 'yape_directo';
+    const targetPkg = body.targetPkg;
+    if (!targetPkg || typeof targetPkg.pricePen !== 'number') {
+      res.status(400).json({ok: false, error: 'Datos de plan inválidos.'});
+      return;
+    }
+
+    const op: PaymentOperationType = body.operationType || 'renovacion';
+    const cycle: BillingCycle = body.cycle || 'mensual';
+    const settings = body.settings || {};
+
+    // El servidor SIEMPRE recalcula el monto real para evitar manipulación en el navegador
+    const calc =
+      op === 'buses_extra'
+        ? calcularCobroBusesAdicionales({
+            effectiveEndsAtMs: Number(body.effectiveEndsAtMs || Date.now()),
+            inTrial: Boolean(body.inTrial),
+            addBusesCount: Math.max(1, Number(body.addBusesCount || 1)),
+            currentTotalBuses: Math.max(1, Number(body.currentTotalBuses || targetPkg.includedBuses)),
+            currentExtraBuses: Math.max(0, Number(body.currentExtraBuses || 0)),
+            basePlanPricePen: Number(body.currentPkg?.pricePen ?? targetPkg.pricePen),
+            extraBusFeePen: Number(settings.extraBusFeePen ?? targetPkg.extraBusFeePen ?? 5),
+            minOperationFeePen: Number(settings.minOperationFeePen ?? 2),
+            billingPeriodDays: Number(settings.billingPeriodDays ?? 30),
+            cycle,
+            settings,
+          })
+        : calcularCambioDePlan({
+            currentEndsAtMs: Number(body.effectiveEndsAtMs || Date.now()),
+            inTrial: Boolean(body.inTrial),
+            operationType: op,
+            targetPkg,
+            currentPkg: body.currentPkg || null,
+            extraBusesCount: Math.max(0, Number(body.extraBusesCount || 0)),
+            billingPeriodDays: Number(settings.billingPeriodDays ?? targetPkg.billingDays ?? 30),
+            cycle,
+            settings,
+          });
+
+    const pagoId = String(body.pagoId || `pago_${Date.now().toString(36)}`).slice(0, 128);
+    const commissionPct = Math.max(0, Number(settings.financeCommissionPct ?? 3.5));
+
+    const charge = await crearCobroPasarela({
+      provider,
+      pagoId,
+      amountPen: calc.totalToPayNowPen,
+      commissionPct: provider === 'yape_directo' ? 0 : commissionPct,
+      customerEmail: user.email,
+      customerName: String(body.customerName || user.email).slice(0, 80),
+      description: `KRONOS ${targetPkg.name} (${cycle})`,
+    });
+
+    const txMap = readGatewayTxMap();
+    txMap[charge.transactionId] = {
+      transactionId: charge.transactionId,
+      pagoId,
+      provider,
+      userEmail: user.email,
+      amountPen: charge.amountPen,
+      commissionPen: charge.commissionPen,
+      netPen: charge.netPen,
+      status: charge.status,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+    writeGatewayTxMap(txMap);
+
+    res.json({ok: true, charge, calculation: calc});
+  });
+
+  app.get('/api/pagos/gateway/status/:txId', async (req, res) => {
+    const user = await requireSignedInFirebaseUser(req, res);
+    if (!user) return;
+    const txId = String(req.params.txId || '').trim();
+    const txMap = readGatewayTxMap();
+    const stored = txMap[txId];
+    if (!stored) {
+      res.status(404).json({ok: false, error: 'Transacción no encontrada.'});
+      return;
+    }
+    if (!user.isCreator && stored.userEmail !== user.email) {
+      res.status(403).json({ok: false, error: 'No autorizado para consultar esta transacción.'});
+      return;
+    }
+    const statusRes = await consultarEstadoPasarela({
+      provider: stored.provider,
+      transactionId: stored.transactionId,
+      storedStatus: stored.status,
+      storedAmountPen: stored.amountPen,
+    });
+    if (statusRes.status !== stored.status) {
+      stored.status = statusRes.status;
+      stored.updatedAt = new Date().toISOString();
+      writeGatewayTxMap(txMap);
+    }
+    res.json(statusRes);
+  });
+
+  // =========================================================================
+  // CONEXIÓN BOT FUTURO Y PASARELAS: Webhook receptor de pagos
+  // Valida secreto / HMAC, moneda PEN, monto, código duplicado -> pendiente_revision o activarPlan
   // =========================================================================
   interface StoredPaymentWebhook {
     id: string;
     pagoId: string;
+    provider?: PaymentGatewayProvider;
+    transactionId?: string;
     codigoOperacion: string;
     monto: number;
     metodoPago: string;
     remitente?: string;
-    estadoWebhook: 'verificado_listo_para_activar' | 'duplicado' | 'monto_invalido';
+    estadoWebhook: 'verificado_listo_para_activar' | 'duplicado' | 'monto_invalido' | 'pendiente_revision';
     autoActivationTriggered: boolean;
     receivedAt: string;
   }
@@ -2371,49 +2821,35 @@ async function startServer() {
   });
 
   app.post('/api/webhook-pagos', async (req, res) => {
-    // 1) Validar secreto del webhook (header x-kronos-webhook-secret, x-webhook-secret o x-api-key)
-    const configuredSecret = (
-      process.env.KRONOS_PAYMENTS_WEBHOOK_SECRET ||
-      process.env.PAYMENTS_WEBHOOK_SECRET ||
-      ''
-    ).trim();
-    const providedSecret = String(
-      req.headers['x-kronos-webhook-secret'] ||
-        req.headers['x-webhook-secret'] ||
-        req.headers['x-api-key'] ||
-        ''
-    ).trim();
+    const rawBody = (req as express.Request & {rawBody?: string}).rawBody;
+    const parsed = procesarWebhookPasarela({
+      headers: req.headers,
+      body: (req.body || {}) as Record<string, unknown>,
+      rawBody,
+    });
 
-    if (!configuredSecret || providedSecret !== configuredSecret) {
+    if (!parsed.validSignature) {
       res.status(401).json({
         ok: false,
-        error: 'Secreto de webhook de pagos inválido o no configurado (KRONOS_PAYMENTS_WEBHOOK_SECRET).',
+        error: parsed.reason || 'Firma o secreto de webhook inválido (KRONOS_PAYMENTS_WEBHOOK_SECRET).',
       });
       return;
     }
 
     const body = (req.body || {}) as {
-      pagoId?: string;
-      codigo_operacion?: string;
-      codigoOperacion?: string;
-      monto?: number | string;
       expectedAmount?: number | string;
       metodo_pago?: string;
       metodoPago?: string;
-      remitente?: string;
     };
-
-    const pagoId = String(body.pagoId || '').trim().slice(0, 128);
-    const codigoOperacion = String(body.codigo_operacion || body.codigoOperacion || '')
-      .trim()
-      .toUpperCase()
-      .slice(0, 80);
-    const monto = Number(body.monto);
     const expectedAmount =
       body.expectedAmount !== undefined ? Number(body.expectedAmount) : undefined;
-    const metodoPago = String(body.metodo_pago || body.metodoPago || 'Yape').trim().slice(0, 40);
+    const metodoPago = String(
+      body.metodo_pago || body.metodoPago || (parsed.provider === 'yape_directo' ? 'Yape' : 'Pasarela')
+    )
+      .trim()
+      .slice(0, 40);
 
-    if (!pagoId || !codigoOperacion || !Number.isFinite(monto) || monto <= 0) {
+    if (!parsed.pagoId || !parsed.codigoOperacion || !Number.isFinite(parsed.monto) || parsed.monto <= 0) {
       res.status(400).json({
         ok: false,
         error: 'Payload incompleto: se requiere pagoId, codigo_operacion y monto positivo.',
@@ -2422,71 +2858,96 @@ async function startServer() {
     }
 
     const history = readPaymentWebhooks();
-
-    // 2) Evitar códigos de operación duplicados
     const duplicate = history.find(
       (item) =>
-        item.codigoOperacion.toUpperCase() === codigoOperacion &&
+        item.codigoOperacion.toUpperCase() === parsed.codigoOperacion &&
         item.estadoWebhook === 'verificado_listo_para_activar'
     );
     if (duplicate) {
       res.status(409).json({
         ok: false,
         code: 'DUPLICATE_OPERATION_CODE',
-        error: `El código de operación ${codigoOperacion} ya fue procesado anteriormente.`,
+        error: `El código de operación ${parsed.codigoOperacion} ya fue procesado anteriormente.`,
         existingWebhookId: duplicate.id,
       });
       return;
     }
 
-    // 3) Verificar que el monto coincida cuando se envía expectedAmount
-    if (expectedAmount !== undefined && Number.isFinite(expectedAmount) && monto + 0.01 < expectedAmount) {
-      const invalidEntry: StoredPaymentWebhook = {
+    const currencyMismatch = parsed.moneda !== 'PEN';
+    const amountMismatch =
+      expectedAmount !== undefined &&
+      Number.isFinite(expectedAmount) &&
+      Math.abs(parsed.monto - expectedAmount) > 0.05;
+
+    if (currencyMismatch || amountMismatch || !parsed.paid) {
+      const entry: StoredPaymentWebhook = {
         id: `wh_${Date.now().toString(36)}`,
-        pagoId,
-        codigoOperacion,
-        monto,
+        pagoId: parsed.pagoId,
+        provider: parsed.provider,
+        transactionId: parsed.transactionId,
+        codigoOperacion: parsed.codigoOperacion,
+        monto: parsed.monto,
         metodoPago,
-        remitente: body.remitente ? String(body.remitente).slice(0, 100) : undefined,
-        estadoWebhook: 'monto_invalido',
+        remitente: parsed.remitente,
+        estadoWebhook: 'pendiente_revision',
         autoActivationTriggered: false,
         receivedAt: new Date().toISOString(),
       };
-      writePaymentWebhooks([invalidEntry, ...history]);
+      writePaymentWebhooks([entry, ...history]);
+
+      const txMap = readGatewayTxMap();
+      if (parsed.transactionId && txMap[parsed.transactionId]) {
+        txMap[parsed.transactionId].status = 'REQUIRES_REVIEW';
+        txMap[parsed.transactionId].updatedAt = new Date().toISOString();
+        writeGatewayTxMap(txMap);
+      }
+
       res.status(422).json({
         ok: false,
-        code: 'AMOUNT_MISMATCH',
-        error: `Monto recibido (S/ ${monto.toFixed(2)}) menor al esperado (S/ ${expectedAmount.toFixed(2)}).`,
+        code: currencyMismatch ? 'CURRENCY_MISMATCH' : amountMismatch ? 'AMOUNT_MISMATCH' : 'PAYMENT_NOT_PAID',
+        estadoSugerido: 'pendiente_revision',
+        error: currencyMismatch
+          ? `Moneda ${parsed.moneda} no válida; se requiere PEN.`
+          : amountMismatch
+          ? `Monto recibido (S/ ${parsed.monto.toFixed(2)}) difiere del esperado (S/ ${expectedAmount?.toFixed(2)}). Marcado para revisión.`
+          : 'La transacción no figura como pagada.',
       });
       return;
     }
 
     const entry: StoredPaymentWebhook = {
       id: `wh_${Date.now().toString(36)}`,
-      pagoId,
-      codigoOperacion,
-      monto,
+      pagoId: parsed.pagoId,
+      provider: parsed.provider,
+      transactionId: parsed.transactionId,
+      codigoOperacion: parsed.codigoOperacion,
+      monto: parsed.monto,
       metodoPago,
-      remitente: body.remitente ? String(body.remitente).slice(0, 100) : undefined,
+      remitente: parsed.remitente,
       estadoWebhook: 'verificado_listo_para_activar',
       autoActivationTriggered: false,
       receivedAt: new Date().toISOString(),
     };
     writePaymentWebhooks([entry, ...history]);
 
-    // CONEXIÓN BOT FUTURO:
-    // Cuando el bot de Yape/Plin y el switch `autoActivationEnabled` estén activos en producción
-    // con una Cloud Function o Worker autenticado, aquí se invocará:
-    // await activarPlan(pagoId, 'bot')
+    const txMap = readGatewayTxMap();
+    if (parsed.transactionId && txMap[parsed.transactionId]) {
+      txMap[parsed.transactionId].status = 'PAID';
+      txMap[parsed.transactionId].updatedAt = new Date().toISOString();
+      writeGatewayTxMap(txMap);
+    }
+
     res.json({
       ok: true,
       webhookId: entry.id,
-      pagoId,
-      codigo_operacion: codigoOperacion,
-      monto,
+      pagoId: parsed.pagoId,
+      provider: parsed.provider,
+      transactionId: parsed.transactionId,
+      codigo_operacion: parsed.codigoOperacion,
+      monto: parsed.monto,
       metodo_pago: metodoPago,
-      readyForBotActivation: true,
-      nextAction: `activarPlan('${pagoId}', 'bot')`,
+      readyForActivation: true,
+      nextAction: `activarPlan('${parsed.pagoId}', '${parsed.provider === 'yape_directo' ? 'bot' : 'pasarela'}')`,
     });
   });
 

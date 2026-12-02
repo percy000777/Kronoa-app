@@ -126,13 +126,29 @@ service cloud.firestore {
           'providerEmail',
           'driverMonthlyFeePen',
           'extraBusFeePen',
+          'minOperationFeePen',
+          'billingPeriodDays',
+          'longPeriodsEnabled',
+          'quarterlyDiscountPct',
+          'annualDiscountPct',
           'companyBasicFeePen',
           'companyBasicBusLimit',
           'companyProFeePen',
           'companyProBusLimit',
           'autoBillOnBusAdd',
           'autoActivationEnabled',
+          'automaticGatewayEnabled',
+          'manualPaymentEnabled',
+          'gatewayProvider',
           'automationWebhookUrl',
+          'financeServerPen',
+          'financeFirebasePen',
+          'financeApisPeruPen',
+          'financeDomainPen',
+          'financeOtherPen',
+          'financeVarBusPen',
+          'financeCommissionPct',
+          'financeExchangeRate',
           'updatedByEmail',
           'updatedAt'
         ]) &&
@@ -151,13 +167,29 @@ service cloud.firestore {
         optStr(data, 'providerEmail', 120) &&
         optNum(data, 'driverMonthlyFeePen') &&
         optNum(data, 'extraBusFeePen') &&
+        optNum(data, 'minOperationFeePen') &&
+        optNum(data, 'billingPeriodDays') &&
+        optBool(data, 'longPeriodsEnabled') &&
+        optNum(data, 'quarterlyDiscountPct') &&
+        optNum(data, 'annualDiscountPct') &&
         optNum(data, 'companyBasicFeePen') &&
         optNum(data, 'companyBasicBusLimit') &&
         optNum(data, 'companyProFeePen') &&
         optNum(data, 'companyProBusLimit') &&
         optBool(data, 'autoBillOnBusAdd') &&
         optBool(data, 'autoActivationEnabled') &&
+        optBool(data, 'automaticGatewayEnabled') &&
+        optBool(data, 'manualPaymentEnabled') &&
+        (!('gatewayProvider' in data) || data.gatewayProvider in ['yape_directo', 'culqi', 'niubiz', 'kushki']) &&
         optStr(data, 'automationWebhookUrl', 240) &&
+        optNum(data, 'financeServerPen') &&
+        optNum(data, 'financeFirebasePen') &&
+        optNum(data, 'financeApisPeruPen') &&
+        optNum(data, 'financeDomainPen') &&
+        optNum(data, 'financeOtherPen') &&
+        optNum(data, 'financeVarBusPen') &&
+        optNum(data, 'financeCommissionPct') &&
+        optNum(data, 'financeExchangeRate') &&
         data.updatedByEmail is string && data.updatedByEmail.size() >= 5 && data.updatedByEmail.size() <= 120 &&
         data.updatedAt is timestamp;
     }
@@ -183,6 +215,7 @@ service cloud.firestore {
           'extraBusFeePen',
           'billingDays',
           'active',
+          'isPopular',
           'description',
           'automationCode',
           'sortOrder',
@@ -197,6 +230,7 @@ service cloud.firestore {
         data.extraBusFeePen is number && data.extraBusFeePen >= 0 && data.extraBusFeePen <= 5000 &&
         data.billingDays is number && data.billingDays >= 1 && data.billingDays <= 365 &&
         data.active is bool &&
+        optBool(data, 'isPopular') &&
         optStr(data, 'description', 240) &&
         optStr(data, 'automationCode', 48) &&
         optNum(data, 'sortOrder') &&
@@ -222,6 +256,7 @@ service cloud.firestore {
           'email',
           'displayName',
           'phone',
+          'dni',
           'busName',
           'accountType',
           'companyId',
@@ -244,6 +279,11 @@ service cloud.firestore {
           'lastActivatedPlanName',
           'renewalRequestedAt',
           'renewalNote',
+          'renewalScheduledStart',
+          'renewalScheduledEnd',
+          'scheduledPlanId',
+          'scheduledPlanName',
+          'trialBlockedDuplicate',
           'createdAt',
           'updatedAt'
         ]) &&
@@ -251,6 +291,7 @@ service cloud.firestore {
         data.email is string && data.email.size() >= 5 && data.email.size() <= 120 &&
         data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
         optStr(data, 'phone', 24) &&
+        optStr(data, 'dni', 16) &&
         optStr(data, 'busName', 120) &&
         (!('accountType' in data) || data.accountType in ['conductor', 'empresa']) &&
         optStr(data, 'companyId', 128) &&
@@ -273,6 +314,11 @@ service cloud.firestore {
         optStr(data, 'lastActivatedPlanName', 80) &&
         optTimestamp(data, 'renewalRequestedAt') &&
         optStr(data, 'renewalNote', 200) &&
+        optTimestamp(data, 'renewalScheduledStart') &&
+        optTimestamp(data, 'renewalScheduledEnd') &&
+        optStr(data, 'scheduledPlanId', 128) &&
+        optStr(data, 'scheduledPlanName', 80) &&
+        optBool(data, 'trialBlockedDuplicate') &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -390,6 +436,8 @@ service cloud.firestore {
           'supervisorNote',
           'syncedToSheets',
           'tokenSpent',
+          'pendingLookup',
+          'deviceId',
           'allowedEmails',
           'createdByUid',
           'createdAt',
@@ -414,6 +462,8 @@ service cloud.firestore {
         optStr(data, 'supervisorNote', 240) &&
         data.syncedToSheets is bool &&
         data.tokenSpent is bool &&
+        optBool(data, 'pendingLookup') &&
+        optStr(data, 'deviceId', 80) &&
         data.allowedEmails is list && data.allowedEmails.size() <= 50 &&
         (data.allowedEmails.size() == 0 || data.allowedEmails[0] is string) &&
         data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128 &&
@@ -543,6 +593,14 @@ service cloud.firestore {
           'lastPaymentAmount',
           'lastPaymentAt',
           'lastDriverInviteCode',
+          'pendingDowngradePackageId',
+          'pendingDowngradePackageName',
+          'pendingBusReduction',
+          'renewalScheduledStart',
+          'renewalScheduledEnd',
+          'scheduledPlanId',
+          'scheduledPlanName',
+          'trialBlockedDuplicate',
           'memberEmails',
           'createdByEmail',
           'createdAt',
@@ -576,6 +634,14 @@ service cloud.firestore {
         optNum(data, 'lastPaymentAmount') &&
         optTimestamp(data, 'lastPaymentAt') &&
         optStr(data, 'lastDriverInviteCode', 32) &&
+        optStr(data, 'pendingDowngradePackageId', 128) &&
+        optStr(data, 'pendingDowngradePackageName', 80) &&
+        optNum(data, 'pendingBusReduction') &&
+        optTimestamp(data, 'renewalScheduledStart') &&
+        optTimestamp(data, 'renewalScheduledEnd') &&
+        optStr(data, 'scheduledPlanId', 128) &&
+        optStr(data, 'scheduledPlanName', 80) &&
+        optBool(data, 'trialBlockedDuplicate') &&
         data.memberEmails is list && data.memberEmails.size() <= 50 &&
         (data.memberEmails.size() == 0 || data.memberEmails[0] is string) &&
         data.createdByEmail is string && data.createdByEmail.size() >= 5 && data.createdByEmail.size() <= 120 &&
@@ -609,19 +675,28 @@ service cloud.firestore {
           'usuario_email',
           'empresa_id',
           'tipo',
+          'tipo_operacion',
+          'ciclo',
+          'dias_prorrateados',
           'plan_solicitado_id',
           'plan_solicitado_nombre',
           'buses_plan',
           'buses_adicionales',
           'monto',
+          'comision',
+          'monto_neto',
           'metodo_pago',
+          'proveedor',
           'codigo_operacion',
           'comprobante',
           'fecha_reporte',
+          'inicio_periodo',
+          'fin_periodo',
           'estado',
           'motivo_rechazo',
           'fecha_aprobacion',
           'aprobado_por',
+          'codigo_transaccion_externa',
           'createdAt',
           'updatedAt'
         ]) &&
@@ -631,19 +706,28 @@ service cloud.firestore {
         data.usuario_email is string && data.usuario_email.size() >= 5 && data.usuario_email.size() <= 120 &&
         optStr(data, 'empresa_id', 128) &&
         data.tipo in ['chofer', 'empresa'] &&
+        (!('tipo_operacion' in data) || data.tipo_operacion in ['renovacion', 'buses_extra', 'mejora_plan', 'bajar_plan']) &&
+        (!('ciclo' in data) || data.ciclo in ['mensual', 'trimestral', 'anual']) &&
+        optNum(data, 'dias_prorrateados') &&
         data.plan_solicitado_id is string && data.plan_solicitado_id.size() >= 1 && data.plan_solicitado_id.size() <= 128 &&
         data.plan_solicitado_nombre is string && data.plan_solicitado_nombre.size() >= 1 && data.plan_solicitado_nombre.size() <= 80 &&
         data.buses_plan is number && data.buses_plan >= 1 && data.buses_plan <= 500 &&
         data.buses_adicionales is number && data.buses_adicionales >= 0 && data.buses_adicionales <= 500 &&
         data.monto is number && data.monto >= 0 && data.monto <= 50000 &&
-        data.metodo_pago in ['Yape', 'Plin', 'Transferencia'] &&
+        optNum(data, 'comision') &&
+        optNum(data, 'monto_neto') &&
+        data.metodo_pago in ['Yape', 'Plin', 'Transferencia', 'Pasarela'] &&
+        (!('proveedor' in data) || data.proveedor in ['manual', 'yape_directo', 'culqi', 'niubiz', 'kushki']) &&
         data.codigo_operacion is string && data.codigo_operacion.size() >= 2 && data.codigo_operacion.size() <= 80 &&
         optStr(data, 'comprobante', 350000) &&
         data.fecha_reporte is timestamp &&
-        data.estado in ['pendiente', 'aprobado', 'rechazado'] &&
+        optTimestamp(data, 'inicio_periodo') &&
+        optTimestamp(data, 'fin_periodo') &&
+        data.estado in ['pendiente', 'pendiente_revision', 'aprobado', 'rechazado'] &&
         optStr(data, 'motivo_rechazo', 240) &&
         optTimestamp(data, 'fecha_aprobacion') &&
-        (!('aprobado_por' in data) || data.aprobado_por in ['manual', 'bot']) &&
+        (!('aprobado_por' in data) || data.aprobado_por in ['manual', 'bot', 'pasarela']) &&
+        optStr(data, 'codigo_transaccion_externa', 120) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -908,6 +992,7 @@ service cloud.firestore {
             incoming().diff(existing()).affectedKeys().hasOnly([
               'displayName',
               'phone',
+              'dni',
               'busName',
               'accountType',
               'companyId',
@@ -1041,6 +1126,8 @@ service cloud.firestore {
           'supervisorNote',
           'syncedToSheets',
           'tokenSpent',
+          'pendingLookup',
+          'deviceId',
           'allowedEmails',
           'updatedAt'
         ]);
@@ -1164,6 +1251,9 @@ service cloud.firestore {
               'ownerName',
               'ownerPhone',
               'lastDriverInviteCode',
+              'pendingDowngradePackageId',
+              'pendingDowngradePackageName',
+              'pendingBusReduction',
               'memberEmails',
               'updatedAt'
             ])) ||
@@ -1376,7 +1466,7 @@ service cloud.firestore {
         incoming().id == pagoId &&
         incoming().usuario_id == request.auth.uid &&
         isSameCallerEmail(incoming().usuario_email) &&
-        incoming().estado == 'pendiente' &&
+        incoming().estado in ['pendiente', 'pendiente_revision'] &&
         !('fecha_aprobacion' in incoming()) &&
         !('aprobado_por' in incoming()) &&
         incoming().fecha_reporte == request.time &&

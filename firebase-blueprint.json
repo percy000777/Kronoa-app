@@ -101,6 +101,55 @@
         "autoActivationEnabled": {
           "type": "boolean"
         },
+        "automaticGatewayEnabled": {
+          "type": "boolean"
+        },
+        "manualPaymentEnabled": {
+          "type": "boolean"
+        },
+        "gatewayProvider": {
+          "type": "string",
+          "enum": ["yape_directo", "culqi", "niubiz", "kushki"]
+        },
+        "minOperationFeePen": {
+          "type": "number"
+        },
+        "billingPeriodDays": {
+          "type": "number"
+        },
+        "longPeriodsEnabled": {
+          "type": "boolean"
+        },
+        "quarterlyDiscountPct": {
+          "type": "number"
+        },
+        "annualDiscountPct": {
+          "type": "number"
+        },
+        "financeServerPen": {
+          "type": "number"
+        },
+        "financeFirebasePen": {
+          "type": "number"
+        },
+        "financeApisPeruPen": {
+          "type": "number"
+        },
+        "financeDomainPen": {
+          "type": "number"
+        },
+        "financeOtherPen": {
+          "type": "number"
+        },
+        "financeVarBusPen": {
+          "type": "number"
+        },
+        "financeCommissionPct": {
+          "type": "number"
+        },
+        "financeExchangeRate": {
+          "type": "number"
+        },
         "automationWebhookUrl": {
           "type": "string",
           "maxLength": 240
@@ -144,6 +193,9 @@
           "type": "number"
         },
         "active": {
+          "type": "boolean"
+        },
+        "isPopular": {
           "type": "boolean"
         },
         "description": {
@@ -357,6 +409,36 @@
         "lastDriverInviteCode": {
           "type": "string",
           "maxLength": 32
+        },
+        "pendingDowngradePackageId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "pendingDowngradePackageName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "pendingBusReduction": {
+          "type": "number"
+        },
+        "renewalScheduledStart": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "renewalScheduledEnd": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "scheduledPlanId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "scheduledPlanName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "trialBlockedDuplicate": {
+          "type": "boolean"
         },
         "memberEmails": {
           "type": "array",
@@ -945,6 +1027,13 @@
         "tokenSpent": {
           "type": "boolean"
         },
+        "pendingLookup": {
+          "type": "boolean"
+        },
+        "deviceId": {
+          "type": "string",
+          "maxLength": 80
+        },
         "allowedEmails": {
           "type": "array",
           "description": "Authorized emails (includes Creator, Company Owner, and bus driver) for real-time visibility."
@@ -1006,6 +1095,10 @@
         "phone": {
           "type": "string",
           "maxLength": 24
+        },
+        "dni": {
+          "type": "string",
+          "maxLength": 16
         },
         "busName": {
           "type": "string",
@@ -1088,6 +1181,25 @@
         "renewalNote": {
           "type": "string",
           "maxLength": 200
+        },
+        "renewalScheduledStart": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "renewalScheduledEnd": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "scheduledPlanId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "scheduledPlanName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "trialBlockedDuplicate": {
+          "type": "boolean"
         },
         "createdAt": {
           "type": "string",
@@ -1269,19 +1381,28 @@
         "usuario_email": { "type": "string", "minLength": 5, "maxLength": 120 },
         "empresa_id": { "type": "string", "maxLength": 128 },
         "tipo": { "type": "string", "enum": ["chofer", "empresa"] },
+        "tipo_operacion": { "type": "string", "enum": ["renovacion", "buses_extra", "mejora_plan", "bajar_plan"] },
+        "ciclo": { "type": "string", "enum": ["mensual", "trimestral", "anual"] },
+        "dias_prorrateados": { "type": "number" },
         "plan_solicitado_id": { "type": "string", "minLength": 1, "maxLength": 128 },
         "plan_solicitado_nombre": { "type": "string", "minLength": 1, "maxLength": 80 },
         "buses_plan": { "type": "number" },
         "buses_adicionales": { "type": "number" },
         "monto": { "type": "number" },
-        "metodo_pago": { "type": "string", "enum": ["Yape", "Plin", "Transferencia"] },
+        "comision": { "type": "number" },
+        "monto_neto": { "type": "number" },
+        "metodo_pago": { "type": "string", "enum": ["Yape", "Plin", "Transferencia", "Pasarela"] },
+        "proveedor": { "type": "string", "enum": ["manual", "yape_directo", "culqi", "niubiz", "kushki"] },
         "codigo_operacion": { "type": "string", "minLength": 2, "maxLength": 80 },
         "comprobante": { "type": "string", "maxLength": 350000 },
         "fecha_reporte": { "type": "string", "format": "date-time" },
-        "estado": { "type": "string", "enum": ["pendiente", "aprobado", "rechazado"] },
+        "inicio_periodo": { "type": "string", "format": "date-time" },
+        "fin_periodo": { "type": "string", "format": "date-time" },
+        "estado": { "type": "string", "enum": ["pendiente", "pendiente_revision", "aprobado", "rechazado"] },
         "motivo_rechazo": { "type": "string", "maxLength": 240 },
         "fecha_aprobacion": { "type": "string", "format": "date-time" },
-        "aprobado_por": { "type": "string", "enum": ["manual", "bot"] },
+        "aprobado_por": { "type": "string", "enum": ["manual", "bot", "pasarela"] },
+        "codigo_transaccion_externa": { "type": "string", "maxLength": 120 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },

@@ -26,6 +26,7 @@ import type {
   AccessGrant,
   AccessRequest,
   AuditLogEntry,
+  BillingCycle,
   BusUnit,
   CompanyLicense,
   DailyRecord,
@@ -37,7 +38,9 @@ import type {
   PackageBillingSummary,
   PackageTarget,
   PaymentApprover,
+  PaymentGatewayProvider,
   PaymentMethod,
+  PaymentOperationType,
   PaymentRequest,
   PaymentStatus,
   PlanQuotaStatus,
@@ -47,6 +50,11 @@ import type {
   UserRole,
   WorkerStatus,
 } from '../types';
+import {
+  calcularNuevoVencimiento,
+  getBillingDaysForCycle,
+  roundMoney,
+} from './billingMath';
 import {app, auth} from './googleAuth';
 
 function createKronosFirestore(): Firestore {
@@ -286,6 +294,7 @@ function mapDriverLicenseDoc(uid: string, d: Record<string, unknown>): DriverLic
     email: String(d.email || '').toLowerCase(),
     displayName: String(d.displayName || 'Conductor'),
     phone: d.phone ? String(d.phone) : undefined,
+    dni: d.dni ? String(d.dni) : undefined,
     busName: d.busName ? String(d.busName) : undefined,
     accountType: d.accountType === 'empresa' ? 'empresa' : 'conductor',
     companyId: d.companyId ? String(d.companyId) : undefined,
@@ -309,6 +318,11 @@ function mapDriverLicenseDoc(uid: string, d: Record<string, unknown>): DriverLic
     lastActivatedPlanName: d.lastActivatedPlanName ? String(d.lastActivatedPlanName) : undefined,
     renewalRequestedAtMs: tsToMs(d.renewalRequestedAt) || undefined,
     renewalNote: d.renewalNote ? String(d.renewalNote) : undefined,
+    renewalScheduledStartMs: tsToMs(d.renewalScheduledStart) || undefined,
+    renewalScheduledEndMs: tsToMs(d.renewalScheduledEnd) || undefined,
+    scheduledPlanId: d.scheduledPlanId ? String(d.scheduledPlanId) : undefined,
+    scheduledPlanName: d.scheduledPlanName ? String(d.scheduledPlanName) : undefined,
+    trialBlockedDuplicate: d.trialBlockedDuplicate === undefined ? undefined : Boolean(d.trialBlockedDuplicate),
     createdAtMs: tsToMs(d.createdAt),
     updatedAtMs: tsToMs(d.updatedAt),
   };
@@ -323,10 +337,12 @@ export async function ensureDriverTrialOnLogin(
         busName?: string;
         displayName?: string;
         phone?: string;
+        dni?: string;
         accountType?: 'conductor' | 'empresa';
         companyId?: string;
         companyName?: string;
         ruc?: string;
+        trialBlockedDuplicate?: boolean;
       }
 ): Promise<DriverLicense | null> {
   const email = (user.email || '').trim().toLowerCase();
@@ -341,36 +357,45 @@ export async function ensureDriverTrialOnLogin(
     const snap = await getDoc(docRef);
     if (snap.exists()) {
       const existing = mapDriverLicenseDoc(snap.id, snap.data() as Record<string, unknown>);
-      // Si el usuario está registrando o actualizando su tipo Empresa explícitamente
       if (
-        opts.accountType &&
-        opts.accountType !== existing.accountType &&
-        (opts.companyName || opts.companyId)
+        (opts.accountType &&
+          opts.accountType !== existing.accountType &&
+          (opts.companyName || opts.companyId)) ||
+        (opts.dni && opts.dni !== existing.dni) ||
+        (opts.phone && opts.phone !== existing.phone)
       ) {
         const updatePayload: Record<string, unknown> = {
-          accountType: opts.accountType,
           updatedAt: serverTimestamp(),
         };
+        if (opts.accountType && (opts.companyName || opts.companyId)) {
+          updatePayload.accountType = opts.accountType;
+        }
         if (opts.companyId) updatePayload.companyId = clampStr(opts.companyId, 128);
         if (opts.companyName) updatePayload.companyName = clampStr(opts.companyName, 120);
         if (opts.ruc) updatePayload.ruc = clampStr(opts.ruc, 20);
         if (opts.phone) updatePayload.phone = clampStr(opts.phone, 24);
+        if (opts.dni) updatePayload.dni = clampStr(opts.dni, 16);
         await updateDoc(docRef, updatePayload).catch(() => {});
         return {
           ...existing,
-          accountType: opts.accountType,
+          accountType:
+            opts.accountType && (opts.companyName || opts.companyId)
+              ? opts.accountType
+              : existing.accountType,
           companyId: opts.companyId || existing.companyId,
           companyName: opts.companyName || existing.companyName,
           ruc: opts.ruc || existing.ruc,
           phone: opts.phone || existing.phone,
+          dni: opts.dni || existing.dni,
         };
       }
       return existing;
     }
 
+    const isBlockedDup = Boolean(opts.trialBlockedDuplicate);
     const clampedDays = Math.max(1, Math.min(7, Math.round(Number(trialDays) || 7)));
     const nowMs = Date.now();
-    const endMs = nowMs + clampedDays * DAY_MS;
+    const endMs = isBlockedDup ? nowMs - 60_000 : nowMs + clampedDays * DAY_MS;
     const cleanName = clampStr(
       opts.displayName || user.displayName || email.split('@')[0] || 'Conductor',
       80,
@@ -378,6 +403,7 @@ export async function ensureDriverTrialOnLogin(
     );
     const cleanBusName = clampStr(opts.busName || '', 120);
     const cleanPhone = clampStr(opts.phone || '', 24);
+    const cleanDni = clampStr(opts.dni || '', 16);
     const cleanCompanyId = clampStr(opts.companyId || '', 128);
     const cleanCompanyName = clampStr(opts.companyName || '', 120);
     const cleanRuc = clampStr(opts.ruc || '', 20);
@@ -395,8 +421,10 @@ export async function ensureDriverTrialOnLogin(
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     };
+    if (isBlockedDup) payload.trialBlockedDuplicate = true;
     if (cleanBusName) payload.busName = cleanBusName;
     if (cleanPhone) payload.phone = cleanPhone;
+    if (cleanDni) payload.dni = cleanDni;
     if (cleanCompanyId) payload.companyId = cleanCompanyId;
     if (cleanCompanyName) payload.companyName = cleanCompanyName;
     if (cleanRuc) payload.ruc = cleanRuc;
@@ -407,11 +435,13 @@ export async function ensureDriverTrialOnLogin(
       email,
       displayName: cleanName,
       phone: cleanPhone || undefined,
+      dni: cleanDni || undefined,
       busName: cleanBusName || undefined,
       accountType,
       companyId: cleanCompanyId || undefined,
       companyName: cleanCompanyName || undefined,
       ruc: cleanRuc || undefined,
+      trialBlockedDuplicate: isBlockedDup || undefined,
       trialStartedAtMs: nowMs,
       trialEndsAtMs: endMs,
       subscriptionEndsAtMs: endMs,
@@ -499,6 +529,7 @@ export async function updateMyDriverProfile(
   updates: {
     displayName?: string;
     phone?: string;
+    dni?: string;
     busName?: string;
     accountType?: 'conductor' | 'empresa';
     companyId?: string;
@@ -514,6 +545,9 @@ export async function updateMyDriverProfile(
   }
   if (updates.phone !== undefined) {
     payload.phone = clampStr(updates.phone, 24);
+  }
+  if (updates.dni !== undefined) {
+    payload.dni = clampStr(updates.dni, 16);
   }
   if (updates.busName !== undefined) {
     payload.busName = clampStr(updates.busName, 120);
@@ -667,61 +701,122 @@ export const DEFAULT_PLATFORM_SETTINGS: PlatformSettingsConfig = {
   providerName: 'Proveedor KRONOS',
   providerWhatsapp: '',
   providerEmail: OWNER_ADMIN_EMAIL,
-  driverMonthlyFeePen: 19.9,
+  driverMonthlyFeePen: 10,
   extraBusFeePen: 5,
+  minOperationFeePen: 2,
+  billingPeriodDays: 30,
+  longPeriodsEnabled: true,
+  quarterlyDiscountPct: 10,
+  annualDiscountPct: 20,
   companyBasicFeePen: 30,
-  companyBasicBusLimit: 2,
-  companyProFeePen: 50,
-  companyProBusLimit: 5,
+  companyBasicBusLimit: 3,
+  companyProFeePen: 60,
+  companyProBusLimit: 10,
   autoBillOnBusAdd: true,
   autoActivationEnabled: false,
+  automaticGatewayEnabled: false,
+  manualPaymentEnabled: true,
+  gatewayProvider: 'yape_directo',
   automationWebhookUrl: '',
+  financeServerPen: 20,
+  financeFirebasePen: 0,
+  financeApisPeruPen: 0,
+  financeDomainPen: 5,
+  financeOtherPen: 0,
+  financeVarBusPen: 0.5,
+  financeCommissionPct: 3.5,
+  financeExchangeRate: 3.75,
 };
 
 export const DEFAULT_PRICING_PACKAGES: PricingPackage[] = [
   {
     id: 'pkg_conductor_1',
-    name: 'Conductor Directo',
+    name: 'Chofer Independiente',
     target: 'conductor',
-    pricePen: 19.9,
+    pricePen: 10,
     includedBuses: 1,
     extraBusFeePen: 0,
     billingDays: 30,
     active: true,
-    description: '1 usuario (1 bus único) · Acceso individual sin visibilidad de otras unidades.',
+    isPopular: false,
+    description: '1 usuario (1 bus único) · Registro, Control, Garita y Suscripción.',
     automationCode: 'KRONOS_DRIVER_1',
     sortOrder: 1,
   },
   {
-    id: 'pkg_empresa_2',
+    id: 'pkg_empresa_basico',
     name: 'Plan Básico',
     target: 'empresa',
     pricePen: 30,
-    includedBuses: 2,
+    includedBuses: 3,
     extraBusFeePen: 5,
     billingDays: 30,
     active: true,
-    description: '3 usuarios totales (1 dueño + 2 buses). Agrega buses extra por S/ 5.00 c/u al mes.',
-    automationCode: 'KRONOS_EMP_2',
+    isPopular: false,
+    description: '4 usuarios totales (1 dueño + 3 buses). Bus adicional S/ 5.00/mes.',
+    automationCode: 'KRONOS_EMP_BASICO_3',
     sortOrder: 2,
   },
   {
-    id: 'pkg_empresa_5',
-    name: 'Plan Flota',
+    id: 'pkg_empresa_estandar',
+    name: 'Plan Estándar',
     target: 'empresa',
-    pricePen: 50,
-    includedBuses: 5,
+    pricePen: 42,
+    includedBuses: 6,
     extraBusFeePen: 5,
     billingDays: 30,
     active: true,
-    description: '6 usuarios totales (1 dueño + 5 buses). Agrega buses extra por S/ 5.00 c/u al mes.',
-    automationCode: 'KRONOS_EMP_5',
+    isPopular: true,
+    description: '7 usuarios totales (1 dueño + 6 buses). Bus adicional S/ 5.00/mes.',
+    automationCode: 'KRONOS_EMP_ESTANDAR_6',
     sortOrder: 3,
+  },
+  {
+    id: 'pkg_empresa_pro',
+    name: 'Plan Pro',
+    target: 'empresa',
+    pricePen: 60,
+    includedBuses: 10,
+    extraBusFeePen: 5,
+    billingDays: 30,
+    active: true,
+    isPopular: false,
+    description: '11 usuarios totales (1 dueño + 10 buses). Bus adicional S/ 5.00/mes.',
+    automationCode: 'KRONOS_EMP_PRO_10',
+    sortOrder: 4,
+  },
+  {
+    id: 'pkg_empresa_flota',
+    name: 'Plan Flota',
+    target: 'empresa',
+    pricePen: 100,
+    includedBuses: 20,
+    extraBusFeePen: 5,
+    billingDays: 30,
+    active: true,
+    isPopular: false,
+    description: '21 usuarios totales (1 dueño + 20 buses). Bus adicional S/ 5.00/mes.',
+    automationCode: 'KRONOS_EMP_FLOTA_20',
+    sortOrder: 5,
+  },
+  {
+    id: 'pkg_empresa_corp',
+    name: 'Plan Corporativo',
+    target: 'empresa',
+    pricePen: 180,
+    includedBuses: 40,
+    extraBusFeePen: 5,
+    billingDays: 30,
+    active: true,
+    isPopular: false,
+    description: '41 usuarios totales (1 dueño + 40 buses). Bus adicional S/ 5.00/mes.',
+    automationCode: 'KRONOS_EMP_CORP_40',
+    sortOrder: 6,
   },
 ];
 
 function roundCurrency(val: number): number {
-  return Math.round((Number.isFinite(val) ? val : 0) * 100) / 100;
+  return roundMoney(Number.isFinite(val) ? val : 0);
 }
 
 export function computePackageBillingSummary(params: {
@@ -750,14 +845,14 @@ export function computePackageBillingSummary(params: {
       company?.includedBuses ??
         driverLicense?.includedBuses ??
         matchedPkg.includedBuses ??
-        (target === 'conductor' ? 1 : 2)
+        (target === 'conductor' ? 1 : 3)
     )
   );
   const basePricePen = roundCurrency(
     company?.monthlyFeePen ??
       driverLicense?.monthlyFeePen ??
       matchedPkg.pricePen ??
-      (target === 'conductor' ? 19.9 : 30)
+      (target === 'conductor' ? 10 : 30)
   );
   const extraBusFeePen =
     target === 'conductor'
@@ -864,12 +959,11 @@ export function computePlanQuotaStatus(params: {
     includedPlanBuses = accountType === 'empresa' ? 3 : 1;
     extraBuses = 0;
     allowedBuses = includedPlanBuses;
-    // Regla KRONOS: Prueba gratuita = máximo 3 buses + 1 cuenta del dueño = 4 usuarios
     allowedUsers = accountType === 'empresa' ? 4 : 1;
     packageName =
       accountType === 'empresa'
-        ? 'Prueba Gratuita 7 días (hasta 3 buses)'
-        : 'Prueba Gratuita 7 días';
+        ? 'Prueba Gratuita 7 días (3 buses / 4 usuarios)'
+        : 'Prueba Gratuita 7 días (1 bus)';
   } else {
     includedPlanBuses = Math.max(
       1,
@@ -877,7 +971,7 @@ export function computePlanQuotaStatus(params: {
         company?.includedBuses ??
           driverLicense?.includedBuses ??
           matchedPkg.includedBuses ??
-          (accountType === 'empresa' ? 2 : 1)
+          (accountType === 'empresa' ? 3 : 1)
       )
     );
     extraBuses =
@@ -888,7 +982,6 @@ export function computePlanQuotaStatus(params: {
             Math.round(company?.extraBusesPurchased ?? driverLicense?.extraBusesPurchased ?? 0)
           );
     allowedBuses = accountType === 'conductor' ? 1 : includedPlanBuses + extraBuses;
-    // Fórmula oficial: usuarios totales = buses del plan + 1 (dueño)
     allowedUsers = accountType === 'conductor' ? 1 : allowedBuses + 1;
     packageName = company?.packageName || driverLicense?.packageName || matchedPkg.name;
   }
@@ -939,6 +1032,11 @@ export function subscribePlatformSettings(
       }
       const d = snap.data();
       const rawPhone = String(d.providerWhatsapp || d.yapePhone || '');
+      const rawProvider = String(d.gatewayProvider || 'yape_directo');
+      const gatewayProvider: PaymentGatewayProvider =
+        rawProvider === 'culqi' || rawProvider === 'niubiz' || rawProvider === 'kushki'
+          ? rawProvider
+          : 'yape_directo';
       onUpdate({
         trialDays: Number(d.trialDays || 7),
         alertDaysBefore: Math.max(1, Math.min(29, Number(d.alertDaysBefore || 3))),
@@ -947,19 +1045,43 @@ export function subscribePlatformSettings(
         providerWhatsapp: rawPhone,
         providerEmail: String(d.providerEmail || d.updatedByEmail || OWNER_ADMIN_EMAIL),
         driverMonthlyFeePen:
-          typeof d.driverMonthlyFeePen === 'number' ? Number(d.driverMonthlyFeePen) : 19.9,
+          typeof d.driverMonthlyFeePen === 'number' ? Number(d.driverMonthlyFeePen) : 10,
         extraBusFeePen: typeof d.extraBusFeePen === 'number' ? Number(d.extraBusFeePen) : 5,
+        minOperationFeePen:
+          typeof d.minOperationFeePen === 'number' ? Number(d.minOperationFeePen) : 2,
+        billingPeriodDays:
+          typeof d.billingPeriodDays === 'number' ? Number(d.billingPeriodDays) : 30,
+        longPeriodsEnabled:
+          d.longPeriodsEnabled === undefined ? true : Boolean(d.longPeriodsEnabled),
+        quarterlyDiscountPct:
+          typeof d.quarterlyDiscountPct === 'number' ? Number(d.quarterlyDiscountPct) : 10,
+        annualDiscountPct:
+          typeof d.annualDiscountPct === 'number' ? Number(d.annualDiscountPct) : 20,
         companyBasicFeePen:
           typeof d.companyBasicFeePen === 'number' ? Number(d.companyBasicFeePen) : 30,
         companyBasicBusLimit:
-          typeof d.companyBasicBusLimit === 'number' ? Number(d.companyBasicBusLimit) : 2,
+          typeof d.companyBasicBusLimit === 'number' ? Number(d.companyBasicBusLimit) : 3,
         companyProFeePen:
-          typeof d.companyProFeePen === 'number' ? Number(d.companyProFeePen) : 50,
+          typeof d.companyProFeePen === 'number' ? Number(d.companyProFeePen) : 60,
         companyProBusLimit:
-          typeof d.companyProBusLimit === 'number' ? Number(d.companyProBusLimit) : 5,
+          typeof d.companyProBusLimit === 'number' ? Number(d.companyProBusLimit) : 10,
         autoBillOnBusAdd: d.autoBillOnBusAdd === undefined ? true : Boolean(d.autoBillOnBusAdd),
         autoActivationEnabled: Boolean(d.autoActivationEnabled),
+        automaticGatewayEnabled: Boolean(d.automaticGatewayEnabled),
+        manualPaymentEnabled:
+          d.manualPaymentEnabled === undefined ? true : Boolean(d.manualPaymentEnabled),
+        gatewayProvider,
         automationWebhookUrl: String(d.automationWebhookUrl || ''),
+        financeServerPen: typeof d.financeServerPen === 'number' ? Number(d.financeServerPen) : 20,
+        financeFirebasePen: typeof d.financeFirebasePen === 'number' ? Number(d.financeFirebasePen) : 0,
+        financeApisPeruPen: typeof d.financeApisPeruPen === 'number' ? Number(d.financeApisPeruPen) : 0,
+        financeDomainPen: typeof d.financeDomainPen === 'number' ? Number(d.financeDomainPen) : 5,
+        financeOtherPen: typeof d.financeOtherPen === 'number' ? Number(d.financeOtherPen) : 0,
+        financeVarBusPen: typeof d.financeVarBusPen === 'number' ? Number(d.financeVarBusPen) : 0.5,
+        financeCommissionPct:
+          typeof d.financeCommissionPct === 'number' ? Number(d.financeCommissionPct) : 3.5,
+        financeExchangeRate:
+          typeof d.financeExchangeRate === 'number' ? Number(d.financeExchangeRate) : 3.75,
         updatedByEmail: String(d.updatedByEmail || ''),
         updatedAtMs: tsToMs(d.updatedAt),
       });
@@ -988,13 +1110,20 @@ export async function savePlatformSettings(
     OWNER_ADMIN_EMAIL
   );
   const cleanProviderName = clampStr(config.providerName || 'Proveedor KRONOS', 80, 'Proveedor KRONOS');
+  const gatewayProvider: PaymentGatewayProvider =
+    config.gatewayProvider === 'culqi' ||
+    config.gatewayProvider === 'niubiz' ||
+    config.gatewayProvider === 'kushki'
+      ? config.gatewayProvider
+      : 'yape_directo';
+
   const payload: Record<string, unknown> = {
     yapePhone: cleanProviderWhatsapp,
     plinPhone: '',
     recipientName: cleanProviderName,
     monthlyFeePen: Math.max(
       1,
-      Math.min(10000, roundCurrency(Number(config.companyProFeePen ?? 50)))
+      Math.min(10000, roundCurrency(Number(config.companyProFeePen ?? 60)))
     ),
     trialDays: Math.max(1, Math.min(365, Math.round(Number(config.trialDays) || 7))),
     alertDaysBefore: Math.max(1, Math.min(29, Math.round(Number(config.alertDaysBefore) || 3))),
@@ -1007,11 +1136,29 @@ export async function savePlatformSettings(
     providerEmail: cleanProviderEmail,
     driverMonthlyFeePen: Math.max(
       0,
-      Math.min(10000, roundCurrency(Number(config.driverMonthlyFeePen ?? 19.9)))
+      Math.min(10000, roundCurrency(Number(config.driverMonthlyFeePen ?? 10)))
     ),
     extraBusFeePen: Math.max(
       0,
       Math.min(5000, roundCurrency(Number(config.extraBusFeePen ?? 5)))
+    ),
+    minOperationFeePen: Math.max(
+      0,
+      Math.min(1000, roundCurrency(Number(config.minOperationFeePen ?? 2)))
+    ),
+    billingPeriodDays: Math.max(
+      1,
+      Math.min(365, Math.round(Number(config.billingPeriodDays ?? 30)))
+    ),
+    longPeriodsEnabled:
+      config.longPeriodsEnabled === undefined ? true : Boolean(config.longPeriodsEnabled),
+    quarterlyDiscountPct: Math.max(
+      0,
+      Math.min(80, roundCurrency(Number(config.quarterlyDiscountPct ?? 10)))
+    ),
+    annualDiscountPct: Math.max(
+      0,
+      Math.min(80, roundCurrency(Number(config.annualDiscountPct ?? 20)))
     ),
     companyBasicFeePen: Math.max(
       0,
@@ -1019,19 +1166,37 @@ export async function savePlatformSettings(
     ),
     companyBasicBusLimit: Math.max(
       1,
-      Math.min(500, Math.round(Number(config.companyBasicBusLimit ?? 2)))
+      Math.min(500, Math.round(Number(config.companyBasicBusLimit ?? 3)))
     ),
     companyProFeePen: Math.max(
       0,
-      Math.min(10000, roundCurrency(Number(config.companyProFeePen ?? 50)))
+      Math.min(10000, roundCurrency(Number(config.companyProFeePen ?? 60)))
     ),
     companyProBusLimit: Math.max(
       1,
-      Math.min(500, Math.round(Number(config.companyProBusLimit ?? 5)))
+      Math.min(500, Math.round(Number(config.companyProBusLimit ?? 10)))
     ),
     autoBillOnBusAdd: config.autoBillOnBusAdd === undefined ? true : Boolean(config.autoBillOnBusAdd),
     autoActivationEnabled: Boolean(config.autoActivationEnabled),
+    automaticGatewayEnabled: Boolean(config.automaticGatewayEnabled),
+    manualPaymentEnabled:
+      config.manualPaymentEnabled === undefined ? true : Boolean(config.manualPaymentEnabled),
+    gatewayProvider,
     automationWebhookUrl: clampStr(config.automationWebhookUrl || '', 240),
+    financeServerPen: Math.max(0, roundCurrency(Number(config.financeServerPen ?? 20))),
+    financeFirebasePen: Math.max(0, roundCurrency(Number(config.financeFirebasePen ?? 0))),
+    financeApisPeruPen: Math.max(0, roundCurrency(Number(config.financeApisPeruPen ?? 0))),
+    financeDomainPen: Math.max(0, roundCurrency(Number(config.financeDomainPen ?? 5))),
+    financeOtherPen: Math.max(0, roundCurrency(Number(config.financeOtherPen ?? 0))),
+    financeVarBusPen: Math.max(0, roundCurrency(Number(config.financeVarBusPen ?? 0.5))),
+    financeCommissionPct: Math.max(
+      0,
+      Math.min(50, roundCurrency(Number(config.financeCommissionPct ?? 3.5)))
+    ),
+    financeExchangeRate: Math.max(
+      0.5,
+      Math.min(20, roundCurrency(Number(config.financeExchangeRate ?? 3.75)))
+    ),
     updatedByEmail: clampStr(creatorEmail.toLowerCase(), 120, OWNER_ADMIN_EMAIL),
     updatedAt: serverTimestamp(),
   };
@@ -1043,7 +1208,6 @@ export async function savePlatformSettings(
   }
 }
 
-// CONEXIÓN BOT FUTURO: Interruptor maestro del Super Admin para habilitar/deshabilitar activación automática
 export async function setAutoActivationEnabled(
   creatorEmail: string,
   enabled: boolean,
@@ -1057,7 +1221,7 @@ export async function setAutoActivationEnabled(
     quien: creatorEmail,
     accion: 'SWITCH_ACTIVACION_AUTOMATICA',
     objetivo: 'platform_settings/yape_plin',
-    detalle: `Activación automática cambiada a ${enabled ? 'ON' : 'OFF'} (listo para bot futuro).`,
+    detalle: `Activación automática cambiada a ${enabled ? 'ON' : 'OFF'}.`,
   }).catch(() => {});
 }
 
@@ -1080,6 +1244,7 @@ export function subscribePricingPackages(
           extraBusFeePen: Number(d.extraBusFeePen ?? 0),
           billingDays: Math.max(1, Math.round(Number(d.billingDays ?? 30))),
           active: d.active === undefined ? true : Boolean(d.active),
+          isPopular: Boolean(d.isPopular),
           description: d.description ? String(d.description) : undefined,
           automationCode: d.automationCode ? String(d.automationCode) : undefined,
           sortOrder: typeof d.sortOrder === 'number' ? Number(d.sortOrder) : 99,
@@ -1127,6 +1292,7 @@ export async function upsertPricingPackage(
         : Math.max(0, Math.min(5000, roundCurrency(Number(pkg.extraBusFeePen) || 0))),
     billingDays: Math.max(1, Math.min(365, Math.round(Number(pkg.billingDays) || 30))),
     active: Boolean(pkg.active),
+    isPopular: Boolean(pkg.isPopular),
     description: clampStr(pkg.description || '', 240),
     automationCode: clampStr(
       (pkg.automationCode || safeId).toUpperCase().replace(/[^A-Z0-9_-]/g, '_'),
@@ -1175,6 +1341,7 @@ export async function seedDefaultPricingPackages(creatorEmail: string): Promise<
       extraBusFeePen: pkg.extraBusFeePen,
       billingDays: pkg.billingDays,
       active: pkg.active,
+      isPopular: Boolean(pkg.isPopular),
       description: pkg.description || '',
       automationCode: pkg.automationCode || pkg.id.toUpperCase(),
       sortOrder: pkg.sortOrder ?? 1,
@@ -1301,7 +1468,7 @@ function mapCompanyDoc(id: string, d: Record<string, unknown>): CompanyLicense {
       ? String(d.buyerConfirmedEmail).toLowerCase()
       : undefined,
     buyerConfirmedAtMs: tsToMs(d.buyerConfirmedAt),
-    monthlyFeePen: typeof d.monthlyFeePen === 'number' ? Number(d.monthlyFeePen) : 50,
+    monthlyFeePen: typeof d.monthlyFeePen === 'number' ? Number(d.monthlyFeePen) : 30,
     packageId: d.packageId ? String(d.packageId) : undefined,
     packageName: d.packageName ? String(d.packageName) : undefined,
     includedBuses: typeof d.includedBuses === 'number' ? Number(d.includedBuses) : undefined,
@@ -1317,6 +1484,21 @@ function mapCompanyDoc(id: string, d: Record<string, unknown>): CompanyLicense {
     suspensionReason: String(d.suspensionReason || ''),
     lastActivatedAtMs: tsToMs(d.lastActivatedAt) || undefined,
     lastActivatedPlanName: d.lastActivatedPlanName ? String(d.lastActivatedPlanName) : undefined,
+    lastDriverInviteCode: d.lastDriverInviteCode ? String(d.lastDriverInviteCode) : undefined,
+    pendingDowngradePackageId: d.pendingDowngradePackageId
+      ? String(d.pendingDowngradePackageId)
+      : undefined,
+    pendingDowngradePackageName: d.pendingDowngradePackageName
+      ? String(d.pendingDowngradePackageName)
+      : undefined,
+    pendingBusReduction:
+      typeof d.pendingBusReduction === 'number' ? Number(d.pendingBusReduction) : undefined,
+    renewalScheduledStartMs: tsToMs(d.renewalScheduledStart) || undefined,
+    renewalScheduledEndMs: tsToMs(d.renewalScheduledEnd) || undefined,
+    scheduledPlanId: d.scheduledPlanId ? String(d.scheduledPlanId) : undefined,
+    scheduledPlanName: d.scheduledPlanName ? String(d.scheduledPlanName) : undefined,
+    trialBlockedDuplicate:
+      d.trialBlockedDuplicate === undefined ? undefined : Boolean(d.trialBlockedDuplicate),
     memberEmails: Array.isArray(d.memberEmails) ? d.memberEmails.map((e) => String(e).toLowerCase()) : [],
     createdByEmail: String(d.createdByEmail || '').toLowerCase(),
   };
@@ -1439,6 +1621,7 @@ export async function ensureSelfCompanyForOwner(
     ownerName: string;
     ownerPhone?: string;
     trialDays?: number;
+    trialBlockedDuplicate?: boolean;
   }
 ): Promise<CompanyLicense | null> {
   const email = (user.email || '').trim().toLowerCase();
@@ -1461,15 +1644,17 @@ export async function ensureSelfCompanyForOwner(
       return mapCompanyDoc(snap.id, snap.data() as Record<string, unknown>);
     }
 
+    const isBlockedDup = Boolean(details.trialBlockedDuplicate);
     const trialDays = Math.max(1, Math.min(7, Math.round(Number(details.trialDays) || 7)));
     const nowMs = Date.now();
-    const endMs = nowMs + trialDays * DAY_MS;
+    const endMs = isBlockedDup ? nowMs - 60_000 : nowMs + trialDays * DAY_MS;
 
     await setDoc(docRef, {
       companyName: cleanCompany,
       ruc: cleanRuc,
       ownerEmail: email,
       ownerName: cleanOwnerName,
+      ...(isBlockedDup ? {trialBlockedDuplicate: true} : {}),
       ownerPhone: cleanPhone,
       activationCode: '',
       buyerConfirmed: true,
@@ -2877,7 +3062,7 @@ export async function pushDailyRecordToFirestore(
 
   try {
     const existingSnap = await getDoc(docRef);
-    const optFields: Record<string, string | number> = {tripNumber};
+    const optFields: Record<string, string | number | boolean> = {tripNumber};
     if (cleanTripLabel) optFields.tripLabel = cleanTripLabel;
     if (record.companyId) optFields.companyId = clampStr(record.companyId, 128);
     if (record.companyOwnerEmail) {
@@ -2886,6 +3071,12 @@ export async function pushDailyRecordToFirestore(
     if (record.driverEmail) optFields.driverEmail = clampStr(record.driverEmail.toLowerCase(), 120);
     if (record.supervisorNote !== undefined) {
       optFields.supervisorNote = clampStr(record.supervisorNote, 240);
+    }
+    if (record.pendingLookup !== undefined) {
+      optFields.pendingLookup = Boolean(record.pendingLookup);
+    }
+    if (record.deviceId) {
+      optFields.deviceId = clampStr(record.deviceId, 80);
     }
 
     if (existingSnap.exists()) {
@@ -2904,6 +3095,8 @@ export async function pushDailyRecordToFirestore(
       if (optFields.companyId) updatePayload.companyId = optFields.companyId;
       if (optFields.companyOwnerEmail) updatePayload.companyOwnerEmail = optFields.companyOwnerEmail;
       if (optFields.supervisorNote !== undefined) updatePayload.supervisorNote = optFields.supervisorNote;
+      if (optFields.pendingLookup !== undefined) updatePayload.pendingLookup = optFields.pendingLookup;
+      if (optFields.deviceId) updatePayload.deviceId = optFields.deviceId;
       await updateDoc(docRef, updatePayload);
     } else {
       await setDoc(docRef, {
@@ -2983,7 +3176,11 @@ export function subscribeDailyRecords(
           syncedToSheets: Boolean(data.syncedToSheets),
           syncedToCloud: true,
           tokenSpent: Boolean(data.tokenSpent),
-          pendingLookup: String(data.fullName || '').startsWith('PENDIENTE DE DATOS'),
+          pendingLookup:
+            data.pendingLookup === undefined
+              ? String(data.fullName || '').startsWith('PENDIENTE DE DATOS')
+              : Boolean(data.pendingLookup),
+          deviceId: data.deviceId ? String(data.deviceId) : undefined,
           updatedAtMs: tsToMs(data.updatedAt) || tsToMs(data.createdAt) || undefined,
         };
       });
@@ -3172,11 +3369,31 @@ export function subscribeGaritaSignatures(
 function mapPaymentDoc(id: string, d: Record<string, unknown>): PaymentRequest {
   const rawEstado = String(d.estado || 'pendiente').toLowerCase();
   const estado: PaymentStatus =
-    rawEstado === 'aprobado' || rawEstado === 'rechazado' ? rawEstado : 'pendiente';
+    rawEstado === 'aprobado' || rawEstado === 'rechazado' || rawEstado === 'pendiente_revision'
+      ? rawEstado
+      : 'pendiente';
   const rawMetodo = String(d.metodo_pago || 'Yape');
   const metodo_pago: PaymentMethod =
-    rawMetodo === 'Plin' || rawMetodo === 'Transferencia' ? rawMetodo : 'Yape';
-  const rawAprobadoPor = d.aprobado_por === 'bot' ? 'bot' : d.aprobado_por === 'manual' ? 'manual' : undefined;
+    rawMetodo === 'Plin' || rawMetodo === 'Transferencia' || rawMetodo === 'Pasarela'
+      ? rawMetodo
+      : 'Yape';
+  const rawAprobadoPor =
+    d.aprobado_por === 'bot' || d.aprobado_por === 'manual' || d.aprobado_por === 'pasarela'
+      ? d.aprobado_por
+      : undefined;
+  const rawOp = String(d.tipo_operacion || 'renovacion');
+  const tipo_operacion: PaymentOperationType =
+    rawOp === 'buses_extra' || rawOp === 'mejora_plan' || rawOp === 'bajar_plan'
+      ? rawOp
+      : 'renovacion';
+  const rawCiclo = String(d.ciclo || 'mensual');
+  const ciclo: BillingCycle =
+    rawCiclo === 'trimestral' || rawCiclo === 'anual' ? rawCiclo : 'mensual';
+  const rawProv = String(d.proveedor || 'manual');
+  const proveedor: PaymentGatewayProvider | 'manual' =
+    rawProv === 'yape_directo' || rawProv === 'culqi' || rawProv === 'niubiz' || rawProv === 'kushki'
+      ? rawProv
+      : 'manual';
 
   return {
     id: String(d.id || id),
@@ -3185,19 +3402,31 @@ function mapPaymentDoc(id: string, d: Record<string, unknown>): PaymentRequest {
     usuario_email: String(d.usuario_email || '').toLowerCase(),
     empresa_id: d.empresa_id ? String(d.empresa_id) : undefined,
     tipo: d.tipo === 'empresa' ? 'empresa' : 'chofer',
+    tipo_operacion,
+    ciclo,
+    dias_prorrateados:
+      typeof d.dias_prorrateados === 'number' ? Number(d.dias_prorrateados) : undefined,
     plan_solicitado_id: String(d.plan_solicitado_id || ''),
     plan_solicitado_nombre: String(d.plan_solicitado_nombre || 'Plan KRONOS'),
     buses_plan: Math.max(1, Math.round(Number(d.buses_plan || 1))),
     buses_adicionales: Math.max(0, Math.round(Number(d.buses_adicionales || 0))),
     monto: roundCurrency(Number(d.monto || 0)),
+    comision: typeof d.comision === 'number' ? roundCurrency(Number(d.comision)) : undefined,
+    monto_neto: typeof d.monto_neto === 'number' ? roundCurrency(Number(d.monto_neto)) : undefined,
     metodo_pago,
+    proveedor,
     codigo_operacion: String(d.codigo_operacion || '').toUpperCase(),
     comprobante: d.comprobante ? String(d.comprobante) : undefined,
     fecha_reporte_ms: tsToMs(d.fecha_reporte) || tsToMs(d.createdAt),
+    inicio_periodo_ms: tsToMs(d.inicio_periodo) || undefined,
+    fin_periodo_ms: tsToMs(d.fin_periodo) || undefined,
     estado,
     motivo_rechazo: d.motivo_rechazo ? String(d.motivo_rechazo) : undefined,
     fecha_aprobacion_ms: tsToMs(d.fecha_aprobacion) || undefined,
     aprobado_por: rawAprobadoPor,
+    codigo_transaccion_externa: d.codigo_transaccion_externa
+      ? String(d.codigo_transaccion_externa)
+      : undefined,
     createdAtMs: tsToMs(d.createdAt),
     updatedAtMs: tsToMs(d.updatedAt),
   };
@@ -3320,12 +3549,22 @@ export async function createPaymentReport(params: {
   usuarioNombre: string;
   empresaId?: string;
   tipo: 'chofer' | 'empresa';
+  tipoOperacion?: PaymentOperationType;
+  ciclo?: BillingCycle;
+  diasProrrateados?: number;
   plan: PricingPackage;
   busesAdicionales: number;
   monto: number;
+  comision?: number;
+  montoNeto?: number;
   metodoPago: PaymentMethod;
+  proveedor?: PaymentGatewayProvider | 'manual';
   codigoOperacion: string;
   comprobante?: string;
+  inicioPeriodoMs?: number;
+  finPeriodoMs?: number;
+  estadoInicial?: 'pendiente' | 'pendiente_revision';
+  codigoTransaccionExterna?: string;
 }): Promise<PaymentRequest> {
   const email = (params.user.email || '').trim().toLowerCase();
   if (!email || !params.user.uid) {
@@ -3337,7 +3576,6 @@ export async function createPaymentReport(params: {
   }
 
   const safeUid = sanitizeId(params.user.uid);
-  // Verificar duplicado en los reportes del usuario (pendiente o aprobado)
   try {
     const existingSnap = await getDocs(
       query(collection(db, 'pagos'), where('usuario_id', '==', safeUid))
@@ -3361,6 +3599,18 @@ export async function createPaymentReport(params: {
   const cleanExtra = params.tipo === 'chofer' ? 0 : Math.max(0, Math.round(params.busesAdicionales || 0));
   const cleanBusesPlan = Math.max(1, Math.round(params.plan.includedBuses || 1));
   const cleanMonto = Math.max(0, roundCurrency(params.monto));
+  const tipoOperacion: PaymentOperationType = params.tipoOperacion || 'renovacion';
+  const ciclo: BillingCycle = params.ciclo || 'mensual';
+  const proveedor = params.proveedor || 'manual';
+  const estadoInicial = params.estadoInicial === 'pendiente_revision' ? 'pendiente_revision' : 'pendiente';
+  const comision =
+    params.comision !== undefined ? Math.max(0, roundCurrency(params.comision)) : undefined;
+  const montoNeto =
+    params.montoNeto !== undefined
+      ? Math.max(0, roundCurrency(params.montoNeto))
+      : comision !== undefined
+      ? Math.max(0, roundCurrency(cleanMonto - comision))
+      : cleanMonto;
 
   const payload: Record<string, unknown> = {
     id: pagoId,
@@ -3368,18 +3618,35 @@ export async function createPaymentReport(params: {
     usuario_nombre: clampStr(params.usuarioNombre || params.user.displayName || email, 100, email),
     usuario_email: clampStr(email, 120),
     tipo: params.tipo,
+    tipo_operacion: tipoOperacion,
+    ciclo,
     plan_solicitado_id: sanitizeId(params.plan.id),
     plan_solicitado_nombre: clampStr(params.plan.name, 80, 'Plan KRONOS'),
     buses_plan: cleanBusesPlan,
     buses_adicionales: cleanExtra,
     monto: cleanMonto,
+    monto_neto: montoNeto,
     metodo_pago: params.metodoPago,
+    proveedor,
     codigo_operacion: clampStr(cleanCode, 80),
     fecha_reporte: serverTimestamp(),
-    estado: 'pendiente',
+    estado: estadoInicial,
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   };
+  if (comision !== undefined) payload.comision = comision;
+  if (params.diasProrrateados !== undefined) {
+    payload.dias_prorrateados = Math.max(0, Math.round(params.diasProrrateados));
+  }
+  if (params.inicioPeriodoMs) {
+    payload.inicio_periodo = Timestamp.fromMillis(params.inicioPeriodoMs);
+  }
+  if (params.finPeriodoMs) {
+    payload.fin_periodo = Timestamp.fromMillis(params.finPeriodoMs);
+  }
+  if (params.codigoTransaccionExterna) {
+    payload.codigo_transaccion_externa = clampStr(params.codigoTransaccionExterna, 120);
+  }
   if (params.empresaId) payload.empresa_id = clampStr(params.empresaId, 128);
   if (params.comprobante && params.comprobante.trim()) {
     payload.comprobante = params.comprobante.trim().slice(0, 340000);
@@ -3387,7 +3654,6 @@ export async function createPaymentReport(params: {
 
   try {
     await setDoc(doc(db, 'pagos', pagoId), payload);
-    // Marcar alerta visual compatible con indicador previo
     await updateDoc(doc(db, 'driver_licenses', safeUid), {
       renewalRequestedAt: serverTimestamp(),
       renewalNote: clampStr(
@@ -3404,28 +3670,31 @@ export async function createPaymentReport(params: {
       usuario_email: email,
       empresa_id: params.empresaId,
       tipo: params.tipo,
+      tipo_operacion: tipoOperacion,
+      ciclo,
+      dias_prorrateados: params.diasProrrateados,
       plan_solicitado_id: String(payload.plan_solicitado_id),
       plan_solicitado_nombre: String(payload.plan_solicitado_nombre),
       buses_plan: cleanBusesPlan,
       buses_adicionales: cleanExtra,
       monto: cleanMonto,
+      comision,
+      monto_neto: montoNeto,
       metodo_pago: params.metodoPago,
+      proveedor,
       codigo_operacion: cleanCode,
       comprobante: params.comprobante,
       fecha_reporte_ms: Date.now(),
-      estado: 'pendiente',
+      inicio_periodo_ms: params.inicioPeriodoMs,
+      fin_periodo_ms: params.finPeriodoMs,
+      estado: estadoInicial,
+      codigo_transaccion_externa: params.codigoTransaccionExterna,
     };
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
   }
 }
 
-/**
- * CONEXIÓN BOT FUTURO:
- * Función centralizada y reutilizable para activar planes y extender suscripciones.
- * - Llamada por el botón manual "Aprobar y activar plan" del Desarrollador (`aprobadoPor = 'manual'`).
- * - Lista para ser invocada por el futuro Bot Yape/Plin (`aprobadoPor = 'bot'`).
- */
 export async function activarPlan(
   pagoId: string,
   aprobadoPor: PaymentApprover,
@@ -3454,7 +3723,6 @@ export async function activarPlan(
     throw new Error('Este pago ya fue aprobado y activado previamente.');
   }
 
-  // Verificar que el código de operación no haya sido aprobado en otro pago
   const cleanCode = pago.codigo_operacion.trim().toUpperCase();
   const sameCodeSnap = await getDocs(
     query(collection(db, 'pagos'), where('codigo_operacion', '==', cleanCode))
@@ -3468,10 +3736,14 @@ export async function activarPlan(
     );
   }
 
-  // Resolver días de facturación y tarifa extra del paquete
   let matchedPkg = DEFAULT_PRICING_PACKAGES.find((p) => p.id === pago.plan_solicitado_id);
+  let basePeriodDays = 30;
+  let commissionPct = 3.5;
   try {
-    const pkgSnap = await getDoc(doc(db, 'pricing_packages', sanitizeId(pago.plan_solicitado_id)));
+    const [pkgSnap, settingsSnap] = await Promise.all([
+      getDoc(doc(db, 'pricing_packages', sanitizeId(pago.plan_solicitado_id))),
+      getDoc(doc(db, 'platform_settings', 'yape_plin')),
+    ]);
     if (pkgSnap.exists()) {
       const pd = pkgSnap.data() as Record<string, unknown>;
       matchedPkg = {
@@ -3485,20 +3757,31 @@ export async function activarPlan(
         active: true,
       };
     }
+    if (settingsSnap.exists()) {
+      const sd = settingsSnap.data() as Record<string, unknown>;
+      if (typeof sd.billingPeriodDays === 'number') {
+        basePeriodDays = Math.max(1, Math.round(sd.billingPeriodDays));
+      }
+      if (typeof sd.financeCommissionPct === 'number') {
+        commissionPct = Math.max(0, Number(sd.financeCommissionPct));
+      }
+    }
   } catch {
     // usar fallback
   }
 
-  const billingDays = Math.max(1, Math.round(matchedPkg?.billingDays || 30));
-  const includedBuses = pago.tipo === 'chofer' ? 1 : Math.max(1, pago.buses_plan);
-  const extraBusesPurchased = pago.tipo === 'chofer' ? 0 : Math.max(0, pago.buses_adicionales);
-  const allowedBuses = pago.tipo === 'chofer' ? 1 : includedBuses + extraBusesPurchased;
-  // Fórmula oficial: usuarios totales = buses del plan + 1 (dueño)
-  const allowedUsers = pago.tipo === 'chofer' ? 1 : allowedBuses + 1;
-  const extraBusFeePen = pago.tipo === 'chofer' ? 0 : roundCurrency(matchedPkg?.extraBusFeePen ?? 5);
+  const ciclo: BillingCycle = pago.ciclo || 'mensual';
+  const tipoOp: PaymentOperationType = pago.tipo_operacion || 'renovacion';
+  const daysToAdd = getBillingDaysForCycle(
+    ciclo,
+    matchedPkg?.billingDays || basePeriodDays
+  );
 
   const nowMs = Date.now();
-  let currentEndMs = nowMs;
+  let currentSubEndsAtMs = 0;
+  let currentTrialEndsAtMs = 0;
+  let existingExtraBuses = 0;
+  let existingIncludedBuses = Math.max(1, pago.buses_plan);
 
   const targetUid = sanitizeId(pago.usuario_id);
   const driverRef = doc(db, 'driver_licenses', targetUid);
@@ -3508,40 +3791,85 @@ export async function activarPlan(
 
   if (companySnap && companySnap.exists()) {
     const cd = companySnap.data() as Record<string, unknown>;
-    currentEndMs = Math.max(
-      currentEndMs,
-      tsToMs(cd.subscriptionEndsAt),
-      tsToMs(cd.trialEndsAt)
-    );
+    currentSubEndsAtMs = Math.max(currentSubEndsAtMs, tsToMs(cd.subscriptionEndsAt));
+    currentTrialEndsAtMs = Math.max(currentTrialEndsAtMs, tsToMs(cd.trialEndsAt));
+    if (typeof cd.extraBusesPurchased === 'number') {
+      existingExtraBuses = Math.max(existingExtraBuses, Math.round(cd.extraBusesPurchased));
+    }
+    if (typeof cd.includedBuses === 'number') {
+      existingIncludedBuses = Math.max(1, Math.round(cd.includedBuses));
+    }
   }
   if (driverSnap && driverSnap.exists()) {
     const dd = driverSnap.data() as Record<string, unknown>;
-    currentEndMs = Math.max(
-      currentEndMs,
-      tsToMs(dd.subscriptionEndsAt),
-      tsToMs(dd.trialEndsAt)
-    );
+    currentSubEndsAtMs = Math.max(currentSubEndsAtMs, tsToMs(dd.subscriptionEndsAt));
+    currentTrialEndsAtMs = Math.max(currentTrialEndsAtMs, tsToMs(dd.trialEndsAt));
   }
 
-  const newEndsAtMs = currentEndMs + billingDays * DAY_MS;
+  const wasPaidActive = currentSubEndsAtMs > nowMs && currentSubEndsAtMs > currentTrialEndsAtMs + 60_000;
+  const effectiveAnchorMs = wasPaidActive ? currentSubEndsAtMs : nowMs;
+  const {inicioMs, finMs} = calcularNuevoVencimiento({
+    nowMs,
+    currentEndsAtMs: effectiveAnchorMs,
+    operationType: tipoOp,
+    daysToAdd,
+  });
+
+  const includedBuses =
+    pago.tipo === 'chofer'
+      ? 1
+      : tipoOp === 'buses_extra'
+      ? existingIncludedBuses
+      : Math.max(1, pago.buses_plan);
+  const extraBusesPurchased =
+    pago.tipo === 'chofer'
+      ? 0
+      : tipoOp === 'buses_extra'
+      ? existingExtraBuses + Math.max(0, pago.buses_adicionales)
+      : Math.max(0, pago.buses_adicionales);
+  const allowedBuses = pago.tipo === 'chofer' ? 1 : includedBuses + extraBusesPurchased;
+  const allowedUsers = pago.tipo === 'chofer' ? 1 : allowedBuses + 1;
+  const extraBusFeePen = pago.tipo === 'chofer' ? 0 : roundCurrency(matchedPkg?.extraBusFeePen ?? 5);
+
+  const computedCommission =
+    pago.comision !== undefined
+      ? roundCurrency(pago.comision)
+      : pago.metodo_pago === 'Pasarela'
+      ? roundCurrency(pago.monto * (commissionPct / 100))
+      : 0;
+  const computedNet = roundCurrency(Math.max(0, pago.monto - computedCommission));
+
+  const newEndsAtMs = finMs;
+  const scheduledStartMs =
+    tipoOp !== 'buses_extra' && wasPaidActive ? inicioMs : undefined;
+
   const batch = writeBatch(db);
 
   batch.update(pagoRef, {
     estado: 'aprobado',
     aprobado_por: aprobadoPor,
     fecha_aprobacion: serverTimestamp(),
+    inicio_periodo: Timestamp.fromMillis(inicioMs),
+    fin_periodo: Timestamp.fromMillis(finMs),
+    comision: computedCommission,
+    monto_neto: computedNet,
     motivo_rechazo: '',
     updatedAt: serverTimestamp(),
   });
 
-  const planActivationFields = {
+  const monthlyRatePen =
+    pago.tipo === 'chofer'
+      ? roundCurrency(matchedPkg?.pricePen ?? pago.monto)
+      : roundCurrency((matchedPkg?.pricePen ?? 30) + extraBusesPurchased * extraBusFeePen);
+
+  const planActivationFields: Record<string, unknown> = {
     packageId: sanitizeId(pago.plan_solicitado_id),
     packageName: clampStr(pago.plan_solicitado_nombre, 80, 'Plan KRONOS'),
     includedBuses,
     extraBusesPurchased,
     allowedUsers,
     extraBusFeePen,
-    monthlyFeePen: roundCurrency(pago.monto),
+    monthlyFeePen: monthlyRatePen,
     subscriptionEndsAt: Timestamp.fromMillis(newEndsAtMs),
     manualSuspended: false,
     suspensionReason: '',
@@ -3550,9 +3878,24 @@ export async function activarPlan(
     updatedAt: serverTimestamp(),
   };
 
+  if (scheduledStartMs) {
+    planActivationFields.renewalScheduledStart = Timestamp.fromMillis(scheduledStartMs);
+    planActivationFields.renewalScheduledEnd = Timestamp.fromMillis(newEndsAtMs);
+    planActivationFields.scheduledPlanId = sanitizeId(pago.plan_solicitado_id);
+    planActivationFields.scheduledPlanName = clampStr(pago.plan_solicitado_nombre, 80, 'Plan KRONOS');
+  } else {
+    planActivationFields.renewalScheduledStart = deleteField();
+    planActivationFields.renewalScheduledEnd = deleteField();
+    planActivationFields.scheduledPlanId = deleteField();
+    planActivationFields.scheduledPlanName = deleteField();
+  }
+
   if (companyRef && companySnap && companySnap.exists()) {
     batch.update(companyRef, {
       ...planActivationFields,
+      pendingDowngradePackageId: deleteField(),
+      pendingDowngradePackageName: deleteField(),
+      pendingBusReduction: deleteField(),
       lastPaymentClaimId: safePagoId,
       lastPaymentAmount: roundCurrency(pago.monto),
       lastPaymentAt: serverTimestamp(),
@@ -3570,10 +3913,15 @@ export async function activarPlan(
   try {
     await batch.commit();
     await logAuditAction({
-      quien: aprobadoPor === 'bot' ? 'bot_yape_plin' : actorEmail,
+      quien:
+        aprobadoPor === 'bot'
+          ? 'bot_yape_plin'
+          : aprobadoPor === 'pasarela'
+          ? 'pasarela_automatica'
+          : actorEmail,
       accion: `APROBAR_PAGO_${aprobadoPor.toUpperCase()}`,
       objetivo: `${pago.usuario_email} (${pago.plan_solicitado_nombre})`,
-      detalle: `Pago ${pago.metodo_pago} Op:${cleanCode} S/${pago.monto.toFixed(2)} aprobado. +${billingDays}d, ${allowedBuses} bus(es), ${allowedUsers} usuario(s).`,
+      detalle: `Op:${tipoOp} (${ciclo}) ${pago.metodo_pago} Ref:${cleanCode} S/${pago.monto.toFixed(2)} (neto S/${computedNet.toFixed(2)}). Vigencia hasta ${new Date(newEndsAtMs).toLocaleDateString('es-PE')} · ${allowedBuses} bus(es) · ${allowedUsers} usr.`,
     }).catch(() => {});
 
     return {
@@ -3582,6 +3930,10 @@ export async function activarPlan(
         estado: 'aprobado',
         aprobado_por: aprobadoPor,
         fecha_aprobacion_ms: nowMs,
+        inicio_periodo_ms: inicioMs,
+        fin_periodo_ms: finMs,
+        comision: computedCommission,
+        monto_neto: computedNet,
       },
       newEndsAtMs,
       allowedBuses,
@@ -3625,6 +3977,31 @@ export async function rejectPaymentRequest(
   }
 }
 
+export async function schedulePlanDowngradeOrBusReduction(params: {
+  company: CompanyLicense;
+  targetPackageId?: string;
+  targetPackageName?: string;
+  busReductionCount?: number;
+}): Promise<void> {
+  const safeId = sanitizeId(params.company.id);
+  const path = `companies/${safeId}`;
+  const updates: Record<string, unknown> = {
+    updatedAt: serverTimestamp(),
+  };
+  if (params.targetPackageId && params.targetPackageName) {
+    updates.pendingDowngradePackageId = sanitizeId(params.targetPackageId);
+    updates.pendingDowngradePackageName = clampStr(params.targetPackageName, 80);
+  }
+  if (params.busReductionCount !== undefined) {
+    updates.pendingBusReduction = Math.max(0, Math.round(params.busReductionCount));
+  }
+  try {
+    await updateDoc(doc(db, 'companies', safeId), updates);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
 export async function adjustCompanyUnitsAndRenewal(params: {
   company: CompanyLicense;
   creatorEmail: string;
@@ -3646,7 +4023,7 @@ export async function adjustCompanyUnitsAndRenewal(params: {
 
   const includedBuses = params.newPackage
     ? Math.max(1, params.newPackage.includedBuses)
-    : Math.max(1, params.company.includedBuses ?? 2);
+    : Math.max(1, params.company.includedBuses ?? 3);
   const currentExtra = Math.max(0, params.company.extraBusesPurchased ?? 0);
   const nextExtra = Math.max(0, currentExtra + Math.round(params.deltaExtraBuses || 0));
   const allowedBuses = includedBuses + nextExtra;

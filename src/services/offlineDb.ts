@@ -389,13 +389,39 @@ export async function clearSensitiveDataOnLogout(): Promise<void> {
   }
 }
 
-export async function getOrCreateDeviceId(): Promise<string> {
-  const existing = await getMeta<string>('kronos_device_id', '');
-  if (existing && existing.length >= 8) return existing;
-  const generated =
+export function getOrCreateDeviceIdSync(): string {
+  const fallbackId = () =>
     typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
       ? crypto.randomUUID()
       : `dev_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+
+  if (typeof localStorage !== 'undefined') {
+    try {
+      const existingLs = localStorage.getItem('kronos_device_id') || '';
+      if (existingLs.length >= 8) return existingLs;
+      const generated = fallbackId();
+      localStorage.setItem('kronos_device_id', generated);
+      return generated;
+    } catch {
+      return fallbackId();
+    }
+  }
+  return fallbackId();
+}
+
+export async function getOrCreateDeviceId(): Promise<string> {
+  const existing = await getMeta<string>('kronos_device_id', '');
+  if (existing && existing.length >= 8) {
+    if (typeof localStorage !== 'undefined') {
+      try {
+        localStorage.setItem('kronos_device_id', existing);
+      } catch {
+        // ignore
+      }
+    }
+    return existing;
+  }
+  const generated = getOrCreateDeviceIdSync();
   await setMeta('kronos_device_id', generated);
   return generated;
 }

@@ -28,9 +28,11 @@ import {
   createDriverInvite,
   deleteDriverInvite,
   removeAccessGrant,
+  schedulePlanDowngradeOrBusReduction,
   syncBusToFirestore,
   upsertAccessGrant,
 } from '../services/firebaseDb';
+import {sugerirMejorPlan} from '../services/billingMath';
 import type {
   AccessGrant,
   BusUnit,
@@ -40,6 +42,7 @@ import type {
   DriverLicense,
   GaritaSignatures,
   LicenseStatusInfo,
+  PaymentOperationType,
   PaymentRequest,
   PlatformSettingsConfig,
   PlanQuotaStatus,
@@ -49,6 +52,25 @@ import {getPublicShareUrl, getRoleShareUrl} from '../utils/appUrls';
 import {GaritaArchiveSection} from './GaritaArchiveSection';
 import {PaymentHistoryList, PaymentReportModal} from './PaymentReportModal';
 import {ProviderContactCard} from './ProviderContactCard';
+
+function readSessionBool(key: string, fallback: boolean): boolean {
+  try {
+    const raw = sessionStorage.getItem(key);
+    if (raw === '1' || raw === 'true') return true;
+    if (raw === '0' || raw === 'false') return false;
+  } catch {
+    // ignore storage restriction
+  }
+  return fallback;
+}
+
+function writeSessionBool(key: string, value: boolean): void {
+  try {
+    sessionStorage.setItem(key, value ? '1' : '0');
+  } catch {
+    // ignore storage restriction
+  }
+}
 
 interface EmpresaDashboardTabProps {
   user: User;
@@ -116,11 +138,37 @@ export const EmpresaDashboardTab: React.FC<EmpresaDashboardTabProps> = ({
   const [showPlanContact, setShowPlanContact] = useState(false);
   const [panelView, setPanelView] = useState<'main' | 'vault'>('main');
 
-  // Acordeones desplegables con estado inicial limpio
-  const [driversAccordionOpen, setDriversAccordionOpen] = useState(true);
-  const [busesAccordionOpen, setBusesAccordionOpen] = useState(true);
+  // Acordeones desplegables persistentes en sessionStorage
+  const [driversAccordionOpen, setDriversAccordionOpen] = useState<boolean>(() =>
+    readSessionBool('kronos_acc_emp_drivers', true)
+  );
+  const [busesAccordionOpen, setBusesAccordionOpen] = useState<boolean>(() =>
+    readSessionBool('kronos_acc_emp_buses', true)
+  );
   const [paymentModalOpen, setPaymentModalOpen] = useState(false);
   const [paymentModalExtraBuses, setPaymentModalExtraBuses] = useState(0);
+  const [paymentModalOpType, setPaymentModalOpType] = useState<PaymentOperationType>('renovacion');
+  const [paymentModalInitialPkg, setPaymentModalInitialPkg] = useState<PricingPackage | null>(null);
+  const [downgradeModalOpen, setDowngradeModalOpen] = useState(false);
+  const [downgradeTargetPkgId, setDowngradeTargetPkgId] = useState('');
+  const [downgradeBusReduction, setDowngradeBusReduction] = useState(0);
+  const [savingDowngrade, setSavingDowngrade] = useState(false);
+
+  const toggleDriversAccordion = () => {
+    setDriversAccordionOpen((prev) => {
+      const next = !prev;
+      writeSessionBool('kronos_acc_emp_drivers', next);
+      return next;
+    });
+  };
+
+  const toggleBusesAccordion = () => {
+    setBusesAccordionOpen((prev) => {
+      const next = !prev;
+      writeSessionBool('kronos_acc_emp_buses', next);
+      return next;
+    });
+  };
 
   const sealedCount = useMemo(
     () => signatures.filter((s) => Boolean(s.driver || s.garita || s.returnReceipt)).length,
@@ -236,9 +284,68 @@ export const EmpresaDashboardTab: React.FC<EmpresaDashboardTabProps> = ({
   const baseAppUrl = getPublicShareUrl(sharedAppUrl, platformSettings.publicAppUrl);
   const driverShareUrl = getRoleShareUrl(baseAppUrl, 'chofer');
 
-  const openReportPayment = (extraBuses = quotaStatus.extraBuses) => {
+  const openReportPayment = (
+    extraBuses = quotaStatus.extraBuses,
+    opType: PaymentOperationType = 'renovacion',
+    initialPkg: PricingPackage | null = null
+  ) => {
     setPaymentModalExtraBuses(Math.max(0, extraBuses));
+    setPaymentModalOpType(opType);
+    setPaymentModalInitialPkg(initialPkg);
     setPaymentModalOpen(true);
+  };
+
+  const empresaPackages = useMemo(
+    () => pricingPackages.filter((p) => p.active && p.target === 'empresa'),
+    [pricingPackages]
+  );
+
+  const currentCompanyPackage = useMemo(
+    () =>
+      empresaPackages.find((p) => p.id === (effectiveCompany.packageId || quotaStatus.packageId)) ||
+      empresaPackages[0] ||
+      null,
+    [empresaPackages, effectiveCompany.packageId, quotaStatus.packageId]
+  );
+
+  const betterPlanHint = useMemo(() => {
+    if (empresaPackages.length === 0) return null;
+    const totalNeeded = Math.max(buses.length, quotaStatus.allowedBuses);
+    const res = sugerirMejorPlan({
+      target: 'empresa',
+      currentPackageId: currentCompanyPackage?.id,
+      desiredTotalBuses: totalNeeded,
+      packages: empresaPackages,
+      extraBusFeePen: Number(platformSettings.extraBusFeePen ?? 5),
+    });
+    return res.recommendedPackage && res.monthlySavingsPen > 0 ? res : null;
+  }, [empresaPackages, buses.length, quotaStatus.allowedBuses, currentCompanyPackage?.id, platformSettings.extraBusFeePen]);
+
+  const handleConfirmDowngrade = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!company) {
+      onNotify?.('Primero registra o confirma tu empresa en la nube.', 'err');
+      return;
+    }
+    const targetPkg = empresaPackages.find((p) => p.id === downgradeTargetPkgId);
+    setSavingDowngrade(true);
+    try {
+      await schedulePlanDowngradeOrBusReduction({
+        company,
+        targetPackageId: targetPkg?.id,
+        targetPackageName: targetPkg?.name,
+        busReductionCount: Math.max(0, downgradeBusReduction),
+      });
+      onNotify?.(
+        'Cambio programado para tu próxima renovación. Tus buses y registros actuales permanecen intactos.',
+        'ok'
+      );
+      setDowngradeModalOpen(false);
+    } catch (err) {
+      onNotify?.(err instanceof Error ? err.message : 'No se pudo programar el cambio.', 'err');
+    } finally {
+      setSavingDowngrade(false);
+    }
   };
 
   const handleOpenAddBusGuarded = () => {
@@ -452,6 +559,57 @@ export const EmpresaDashboardTab: React.FC<EmpresaDashboardTabProps> = ({
         </div>
       )}
 
+      {effectiveCompany.renewalScheduledStartMs && effectiveCompany.renewalScheduledEndMs && (
+        <div className="rounded-2xl border border-blue-200 bg-blue-50 px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs text-blue-950">
+          <div>
+            <p className="font-extrabold">
+              Renovación anticipada programada ({effectiveCompany.scheduledPlanName || quotaStatus.packageName})
+            </p>
+            <p className="text-[11px] text-blue-800">
+              Inicia el{' '}
+              <strong>
+                {new Date(effectiveCompany.renewalScheduledStartMs).toLocaleDateString('es-PE')}
+              </strong>{' '}
+              y vence el{' '}
+              <strong>
+                {new Date(effectiveCompany.renewalScheduledEndMs).toLocaleDateString('es-PE')}
+              </strong>{' '}
+              (conservarás todos tus días vigentes).
+            </p>
+          </div>
+        </div>
+      )}
+
+      {effectiveCompany.pendingDowngradePackageName && (
+        <div className="rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-950">
+          <p className="font-extrabold">
+            Cambio programado para próxima renovación: {effectiveCompany.pendingDowngradePackageName}
+            {effectiveCompany.pendingBusReduction
+              ? ` (-${effectiveCompany.pendingBusReduction} bus(es) extra)`
+              : ''}
+          </p>
+          <p className="text-[11px] text-amber-800">
+            No se eliminan buses ni registros históricos; al renovar aplicará el nuevo cupo sin reembolso por días restantes.
+          </p>
+        </div>
+      )}
+
+      {betterPlanHint?.recommendedPackage && (
+        <div className="rounded-2xl border border-emerald-300 bg-emerald-50 px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs text-emerald-950">
+          <div>
+            <p className="font-extrabold">Sugerencia de ahorro para tu flota</p>
+            <p className="text-[11px] text-emerald-800">{betterPlanHint.reason}</p>
+          </div>
+          <button
+            type="button"
+            onClick={() => openReportPayment(0, 'mejora_plan', betterPlanHint.recommendedPackage)}
+            className="rounded-xl bg-emerald-600 hover:bg-emerald-700 px-3.5 py-2 text-xs font-extrabold text-white whitespace-nowrap"
+          >
+            Cambiar a {betterPlanHint.recommendedPackage.name}
+          </button>
+        </div>
+      )}
+
       {quotaStatus.exceedsPostTrialLimit && (
         <div className="rounded-2xl border border-amber-400 bg-amber-50 px-4 py-3.5 flex flex-wrap items-center justify-between gap-3 text-amber-950">
           <div className="flex items-start gap-2.5 text-xs max-w-2xl">
@@ -469,7 +627,12 @@ export const EmpresaDashboardTab: React.FC<EmpresaDashboardTabProps> = ({
           <div className="flex flex-wrap gap-2">
             <button
               type="button"
-              onClick={() => openReportPayment(Math.max(1, quotaStatus.activeBuses - quotaStatus.includedPlanBuses))}
+              onClick={() =>
+                openReportPayment(
+                  Math.max(1, quotaStatus.activeBuses - quotaStatus.includedPlanBuses),
+                  'buses_extra'
+                )
+              }
               className="rounded-xl bg-emerald-600 hover:bg-emerald-700 px-3.5 py-2 text-xs font-extrabold text-white"
             >
               Agregar más unidades
@@ -581,10 +744,21 @@ export const EmpresaDashboardTab: React.FC<EmpresaDashboardTabProps> = ({
           <div className="flex flex-wrap items-center gap-2 shrink-0">
             <button
               type="button"
-              onClick={() => openReportPayment(quotaStatus.extraBuses + 1)}
+              onClick={() => openReportPayment(quotaStatus.extraBuses + 1, 'buses_extra')}
               className="rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-bold text-emerald-300 hover:bg-emerald-500/25"
             >
               + Agregar unidades
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setDowngradeTargetPkgId(currentCompanyPackage?.id || empresaPackages[0]?.id || '');
+                setDowngradeBusReduction(0);
+                setDowngradeModalOpen(true);
+              }}
+              className="rounded-lg border border-zinc-700 bg-zinc-800 px-2.5 py-1 text-[11px] font-bold text-zinc-200 hover:bg-zinc-700"
+            >
+              Reducir buses / Cambiar a plan menor
             </button>
             {onOpenPackagesSettings && (
               <button
@@ -667,7 +841,7 @@ export const EmpresaDashboardTab: React.FC<EmpresaDashboardTabProps> = ({
           <div className="kronos-surface rounded-2xl border border-zinc-300 overflow-hidden">
             <button
               type="button"
-              onClick={() => setDriversAccordionOpen((prev) => !prev)}
+              onClick={toggleDriversAccordion}
               aria-expanded={driversAccordionOpen}
               className="w-full p-4 sm:p-5 flex items-center justify-between gap-3 text-left hover:bg-zinc-50/80 transition-colors cursor-pointer"
             >
@@ -687,7 +861,7 @@ export const EmpresaDashboardTab: React.FC<EmpresaDashboardTabProps> = ({
                           : 'bg-emerald-100 text-emerald-900'
                       }`}
                     >
-                      Usuarios: {quotaStatus.activeUsers} de {quotaStatus.allowedUsers}
+                      Conductores: {activeDriverSeats} de {Math.max(0, quotaStatus.allowedUsers - 1)} · Usuarios: {quotaStatus.activeUsers} de {quotaStatus.allowedUsers}
                     </span>
                   </div>
                   <p className="text-xs text-zinc-600 truncate">
@@ -987,7 +1161,7 @@ export const EmpresaDashboardTab: React.FC<EmpresaDashboardTabProps> = ({
             <div className="p-4 sm:p-5 flex flex-wrap items-center justify-between gap-2">
               <button
                 type="button"
-                onClick={() => setBusesAccordionOpen((prev) => !prev)}
+                onClick={toggleBusesAccordion}
                 aria-expanded={busesAccordionOpen}
                 className="flex items-center gap-2.5 min-w-0 flex-1 text-left cursor-pointer"
               >
@@ -1139,7 +1313,14 @@ export const EmpresaDashboardTab: React.FC<EmpresaDashboardTabProps> = ({
         empresaId={effectiveCompany.id}
         tipo="empresa"
         packages={pricingPackages}
+        initialPackage={paymentModalInitialPkg}
+        currentPackage={currentCompanyPackage}
         initialExtraBuses={paymentModalExtraBuses}
+        initialOperationType={paymentModalOpType}
+        effectiveEndsAtMs={quotaStatus.effectiveEndsAtMs}
+        inTrial={quotaStatus.inTrial}
+        activeBusesCount={buses.length}
+        currentExtraBuses={quotaStatus.extraBuses}
         platformSettings={platformSettings}
         onClose={() => setPaymentModalOpen(false)}
         onSubmitted={() => {
@@ -1150,6 +1331,75 @@ export const EmpresaDashboardTab: React.FC<EmpresaDashboardTabProps> = ({
         }}
         onNotify={(text, tone) => onNotify?.(text, tone)}
       />
+
+      {downgradeModalOpen && (
+        <div className="fixed inset-0 z-50 bg-zinc-950/75 backdrop-blur-xs flex items-center justify-center p-4">
+          <form
+            onSubmit={handleConfirmDowngrade}
+            className="w-full max-w-md rounded-2xl border border-zinc-200 bg-white shadow-2xl overflow-hidden"
+          >
+            <div className="px-5 py-4 bg-zinc-900 text-white">
+              <h3 className="text-sm font-black">Reducir buses / Cambiar a plan menor</h3>
+              <p className="text-[11px] text-zinc-300 mt-0.5">
+                Se aplicará en tu próxima renovación (sin reembolso ni pérdida de registros).
+              </p>
+            </div>
+            <div className="p-5 space-y-3 text-xs">
+              <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-amber-950">
+                <p className="font-bold">Cómo funciona el cambio:</p>
+                <ul className="list-disc pl-4 mt-1 space-y-0.5 text-[11px]">
+                  <li>No hay devolución ni reembolso por días ya pagados del ciclo actual.</li>
+                  <li>No se borran tus buses ni los registros de garita o asistencias.</li>
+                  <li>
+                    Si en la próxima renovación tienes más buses que el nuevo límite, se bloqueará crear nuevos buses hasta ajustar o ampliar.
+                  </li>
+                </ul>
+              </div>
+              <label className="block">
+                <span className="font-bold text-zinc-700">Plan deseado para próxima renovación</span>
+                <select
+                  value={downgradeTargetPkgId}
+                  onChange={(e) => setDowngradeTargetPkgId(e.target.value)}
+                  className="mt-1 min-h-[40px] w-full rounded-xl border border-zinc-300 bg-white px-3 text-xs font-bold text-zinc-900"
+                >
+                  {empresaPackages.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name} · {p.includedBuses} buses (S/ {p.pricePen.toFixed(2)}/mes)
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="block">
+                <span className="font-bold text-zinc-700">Reducir buses adicionales (opcional)</span>
+                <input
+                  type="number"
+                  min={0}
+                  max={50}
+                  value={downgradeBusReduction}
+                  onChange={(e) => setDowngradeBusReduction(Math.max(0, Number(e.target.value) || 0))}
+                  className="mt-1 min-h-[40px] w-full rounded-xl border border-zinc-300 px-3 font-mono text-xs font-bold"
+                />
+              </label>
+              <div className="flex justify-end gap-2 pt-2 border-t border-zinc-100">
+                <button
+                  type="button"
+                  onClick={() => setDowngradeModalOpen(false)}
+                  className="min-h-[38px] rounded-xl border border-zinc-300 px-4 text-xs font-bold text-zinc-700"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingDowngrade || !isOnline}
+                  className="min-h-[38px] rounded-xl bg-zinc-900 px-4 text-xs font-extrabold text-white hover:bg-zinc-800 disabled:opacity-50"
+                >
+                  {savingDowngrade ? 'Guardando...' : 'Programar para renovación'}
+                </button>
+              </div>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   );
 };

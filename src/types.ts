@@ -38,6 +38,18 @@ export interface OwnerDesignation {
 
 export type PackageTarget = 'conductor' | 'empresa';
 
+export type BillingCycle = 'mensual' | 'trimestral' | 'anual';
+
+export type PaymentOperationType =
+  | 'renovacion'
+  | 'buses_extra'
+  | 'mejora_plan'
+  | 'bajar_plan';
+
+export type PaymentGatewayProvider = 'yape_directo' | 'culqi' | 'niubiz' | 'kushki';
+
+export type ScannerPreferenceMode = 'auto' | 'camera' | 'bluetooth';
+
 export interface PricingPackage {
   id: string;
   name: string;
@@ -47,6 +59,7 @@ export interface PricingPackage {
   extraBusFeePen: number;
   billingDays: number;
   active: boolean;
+  isPopular?: boolean;
   description?: string;
   automationCode?: string;
   sortOrder?: number;
@@ -75,13 +88,29 @@ export interface PlatformSettingsConfig {
   providerEmail?: string;
   driverMonthlyFeePen?: number;
   extraBusFeePen?: number;
+  minOperationFeePen?: number;
+  billingPeriodDays?: number;
+  longPeriodsEnabled?: boolean;
+  quarterlyDiscountPct?: number;
+  annualDiscountPct?: number;
   companyBasicFeePen?: number;
   companyBasicBusLimit?: number;
   companyProFeePen?: number;
   companyProBusLimit?: number;
   autoBillOnBusAdd?: boolean;
   autoActivationEnabled?: boolean;
+  automaticGatewayEnabled?: boolean;
+  manualPaymentEnabled?: boolean;
+  gatewayProvider?: PaymentGatewayProvider;
   automationWebhookUrl?: string;
+  financeServerPen?: number;
+  financeFirebasePen?: number;
+  financeApisPeruPen?: number;
+  financeDomainPen?: number;
+  financeOtherPen?: number;
+  financeVarBusPen?: number;
+  financeCommissionPct?: number;
+  financeExchangeRate?: number;
   updatedByEmail?: string;
   updatedAtMs?: number;
 }
@@ -131,6 +160,14 @@ export interface CompanyLicense {
   lastActivatedAtMs?: number;
   lastActivatedPlanName?: string;
   lastDriverInviteCode?: string;
+  pendingDowngradePackageId?: string;
+  pendingDowngradePackageName?: string;
+  pendingBusReduction?: number;
+  renewalScheduledStartMs?: number;
+  renewalScheduledEndMs?: number;
+  scheduledPlanId?: string;
+  scheduledPlanName?: string;
+  trialBlockedDuplicate?: boolean;
   memberEmails: string[];
   createdByEmail: string;
 }
@@ -180,6 +217,7 @@ export interface DriverLicense {
   email: string;
   displayName: string;
   phone?: string;
+  dni?: string;
   busName?: string;
   accountType?: AccountType;
   companyId?: string;
@@ -202,6 +240,11 @@ export interface DriverLicense {
   lastActivatedPlanName?: string;
   renewalRequestedAtMs?: number;
   renewalNote?: string;
+  renewalScheduledStartMs?: number;
+  renewalScheduledEndMs?: number;
+  scheduledPlanId?: string;
+  scheduledPlanName?: string;
+  trialBlockedDuplicate?: boolean;
   createdAtMs?: number;
   updatedAtMs?: number;
 }
@@ -390,11 +433,11 @@ export interface MakeIntegrationStatus {
   recentLogs: MakeDispatchLog[];
 }
 
-export type PaymentStatus = 'pendiente' | 'aprobado' | 'rechazado';
+export type PaymentStatus = 'pendiente' | 'pendiente_revision' | 'aprobado' | 'rechazado';
 
-export type PaymentMethod = 'Yape' | 'Plin' | 'Transferencia';
+export type PaymentMethod = 'Yape' | 'Plin' | 'Transferencia' | 'Pasarela';
 
-export type PaymentApprover = 'manual' | 'bot';
+export type PaymentApprover = 'manual' | 'bot' | 'pasarela';
 
 export interface PaymentRequest {
   id: string;
@@ -403,15 +446,23 @@ export interface PaymentRequest {
   usuario_email: string;
   empresa_id?: string;
   tipo: 'chofer' | 'empresa';
+  tipo_operacion?: PaymentOperationType;
+  ciclo?: BillingCycle;
+  dias_prorrateados?: number;
   plan_solicitado_id: string;
   plan_solicitado_nombre: string;
   buses_plan: number;
   buses_adicionales: number;
   monto: number;
+  comision?: number;
+  monto_neto?: number;
   metodo_pago: PaymentMethod;
+  proveedor?: PaymentGatewayProvider | 'manual';
   codigo_operacion: string;
   comprobante?: string;
   fecha_reporte_ms: number;
+  inicio_periodo_ms?: number;
+  fin_periodo_ms?: number;
   estado: PaymentStatus;
   motivo_rechazo?: string;
   fecha_aprobacion_ms?: number;
@@ -419,6 +470,53 @@ export interface PaymentRequest {
   codigo_transaccion_externa?: string;
   createdAtMs?: number;
   updatedAtMs?: number;
+}
+
+export interface TrialCheckResult {
+  eligible: boolean;
+  reason?: string;
+  matchedField?: 'ruc' | 'dni' | 'phone';
+  existingOwnerEmailMasked?: string;
+}
+
+export interface TrialAbuseLogEntry {
+  id: string;
+  matchedField: 'ruc' | 'dni' | 'phone';
+  matchedValue: string;
+  attemptedEmail: string;
+  accountType: AccountType;
+  at: string;
+}
+
+export interface BillingCalculationResult {
+  operationType: PaymentOperationType;
+  cycle: BillingCycle;
+  baseAmountPen: number;
+  proratedDays: number;
+  extraBusesAmountPen: number;
+  discountPct: number;
+  discountAmountPen: number;
+  minFeeApplied: boolean;
+  totalToPayNowPen: number;
+  nextRenewalMonthlyPen: number;
+  nextRenewalCyclePen: number;
+  inicioPeriodoMs: number;
+  finPeriodoMs: number;
+  summaryText: string;
+}
+
+export interface GatewayChargeResponse {
+  ok: boolean;
+  provider: PaymentGatewayProvider;
+  transactionId: string;
+  checkoutUrl?: string;
+  qrText?: string;
+  status: 'PENDING' | 'PAID' | 'FAILED' | 'REQUIRES_REVIEW';
+  amountPen: number;
+  commissionPen: number;
+  netPen: number;
+  simulated?: boolean;
+  message?: string;
 }
 
 export interface AuditLogEntry {

@@ -38,7 +38,12 @@ import {
   subscribeAppUpdates,
   type AppUpdateState,
 } from './services/appUpdater';
-import {saveDniEverywhere} from './services/dniResolver';
+import {
+  postDeviceSyncHeartbeat,
+  resolveDniZeroToken,
+  saveDniEverywhere,
+  syncCentralCacheIncremental,
+} from './services/dniResolver';
 import {
   DEFAULT_APK_BACKEND_URL,
   apiUrl,
@@ -135,8 +140,8 @@ import {
   logout,
 } from './services/googleAuth';
 import {
-  bulkPutCachedDnisLocal,
   bulkPutDailyRecordsLocal,
+  clearSensitiveDataOnLogout,
   clearTenantDataLocal,
   createDefaultBusUnit,
   DEFAULT_SHEET_CONFIG,
@@ -150,13 +155,18 @@ import {
   getAllDailyRecordsLocal,
   getAllGaritaSignaturesLocal,
   getAllRosterLocal,
+  getCachedPlanSnapshotLocal,
   getGaritaSignaturesLocal,
   getMeta,
+  getOrCreateDeviceId,
+  getOrCreateDeviceIdSync,
   importOfflineSnapshot,
+  logSyncConflictLocal,
   putBusLocal,
   putDailyRecordLocal,
   putGaritaSignaturesLocal,
   putRosterMemberLocal,
+  setCachedPlanSnapshotLocal,
   setMeta,
 } from './services/offlineDb';
 import {buildGaritaRows} from './services/garitaRows';
@@ -167,7 +177,7 @@ import type {
   AccountType,
   AuditLogEntry,
   BusUnit,
-  CachedDniRecord,
+  CachedPlanSnapshot,
   CompanyLicense,
   DailyRecord,
   DriverInvite,
@@ -319,7 +329,13 @@ export default function App() {
   const [apkDownloadUrl, setApkDownloadUrl] = useState<string>('');
   const [appUpdateState, setAppUpdateState] = useState<AppUpdateState>(getAppUpdateState);
   const isInAppBrowser = useMemo(() => isEmbeddedInAppBrowser(), []);
+  const [deviceId, setDeviceId] = useState<string>(() => getOrCreateDeviceIdSync());
+  const [offlinePlanSnapshot, setOfflinePlanSnapshot] = useState<CachedPlanSnapshot | null>(null);
+  const [isAutoSyncing, setIsAutoSyncing] = useState(false);
   const isCloudFlushingRef = useRef(false);
+  const isReconnectSyncingRef = useRef(false);
+  const lastForceResyncRef = useRef<string | null>(null);
+  const prevOnlineRef = useRef(isOnline);
   const initialBusCloudPushRef = useRef(false);
   const creatorDefaultTabRef = useRef(false);
   const empresaDefaultTabRef = useRef(false);
@@ -337,6 +353,12 @@ export default function App() {
   activeBusIdRef.current = activeBusId;
   const activeTripNumberRef = useRef(activeTripNumber);
   activeTripNumberRef.current = activeTripNumber;
+  const rosterRef = useRef(roster);
+  rosterRef.current = roster;
+  const busesRef = useRef(buses);
+  busesRef.current = buses;
+  const accessGrantsRef = useRef(accessGrants);
+  accessGrantsRef.current = accessGrants;
 
   const isCreator = useMemo(() => isOwnerAdminUser(user), [user]);
 
@@ -388,7 +410,30 @@ export default function App() {
     companies,
   ]);
 
+  const hasSameDayOfflineGrace = useMemo(() => {
+    if (isOnline || !user || isCreator || driverLicenseLoaded) return false;
+    const userEmail = (user.email || '').trim().toLowerCase();
+    return Boolean(
+      offlinePlanSnapshot &&
+        offlinePlanSnapshot.userEmail === userEmail &&
+        offlinePlanSnapshot.cachedDate === todayStr &&
+        offlinePlanSnapshot.active
+    );
+  }, [isOnline, user, isCreator, driverLicenseLoaded, offlinePlanSnapshot, todayStr]);
+
   const driverLicenseStatus = useMemo(() => {
+    if (hasSameDayOfflineGrace && offlinePlanSnapshot) {
+      return {
+        active: true,
+        status: offlinePlanSnapshot.status,
+        daysRemaining: Math.max(
+          1,
+          Math.ceil((offlinePlanSnapshot.effectiveEndsAtMs - Date.now()) / 86400000)
+        ),
+        effectiveEndsAtMs: offlinePlanSnapshot.effectiveEndsAtMs,
+        inTrial: offlinePlanSnapshot.status === 'TRIAL',
+      };
+    }
     const base = computeDriverLicenseStatus(myDriverLicense);
     const effectiveCompany = ownedCompany || assignedCompany;
     if (!effectiveCompany) return base;
@@ -397,10 +442,20 @@ export default function App() {
       return base.status === 'SUSPENDED' ? base : compStatus;
     }
     return compStatus.effectiveEndsAtMs > base.effectiveEndsAtMs ? compStatus : base;
-  }, [myDriverLicense, ownedCompany, assignedCompany]);
+  }, [
+    hasSameDayOfflineGrace,
+    offlinePlanSnapshot,
+    myDriverLicense,
+    ownedCompany,
+    assignedCompany,
+  ]);
 
   const isLicenseBlocked = Boolean(
-    user && !isCreator && driverLicenseLoaded && !driverLicenseStatus.active
+    user &&
+      !isCreator &&
+      !hasSameDayOfflineGrace &&
+      driverLicenseLoaded &&
+      !driverLicenseStatus.active
   );
 
   const isAdmin = useMemo(
@@ -682,14 +737,27 @@ export default function App() {
           getAllDailyRecordsLocal(),
           getAllCachedDnisLocal(),
           getAllGaritaSignaturesLocal(),
+          getCachedPlanSnapshotLocal(),
+          getOrCreateDeviceId(),
         ])
-          .then(([localRoster, localRecords, localCache, localSignatures]) => {
-            if (!mounted) return;
-            setRoster(localRoster);
-            setRecords(localRecords);
-            setCachedDniCount(localCache.length);
-            setAllGaritaSignatures(localSignatures);
-          })
+          .then(
+            ([
+              localRoster,
+              localRecords,
+              localCache,
+              localSignatures,
+              localPlanSnap,
+              resolvedDeviceId,
+            ]) => {
+              if (!mounted) return;
+              setRoster(localRoster);
+              setRecords(localRecords);
+              setCachedDniCount(localCache.length);
+              setAllGaritaSignatures(localSignatures);
+              setOfflinePlanSnapshot(localPlanSnap);
+              if (resolvedDeviceId) setDeviceId(resolvedDeviceId);
+            }
+          )
           .catch(() => {});
       } catch {
         if (mounted) setLoadingLocal(false);
@@ -781,58 +849,217 @@ export default function App() {
     };
   }, [isOnline]);
 
-  // Pre-sincronizar caché DNI (con respaldo automático a Render) y Make (solo Creador)
+  const activeBusRef = useRef(activeBus);
+  activeBusRef.current = activeBus;
+
+  // Guardar snapshot diario de licencia para gracia offline del mismo día
   useEffect(() => {
+    if (!user || isCreator || !isOnline || !driverLicenseLoaded) return;
+    const emailLower = (user.email || '').trim().toLowerCase();
+    if (!emailLower) return;
+    const snap: CachedPlanSnapshot = {
+      userEmail: emailLower,
+      active: driverLicenseStatus.active,
+      status: driverLicenseStatus.status,
+      effectiveEndsAtMs: driverLicenseStatus.effectiveEndsAtMs,
+      cachedDate: todayStr,
+      cachedAtMs: Date.now(),
+    };
+    setOfflinePlanSnapshot(snap);
+    setCachedPlanSnapshotLocal(snap).catch(() => {});
+  }, [
+    user,
+    isCreator,
+    isOnline,
+    driverLicenseLoaded,
+    driverLicenseStatus.active,
+    driverLicenseStatus.status,
+    driverLicenseStatus.effectiveEndsAtMs,
+    todayStr,
+  ]);
+
+  const runFullReconnectSync = useCallback(
+    async (showFeedback = true) => {
+      if (!user || !isOnline || isReconnectSyncingRef.current) return;
+      if (!isCreator && (!driverLicenseLoaded || !driverLicenseStatus.active)) return;
+
+      isReconnectSyncingRef.current = true;
+      setIsAutoSyncing(true);
+      let pushedCount = 0;
+      let completedDataCount = 0;
+
+      try {
+        await syncCentralCacheIncremental().catch(() => ({syncedDnis: 0, syncedRucs: 0}));
+        const allCached = await getAllCachedDnisLocal().catch(() => []);
+        setCachedDniCount(allCached.length);
+
+        const localAll = await getAllDailyRecordsLocal().catch(() => [] as DailyRecord[]);
+        const sortedChronological = [...localAll].sort(
+          (a, b) =>
+            `${a.date} ${a.time}`.localeCompare(`${b.date} ${b.time}`) ||
+            (a.updatedAtMs || 0) - (b.updatedAtMs || 0)
+        );
+        const workingMap = new Map<string, DailyRecord>(
+          sortedChronological.map((r) => [r.id, r])
+        );
+        const newRosterAdditions: RosterMember[] = [];
+        const resolvedRosterDnis = new Set(
+          rosterRef.current
+            .filter((m) => m.fullName && !m.fullName.startsWith('PENDIENTE'))
+            .map((m) => m.dni)
+        );
+
+        // 1) Completar DNIs escaneados offline que quedaron con pendingLookup
+        for (const rec of sortedChronological) {
+          if (!rec.pendingLookup || !/^\d{8}$/.test(rec.dni)) continue;
+          try {
+            const lookup = await resolveDniZeroToken(rec.dni, rosterRef.current, true);
+            if (lookup.found && lookup.fullName && !lookup.fullName.startsWith('PENDIENTE')) {
+              const updatedRec: DailyRecord = {
+                ...rec,
+                fullName: lookup.fullName,
+                pendingLookup: false,
+                tokenSpent: rec.tokenSpent || lookup.tokenSpent,
+                updatedAtMs: Date.now(),
+                syncedToCloud: false,
+              };
+              await putDailyRecordLocal(updatedRec).catch(() => {});
+              workingMap.set(rec.id, updatedRec);
+              completedDataCount += 1;
+
+              if (!resolvedRosterDnis.has(rec.dni)) {
+                resolvedRosterDnis.add(rec.dni);
+                const member: RosterMember = {
+                  dni: rec.dni,
+                  fullName: lookup.fullName,
+                  nombres: lookup.nombres,
+                  apellidoPaterno: lookup.apellidoPaterno,
+                  apellidoMaterno: lookup.apellidoMaterno,
+                  status: rec.workerStatus === 'NUEVO' ? 'NUEVO' : 'LABORANDO',
+                  route: rec.route || activeBusRef.current.route,
+                  company: rec.company || activeBusRef.current.clientCompany,
+                  firstSeenAt: rec.date || todayStr,
+                  lastSeenAt: rec.date || todayStr,
+                  source: lookup.source === 'apisperu' ? 'apisperu' : 'manual',
+                };
+                await putRosterMemberLocal(member).catch(() => {});
+                newRosterAdditions.push(member);
+              }
+            }
+          } catch {
+            // sigue con el siguiente registro pendiente
+          }
+        }
+
+        if (newRosterAdditions.length > 0) {
+          setRoster((prev) => {
+            const byDni = new Map(prev.map((m) => [m.dni, m]));
+            for (const m of newRosterAdditions) {
+              byDni.set(m.dni, m);
+            }
+            return [...byDni.values()];
+          });
+        }
+
+        // 2) Subir en orden cronológico todos los escaneos pendientes a Firestore
+        const actorEmail = (user.email || '').toLowerCase();
+        const unsyncedChrono = [...workingMap.values()]
+          .filter((r) => !r.syncedToCloud)
+          .sort(
+            (a, b) =>
+              `${a.date} ${a.time}`.localeCompare(`${b.date} ${b.time}`) ||
+              (a.updatedAtMs || 0) - (b.updatedAtMs || 0)
+          );
+
+        const pushedBatch: DailyRecord[] = [];
+        for (const rec of unsyncedChrono) {
+          try {
+            const targetBus = resolveBusForRecord(rec, busesRef.current) || activeBusRef.current;
+            const enriched: DailyRecord = {
+              ...rec,
+              companyId: rec.companyId || targetBus.companyId || ownedCompany?.id,
+              companyOwnerEmail:
+                rec.companyOwnerEmail || targetBus.companyOwnerEmail || ownedCompany?.ownerEmail,
+              driverEmail: rec.driverEmail || targetBus.driverEmail || actorEmail,
+            };
+            const allowedEmails = buildRecordAllowedEmails(
+              enriched,
+              targetBus,
+              accessGrantsRef.current,
+              actorEmail,
+              undefined,
+              targetBus.companyOwnerEmail || ownedCompany?.ownerEmail
+            );
+            await pushDailyRecordToFirestore(enriched, user.uid, allowedEmails, {
+              createOnly: false,
+            });
+            const synced = {...enriched, syncedToCloud: true};
+            workingMap.set(rec.id, synced);
+            pushedBatch.push(synced);
+            pushedCount += 1;
+          } catch {
+            // se reintentará en el siguiente ciclo de sincronización
+          }
+        }
+
+        if (pushedBatch.length > 0) {
+          await bulkPutDailyRecordsLocal(pushedBatch).catch(() => {});
+        }
+
+        if (completedDataCount > 0 || pushedCount > 0) {
+          const refreshed = [...workingMap.values()].sort((a, b) =>
+            `${b.date} ${b.time}`.localeCompare(`${a.date} ${a.time}`)
+          );
+          setRecords(refreshed);
+        }
+
+        if (showFeedback && (pushedCount > 0 || completedDataCount > 0)) {
+          showToast(
+            `Sincronizado: ${pushedCount} escaneos, ${completedDataCount} datos completados`,
+            'ok'
+          );
+        }
+      } finally {
+        isReconnectSyncingRef.current = false;
+        setIsAutoSyncing(false);
+      }
+    },
+    [
+      user,
+      isOnline,
+      isCreator,
+      driverLicenseLoaded,
+      driverLicenseStatus.active,
+      ownedCompany?.id,
+      ownedCompany?.ownerEmail,
+      todayStr,
+      showToast,
+    ]
+  );
+
+  // Sincronización incremental de caché central, Make (solo Creador) y auto-completado al reconectar
+  useEffect(() => {
+    const cameOnline = !prevOnlineRef.current && isOnline;
+    prevOnlineRef.current = isOnline;
+
     if (!isOnline || !user) return;
     if (!isCreator && (!driverLicenseLoaded || !driverLicenseStatus.active)) return;
 
     let cancelled = false;
-    const timer = setTimeout(async () => {
-      try {
-        const idToken = await user.getIdToken();
-        if (cancelled) return;
-        const authHeaders = {Authorization: `Bearer ${idToken}`};
+    const timer = setTimeout(() => {
+      if (cancelled) return;
+      void runFullReconnectSync(cameOnline);
 
-        const cacheCandidates = [apiUrl('/api/cache/dni')];
-        const fallbackCache = remoteFallbackApiUrl('/api/cache/dni');
-        if (fallbackCache && !cacheCandidates.includes(fallbackCache)) {
-          cacheCandidates.push(fallbackCache);
-        }
-
-        for (const endpoint of cacheCandidates) {
-          if (cancelled) break;
-          try {
-            const r = await fetch(endpoint, {
-              headers: authHeaders,
-              signal: AbortSignal.timeout(5500),
-            });
+      if (isCreator) {
+        fetch(apiUrl('/api/integrations/make'), {signal: AbortSignal.timeout(4500)})
+          .then((r) => {
             const ctype = (r.headers.get('content-type') || '').toLowerCase();
-            if (!r.ok || !ctype.includes('application/json')) continue;
-            const data = (await r.json()) as {records?: CachedDniRecord[]};
-            if (!cancelled && data?.records && data.records.length > 0) {
-              await bulkPutCachedDnisLocal(data.records);
-              const allLocal = await getAllCachedDnisLocal();
-              if (!cancelled) setCachedDniCount(allLocal.length);
-            }
-            break;
-          } catch {
-            // intenta el siguiente endpoint
-          }
-        }
-
-        if (isCreator) {
-          fetch(apiUrl('/api/integrations/make'), {signal: AbortSignal.timeout(4500)})
-            .then((r) => {
-              const ctype = (r.headers.get('content-type') || '').toLowerCase();
-              return r.ok && ctype.includes('application/json') ? r.json() : null;
-            })
-            .then((data: MakeIntegrationStatus | null) => {
-              if (!cancelled && data) setMakeStatus(data);
-            })
-            .catch(() => {});
-        }
-      } catch {
-        // ignore token error
+            return r.ok && ctype.includes('application/json') ? r.json() : null;
+          })
+          .then((data: MakeIntegrationStatus | null) => {
+            if (!cancelled && data) setMakeStatus(data);
+          })
+          .catch(() => {});
       }
     }, 150);
 
@@ -840,7 +1067,7 @@ export default function App() {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [isOnline, user, isCreator, driverLicenseLoaded, driverLicenseStatus.active]);
+  }, [isOnline, user, isCreator, driverLicenseLoaded, driverLicenseStatus.active, runFullReconnectSync]);
 
   // Inicializar Firebase Auth listener + aislamiento al cambiar de cuenta
   useEffect(() => {
@@ -960,66 +1187,141 @@ export default function App() {
         ? `${pending.busName}${pending.plate ? ` (${pending.plate})` : ''}`
         : pending?.companyName || undefined;
 
-      ensureDriverTrialOnLogin(user, platformSettings.trialDays || 7, {
-        busName: pendingBusName,
-        displayName: pending?.driverName,
-        phone: pending?.ownerPhone,
-        accountType: pending?.accountType,
-        companyName: pending?.companyName,
-        ruc: pending?.ruc,
-      })
-        .then(async (lic) => {
-          if (cancelled) return;
-          trialBootstrapped = true;
-          const resolvedAccountType = pending?.accountType || lic?.accountType || 'conductor';
-          if (resolvedAccountType === 'empresa') {
-            const comp = await ensureSelfCompanyForOwner(user, {
-              companyName:
-                pending?.companyName ||
-                lic?.companyName ||
-                `Flota ${user.displayName || emailLower.split('@')[0]}`,
-              ruc: pending?.ruc || lic?.ruc || '',
-              ownerName:
-                pending?.driverName || lic?.displayName || user.displayName || 'Responsable Empresa',
-              ownerPhone: pending?.ownerPhone || lic?.phone || '',
-              trialDays: platformSettings.trialDays || 7,
+      (async () => {
+        const existingLic = await refreshMyDriverLicenseFromServer(user.uid).catch(() => null);
+        let trialBlockedDuplicate = false;
+        let idTokenForTrial = '';
+        const trialIdentifierPayload = {
+          ruc: pending?.ruc || undefined,
+          phone: pending?.ownerPhone || user.phoneNumber || undefined,
+          accountType: pending?.accountType || existingLic?.accountType || 'conductor',
+        };
+
+        if (
+          !existingLic &&
+          isOnline &&
+          (trialIdentifierPayload.ruc || trialIdentifierPayload.phone)
+        ) {
+          try {
+            idTokenForTrial = await user.getIdToken();
+            const checkRes = await fetch(apiUrl('/api/trial/check'), {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${idTokenForTrial}`,
+              },
+              body: JSON.stringify(trialIdentifierPayload),
+              signal: AbortSignal.timeout(6000),
             });
-            if (comp && !cancelled) {
-              setCompanies((prev) =>
-                prev.some((c) => c.id === comp.id) ? prev : [comp, ...prev]
+            const ctype = (checkRes.headers.get('content-type') || '').toLowerCase();
+            if (checkRes.ok && ctype.includes('application/json')) {
+              const checkData = (await checkRes.json()) as {
+                eligible?: boolean;
+                reason?: string;
+              };
+              if (checkData.eligible === false) {
+                trialBlockedDuplicate = true;
+                if (!cancelled) {
+                  showToast(
+                    checkData.reason ||
+                      'Prueba gratuita ya utilizada en este RUC/DNI/teléfono. Elige un plan para continuar.',
+                    'err'
+                  );
+                }
+              }
+            }
+          } catch {
+            // no bloquear arranque si hay latencia de red
+          }
+        }
+
+        const lic = await ensureDriverTrialOnLogin(user, platformSettings.trialDays || 7, {
+          busName: pendingBusName,
+          displayName: pending?.driverName,
+          phone: pending?.ownerPhone,
+          accountType: pending?.accountType,
+          companyName: pending?.companyName,
+          ruc: pending?.ruc,
+          trialBlockedDuplicate,
+        });
+        if (cancelled) return;
+        trialBootstrapped = true;
+        const resolvedAccountType = pending?.accountType || lic?.accountType || 'conductor';
+        if (resolvedAccountType === 'empresa') {
+          const comp = await ensureSelfCompanyForOwner(user, {
+            companyName:
+              pending?.companyName ||
+              lic?.companyName ||
+              `Flota ${user.displayName || emailLower.split('@')[0]}`,
+            ruc: pending?.ruc || lic?.ruc || '',
+            ownerName:
+              pending?.driverName || lic?.displayName || user.displayName || 'Responsable Empresa',
+            ownerPhone: pending?.ownerPhone || lic?.phone || '',
+            trialDays: platformSettings.trialDays || 7,
+            trialBlockedDuplicate,
+          });
+          if (comp && !cancelled) {
+            setCompanies((prev) =>
+              prev.some((c) => c.id === comp.id) ? prev : [comp, ...prev]
+            );
+          }
+        } else if (pending?.driverInviteCode) {
+          try {
+            const linked = await claimDriverKey({
+              user,
+              inviteCode: pending.driverInviteCode,
+            });
+            if (!cancelled) {
+              showToast(
+                `Vinculado a ${linked.companyName} · Bus ${linked.busPlate}`,
+                'ok'
               );
             }
-          } else if (pending?.driverInviteCode) {
-            try {
-              const linked = await claimDriverKey({
-                user,
-                inviteCode: pending.driverInviteCode,
-              });
-              if (!cancelled) {
-                showToast(
-                  `Vinculado a ${linked.companyName} · Bus ${linked.busPlate}`,
-                  'ok'
-                );
-              }
-            } catch (err) {
-              if (!cancelled) {
-                showToast(
-                  err instanceof Error ? err.message : 'No se pudo vincular la clave de empresa.',
-                  'err'
-                );
-              }
+          } catch (err) {
+            if (!cancelled) {
+              showToast(
+                err instanceof Error ? err.message : 'No se pudo vincular la clave de empresa.',
+                'err'
+              );
             }
           }
-          if (!cancelled && lic) {
-            setMyDriverLicense((prev) => prev || lic);
+        }
+
+        if (
+          !existingLic &&
+          !trialBlockedDuplicate &&
+          lic &&
+          isOnline &&
+          (trialIdentifierPayload.ruc || trialIdentifierPayload.phone)
+        ) {
+          try {
+            const tok = idTokenForTrial || (await user.getIdToken());
+            await fetch(apiUrl('/api/trial/claim'), {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${tok}`,
+              },
+              body: JSON.stringify({
+                ...trialIdentifierPayload,
+                accountType: resolvedAccountType,
+              }),
+              signal: AbortSignal.timeout(5000),
+            });
+          } catch {
+            // registro anti-abuso mejor esfuerzo
           }
-          if (!cancelled) setDriverLicenseLoaded(true);
-        })
-        .catch(() => {
-          if (cancelled) return;
-          trialBootstrapped = true;
-          setDriverLicenseLoaded(true);
-        });
+        }
+
+        if (!cancelled && lic) {
+          setMyDriverLicense((prev) => prev || lic);
+        }
+        if (!cancelled) setDriverLicenseLoaded(true);
+      })().catch(() => {
+        if (cancelled) return;
+        trialBootstrapped = true;
+        setDriverLicenseLoaded(true);
+      });
 
       unsubs.push(
         subscribeMyDriverLicense(
@@ -1084,18 +1386,68 @@ export default function App() {
         email,
         isCreator,
         async (cloudRecords) => {
-          if (cloudRecords.length > 0) {
-            await bulkPutDailyRecordsLocal(cloudRecords).catch(() => {});
-          }
           const localAll = await getAllDailyRecordsLocal().catch(() => [] as DailyRecord[]);
-          const cloudById = new Map(cloudRecords.map((r) => [r.id, r]));
+          const localById = new Map(localAll.map((r) => [r.id, r]));
           const mergedMap = new Map<string, DailyRecord>();
-          for (const cr of cloudRecords) mergedMap.set(cr.id, cr);
+          const toPersistLocally: DailyRecord[] = [];
+
+          for (const cr of cloudRecords) {
+            const lr = localById.get(cr.id);
+            if (!lr) {
+              mergedMap.set(cr.id, cr);
+              toPersistLocally.push(cr);
+              continue;
+            }
+            const localTs = lr.updatedAtMs || 0;
+            const cloudTs = cr.updatedAtMs || 0;
+            const differs =
+              lr.fullName !== cr.fullName ||
+              lr.workerStatus !== cr.workerStatus ||
+              lr.mode !== cr.mode ||
+              (lr.supervisorNote || '') !== (cr.supervisorNote || '');
+
+            if (!lr.syncedToCloud && localTs > cloudTs) {
+              mergedMap.set(cr.id, lr);
+              if (differs) {
+                logSyncConflictLocal({
+                  id: `conf_${cr.id}_${Date.now()}`,
+                  recordId: cr.id,
+                  dni: lr.dni,
+                  winner: 'local',
+                  localUpdatedAtMs: localTs,
+                  cloudUpdatedAtMs: cloudTs,
+                  reason: 'Edición local más reciente conservada frente a versión de nube',
+                  resolvedAt: new Date().toISOString(),
+                }).catch(() => {});
+              }
+            } else {
+              mergedMap.set(cr.id, cr);
+              toPersistLocally.push(cr);
+              if (!lr.syncedToCloud && differs) {
+                logSyncConflictLocal({
+                  id: `conf_${cr.id}_${Date.now()}`,
+                  recordId: cr.id,
+                  dni: lr.dni,
+                  winner: 'cloud',
+                  localUpdatedAtMs: localTs,
+                  cloudUpdatedAtMs: cloudTs,
+                  reason: 'Versión en nube más reciente aplicada sobre pendiente local',
+                  resolvedAt: new Date().toISOString(),
+                }).catch(() => {});
+              }
+            }
+          }
+
           for (const lr of localAll) {
-            if (!cloudById.has(lr.id) && !lr.syncedToCloud) {
+            if (!mergedMap.has(lr.id) && !lr.syncedToCloud) {
               mergedMap.set(lr.id, lr);
             }
           }
+
+          if (toPersistLocally.length > 0) {
+            await bulkPutDailyRecordsLocal(toPersistLocally).catch(() => {});
+          }
+
           const merged = [...mergedMap.values()].sort((a, b) =>
             `${b.date} ${b.time}`.localeCompare(`${a.date} ${a.time}`)
           );
@@ -1503,7 +1855,8 @@ export default function App() {
 
   const handleGoogleSignOut = async () => {
     await logout();
-    await clearTenantDataLocal().catch(() => {});
+    await clearSensitiveDataOnLogout().catch(() => {});
+    setOfflinePlanSnapshot(null);
     setUser(null);
     setIsDelegatedAdmin(false);
     setDriverLicenses([]);
@@ -1516,6 +1869,7 @@ export default function App() {
     setAllGaritaSignatures([]);
     setRecords([]);
     setRoster([]);
+    setCachedDniCount(0);
     setBuses([createDefaultBusUnit()]);
     setActiveBusId('bus_principal');
     setSheetConfig(DEFAULT_SHEET_CONFIG);
@@ -1536,7 +1890,7 @@ export default function App() {
     empresaDefaultTabRef.current = false;
     initialBusCloudPushRef.current = false;
     pendingSignupBusRef.current = null;
-    showToast('Sesión cerrada', 'info');
+    showToast('Sesión cerrada y caché sensible limpiado', 'info');
   };
 
   const handleRefreshDriverLicense = async () => {
@@ -2466,7 +2820,12 @@ export default function App() {
     }
     const targetRecord = records.find((r) => r.id === recordId);
     if (targetRecord) {
-      const updatedRecord: DailyRecord = {...targetRecord, workerStatus: nextStatus};
+      const updatedRecord: DailyRecord = {
+        ...targetRecord,
+        workerStatus: nextStatus,
+        updatedAtMs: Date.now(),
+        syncedToCloud: false,
+      };
       await putDailyRecordLocal(updatedRecord);
       setRecords((prev) => prev.map((r) => (r.id === recordId ? updatedRecord : r)));
       if (user && isOnline && !isLicenseBlocked) {
@@ -2537,6 +2896,7 @@ export default function App() {
       workerStatus: updates.workerStatus,
       mode: updates.mode,
       supervisorNote: cleanNote,
+      updatedAtMs: Date.now(),
       syncedToCloud: false,
     };
     await putDailyRecordLocal(updatedRecord);
@@ -2631,6 +2991,69 @@ export default function App() {
     () => visibleRecords.filter((r) => !r.syncedToCloud).length,
     [visibleRecords]
   );
+
+  const pendingLookupCount = useMemo(
+    () => visibleRecords.filter((r) => Boolean(r.pendingLookup)).length,
+    [visibleRecords]
+  );
+
+  // Heartbeat de sincronización de dispositivo y recepción de "Forzar resincronización" del Creador
+  useEffect(() => {
+    if (!user || !isOnline || !deviceId) return;
+    if (!isCreator && (!driverLicenseLoaded || !driverLicenseStatus.active)) return;
+
+    let cancelled = false;
+    const sendHeartbeat = async () => {
+      if (cancelled) return;
+      try {
+        const res = await postDeviceSyncHeartbeat({
+          deviceId,
+          displayName: user.displayName || user.email || '',
+          role: isCreator ? 'creador' : isEmpresaOwner ? 'empresa' : 'chofer',
+          plate: activeBus.plate,
+          pendingSyncCount,
+          pendingLookupCount,
+          isOnline,
+        });
+        if (!cancelled && res.forceResyncRequestedAt) {
+          const prevHandled =
+            lastForceResyncRef.current ?? (await getMeta<string>('last_force_resync_iso', ''));
+          if (res.forceResyncRequestedAt !== prevHandled) {
+            lastForceResyncRef.current = res.forceResyncRequestedAt;
+            await setMeta('last_force_resync_iso', res.forceResyncRequestedAt).catch(() => {});
+            await runFullReconnectSync(true);
+          }
+        }
+      } catch {
+        // non-fatal heartbeat error
+      }
+    };
+
+    const initialTimer = setTimeout(() => {
+      void sendHeartbeat();
+    }, 1200);
+    const interval = setInterval(() => {
+      void sendHeartbeat();
+    }, 45000);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(initialTimer);
+      clearInterval(interval);
+    };
+  }, [
+    user,
+    isOnline,
+    deviceId,
+    isCreator,
+    isEmpresaOwner,
+    driverLicenseLoaded,
+    driverLicenseStatus.active,
+    activeBus.plate,
+    pendingSyncCount,
+    pendingLookupCount,
+    runFullReconnectSync,
+  ]);
 
   const activeBusDateKey = `${activeBus.id}__${todayStr}`;
   const activeTripLabels = useMemo(
@@ -2875,6 +3298,39 @@ export default function App() {
             )}
             {!isBlocked && (
               <>
+                <span
+                  className={`hidden sm:inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-bold whitespace-nowrap tabular-nums shrink-0 ${
+                    !isOnline
+                      ? 'border-amber-500/40 bg-amber-500/15 text-amber-200'
+                      : isAutoSyncing || manualTransferring || pendingSyncCount > 0
+                      ? 'border-sky-500/40 bg-sky-500/15 text-sky-200'
+                      : 'border-emerald-500/40 bg-emerald-500/15 text-emerald-200'
+                  }`}
+                  title={
+                    !isOnline
+                      ? 'Sin conexión a internet: guardando localmente'
+                      : pendingSyncCount > 0
+                      ? `Sincronizando ${pendingSyncCount} registros pendientes`
+                      : 'Conectado y sincronizado en tiempo real'
+                  }
+                >
+                  <span
+                    className={`h-2 w-2 rounded-full shrink-0 ${
+                      !isOnline
+                        ? 'bg-amber-400'
+                        : isAutoSyncing || manualTransferring || pendingSyncCount > 0
+                        ? 'bg-sky-400'
+                        : 'bg-emerald-400'
+                    }`}
+                  />
+                  <span>
+                    {!isOnline
+                      ? 'Sin conexión'
+                      : isAutoSyncing || manualTransferring || pendingSyncCount > 0
+                      ? `Sincronizando (${pendingSyncCount} pendientes)`
+                      : 'En línea'}
+                  </span>
+                </span>
                 {(isCreator || pendingSyncCount > 0 || !isOnline) && (
                   <button
                     type="button"
@@ -3675,6 +4131,7 @@ export default function App() {
                       onUpdateRecord={handleUpdateRecord}
                       onDeleteRecord={handleDeleteRecord}
                       onRequestConfirm={setPendingConfirm}
+                      onNotify={showToast}
                       onOpenGarita={() =>
                         setActiveTab(effectivePermissions.canExportGarita ? 'garita' : 'control')
                       }

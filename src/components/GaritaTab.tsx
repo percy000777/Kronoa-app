@@ -13,6 +13,7 @@ import {
   Printer,
   RotateCcw,
   Save,
+  Search,
   SlidersHorizontal,
   Trash2,
   Webhook,
@@ -25,6 +26,7 @@ import type {
   GaritaSignatures,
   TripConfig,
 } from '../types';
+import {extractDniFromRawScan, resolveRucThreeTier} from '../services/dniResolver';
 import {
   EXCEL_MIME_TYPE,
   buildGaritaRows,
@@ -38,6 +40,8 @@ import {
   getSpanishDayLabel,
   preloadExcelJs,
 } from '../services/pdfExport';
+import {triggerDuplicateFeedback, triggerScanFeedback} from '../services/sound';
+import {BluetoothHidCapture} from './BluetoothHidCapture';
 import {GaritaArchiveSection} from './GaritaArchiveSection';
 import {SignatureModal} from './SignatureModal';
 import {VoiceMicButton} from './VoiceMicButton';
@@ -215,6 +219,8 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
   const [viewAllDay, setViewAllDay] = useState(false);
   const [showHistoryContingency, setShowHistoryContingency] = useState(false);
   const [savingMeta, setSavingMeta] = useState(false);
+  const [highlightedDni, setHighlightedDni] = useState<string | null>(null);
+  const [lookingUpRuc, setLookingUpRuc] = useState<'company' | 'service' | null>(null);
 
   const effectiveTripNumber = viewAllDay ? 0 : activeTripNumber;
   const sealStorageKey = `kronos_seal_name__${activeBus.id}__${todayStr}__${effectiveTripNumber}`;
@@ -675,6 +681,62 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
     }
   };
 
+  const handleLookupRucField = async (target: 'company' | 'service') => {
+    const rucVal = (target === 'company' ? companyRuc : serviceRuc).replace(/\D/g, '').trim();
+    if (!/^\d{11}$/.test(rucVal)) {
+      onNotify?.('Ingresa un RUC válido de 11 dígitos antes de buscar.', 'err');
+      return;
+    }
+    setLookingUpRuc(target);
+    try {
+      const res = await resolveRucThreeTier(rucVal, isOnline);
+      if (res.found && res.razonSocial) {
+        if (target === 'company') {
+          setClientCompany(res.razonSocial);
+        } else {
+          setServiceCompany(res.razonSocial);
+        }
+        onNotify?.(
+          `RUC ${rucVal}: ${res.razonSocial} (${
+            res.source === 'apisperu' ? 'APISPERU' : 'Caché 0 tokens'
+          }).`,
+          'ok'
+        );
+      } else {
+        onNotify?.(res.error || `No se encontró razón social para RUC ${rucVal}.`, 'err');
+      }
+    } finally {
+      setLookingUpRuc(null);
+    }
+  };
+
+  const handleBluetoothVerifyScan = (rawText: string) => {
+    const dni = extractDniFromRawScan(rawText);
+    if (!dni) {
+      onNotify?.('Lectura Bluetooth sin DNI válido de 8 dígitos.', 'err');
+      return;
+    }
+    const matched = garitaRows.find((r) => r.dni === dni);
+    if (matched) {
+      setHighlightedDni(dni);
+      triggerScanFeedback('LABORANDO', 'ingreso_manana');
+      onNotify?.(
+        `Pasajero verificado en manifiesto: ${matched.fullName} (DNI ${dni}).`,
+        'ok'
+      );
+      window.setTimeout(() => {
+        document.getElementById(`garita-row-${dni}`)?.scrollIntoView({
+          behavior: 'smooth',
+          block: 'center',
+        });
+      }, 60);
+    } else {
+      setHighlightedDni(null);
+      triggerDuplicateFeedback();
+      onNotify?.(`DNI ${dni} no figura en el manifiesto de este viaje.`, 'err');
+    }
+  };
+
   const handleExportPdf = () => {
     try {
       exportGaritaToPdf(garitaRows, trip, todayStr, signatures);
@@ -973,6 +1035,13 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
                 <span>{sendingMake ? 'Enviando...' : 'Enviar a Make'}</span>
               </button>
             )}
+
+            <BluetoothHidCapture
+              enabled={!signingParty && !showMetaEditor}
+              onScan={handleBluetoothVerifyScan}
+              label="Escáner verificación listo"
+              compact
+            />
           </div>
 
           {showHistoryContingency && (
@@ -1031,15 +1100,29 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
                     </label>
                     <label className="block">
                       <span className="text-[11px] font-bold text-slate-600">RUC Empresa Cliente</span>
-                      <input
-                        type="text"
-                        inputMode="numeric"
-                        maxLength={15}
-                        placeholder="20XXXXXXXXX"
-                        value={companyRuc}
-                        onChange={(e) => setCompanyRuc(e.target.value.replace(/\D/g, '').slice(0, 15))}
-                        className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 font-mono text-xs text-slate-900"
-                      />
+                      <div className="mt-1 flex items-center gap-1.5">
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          maxLength={15}
+                          placeholder="20XXXXXXXXX"
+                          value={companyRuc}
+                          onChange={(e) => setCompanyRuc(e.target.value.replace(/\D/g, '').slice(0, 15))}
+                          className="w-full min-w-0 rounded-xl border border-slate-300 bg-white px-3 py-2 font-mono text-xs text-slate-900"
+                        />
+                        <button
+                          type="button"
+                          disabled={lookingUpRuc !== null}
+                          onClick={() => {
+                            void handleLookupRucField('company');
+                          }}
+                          title="Completar Razón Social desde RUC"
+                          className="min-h-[34px] inline-flex items-center gap-1 rounded-xl border border-slate-300 bg-slate-50 px-2.5 text-[11px] font-bold text-slate-800 hover:bg-slate-100 disabled:opacity-50 shrink-0"
+                        >
+                          <Search className="h-3.5 w-3.5" />
+                          <span>{lookingUpRuc === 'company' ? '...' : 'RUC'}</span>
+                        </button>
+                      </div>
                     </label>
                     <label className="block">
                       <span className="text-[11px] font-bold text-slate-600">Empresa Transportista</span>
@@ -1053,15 +1136,29 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
                     </label>
                     <label className="block">
                       <span className="text-[11px] font-bold text-slate-600">RUC Transportista</span>
-                      <input
-                        type="text"
-                        inputMode="numeric"
-                        maxLength={15}
-                        placeholder="20XXXXXXXXX"
-                        value={serviceRuc}
-                        onChange={(e) => setServiceRuc(e.target.value.replace(/\D/g, '').slice(0, 15))}
-                        className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 font-mono text-xs text-slate-900"
-                      />
+                      <div className="mt-1 flex items-center gap-1.5">
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          maxLength={15}
+                          placeholder="20XXXXXXXXX"
+                          value={serviceRuc}
+                          onChange={(e) => setServiceRuc(e.target.value.replace(/\D/g, '').slice(0, 15))}
+                          className="w-full min-w-0 rounded-xl border border-slate-300 bg-white px-3 py-2 font-mono text-xs text-slate-900"
+                        />
+                        <button
+                          type="button"
+                          disabled={lookingUpRuc !== null}
+                          onClick={() => {
+                            void handleLookupRucField('service');
+                          }}
+                          title="Completar Razón Social desde RUC"
+                          className="min-h-[34px] inline-flex items-center gap-1 rounded-xl border border-slate-300 bg-slate-50 px-2.5 text-[11px] font-bold text-slate-800 hover:bg-slate-100 disabled:opacity-50 shrink-0"
+                        >
+                          <Search className="h-3.5 w-3.5" />
+                          <span>{lookingUpRuc === 'service' ? '...' : 'RUC'}</span>
+                        </button>
+                      </div>
                     </label>
 
                     <label className="block">
@@ -1638,7 +1735,15 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
                 </tr>
               ) : (
                 garitaRows.map((row) => (
-                  <tr key={row.dni} className="even:bg-slate-50/70">
+                  <tr
+                    key={row.dni}
+                    id={`garita-row-${row.dni}`}
+                    className={
+                      highlightedDni === row.dni
+                        ? 'bg-emerald-100 ring-2 ring-inset ring-emerald-500 transition-colors'
+                        : 'even:bg-slate-50/70'
+                    }
+                  >
                     <td className="border border-slate-300 px-2 py-2 text-center font-mono text-xs font-bold tabular-nums text-slate-700 sm:px-3">
                       {row.index}
                     </td>
