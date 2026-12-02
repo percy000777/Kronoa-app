@@ -1,12 +1,14 @@
 import React, {Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import type {User} from 'firebase/auth';
 import {
+  AlertTriangle,
   Building2,
   Bus,
   CheckCircle2,
   ClipboardList,
   Clock,
   Cloud,
+  CreditCard,
   Edit3,
   FileText,
   KeyRound,
@@ -17,6 +19,7 @@ import {
   RefreshCw,
   Settings,
   ShieldCheck,
+  Sparkles,
   UserCheck,
   WifiOff,
 } from 'lucide-react';
@@ -91,6 +94,7 @@ import {
   computeCompanyLicenseStatus,
   computeDriverLicenseStatus,
   computePackageBillingSummary,
+  computePlanQuotaStatus,
   createDriverInvite,
   deleteBusFromFirestore,
   deleteDailyRecordFromFirestore,
@@ -106,12 +110,15 @@ import {
   sanitizeId,
   subscribeAllAccessGrants,
   subscribeAllDriverLicenses,
+  subscribeAllPayments,
+  subscribeAuditLogs,
   subscribeCompanies,
   subscribeDailyRecords,
   subscribeDriverInvites,
   subscribeGaritaSignatures,
   subscribeMyAccessGrant,
   subscribeMyDriverLicense,
+  subscribeMyPayments,
   subscribePlatformSettings,
   subscribePricingPackages,
   subscribeSharedBuses,
@@ -158,6 +165,7 @@ import type {
   AccessGrant,
   AccessPermissions,
   AccountType,
+  AuditLogEntry,
   BusUnit,
   CachedDniRecord,
   CompanyLicense,
@@ -168,8 +176,10 @@ import type {
   GaritaReturnReceipt,
   GaritaSignatures,
   MakeIntegrationStatus,
+  PaymentRequest,
   PendingConfirmation,
   PlatformSettingsConfig,
+  PlanQuotaStatus,
   PricingPackage,
   RosterMember,
   SheetConfig,
@@ -280,6 +290,9 @@ export default function App() {
   const [driverInvites, setDriverInvites] = useState<DriverInvite[]>([]);
   const [accessGrants, setAccessGrants] = useState<AccessGrant[]>([]);
   const [myGrant, setMyGrant] = useState<AccessGrant | null>(null);
+  const [allPayments, setAllPayments] = useState<PaymentRequest[]>([]);
+  const [myPayments, setMyPayments] = useState<PaymentRequest[]>([]);
+  const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([]);
   const [refreshingLicense, setRefreshingLicense] = useState(false);
   const [requestingRenewal, setRequestingRenewal] = useState(false);
   const [cloudBusesLoaded, setCloudBusesLoaded] = useState(false);
@@ -354,15 +367,37 @@ export default function App() {
     [ownedCompany]
   );
 
+  const assignedCompany = useMemo(() => {
+    if (!user || isCreator || isEmpresaOwner) return null;
+    const targetId = myGrant?.companyId || myDriverLicense?.companyId;
+    const targetOwner = (myGrant?.companyOwnerEmail || '').toLowerCase();
+    return (
+      companies.find(
+        (c) =>
+          (Boolean(targetId) && c.id === targetId) ||
+          (Boolean(targetOwner) && (c.ownerEmail || '').toLowerCase() === targetOwner)
+      ) || null
+    );
+  }, [
+    user,
+    isCreator,
+    isEmpresaOwner,
+    myGrant?.companyId,
+    myGrant?.companyOwnerEmail,
+    myDriverLicense?.companyId,
+    companies,
+  ]);
+
   const driverLicenseStatus = useMemo(() => {
     const base = computeDriverLicenseStatus(myDriverLicense);
-    if (!ownedCompany) return base;
-    const compStatus = computeCompanyLicenseStatus(ownedCompany);
+    const effectiveCompany = ownedCompany || assignedCompany;
+    if (!effectiveCompany) return base;
+    const compStatus = computeCompanyLicenseStatus(effectiveCompany);
     if (base.status === 'SUSPENDED' || compStatus.status === 'SUSPENDED') {
       return base.status === 'SUSPENDED' ? base : compStatus;
     }
     return compStatus.effectiveEndsAtMs > base.effectiveEndsAtMs ? compStatus : base;
-  }, [myDriverLicense, ownedCompany]);
+  }, [myDriverLicense, ownedCompany, assignedCompany]);
 
   const isLicenseBlocked = Boolean(
     user && !isCreator && driverLicenseLoaded && !driverLicenseStatus.active
@@ -512,6 +547,66 @@ export default function App() {
         target: 'conductor',
       }),
     [visibleBuses.length, pricingPackages, myDriverLicense, platformSettings]
+  );
+
+  const isCompanyAssignedDriver = useMemo(() => {
+    if (!isAuthenticatedDriver) return false;
+    const myEmail = (user?.email || '').trim().toLowerCase();
+    const firstBus = visibleBuses[0];
+    return Boolean(
+      myGrant ||
+        assignedCompany ||
+        myDriverLicense?.companyId ||
+        (firstBus?.companyOwnerEmail &&
+          firstBus.companyOwnerEmail.trim().toLowerCase() !== myEmail)
+    );
+  }, [isAuthenticatedDriver, user?.email, visibleBuses, myGrant, assignedCompany, myDriverLicense]);
+
+  const isIndependentDriver = useMemo(
+    () => Boolean(isAuthenticatedDriver && !isCompanyAssignedDriver),
+    [isAuthenticatedDriver, isCompanyAssignedDriver]
+  );
+
+  const empresaUsedDriverSeats = useMemo(() => {
+    if (!isEmpresaOwner) return 0;
+    const ownerLower = (user?.email || '').trim().toLowerCase();
+    const uniqueSeats = new Set<string>();
+    for (const grant of accessGrants) {
+      const ge = (grant.email || '').trim().toLowerCase();
+      if (ge && ge !== ownerLower) uniqueSeats.add(ge);
+    }
+    for (const inv of driverInvites) {
+      const key =
+        (inv.claimedByEmail || inv.expectedEmail || '').trim().toLowerCase() ||
+        `invite:${inv.inviteCode}`;
+      if (key !== ownerLower) uniqueSeats.add(key);
+    }
+    for (const bus of visibleBuses) {
+      const de = (bus.driverEmail || '').trim().toLowerCase();
+      if (de && de !== ownerLower) uniqueSeats.add(de);
+    }
+    return uniqueSeats.size;
+  }, [isEmpresaOwner, user?.email, accessGrants, driverInvites, visibleBuses]);
+
+  const empresaQuotaStatus: PlanQuotaStatus = useMemo(
+    () =>
+      computePlanQuotaStatus({
+        accountType: isEmpresaOwner ? 'empresa' : 'conductor',
+        company: ownedCompany || assignedCompany,
+        driverLicense: myDriverLicense,
+        packages: pricingPackages,
+        activeBusesCount: isEmpresaOwner ? visibleBuses.length : Math.min(1, visibleBuses.length),
+        activeUsersCount: isEmpresaOwner ? 1 + empresaUsedDriverSeats : 1,
+      }),
+    [
+      isEmpresaOwner,
+      ownedCompany,
+      assignedCompany,
+      myDriverLicense,
+      pricingPackages,
+      visibleBuses.length,
+      empresaUsedDriverSeats,
+    ]
   );
 
   const canEditBus = useCallback(
@@ -782,6 +877,9 @@ export default function App() {
         setDriverInvites([]);
         setAccessGrants([]);
         setMyGrant(null);
+        setAllPayments([]);
+        setMyPayments([]);
+        setAuditLogs([]);
         setCloudBusesLoaded(false);
         creatorDefaultTabRef.current = false;
         empresaDefaultTabRef.current = false;
@@ -829,6 +927,9 @@ export default function App() {
       setDriverLicenseLoaded(false);
       setCompanies([]);
       setMyGrant(null);
+      setAllPayments([]);
+      setMyPayments([]);
+      setAuditLogs([]);
       return;
     }
 
@@ -851,6 +952,8 @@ export default function App() {
       unsubs.push(subscribeCompanies(emailLower, true, setCompanies, () => {}));
       unsubs.push(subscribeDriverInvites(emailLower, true, setDriverInvites, () => {}));
       unsubs.push(subscribeAllAccessGrants(emailLower, true, setAccessGrants, () => {}));
+      unsubs.push(subscribeAllPayments(setAllPayments, () => {}));
+      unsubs.push(subscribeAuditLogs(setAuditLogs, () => {}));
     } else {
       const pending = pendingSignupBusRef.current;
       const pendingBusName = pending?.busName
@@ -941,6 +1044,7 @@ export default function App() {
       );
       unsubs.push(subscribeCompanies(emailLower, false, setCompanies, () => {}));
       unsubs.push(subscribeMyAccessGrant(emailLower, setMyGrant, () => {}));
+      unsubs.push(subscribeMyPayments(user.uid, setMyPayments, () => {}));
     }
 
     return () => {
@@ -1573,6 +1677,13 @@ export default function App() {
   ) => {
     const realEditingId =
       editingId && editingId !== 'placeholder_empty' ? editingId : undefined;
+    if (!realEditingId && isEmpresaOwner && !empresaQuotaStatus.canAddBus) {
+      showToast(
+        `Límite alcanzado (${empresaQuotaStatus.activeBuses} de ${empresaQuotaStatus.allowedBuses} buses en tu plan). Agrega más unidades o mejora tu plan en Ajustes.`,
+        'err'
+      );
+      return;
+    }
     const existing = realEditingId ? buses.find((b) => b.id === realEditingId) : undefined;
     const currentUserEmail = (user?.email || '').trim().toLowerCase();
     const resolvedDriverEmail = (data.driverEmail || currentUserEmail).trim().toLowerCase();
@@ -2584,8 +2695,21 @@ export default function App() {
     [platformSettings, serverCustomDomain]
   );
 
+  const handleRequestNewBus = useCallback(() => {
+    if (isEmpresaOwner && !empresaQuotaStatus.canAddBus) {
+      showToast(
+        `Tu plan actual permite hasta ${empresaQuotaStatus.allowedBuses} bus(es). Agrega más unidades o mejora tu plan para registrar nuevos buses.`,
+        'err'
+      );
+      setConfigInitialSection('paquetes');
+      setActiveTab('config');
+      return;
+    }
+    setEditingBus(null);
+    setBusModalOpen(true);
+  }, [isEmpresaOwner, empresaQuotaStatus.canAddBus, empresaQuotaStatus.allowedBuses, showToast]);
+
   const navItems = useMemo(() => {
-    const isDriverNav = !isCreator && !isEmpresaOwner;
     const items: Array<{id: ActiveTab; label: string; mobileLabel: string; icon: React.ReactNode}> = [];
 
     if (isCreator) {
@@ -2607,8 +2731,8 @@ export default function App() {
     if (effectivePermissions.canScan) {
       items.push({
         id: 'registro',
-        label: isDriverNav ? 'Escanear' : 'Registro',
-        mobileLabel: isDriverNav ? 'Escanear' : 'Registro',
+        label: isAuthenticatedDriver ? 'Escanear' : 'Registro',
+        mobileLabel: isAuthenticatedDriver ? 'Escanear' : 'Registro',
         icon: <QrCode className="h-5 w-5 shrink-0 pointer-events-none" />,
       });
     }
@@ -2629,20 +2753,14 @@ export default function App() {
       });
     }
 
-    if (isDriverNav) {
+    if (isIndependentDriver) {
       items.push({
         id: 'plan',
         label: 'Mi Plan',
         mobileLabel: 'Plan',
-        icon: <Clock className="h-5 w-5 shrink-0 pointer-events-none" />,
+        icon: <CreditCard className="h-5 w-5 shrink-0 pointer-events-none" />,
       });
-      items.push({
-        id: 'config',
-        label: 'Ajustes',
-        mobileLabel: 'Ajustes',
-        icon: <Settings className="h-5 w-5 shrink-0 pointer-events-none" />,
-      });
-    } else {
+    } else if (isCreator || isEmpresaOwner) {
       items.push({
         id: 'config',
         label: 'Ajustes',
@@ -2651,7 +2769,7 @@ export default function App() {
       });
     }
     return items;
-  }, [effectivePermissions, isCreator, isEmpresaOwner]);
+  }, [effectivePermissions, isCreator, isEmpresaOwner, isAuthenticatedDriver, isIndependentDriver]);
 
   // Asegurar que activeTab siempre esté permitido
   useEffect(() => {
@@ -3199,11 +3317,17 @@ export default function App() {
                 license={myDriverLicense}
                 licenseStatus={driverLicenseStatus}
                 platformSettings={effectivePlatformSettings}
+                pricingPackages={pricingPackages}
+                myPayments={myPayments}
                 buses={visibleBuses}
                 activeBus={activeBus}
                 pendingSyncCount={pendingSyncCount}
                 isOnline={isOnline}
                 isExpiredGate
+                isCompanyAssignedDriver={isCompanyAssignedDriver}
+                accountType={isEmpresaOwner ? 'empresa' : 'conductor'}
+                empresaId={ownedCompany?.id || assignedCompany?.id}
+                companyName={ownedCompany?.companyName || assignedCompany?.companyName}
                 refreshing={refreshingLicense}
                 requestingRenewal={requestingRenewal}
                 onSelectBus={handleSelectBus}
@@ -3212,6 +3336,7 @@ export default function App() {
                 onSyncNow={handleActivateOnlineTransfer}
                 onRefreshStatus={handleRefreshDriverLicense}
                 onRequestPlanRenewal={handleRequestPlanRenewal}
+                onNotify={showToast}
                 onSignOut={handleGoogleSignOut}
               />
             </Suspense>
@@ -3243,19 +3368,25 @@ export default function App() {
                 </div>
 
                 <div className="flex flex-wrap items-center justify-between sm:justify-end gap-2 shrink-0 text-[11px]">
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab('plan')}
-                    className={`rounded-lg px-2.5 py-1 font-extrabold tabular-nums transition-colors ${
-                      driverLicenseStatus.daysRemaining <= 2
-                        ? 'bg-amber-400 text-zinc-950 hover:bg-amber-300'
-                        : 'border border-emerald-500/40 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25'
-                    }`}
-                  >
-                    {driverLicenseStatus.inTrial
-                      ? `Prueba: ${driverLicenseStatus.daysRemaining}d · Renovar`
-                      : `Licencia: ${driverLicenseStatus.daysRemaining}d · Renovar`}
-                  </button>
+                  {isCompanyAssignedDriver ? (
+                    <span className="rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1 font-bold text-zinc-300">
+                      Flota: {assignedCompany?.companyName || activeBus.clientCompany}
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('plan')}
+                      className={`rounded-lg px-2.5 py-1 font-extrabold tabular-nums transition-colors ${
+                        driverLicenseStatus.daysRemaining <= (platformSettings.alertDaysBefore ?? 3)
+                          ? 'bg-amber-400 text-zinc-950 hover:bg-amber-300'
+                          : 'border border-emerald-500/40 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25'
+                      }`}
+                    >
+                      {driverLicenseStatus.inTrial
+                        ? `Prueba: ${driverLicenseStatus.daysRemaining}d · Renovar`
+                        : `Licencia: ${driverLicenseStatus.daysRemaining}d · Renovar`}
+                    </button>
+                  )}
                 </div>
               </div>
             ) : isEmpresaOwner ? (
@@ -3292,13 +3423,13 @@ export default function App() {
                       setActiveTab('config');
                     }}
                     className={`rounded-lg px-2.5 py-1 font-extrabold tabular-nums transition-colors ${
-                      driverLicenseStatus.daysRemaining <= 2
+                      driverLicenseStatus.daysRemaining <= (platformSettings.alertDaysBefore ?? 3)
                         ? 'bg-amber-400 text-zinc-950 hover:bg-amber-300'
                         : 'border border-emerald-500/40 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25'
                     }`}
                   >
                     {driverLicenseStatus.inTrial
-                      ? `Prueba: ${driverLicenseStatus.daysRemaining}d · S/ ${empresaBillingSummary.totalMonthlyPen.toFixed(2)}/mes`
+                      ? `Prueba: ${driverLicenseStatus.daysRemaining}d · ${empresaQuotaStatus.activeBuses}/${empresaQuotaStatus.allowedBuses} buses`
                       : `Plan: ${driverLicenseStatus.daysRemaining}d · S/ ${empresaBillingSummary.totalMonthlyPen.toFixed(2)}/mes`}
                   </button>
                 </div>
@@ -3381,6 +3512,113 @@ export default function App() {
               </div>
             )}
 
+            {(isIndependentDriver || isEmpresaOwner) &&
+              (() => {
+                const activatedAtMs = isEmpresaOwner
+                  ? ownedCompany?.lastActivatedAtMs || myDriverLicense?.lastActivatedAtMs || 0
+                  : myDriverLicense?.lastActivatedAtMs || 0;
+                const recentlyActivated =
+                  activatedAtMs > 0 &&
+                  Date.now() - activatedAtMs < 72 * 3600000 &&
+                  driverLicenseStatus.active &&
+                  !driverLicenseStatus.inTrial;
+                const alertThreshold = platformSettings.alertDaysBefore ?? 3;
+                const expiringSoon =
+                  driverLicenseStatus.active &&
+                  driverLicenseStatus.daysRemaining <= alertThreshold;
+
+                return (
+                  <>
+                    {recentlyActivated && (
+                      <div className="no-print rounded-2xl border border-emerald-300 bg-emerald-50 px-4 py-2.5 text-xs text-emerald-950 flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <Sparkles className="h-4 w-4 text-emerald-600 shrink-0" />
+                          <span>
+                            <strong>¡Tu plan fue activado!</strong> Vigente hasta{' '}
+                            <strong>
+                              {driverLicenseStatus.effectiveEndsAtMs
+                                ? new Date(driverLicenseStatus.effectiveEndsAtMs).toLocaleDateString(
+                                    'es-PE',
+                                    {day: '2-digit', month: '2-digit', year: 'numeric'}
+                                  )
+                                : '—'}
+                            </strong>
+                            .
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (isEmpresaOwner) {
+                              setConfigInitialSection('paquetes');
+                              setActiveTab('config');
+                            } else {
+                              setActiveTab('plan');
+                            }
+                          }}
+                          className="rounded-lg bg-emerald-600 px-3 py-1 text-[11px] font-bold text-white hover:bg-emerald-700"
+                        >
+                          Ver mi plan
+                        </button>
+                      </div>
+                    )}
+                    {expiringSoon && (
+                      <div className="no-print rounded-2xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-xs text-amber-950 flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0" />
+                          <span>
+                            <strong>
+                              {driverLicenseStatus.inTrial
+                                ? `Tu prueba gratuita vence en ${driverLicenseStatus.daysRemaining} día(s)`
+                                : `Tu plan vence en ${driverLicenseStatus.daysRemaining} día(s)`}
+                              :
+                            </strong>{' '}
+                            renueva a tiempo para evitar bloqueos en el registro.
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (isEmpresaOwner) {
+                              setConfigInitialSection('paquetes');
+                              setActiveTab('config');
+                            } else {
+                              setActiveTab('plan');
+                            }
+                          }}
+                          className="rounded-lg bg-amber-600 px-3 py-1 text-[11px] font-bold text-white hover:bg-amber-700"
+                        >
+                          Renovar ahora
+                        </button>
+                      </div>
+                    )}
+                    {isEmpresaOwner && empresaQuotaStatus.exceedsPostTrialLimit && (
+                      <div className="no-print rounded-2xl border border-rose-300 bg-rose-50 px-4 py-2.5 text-xs text-rose-950 flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <AlertTriangle className="h-4 w-4 text-rose-600 shrink-0" />
+                          <span>
+                            <strong>Límite de buses superado tras la prueba:</strong> tienes{' '}
+                            {empresaQuotaStatus.activeBuses} buses registrados y tu plan actual
+                            cubre {empresaQuotaStatus.allowedBuses}. Tus datos están intactos, pero
+                            necesitas agregar unidades para registrar más.
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setConfigInitialSection('paquetes');
+                            setActiveTab('config');
+                          }}
+                          className="rounded-lg bg-rose-600 px-3 py-1 text-[11px] font-bold text-white hover:bg-rose-700"
+                        >
+                          Agregar unidades
+                        </button>
+                      </div>
+                    )}
+                  </>
+                );
+              })()}
+
             {isInAppBrowser && (
               <div className="no-print rounded-2xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-xs text-amber-950">
                 <strong>Abriste el link dentro de WhatsApp o Messenger:</strong> para que cargue rápido,
@@ -3423,10 +3661,7 @@ export default function App() {
                       onCreateTrip={handleCreateTrip}
                       onUpdateTripLabel={handleUpdateTripLabel}
                       onSelectBus={handleSelectBus}
-                      onOpenNewBus={() => {
-                        setEditingBus(null);
-                        setBusModalOpen(true);
-                      }}
+                      onOpenNewBus={handleRequestNewBus}
                       onOpenEditBus={(bus) => {
                         setEditingBus(bus);
                         setBusModalOpen(true);
@@ -3525,27 +3760,28 @@ export default function App() {
                     />
                   )}
 
-                  {activeTab === 'plan' && !isCreator && (
+                  {activeTab === 'plan' && isIndependentDriver && (
                     <DriverPlanTab
                       user={user}
                       license={myDriverLicense}
                       licenseStatus={driverLicenseStatus}
                       platformSettings={effectivePlatformSettings}
+                      pricingPackages={pricingPackages}
+                      myPayments={myPayments}
                       buses={visibleBuses}
                       activeBus={activeBus}
                       pendingSyncCount={pendingSyncCount}
                       isOnline={isOnline}
+                      isCompanyAssignedDriver={isCompanyAssignedDriver}
+                      accountType="conductor"
                       canCreateBus={canCreateBus}
                       isSingleBusScoped={isSingleBusScoped}
-                      billingSummary={isEmpresaOwner ? empresaBillingSummary : driverBillingSummary}
+                      billingSummary={driverBillingSummary}
                       syncing={manualTransferring}
                       refreshing={refreshingLicense}
                       requestingRenewal={requestingRenewal}
                       onSelectBus={handleSelectBus}
-                      onOpenNewBus={() => {
-                        setEditingBus(null);
-                        setBusModalOpen(true);
-                      }}
+                      onOpenNewBus={handleRequestNewBus}
                       onOpenEditBus={(bus) => {
                         setEditingBus(bus);
                         setBusModalOpen(true);
@@ -3553,6 +3789,7 @@ export default function App() {
                       onSyncNow={handleActivateOnlineTransfer}
                       onRefreshStatus={handleRefreshDriverLicense}
                       onRequestPlanRenewal={handleRequestPlanRenewal}
+                      onNotify={showToast}
                       onSignOut={handleGoogleSignOut}
                     />
                   )}
@@ -3570,6 +3807,8 @@ export default function App() {
                       signatures={visibleGaritaSignatures}
                       driverInvites={driverInvites}
                       accessGrants={accessGrants}
+                      myPayments={myPayments}
+                      quotaStatus={empresaQuotaStatus}
                       todayStr={todayStr}
                       isOnline={isOnline}
                       sharedAppUrl={sharedAppUrl}
@@ -3583,10 +3822,7 @@ export default function App() {
                       onUpdateBusLocal={async (bus) => {
                         await persistBusUpdate(bus, false);
                       }}
-                      onOpenNewBus={() => {
-                        setEditingBus(null);
-                        setBusModalOpen(true);
-                      }}
+                      onOpenNewBus={handleRequestNewBus}
                       onOpenEditBus={(bus) => {
                         setEditingBus(bus);
                         setBusModalOpen(true);
@@ -3602,6 +3838,9 @@ export default function App() {
                       platformSettings={effectivePlatformSettings}
                       driverLicenses={driverLicenses}
                       companies={companies}
+                      payments={allPayments}
+                      auditLogs={auditLogs}
+                      pricingPackages={pricingPackages}
                       buses={buses}
                       records={records}
                       garitaSignatures={allGaritaSignatures}
@@ -3625,7 +3864,7 @@ export default function App() {
                     />
                   )}
 
-                  {activeTab === 'config' && (
+                  {activeTab === 'config' && (isCreator || isEmpresaOwner) && (
                     <ConfigGuideTab
                       role={effectiveRole}
                       canSwitchRole={isCreator}
@@ -3658,10 +3897,7 @@ export default function App() {
                       buses={visibleBuses}
                       activeBus={activeBus}
                       onSelectBus={handleSelectBus}
-                      onOpenNewBus={() => {
-                        setEditingBus(null);
-                        setBusModalOpen(true);
-                      }}
+                      onOpenNewBus={handleRequestNewBus}
                       onOpenEditBus={(bus) => {
                         setEditingBus(bus);
                         setBusModalOpen(true);
@@ -3680,6 +3916,8 @@ export default function App() {
                       activeCompany={ownedCompany}
                       driverLicenses={isCreator ? driverLicenses : []}
                       myDriverLicense={myDriverLicense}
+                      myPayments={myPayments}
+                      quotaStatus={empresaQuotaStatus}
                       pricingPackages={pricingPackages}
                       initialSection={configInitialSection}
                       licenseStatus={isEmpresaOwner ? activeLicenseStatus : driverLicenseStatus}

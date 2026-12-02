@@ -7,6 +7,7 @@ import {
   doc,
   getDoc,
   getDocFromServer,
+  getDocs,
   getFirestore,
   initializeFirestore,
   onSnapshot,
@@ -24,6 +25,7 @@ import firebaseConfig from '../../firebase-applet-config.json';
 import type {
   AccessGrant,
   AccessRequest,
+  AuditLogEntry,
   BusUnit,
   CompanyLicense,
   DailyRecord,
@@ -34,6 +36,11 @@ import type {
   OwnerDesignation,
   PackageBillingSummary,
   PackageTarget,
+  PaymentApprover,
+  PaymentMethod,
+  PaymentRequest,
+  PaymentStatus,
+  PlanQuotaStatus,
   PlatformSettingsConfig,
   PricingPackage,
   ScanMode,
@@ -287,6 +294,9 @@ function mapDriverLicenseDoc(uid: string, d: Record<string, unknown>): DriverLic
     packageId: d.packageId ? String(d.packageId) : undefined,
     packageName: d.packageName ? String(d.packageName) : undefined,
     includedBuses: typeof d.includedBuses === 'number' ? Number(d.includedBuses) : undefined,
+    extraBusesPurchased:
+      typeof d.extraBusesPurchased === 'number' ? Number(d.extraBusesPurchased) : 0,
+    allowedUsers: typeof d.allowedUsers === 'number' ? Number(d.allowedUsers) : undefined,
     extraBusFeePen: typeof d.extraBusFeePen === 'number' ? Number(d.extraBusFeePen) : undefined,
     monthlyFeePen: typeof d.monthlyFeePen === 'number' ? Number(d.monthlyFeePen) : undefined,
     billingExternalId: d.billingExternalId ? String(d.billingExternalId) : undefined,
@@ -295,6 +305,8 @@ function mapDriverLicenseDoc(uid: string, d: Record<string, unknown>): DriverLic
     subscriptionEndsAtMs: tsToMs(d.subscriptionEndsAt),
     manualSuspended: Boolean(d.manualSuspended),
     suspensionReason: d.suspensionReason ? String(d.suspensionReason) : undefined,
+    lastActivatedAtMs: tsToMs(d.lastActivatedAt) || undefined,
+    lastActivatedPlanName: d.lastActivatedPlanName ? String(d.lastActivatedPlanName) : undefined,
     renewalRequestedAtMs: tsToMs(d.renewalRequestedAt) || undefined,
     renewalNote: d.renewalNote ? String(d.renewalNote) : undefined,
     createdAtMs: tsToMs(d.createdAt),
@@ -560,10 +572,20 @@ export async function grantDriverLicenseDays(
       subscriptionEndsAt: Timestamp.fromMillis(nextEndMs),
       manualSuspended: false,
       suspensionReason: '',
+      lastActivatedAt: serverTimestamp(),
+      lastActivatedPlanName: clampStr(license.packageName || 'Plan Conductor', 80),
       renewalRequestedAt: deleteField(),
       renewalNote: '',
       updatedAt: serverTimestamp(),
     });
+    if ((auth.currentUser?.email || '').toLowerCase() === OWNER_ADMIN_EMAIL) {
+      await logAuditAction({
+        quien: OWNER_ADMIN_EMAIL,
+        accion: 'EXTENDER_DIAS_CHOFER',
+        objetivo: license.email || safeUid,
+        detalle: `+${Math.max(1, Math.round(extraDays))} días otorgados manualmente.`,
+      }).catch(() => {});
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
@@ -584,6 +606,14 @@ export async function toggleDriverLicenseSuspension(
         : '',
       updatedAt: serverTimestamp(),
     });
+    if ((auth.currentUser?.email || '').toLowerCase() === OWNER_ADMIN_EMAIL) {
+      await logAuditAction({
+        quien: OWNER_ADMIN_EMAIL,
+        accion: suspend ? 'SUSPENDER_CHOFER' : 'REACTIVAR_CHOFER',
+        objetivo: license.email || safeUid,
+        detalle: suspend ? clampStr(reason || 'Suspensión manual', 200) : 'Cuenta reactivada',
+      }).catch(() => {});
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
@@ -632,7 +662,7 @@ export function computeAllowedEmailsForBus(
 
 export const DEFAULT_PLATFORM_SETTINGS: PlatformSettingsConfig = {
   trialDays: 7,
-  alertDaysBefore: 2,
+  alertDaysBefore: 3,
   publicAppUrl: '',
   providerName: 'Proveedor KRONOS',
   providerWhatsapp: '',
@@ -644,6 +674,7 @@ export const DEFAULT_PLATFORM_SETTINGS: PlatformSettingsConfig = {
   companyProFeePen: 50,
   companyProBusLimit: 5,
   autoBillOnBusAdd: true,
+  autoActivationEnabled: false,
   automationWebhookUrl: '',
 };
 
@@ -657,33 +688,33 @@ export const DEFAULT_PRICING_PACKAGES: PricingPackage[] = [
     extraBusFeePen: 0,
     billingDays: 30,
     active: true,
-    description: 'Acceso individual para 1 bus único sin visibilidad de otras unidades.',
+    description: '1 usuario (1 bus único) · Acceso individual sin visibilidad de otras unidades.',
     automationCode: 'KRONOS_DRIVER_1',
     sortOrder: 1,
   },
   {
     id: 'pkg_empresa_2',
-    name: 'Empresa Inicio (2 Buses)',
+    name: 'Plan Básico',
     target: 'empresa',
     pricePen: 30,
     includedBuses: 2,
     extraBusFeePen: 5,
     billingDays: 30,
     active: true,
-    description: 'Flota inicial de hasta 2 buses. Cada bus adicional suma S/ 5.00 al mes.',
+    description: '3 usuarios totales (1 dueño + 2 buses). Agrega buses extra por S/ 5.00 c/u al mes.',
     automationCode: 'KRONOS_EMP_2',
     sortOrder: 2,
   },
   {
     id: 'pkg_empresa_5',
-    name: 'Empresa Flota (5 Buses)',
+    name: 'Plan Flota',
     target: 'empresa',
     pricePen: 50,
     includedBuses: 5,
     extraBusFeePen: 5,
     billingDays: 30,
     active: true,
-    description: 'Flota empresarial de hasta 5 buses. Cada bus adicional suma S/ 5.00 al mes.',
+    description: '6 usuarios totales (1 dueño + 5 buses). Agrega buses extra por S/ 5.00 c/u al mes.',
     automationCode: 'KRONOS_EMP_5',
     sortOrder: 3,
   },
@@ -739,7 +770,12 @@ export function computePackageBillingSummary(params: {
         );
 
   const safeActive = Math.max(0, Math.round(activeBusesCount));
-  const extraBuses = target === 'conductor' ? 0 : Math.max(0, safeActive - includedBuses);
+  const purchasedExtra = Math.max(
+    0,
+    Math.round(company?.extraBusesPurchased ?? driverLicense?.extraBusesPurchased ?? 0)
+  );
+  const extraBuses =
+    target === 'conductor' ? 0 : Math.max(purchasedExtra, Math.max(0, safeActive - includedBuses));
   const extraTotalPen = roundCurrency(extraBuses * extraBusFeePen);
   const totalMonthlyPen = roundCurrency(basePricePen + extraTotalPen);
 
@@ -753,6 +789,139 @@ export function computePackageBillingSummary(params: {
     extraBusFeePen,
     extraTotalPen,
     totalMonthlyPen,
+  };
+}
+
+export function computePlanQuotaStatus(params: {
+  accountType: 'conductor' | 'empresa';
+  company?: CompanyLicense | null;
+  driverLicense?: DriverLicense | null;
+  packages?: PricingPackage[];
+  activeBusesCount: number;
+  activeUsersCount: number;
+  nowMs?: number;
+}): PlanQuotaStatus {
+  const {
+    accountType,
+    company,
+    driverLicense,
+    packages = [],
+    activeBusesCount,
+    activeUsersCount,
+    nowMs = Date.now(),
+  } = params;
+  const effectivePackages = packages.length > 0 ? packages : DEFAULT_PRICING_PACKAGES;
+
+  const compStatus = company ? computeCompanyLicenseStatus(company, nowMs) : null;
+  const drvStatus = driverLicense ? computeDriverLicenseStatus(driverLicense, nowMs) : null;
+
+  const licenseStatus: LicenseStatusInfo = (() => {
+    if (accountType === 'empresa' && compStatus) {
+      if (!drvStatus) return compStatus;
+      if (compStatus.status === 'SUSPENDED' || drvStatus.status === 'SUSPENDED') {
+        return compStatus.status === 'SUSPENDED' ? compStatus : drvStatus;
+      }
+      return compStatus.effectiveEndsAtMs >= drvStatus.effectiveEndsAtMs ? compStatus : drvStatus;
+    }
+    return (
+      drvStatus || {
+        active: true,
+        status: 'TRIAL',
+        daysRemaining: 7,
+        effectiveEndsAtMs: nowMs + 7 * DAY_MS,
+        inTrial: true,
+      }
+    );
+  })();
+
+  const hasPaidPackage = Boolean(
+    company?.packageId ||
+      driverLicense?.packageId ||
+      company?.lastActivatedAtMs ||
+      driverLicense?.lastActivatedAtMs ||
+      (company && (company.subscriptionEndsAtMs || 0) > (company.trialEndsAtMs || 0) + 60_000) ||
+      (driverLicense &&
+        (driverLicense.subscriptionEndsAtMs || 0) > (driverLicense.trialEndsAtMs || 0) + 60_000)
+  );
+
+  const inTrial = licenseStatus.inTrial && !hasPaidPackage;
+  const isSuspended = licenseStatus.status === 'SUSPENDED';
+  const isExpired = !licenseStatus.active && !isSuspended;
+
+  const explicitPkgId = company?.packageId || driverLicense?.packageId;
+  const matchedPkg =
+    (explicitPkgId ? effectivePackages.find((p) => p.id === explicitPkgId) : undefined) ||
+    effectivePackages.find((p) => p.target === accountType && p.active) ||
+    DEFAULT_PRICING_PACKAGES.find((p) => p.target === accountType)!;
+
+  let includedPlanBuses = 1;
+  let extraBuses = 0;
+  let allowedBuses = 1;
+  let allowedUsers = 1;
+  let packageName = matchedPkg.name;
+
+  if (inTrial) {
+    includedPlanBuses = accountType === 'empresa' ? 3 : 1;
+    extraBuses = 0;
+    allowedBuses = includedPlanBuses;
+    // Regla KRONOS: Prueba gratuita = máximo 3 buses + 1 cuenta del dueño = 4 usuarios
+    allowedUsers = accountType === 'empresa' ? 4 : 1;
+    packageName =
+      accountType === 'empresa'
+        ? 'Prueba Gratuita 7 días (hasta 3 buses)'
+        : 'Prueba Gratuita 7 días';
+  } else {
+    includedPlanBuses = Math.max(
+      1,
+      Math.round(
+        company?.includedBuses ??
+          driverLicense?.includedBuses ??
+          matchedPkg.includedBuses ??
+          (accountType === 'empresa' ? 2 : 1)
+      )
+    );
+    extraBuses =
+      accountType === 'conductor'
+        ? 0
+        : Math.max(
+            0,
+            Math.round(company?.extraBusesPurchased ?? driverLicense?.extraBusesPurchased ?? 0)
+          );
+    allowedBuses = accountType === 'conductor' ? 1 : includedPlanBuses + extraBuses;
+    // Fórmula oficial: usuarios totales = buses del plan + 1 (dueño)
+    allowedUsers = accountType === 'conductor' ? 1 : allowedBuses + 1;
+    packageName = company?.packageName || driverLicense?.packageName || matchedPkg.name;
+  }
+
+  const safeActiveBuses = Math.max(0, Math.round(activeBusesCount));
+  const safeActiveUsers = Math.max(accountType === 'empresa' ? 1 : 0, Math.round(activeUsersCount));
+  const exceedsPostTrialLimit =
+    accountType === 'empresa' &&
+    !inTrial &&
+    (safeActiveBuses > allowedBuses || safeActiveUsers > allowedUsers);
+
+  const canAddBus = licenseStatus.active && safeActiveBuses < allowedBuses;
+  const canAddUser = licenseStatus.active && safeActiveUsers < allowedUsers;
+
+  return {
+    accountType,
+    inTrial,
+    isExpired,
+    isSuspended,
+    active: licenseStatus.active,
+    daysRemaining: licenseStatus.daysRemaining,
+    effectiveEndsAtMs: licenseStatus.effectiveEndsAtMs,
+    includedPlanBuses,
+    extraBuses,
+    allowedBuses,
+    allowedUsers,
+    activeBuses: safeActiveBuses,
+    activeUsers: safeActiveUsers,
+    canAddBus,
+    canAddUser,
+    exceedsPostTrialLimit,
+    packageId: explicitPkgId || matchedPkg.id,
+    packageName,
   };
 }
 
@@ -772,7 +941,7 @@ export function subscribePlatformSettings(
       const rawPhone = String(d.providerWhatsapp || d.yapePhone || '');
       onUpdate({
         trialDays: Number(d.trialDays || 7),
-        alertDaysBefore: Math.max(1, Math.min(29, Number(d.alertDaysBefore || 2))),
+        alertDaysBefore: Math.max(1, Math.min(29, Number(d.alertDaysBefore || 3))),
         publicAppUrl: String(d.publicAppUrl || ''),
         providerName: String(d.providerName || d.recipientName || 'Proveedor KRONOS'),
         providerWhatsapp: rawPhone,
@@ -789,6 +958,7 @@ export function subscribePlatformSettings(
         companyProBusLimit:
           typeof d.companyProBusLimit === 'number' ? Number(d.companyProBusLimit) : 5,
         autoBillOnBusAdd: d.autoBillOnBusAdd === undefined ? true : Boolean(d.autoBillOnBusAdd),
+        autoActivationEnabled: Boolean(d.autoActivationEnabled),
         automationWebhookUrl: String(d.automationWebhookUrl || ''),
         updatedByEmail: String(d.updatedByEmail || ''),
         updatedAtMs: tsToMs(d.updatedAt),
@@ -827,7 +997,7 @@ export async function savePlatformSettings(
       Math.min(10000, roundCurrency(Number(config.companyProFeePen ?? 50)))
     ),
     trialDays: Math.max(1, Math.min(365, Math.round(Number(config.trialDays) || 7))),
-    alertDaysBefore: Math.max(1, Math.min(29, Math.round(Number(config.alertDaysBefore) || 2))),
+    alertDaysBefore: Math.max(1, Math.min(29, Math.round(Number(config.alertDaysBefore) || 3))),
     publicAppUrl: clampStr(config.publicAppUrl || '', 240),
     yapeQrDataUrl: '',
     plinQrDataUrl: '',
@@ -860,6 +1030,7 @@ export async function savePlatformSettings(
       Math.min(500, Math.round(Number(config.companyProBusLimit ?? 5)))
     ),
     autoBillOnBusAdd: config.autoBillOnBusAdd === undefined ? true : Boolean(config.autoBillOnBusAdd),
+    autoActivationEnabled: Boolean(config.autoActivationEnabled),
     automationWebhookUrl: clampStr(config.automationWebhookUrl || '', 240),
     updatedByEmail: clampStr(creatorEmail.toLowerCase(), 120, OWNER_ADMIN_EMAIL),
     updatedAt: serverTimestamp(),
@@ -870,6 +1041,24 @@ export async function savePlatformSettings(
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
+}
+
+// CONEXIÓN BOT FUTURO: Interruptor maestro del Super Admin para habilitar/deshabilitar activación automática
+export async function setAutoActivationEnabled(
+  creatorEmail: string,
+  enabled: boolean,
+  currentSettings: PlatformSettingsConfig
+): Promise<void> {
+  await savePlatformSettings(creatorEmail, {
+    ...currentSettings,
+    autoActivationEnabled: enabled,
+  });
+  await logAuditAction({
+    quien: creatorEmail,
+    accion: 'SWITCH_ACTIVACION_AUTOMATICA',
+    objetivo: 'platform_settings/yape_plin',
+    detalle: `Activación automática cambiada a ${enabled ? 'ON' : 'OFF'} (listo para bot futuro).`,
+  }).catch(() => {});
 }
 
 export function subscribePricingPackages(
@@ -1008,14 +1197,25 @@ export async function assignPackageToCompany(
   const safeId = sanitizeId(companyId);
   const path = `companies/${safeId}`;
   try {
+    const includedBuses = Math.max(1, Math.min(500, Math.round(pkg.includedBuses || 1)));
     await updateDoc(doc(db, 'companies', safeId), {
       packageId: sanitizeId(pkg.id),
       packageName: clampStr(pkg.name, 80, 'Plan Empresa'),
-      includedBuses: Math.max(1, Math.min(500, Math.round(pkg.includedBuses || 1))),
+      includedBuses,
+      extraBusesPurchased: 0,
+      allowedUsers: includedBuses + 1,
       extraBusFeePen: Math.max(0, Math.min(5000, roundCurrency(pkg.extraBusFeePen || 0))),
       monthlyFeePen: Math.max(0, Math.min(10000, roundCurrency(pkg.pricePen || 0))),
       updatedAt: serverTimestamp(),
     });
+    if ((auth.currentUser?.email || '').toLowerCase() === OWNER_ADMIN_EMAIL) {
+      await logAuditAction({
+        quien: OWNER_ADMIN_EMAIL,
+        accion: 'ASIGNAR_PAQUETE_EMPRESA',
+        objetivo: safeId,
+        detalle: `Plan ${pkg.name} (${includedBuses} buses / ${includedBuses + 1} usuarios)`,
+      }).catch(() => {});
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
@@ -1031,11 +1231,21 @@ export async function assignPackageToDriver(
     await updateDoc(doc(db, 'driver_licenses', safeUid), {
       packageId: sanitizeId(pkg.id),
       packageName: clampStr(pkg.name, 80, 'Plan Conductor'),
-      includedBuses: Math.max(1, Math.min(500, Math.round(pkg.includedBuses || 1))),
-      extraBusFeePen: Math.max(0, Math.min(5000, roundCurrency(pkg.extraBusFeePen || 0))),
+      includedBuses: 1,
+      extraBusesPurchased: 0,
+      allowedUsers: 1,
+      extraBusFeePen: 0,
       monthlyFeePen: Math.max(0, Math.min(10000, roundCurrency(pkg.pricePen || 0))),
       updatedAt: serverTimestamp(),
     });
+    if ((auth.currentUser?.email || '').toLowerCase() === OWNER_ADMIN_EMAIL) {
+      await logAuditAction({
+        quien: OWNER_ADMIN_EMAIL,
+        accion: 'ASIGNAR_PAQUETE_CHOFER',
+        objetivo: safeUid,
+        detalle: `Plan ${pkg.name} (S/ ${pkg.pricePen.toFixed(2)})`,
+      }).catch(() => {});
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
@@ -1095,6 +1305,9 @@ function mapCompanyDoc(id: string, d: Record<string, unknown>): CompanyLicense {
     packageId: d.packageId ? String(d.packageId) : undefined,
     packageName: d.packageName ? String(d.packageName) : undefined,
     includedBuses: typeof d.includedBuses === 'number' ? Number(d.includedBuses) : undefined,
+    extraBusesPurchased:
+      typeof d.extraBusesPurchased === 'number' ? Number(d.extraBusesPurchased) : 0,
+    allowedUsers: typeof d.allowedUsers === 'number' ? Number(d.allowedUsers) : undefined,
     extraBusFeePen: typeof d.extraBusFeePen === 'number' ? Number(d.extraBusFeePen) : undefined,
     billingExternalId: d.billingExternalId ? String(d.billingExternalId) : undefined,
     trialStartedAtMs: tsToMs(d.trialStartedAt),
@@ -1102,6 +1315,8 @@ function mapCompanyDoc(id: string, d: Record<string, unknown>): CompanyLicense {
     subscriptionEndsAtMs: tsToMs(d.subscriptionEndsAt),
     manualSuspended: Boolean(d.manualSuspended),
     suspensionReason: String(d.suspensionReason || ''),
+    lastActivatedAtMs: tsToMs(d.lastActivatedAt) || undefined,
+    lastActivatedPlanName: d.lastActivatedPlanName ? String(d.lastActivatedPlanName) : undefined,
     memberEmails: Array.isArray(d.memberEmails) ? d.memberEmails.map((e) => String(e).toLowerCase()) : [],
     createdByEmail: String(d.createdByEmail || '').toLowerCase(),
   };
@@ -1438,6 +1653,14 @@ export async function toggleCompanySuspension(
         : '',
       updatedAt: serverTimestamp(),
     });
+    if ((auth.currentUser?.email || '').toLowerCase() === OWNER_ADMIN_EMAIL) {
+      await logAuditAction({
+        quien: OWNER_ADMIN_EMAIL,
+        accion: suspend ? 'SUSPENDER_EMPRESA' : 'REACTIVAR_EMPRESA',
+        objetivo: company.companyName || safeId,
+        detalle: suspend ? clampStr(reason || 'Suspensión manual', 200) : 'Empresa reactivada',
+      }).catch(() => {});
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
@@ -1456,8 +1679,18 @@ export async function extendCompanyDays(
       subscriptionEndsAt: Timestamp.fromMillis(nextEndMs),
       manualSuspended: false,
       suspensionReason: '',
+      lastActivatedAt: serverTimestamp(),
+      lastActivatedPlanName: clampStr(company.packageName || 'Plan Empresa', 80),
       updatedAt: serverTimestamp(),
     });
+    if ((auth.currentUser?.email || '').toLowerCase() === OWNER_ADMIN_EMAIL) {
+      await logAuditAction({
+        quien: OWNER_ADMIN_EMAIL,
+        accion: 'EXTENDER_DIAS_EMPRESA',
+        objetivo: company.companyName || safeId,
+        detalle: `+${Math.max(1, Math.round(extraDays))} días otorgados manualmente.`,
+      }).catch(() => {});
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
@@ -2750,6 +2983,8 @@ export function subscribeDailyRecords(
           syncedToSheets: Boolean(data.syncedToSheets),
           syncedToCloud: true,
           tokenSpent: Boolean(data.tokenSpent),
+          pendingLookup: String(data.fullName || '').startsWith('PENDIENTE DE DATOS'),
+          updatedAtMs: tsToMs(data.updatedAt) || tsToMs(data.createdAt) || undefined,
         };
       });
       list.sort((a, b) => `${b.date} ${b.time}`.localeCompare(`${a.date} ${a.time}`));
@@ -2928,4 +3163,534 @@ export function subscribeGaritaSignatures(
       else handleFirestoreError(error, OperationType.LIST, path);
     }
   );
+}
+
+// =========================================================================
+// PAGOS REPORTADOS Y ACTIVACIÓN CENTRALIZADA (MANUAL + CONEXIÓN BOT FUTURO)
+// =========================================================================
+
+function mapPaymentDoc(id: string, d: Record<string, unknown>): PaymentRequest {
+  const rawEstado = String(d.estado || 'pendiente').toLowerCase();
+  const estado: PaymentStatus =
+    rawEstado === 'aprobado' || rawEstado === 'rechazado' ? rawEstado : 'pendiente';
+  const rawMetodo = String(d.metodo_pago || 'Yape');
+  const metodo_pago: PaymentMethod =
+    rawMetodo === 'Plin' || rawMetodo === 'Transferencia' ? rawMetodo : 'Yape';
+  const rawAprobadoPor = d.aprobado_por === 'bot' ? 'bot' : d.aprobado_por === 'manual' ? 'manual' : undefined;
+
+  return {
+    id: String(d.id || id),
+    usuario_id: String(d.usuario_id || ''),
+    usuario_nombre: String(d.usuario_nombre || 'Usuario'),
+    usuario_email: String(d.usuario_email || '').toLowerCase(),
+    empresa_id: d.empresa_id ? String(d.empresa_id) : undefined,
+    tipo: d.tipo === 'empresa' ? 'empresa' : 'chofer',
+    plan_solicitado_id: String(d.plan_solicitado_id || ''),
+    plan_solicitado_nombre: String(d.plan_solicitado_nombre || 'Plan KRONOS'),
+    buses_plan: Math.max(1, Math.round(Number(d.buses_plan || 1))),
+    buses_adicionales: Math.max(0, Math.round(Number(d.buses_adicionales || 0))),
+    monto: roundCurrency(Number(d.monto || 0)),
+    metodo_pago,
+    codigo_operacion: String(d.codigo_operacion || '').toUpperCase(),
+    comprobante: d.comprobante ? String(d.comprobante) : undefined,
+    fecha_reporte_ms: tsToMs(d.fecha_reporte) || tsToMs(d.createdAt),
+    estado,
+    motivo_rechazo: d.motivo_rechazo ? String(d.motivo_rechazo) : undefined,
+    fecha_aprobacion_ms: tsToMs(d.fecha_aprobacion) || undefined,
+    aprobado_por: rawAprobadoPor,
+    createdAtMs: tsToMs(d.createdAt),
+    updatedAtMs: tsToMs(d.updatedAt),
+  };
+}
+
+export async function logAuditAction(params: {
+  quien: string;
+  accion: string;
+  objetivo: string;
+  detalle: string;
+}): Promise<void> {
+  const auditId = sanitizeId(`aud_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`);
+  const path = `auditoria/${auditId}`;
+  try {
+    await setDoc(doc(db, 'auditoria', auditId), {
+      id: auditId,
+      quien: clampStr(params.quien.toLowerCase(), 120, OWNER_ADMIN_EMAIL),
+      accion: clampStr(params.accion, 80, 'ACCION'),
+      objetivo: clampStr(params.objetivo, 160, 'sistema'),
+      detalle: clampStr(params.detalle, 400),
+      fecha: serverTimestamp(),
+      createdAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export function subscribeAuditLogs(
+  onUpdate: (logs: AuditLogEntry[]) => void,
+  onError?: (err: Error) => void
+): () => void {
+  const path = 'auditoria';
+  return onSnapshot(
+    collection(db, path),
+    (snapshot) => {
+      const list: AuditLogEntry[] = snapshot.docs.map((docSnap) => {
+        const d = docSnap.data() as Record<string, unknown>;
+        return {
+          id: String(d.id || docSnap.id),
+          quien: String(d.quien || OWNER_ADMIN_EMAIL),
+          accion: String(d.accion || ''),
+          objetivo: String(d.objetivo || ''),
+          detalle: String(d.detalle || ''),
+          fechaMs: tsToMs(d.fecha) || tsToMs(d.createdAt),
+        };
+      });
+      list.sort((a, b) => (b.fechaMs || 0) - (a.fechaMs || 0));
+      onUpdate(list.slice(0, 150));
+    },
+    (error) => {
+      const code = (error as {code?: string})?.code;
+      if (code === 'permission-denied') {
+        onUpdate([]);
+        return;
+      }
+      if (onError) onError(error);
+      else handleFirestoreError(error, OperationType.LIST, path);
+    }
+  );
+}
+
+export function subscribeAllPayments(
+  onUpdate: (payments: PaymentRequest[]) => void,
+  onError?: (err: Error) => void
+): () => void {
+  const path = 'pagos';
+  return onSnapshot(
+    collection(db, path),
+    (snapshot) => {
+      const list = snapshot.docs.map((docSnap) =>
+        mapPaymentDoc(docSnap.id, docSnap.data() as Record<string, unknown>)
+      );
+      list.sort((a, b) => (b.fecha_reporte_ms || 0) - (a.fecha_reporte_ms || 0));
+      onUpdate(list);
+    },
+    (error) => {
+      const code = (error as {code?: string})?.code;
+      if (code === 'permission-denied') {
+        onUpdate([]);
+        return;
+      }
+      if (onError) onError(error);
+      else handleFirestoreError(error, OperationType.LIST, path);
+    }
+  );
+}
+
+export function subscribeMyPayments(
+  uid: string,
+  onUpdate: (payments: PaymentRequest[]) => void,
+  onError?: (err: Error) => void
+): () => void {
+  const safeUid = sanitizeId(uid);
+  const path = 'pagos';
+  const q = query(collection(db, path), where('usuario_id', '==', safeUid));
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const list = snapshot.docs.map((docSnap) =>
+        mapPaymentDoc(docSnap.id, docSnap.data() as Record<string, unknown>)
+      );
+      list.sort((a, b) => (b.fecha_reporte_ms || 0) - (a.fecha_reporte_ms || 0));
+      onUpdate(list);
+    },
+    (error) => {
+      const code = (error as {code?: string})?.code;
+      if (code === 'permission-denied') {
+        onUpdate([]);
+        return;
+      }
+      if (onError) onError(error);
+      else handleFirestoreError(error, OperationType.LIST, path);
+    }
+  );
+}
+
+export async function createPaymentReport(params: {
+  user: User;
+  usuarioNombre: string;
+  empresaId?: string;
+  tipo: 'chofer' | 'empresa';
+  plan: PricingPackage;
+  busesAdicionales: number;
+  monto: number;
+  metodoPago: PaymentMethod;
+  codigoOperacion: string;
+  comprobante?: string;
+}): Promise<PaymentRequest> {
+  const email = (params.user.email || '').trim().toLowerCase();
+  if (!email || !params.user.uid) {
+    throw new Error('Debes iniciar sesión para reportar un pago.');
+  }
+  const cleanCode = params.codigoOperacion.trim().toUpperCase().replace(/\s+/g, '');
+  if (cleanCode.length < 2) {
+    throw new Error('Ingresa el código de operación o número de constancia.');
+  }
+
+  const safeUid = sanitizeId(params.user.uid);
+  // Verificar duplicado en los reportes del usuario (pendiente o aprobado)
+  try {
+    const existingSnap = await getDocs(
+      query(collection(db, 'pagos'), where('usuario_id', '==', safeUid))
+    );
+    const duplicate = existingSnap.docs
+      .map((d) => mapPaymentDoc(d.id, d.data() as Record<string, unknown>))
+      .find((p) => p.codigo_operacion === cleanCode && p.estado !== 'rechazado');
+    if (duplicate) {
+      throw new Error(
+        `El código de operación ${cleanCode} ya fue reportado (${duplicate.estado.toUpperCase()}).`
+      );
+    }
+  } catch (err) {
+    if (err instanceof Error && err.message.includes('ya fue reportado')) {
+      throw err;
+    }
+  }
+
+  const pagoId = sanitizeId(`pago_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`);
+  const path = `pagos/${pagoId}`;
+  const cleanExtra = params.tipo === 'chofer' ? 0 : Math.max(0, Math.round(params.busesAdicionales || 0));
+  const cleanBusesPlan = Math.max(1, Math.round(params.plan.includedBuses || 1));
+  const cleanMonto = Math.max(0, roundCurrency(params.monto));
+
+  const payload: Record<string, unknown> = {
+    id: pagoId,
+    usuario_id: safeUid,
+    usuario_nombre: clampStr(params.usuarioNombre || params.user.displayName || email, 100, email),
+    usuario_email: clampStr(email, 120),
+    tipo: params.tipo,
+    plan_solicitado_id: sanitizeId(params.plan.id),
+    plan_solicitado_nombre: clampStr(params.plan.name, 80, 'Plan KRONOS'),
+    buses_plan: cleanBusesPlan,
+    buses_adicionales: cleanExtra,
+    monto: cleanMonto,
+    metodo_pago: params.metodoPago,
+    codigo_operacion: clampStr(cleanCode, 80),
+    fecha_reporte: serverTimestamp(),
+    estado: 'pendiente',
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+  if (params.empresaId) payload.empresa_id = clampStr(params.empresaId, 128);
+  if (params.comprobante && params.comprobante.trim()) {
+    payload.comprobante = params.comprobante.trim().slice(0, 340000);
+  }
+
+  try {
+    await setDoc(doc(db, 'pagos', pagoId), payload);
+    // Marcar alerta visual compatible con indicador previo
+    await updateDoc(doc(db, 'driver_licenses', safeUid), {
+      renewalRequestedAt: serverTimestamp(),
+      renewalNote: clampStr(
+        `Pago reportado (${params.metodoPago} · Op: ${cleanCode} · S/ ${cleanMonto.toFixed(2)})`,
+        200
+      ),
+      updatedAt: serverTimestamp(),
+    }).catch(() => {});
+
+    return {
+      id: pagoId,
+      usuario_id: safeUid,
+      usuario_nombre: String(payload.usuario_nombre),
+      usuario_email: email,
+      empresa_id: params.empresaId,
+      tipo: params.tipo,
+      plan_solicitado_id: String(payload.plan_solicitado_id),
+      plan_solicitado_nombre: String(payload.plan_solicitado_nombre),
+      buses_plan: cleanBusesPlan,
+      buses_adicionales: cleanExtra,
+      monto: cleanMonto,
+      metodo_pago: params.metodoPago,
+      codigo_operacion: cleanCode,
+      comprobante: params.comprobante,
+      fecha_reporte_ms: Date.now(),
+      estado: 'pendiente',
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+/**
+ * CONEXIÓN BOT FUTURO:
+ * Función centralizada y reutilizable para activar planes y extender suscripciones.
+ * - Llamada por el botón manual "Aprobar y activar plan" del Desarrollador (`aprobadoPor = 'manual'`).
+ * - Lista para ser invocada por el futuro Bot Yape/Plin (`aprobadoPor = 'bot'`).
+ */
+export async function activarPlan(
+  pagoId: string,
+  aprobadoPor: PaymentApprover,
+  actorEmail = OWNER_ADMIN_EMAIL
+): Promise<{
+  pago: PaymentRequest;
+  newEndsAtMs: number;
+  allowedBuses: number;
+  allowedUsers: number;
+}> {
+  const safePagoId = sanitizeId(pagoId);
+  const pagoRef = doc(db, 'pagos', safePagoId);
+  let pagoSnap;
+  try {
+    pagoSnap = await getDoc(pagoRef);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, `pagos/${safePagoId}`);
+  }
+
+  if (!pagoSnap.exists()) {
+    throw new Error('El reporte de pago no existe o fue eliminado.');
+  }
+
+  const pago = mapPaymentDoc(pagoSnap.id, pagoSnap.data() as Record<string, unknown>);
+  if (pago.estado === 'aprobado') {
+    throw new Error('Este pago ya fue aprobado y activado previamente.');
+  }
+
+  // Verificar que el código de operación no haya sido aprobado en otro pago
+  const cleanCode = pago.codigo_operacion.trim().toUpperCase();
+  const sameCodeSnap = await getDocs(
+    query(collection(db, 'pagos'), where('codigo_operacion', '==', cleanCode))
+  );
+  const alreadyApproved = sameCodeSnap.docs
+    .map((d) => mapPaymentDoc(d.id, d.data() as Record<string, unknown>))
+    .find((other) => other.id !== pago.id && other.estado === 'aprobado');
+  if (alreadyApproved) {
+    throw new Error(
+      `Código duplicado: la operación ${cleanCode} ya fue aprobada para ${alreadyApproved.usuario_email}.`
+    );
+  }
+
+  // Resolver días de facturación y tarifa extra del paquete
+  let matchedPkg = DEFAULT_PRICING_PACKAGES.find((p) => p.id === pago.plan_solicitado_id);
+  try {
+    const pkgSnap = await getDoc(doc(db, 'pricing_packages', sanitizeId(pago.plan_solicitado_id)));
+    if (pkgSnap.exists()) {
+      const pd = pkgSnap.data() as Record<string, unknown>;
+      matchedPkg = {
+        id: pkgSnap.id,
+        name: String(pd.name || pago.plan_solicitado_nombre),
+        target: pd.target === 'conductor' ? 'conductor' : 'empresa',
+        pricePen: Number(pd.pricePen ?? pago.monto),
+        includedBuses: Math.max(1, Math.round(Number(pd.includedBuses ?? pago.buses_plan))),
+        extraBusFeePen: Number(pd.extraBusFeePen ?? 5),
+        billingDays: Math.max(1, Math.round(Number(pd.billingDays ?? 30))),
+        active: true,
+      };
+    }
+  } catch {
+    // usar fallback
+  }
+
+  const billingDays = Math.max(1, Math.round(matchedPkg?.billingDays || 30));
+  const includedBuses = pago.tipo === 'chofer' ? 1 : Math.max(1, pago.buses_plan);
+  const extraBusesPurchased = pago.tipo === 'chofer' ? 0 : Math.max(0, pago.buses_adicionales);
+  const allowedBuses = pago.tipo === 'chofer' ? 1 : includedBuses + extraBusesPurchased;
+  // Fórmula oficial: usuarios totales = buses del plan + 1 (dueño)
+  const allowedUsers = pago.tipo === 'chofer' ? 1 : allowedBuses + 1;
+  const extraBusFeePen = pago.tipo === 'chofer' ? 0 : roundCurrency(matchedPkg?.extraBusFeePen ?? 5);
+
+  const nowMs = Date.now();
+  let currentEndMs = nowMs;
+
+  const targetUid = sanitizeId(pago.usuario_id);
+  const driverRef = doc(db, 'driver_licenses', targetUid);
+  const driverSnap = await getDoc(driverRef).catch(() => null);
+  const companyRef = pago.empresa_id ? doc(db, 'companies', sanitizeId(pago.empresa_id)) : null;
+  const companySnap = companyRef ? await getDoc(companyRef).catch(() => null) : null;
+
+  if (companySnap && companySnap.exists()) {
+    const cd = companySnap.data() as Record<string, unknown>;
+    currentEndMs = Math.max(
+      currentEndMs,
+      tsToMs(cd.subscriptionEndsAt),
+      tsToMs(cd.trialEndsAt)
+    );
+  }
+  if (driverSnap && driverSnap.exists()) {
+    const dd = driverSnap.data() as Record<string, unknown>;
+    currentEndMs = Math.max(
+      currentEndMs,
+      tsToMs(dd.subscriptionEndsAt),
+      tsToMs(dd.trialEndsAt)
+    );
+  }
+
+  const newEndsAtMs = currentEndMs + billingDays * DAY_MS;
+  const batch = writeBatch(db);
+
+  batch.update(pagoRef, {
+    estado: 'aprobado',
+    aprobado_por: aprobadoPor,
+    fecha_aprobacion: serverTimestamp(),
+    motivo_rechazo: '',
+    updatedAt: serverTimestamp(),
+  });
+
+  const planActivationFields = {
+    packageId: sanitizeId(pago.plan_solicitado_id),
+    packageName: clampStr(pago.plan_solicitado_nombre, 80, 'Plan KRONOS'),
+    includedBuses,
+    extraBusesPurchased,
+    allowedUsers,
+    extraBusFeePen,
+    monthlyFeePen: roundCurrency(pago.monto),
+    subscriptionEndsAt: Timestamp.fromMillis(newEndsAtMs),
+    manualSuspended: false,
+    suspensionReason: '',
+    lastActivatedAt: serverTimestamp(),
+    lastActivatedPlanName: clampStr(pago.plan_solicitado_nombre, 80, 'Plan KRONOS'),
+    updatedAt: serverTimestamp(),
+  };
+
+  if (companyRef && companySnap && companySnap.exists()) {
+    batch.update(companyRef, {
+      ...planActivationFields,
+      lastPaymentClaimId: safePagoId,
+      lastPaymentAmount: roundCurrency(pago.monto),
+      lastPaymentAt: serverTimestamp(),
+    });
+  }
+
+  if (driverSnap && driverSnap.exists()) {
+    batch.update(driverRef, {
+      ...planActivationFields,
+      renewalRequestedAt: deleteField(),
+      renewalNote: '',
+    });
+  }
+
+  try {
+    await batch.commit();
+    await logAuditAction({
+      quien: aprobadoPor === 'bot' ? 'bot_yape_plin' : actorEmail,
+      accion: `APROBAR_PAGO_${aprobadoPor.toUpperCase()}`,
+      objetivo: `${pago.usuario_email} (${pago.plan_solicitado_nombre})`,
+      detalle: `Pago ${pago.metodo_pago} Op:${cleanCode} S/${pago.monto.toFixed(2)} aprobado. +${billingDays}d, ${allowedBuses} bus(es), ${allowedUsers} usuario(s).`,
+    }).catch(() => {});
+
+    return {
+      pago: {
+        ...pago,
+        estado: 'aprobado',
+        aprobado_por: aprobadoPor,
+        fecha_aprobacion_ms: nowMs,
+      },
+      newEndsAtMs,
+      allowedBuses,
+      allowedUsers,
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `pagos/${safePagoId}`);
+  }
+}
+
+export async function rejectPaymentRequest(
+  pagoId: string,
+  motivoRechazo: string,
+  actorEmail = OWNER_ADMIN_EMAIL
+): Promise<void> {
+  const safePagoId = sanitizeId(pagoId);
+  const cleanReason = clampStr(motivoRechazo, 240);
+  if (cleanReason.length < 3) {
+    throw new Error('Debes indicar el motivo del rechazo para el usuario.');
+  }
+  const pagoRef = doc(db, 'pagos', safePagoId);
+  try {
+    const snap = await getDoc(pagoRef);
+    if (!snap.exists()) {
+      throw new Error('El pago no existe.');
+    }
+    const pago = mapPaymentDoc(snap.id, snap.data() as Record<string, unknown>);
+    await updateDoc(pagoRef, {
+      estado: 'rechazado',
+      motivo_rechazo: cleanReason,
+      updatedAt: serverTimestamp(),
+    });
+    await logAuditAction({
+      quien: actorEmail,
+      accion: 'RECHAZAR_PAGO',
+      objetivo: `${pago.usuario_email} (${pago.codigo_operacion})`,
+      detalle: `Motivo: ${cleanReason}`,
+    }).catch(() => {});
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `pagos/${safePagoId}`);
+  }
+}
+
+export async function adjustCompanyUnitsAndRenewal(params: {
+  company: CompanyLicense;
+  creatorEmail: string;
+  extraDays?: number;
+  deltaExtraBuses?: number;
+  newPackage?: PricingPackage;
+  reasonDetail?: string;
+}): Promise<void> {
+  const safeId = sanitizeId(params.company.id);
+  const path = `companies/${safeId}`;
+  const nowMs = Date.now();
+  const baseMs = Math.max(
+    nowMs,
+    params.company.subscriptionEndsAtMs || 0,
+    params.company.trialEndsAtMs || 0
+  );
+  const nextDays = Math.max(0, Math.round(params.extraDays || 0));
+  const nextEndMs = nextDays > 0 ? baseMs + nextDays * DAY_MS : baseMs;
+
+  const includedBuses = params.newPackage
+    ? Math.max(1, params.newPackage.includedBuses)
+    : Math.max(1, params.company.includedBuses ?? 2);
+  const currentExtra = Math.max(0, params.company.extraBusesPurchased ?? 0);
+  const nextExtra = Math.max(0, currentExtra + Math.round(params.deltaExtraBuses || 0));
+  const allowedBuses = includedBuses + nextExtra;
+  const allowedUsers = allowedBuses + 1;
+  const extraFee = params.newPackage
+    ? params.newPackage.extraBusFeePen
+    : params.company.extraBusFeePen ?? 5;
+  const baseFee = params.newPackage ? params.newPackage.pricePen : params.company.monthlyFeePen ?? 30;
+  const monthlyFeePen = roundCurrency(baseFee + nextExtra * extraFee);
+
+  const updates: Record<string, unknown> = {
+    includedBuses,
+    extraBusesPurchased: nextExtra,
+    allowedUsers,
+    extraBusFeePen: extraFee,
+    monthlyFeePen,
+    manualSuspended: false,
+    suspensionReason: '',
+    updatedAt: serverTimestamp(),
+  };
+  if (params.newPackage) {
+    updates.packageId = sanitizeId(params.newPackage.id);
+    updates.packageName = clampStr(params.newPackage.name, 80);
+  }
+  if (nextDays > 0) {
+    updates.subscriptionEndsAt = Timestamp.fromMillis(nextEndMs);
+    updates.lastActivatedAt = serverTimestamp();
+    updates.lastActivatedPlanName = clampStr(
+      params.newPackage?.name || params.company.packageName || 'Plan Empresa',
+      80
+    );
+  }
+
+  try {
+    await updateDoc(doc(db, 'companies', safeId), updates);
+    await logAuditAction({
+      quien: params.creatorEmail,
+      accion: nextDays > 0 ? 'RENOVAR_AJUSTAR_EMPRESA' : 'AJUSTAR_UNIDADES_EMPRESA',
+      objetivo: params.company.companyName || safeId,
+      detalle:
+        params.reasonDetail ||
+        `Buses: ${allowedBuses} (${allowedUsers} usuarios) · +${nextDays}d · S/${monthlyFeePen.toFixed(2)}/mes`,
+    }).catch(() => {});
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
 }

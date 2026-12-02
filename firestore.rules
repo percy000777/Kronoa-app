@@ -131,6 +131,7 @@ service cloud.firestore {
           'companyProFeePen',
           'companyProBusLimit',
           'autoBillOnBusAdd',
+          'autoActivationEnabled',
           'automationWebhookUrl',
           'updatedByEmail',
           'updatedAt'
@@ -155,6 +156,7 @@ service cloud.firestore {
         optNum(data, 'companyProFeePen') &&
         optNum(data, 'companyProBusLimit') &&
         optBool(data, 'autoBillOnBusAdd') &&
+        optBool(data, 'autoActivationEnabled') &&
         optStr(data, 'automationWebhookUrl', 240) &&
         data.updatedByEmail is string && data.updatedByEmail.size() >= 5 && data.updatedByEmail.size() <= 120 &&
         data.updatedAt is timestamp;
@@ -228,6 +230,8 @@ service cloud.firestore {
           'packageId',
           'packageName',
           'includedBuses',
+          'extraBusesPurchased',
+          'allowedUsers',
           'extraBusFeePen',
           'monthlyFeePen',
           'billingExternalId',
@@ -236,6 +240,8 @@ service cloud.firestore {
           'subscriptionEndsAt',
           'manualSuspended',
           'suspensionReason',
+          'lastActivatedAt',
+          'lastActivatedPlanName',
           'renewalRequestedAt',
           'renewalNote',
           'createdAt',
@@ -253,6 +259,8 @@ service cloud.firestore {
         optStr(data, 'packageId', 128) &&
         optStr(data, 'packageName', 80) &&
         optNum(data, 'includedBuses') &&
+        optNum(data, 'extraBusesPurchased') &&
+        optNum(data, 'allowedUsers') &&
         optNum(data, 'extraBusFeePen') &&
         optNum(data, 'monthlyFeePen') &&
         optStr(data, 'billingExternalId', 120) &&
@@ -261,6 +269,8 @@ service cloud.firestore {
         data.subscriptionEndsAt is timestamp &&
         data.manualSuspended is bool &&
         optStr(data, 'suspensionReason', 200) &&
+        optTimestamp(data, 'lastActivatedAt') &&
+        optStr(data, 'lastActivatedPlanName', 80) &&
         optTimestamp(data, 'renewalRequestedAt') &&
         optStr(data, 'renewalNote', 200) &&
         data.createdAt is timestamp &&
@@ -518,6 +528,8 @@ service cloud.firestore {
           'packageId',
           'packageName',
           'includedBuses',
+          'extraBusesPurchased',
+          'allowedUsers',
           'extraBusFeePen',
           'billingExternalId',
           'trialStartedAt',
@@ -525,6 +537,8 @@ service cloud.firestore {
           'subscriptionEndsAt',
           'manualSuspended',
           'suspensionReason',
+          'lastActivatedAt',
+          'lastActivatedPlanName',
           'lastPaymentClaimId',
           'lastPaymentAmount',
           'lastPaymentAt',
@@ -547,6 +561,8 @@ service cloud.firestore {
         optStr(data, 'packageId', 128) &&
         optStr(data, 'packageName', 80) &&
         optNum(data, 'includedBuses') &&
+        optNum(data, 'extraBusesPurchased') &&
+        optNum(data, 'allowedUsers') &&
         optNum(data, 'extraBusFeePen') &&
         optStr(data, 'billingExternalId', 120) &&
         data.trialStartedAt is timestamp &&
@@ -554,6 +570,8 @@ service cloud.firestore {
         data.subscriptionEndsAt is timestamp &&
         data.manualSuspended is bool &&
         optStr(data, 'suspensionReason', 200) &&
+        optTimestamp(data, 'lastActivatedAt') &&
+        optStr(data, 'lastActivatedPlanName', 80) &&
         optStr(data, 'lastPaymentClaimId', 128) &&
         optNum(data, 'lastPaymentAmount') &&
         optTimestamp(data, 'lastPaymentAt') &&
@@ -563,6 +581,99 @@ service cloud.firestore {
         data.createdByEmail is string && data.createdByEmail.size() >= 5 && data.createdByEmail.size() <= 120 &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
+    }
+
+    function isValidPago(data) {
+      return data.keys().hasAll([
+          'id',
+          'usuario_id',
+          'usuario_nombre',
+          'usuario_email',
+          'tipo',
+          'plan_solicitado_id',
+          'plan_solicitado_nombre',
+          'buses_plan',
+          'buses_adicionales',
+          'monto',
+          'metodo_pago',
+          'codigo_operacion',
+          'fecha_reporte',
+          'estado',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id',
+          'usuario_id',
+          'usuario_nombre',
+          'usuario_email',
+          'empresa_id',
+          'tipo',
+          'plan_solicitado_id',
+          'plan_solicitado_nombre',
+          'buses_plan',
+          'buses_adicionales',
+          'monto',
+          'metodo_pago',
+          'codigo_operacion',
+          'comprobante',
+          'fecha_reporte',
+          'estado',
+          'motivo_rechazo',
+          'fecha_aprobacion',
+          'aprobado_por',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.id is string && data.id.size() >= 1 && data.id.size() <= 128 &&
+        data.usuario_id is string && data.usuario_id.size() >= 1 && data.usuario_id.size() <= 128 &&
+        data.usuario_nombre is string && data.usuario_nombre.size() >= 1 && data.usuario_nombre.size() <= 100 &&
+        data.usuario_email is string && data.usuario_email.size() >= 5 && data.usuario_email.size() <= 120 &&
+        optStr(data, 'empresa_id', 128) &&
+        data.tipo in ['chofer', 'empresa'] &&
+        data.plan_solicitado_id is string && data.plan_solicitado_id.size() >= 1 && data.plan_solicitado_id.size() <= 128 &&
+        data.plan_solicitado_nombre is string && data.plan_solicitado_nombre.size() >= 1 && data.plan_solicitado_nombre.size() <= 80 &&
+        data.buses_plan is number && data.buses_plan >= 1 && data.buses_plan <= 500 &&
+        data.buses_adicionales is number && data.buses_adicionales >= 0 && data.buses_adicionales <= 500 &&
+        data.monto is number && data.monto >= 0 && data.monto <= 50000 &&
+        data.metodo_pago in ['Yape', 'Plin', 'Transferencia'] &&
+        data.codigo_operacion is string && data.codigo_operacion.size() >= 2 && data.codigo_operacion.size() <= 80 &&
+        optStr(data, 'comprobante', 350000) &&
+        data.fecha_reporte is timestamp &&
+        data.estado in ['pendiente', 'aprobado', 'rechazado'] &&
+        optStr(data, 'motivo_rechazo', 240) &&
+        optTimestamp(data, 'fecha_aprobacion') &&
+        (!('aprobado_por' in data) || data.aprobado_por in ['manual', 'bot']) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAuditoria(data) {
+      return data.keys().hasAll([
+          'id',
+          'quien',
+          'accion',
+          'objetivo',
+          'detalle',
+          'fecha',
+          'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id',
+          'quien',
+          'accion',
+          'objetivo',
+          'detalle',
+          'fecha',
+          'createdAt'
+        ]) &&
+        data.id is string && data.id.size() >= 1 && data.id.size() <= 128 &&
+        data.quien is string && data.quien.size() >= 3 && data.quien.size() <= 120 &&
+        data.accion is string && data.accion.size() >= 2 && data.accion.size() <= 80 &&
+        data.objetivo is string && data.objetivo.size() >= 1 && data.objetivo.size() <= 160 &&
+        data.detalle is string && data.detalle.size() <= 400 &&
+        data.fecha is timestamp &&
+        data.createdAt is timestamp;
     }
 
     function isValidAccessRequest(data) {
@@ -774,8 +885,13 @@ service cloud.firestore {
             isSameCallerEmail(incoming().email) &&
             incoming().manualSuspended == false &&
             !('packageId' in incoming()) &&
+            !('includedBuses' in incoming()) &&
+            !('extraBusesPurchased' in incoming()) &&
+            !('allowedUsers' in incoming()) &&
             !('monthlyFeePen' in incoming()) &&
             !('billingExternalId' in incoming()) &&
+            !('lastActivatedAt' in incoming()) &&
+            !('lastActivatedPlanName' in incoming()) &&
             incoming().trialStartedAt == request.time &&
             incoming().trialEndsAt >= request.time - duration.value(1, 'd') &&
             incoming().trialEndsAt <= request.time + duration.value(8, 'd') &&
@@ -1021,7 +1137,12 @@ service cloud.firestore {
             isSameCallerEmail(incoming().createdByEmail) &&
             incoming().manualSuspended == false &&
             !('packageId' in incoming()) &&
+            !('includedBuses' in incoming()) &&
+            !('extraBusesPurchased' in incoming()) &&
+            !('allowedUsers' in incoming()) &&
             !('billingExternalId' in incoming()) &&
+            !('lastActivatedAt' in incoming()) &&
+            !('lastActivatedPlanName' in incoming()) &&
             incoming().trialEndsAt <= request.time + duration.value(9, 'd') &&
             incoming().subscriptionEndsAt <= incoming().trialEndsAt &&
             isCallerInEmailList(incoming().memberEmails)));
@@ -1236,6 +1357,50 @@ service cloud.firestore {
           resource.data.payerEmail == request.auth.token.email ||
           resource.data.payerEmail == request.auth.token.email.lower());
       allow write: if false;
+    }
+
+    // Reportes de pagos (Chofer independiente o Empresa -> revisado y activado por Desarrollador / Bot)
+    match /pagos/{pagoId} {
+      allow get: if isValidId(pagoId) && isVerified() &&
+        (isOwnerAdminEmail() ||
+          resource == null ||
+          existing().usuario_id == request.auth.uid ||
+          isSameCallerEmail(existing().usuario_email));
+      allow list: if isVerified() &&
+        (isOwnerAdminEmail() ||
+          resource.data.usuario_id == request.auth.uid ||
+          resource.data.usuario_email == request.auth.token.email ||
+          resource.data.usuario_email == request.auth.token.email.lower());
+      allow create: if isValidId(pagoId) && isVerified() &&
+        isValidPago(incoming()) &&
+        incoming().id == pagoId &&
+        incoming().usuario_id == request.auth.uid &&
+        isSameCallerEmail(incoming().usuario_email) &&
+        incoming().estado == 'pendiente' &&
+        !('fecha_aprobacion' in incoming()) &&
+        !('aprobado_por' in incoming()) &&
+        incoming().fecha_reporte == request.time &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(pagoId) && isOwnerAdminEmail() &&
+        isValidPago(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().usuario_id == existing().usuario_id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time;
+      allow delete: if isValidId(pagoId) && isOwnerAdminEmail();
+    }
+
+    // Registro inmutable de auditoría del Desarrollador / Super Admin
+    match /auditoria/{auditId} {
+      allow get: if isValidId(auditId) && isOwnerAdminEmail();
+      allow list: if isOwnerAdminEmail();
+      allow create: if isValidId(auditId) && isOwnerAdminEmail() &&
+        isValidAuditoria(incoming()) &&
+        incoming().id == auditId &&
+        incoming().fecha == request.time &&
+        incoming().createdAt == request.time;
+      allow update, delete: if false;
     }
   }
 }

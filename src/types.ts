@@ -80,6 +80,7 @@ export interface PlatformSettingsConfig {
   companyProFeePen?: number;
   companyProBusLimit?: number;
   autoBillOnBusAdd?: boolean;
+  autoActivationEnabled?: boolean;
   automationWebhookUrl?: string;
   updatedByEmail?: string;
   updatedAtMs?: number;
@@ -118,6 +119,8 @@ export interface CompanyLicense {
   packageId?: string;
   packageName?: string;
   includedBuses?: number;
+  extraBusesPurchased?: number;
+  allowedUsers?: number;
   extraBusFeePen?: number;
   billingExternalId?: string;
   trialStartedAtMs: number;
@@ -125,6 +128,8 @@ export interface CompanyLicense {
   subscriptionEndsAtMs: number;
   manualSuspended: boolean;
   suspensionReason?: string;
+  lastActivatedAtMs?: number;
+  lastActivatedPlanName?: string;
   lastDriverInviteCode?: string;
   memberEmails: string[];
   createdByEmail: string;
@@ -183,6 +188,8 @@ export interface DriverLicense {
   packageId?: string;
   packageName?: string;
   includedBuses?: number;
+  extraBusesPurchased?: number;
+  allowedUsers?: number;
   extraBusFeePen?: number;
   monthlyFeePen?: number;
   billingExternalId?: string;
@@ -191,6 +198,8 @@ export interface DriverLicense {
   subscriptionEndsAtMs: number;
   manualSuspended: boolean;
   suspensionReason?: string;
+  lastActivatedAtMs?: number;
+  lastActivatedPlanName?: string;
   renewalRequestedAtMs?: number;
   renewalNote?: string;
   createdAtMs?: number;
@@ -236,6 +245,20 @@ export interface CachedDniRecord {
   cachedAt: string;
 }
 
+export interface CachedRucRecord {
+  ruc: string;
+  razonSocial: string;
+  nombreComercial?: string;
+  estado?: string;
+  condicion?: string;
+  direccion?: string;
+  departamento?: string;
+  provincia?: string;
+  distrito?: string;
+  source: 'apisperu' | 'manual';
+  cachedAt: string;
+}
+
 export interface RosterMember {
   dni: string;
   fullName: string;
@@ -274,6 +297,9 @@ export interface DailyRecord {
   syncedToSheets: boolean;
   syncedToCloud?: boolean;
   tokenSpent: boolean;
+  pendingLookup?: boolean;
+  deviceId?: string;
+  updatedAtMs?: number;
 }
 
 export interface TripConfig {
@@ -362,6 +388,147 @@ export interface MakeIntegrationStatus {
   autoSendGarita: boolean;
   autoSendBilling?: boolean;
   recentLogs: MakeDispatchLog[];
+}
+
+export type PaymentStatus = 'pendiente' | 'aprobado' | 'rechazado';
+
+export type PaymentMethod = 'Yape' | 'Plin' | 'Transferencia';
+
+export type PaymentApprover = 'manual' | 'bot';
+
+export interface PaymentRequest {
+  id: string;
+  usuario_id: string;
+  usuario_nombre: string;
+  usuario_email: string;
+  empresa_id?: string;
+  tipo: 'chofer' | 'empresa';
+  plan_solicitado_id: string;
+  plan_solicitado_nombre: string;
+  buses_plan: number;
+  buses_adicionales: number;
+  monto: number;
+  metodo_pago: PaymentMethod;
+  codigo_operacion: string;
+  comprobante?: string;
+  fecha_reporte_ms: number;
+  estado: PaymentStatus;
+  motivo_rechazo?: string;
+  fecha_aprobacion_ms?: number;
+  aprobado_por?: PaymentApprover;
+  codigo_transaccion_externa?: string;
+  createdAtMs?: number;
+  updatedAtMs?: number;
+}
+
+export interface AuditLogEntry {
+  id: string;
+  quien: string;
+  accion: string;
+  objetivo: string;
+  detalle: string;
+  fechaMs: number;
+}
+
+export interface PlanQuotaStatus {
+  accountType: AccountType;
+  inTrial: boolean;
+  isExpired: boolean;
+  isSuspended: boolean;
+  active: boolean;
+  daysRemaining: number;
+  effectiveEndsAtMs: number;
+  includedPlanBuses: number;
+  extraBuses: number;
+  allowedBuses: number;
+  allowedUsers: number;
+  activeBuses: number;
+  activeUsers: number;
+  canAddBus: boolean;
+  canAddUser: boolean;
+  exceedsPostTrialLimit: boolean;
+  packageId?: string;
+  packageName: string;
+}
+
+export interface ApisPeruQuotaInfo {
+  configured: boolean;
+  unlimited: boolean;
+  used: number;
+  limit: number;
+  remaining: number;
+  globalMonthUsed: number;
+  globalMonthLimit: number;
+  globalBlocked: boolean;
+  userBlocked: boolean;
+  isTrial: boolean;
+}
+
+export interface ApisPeruQueryLogEntry {
+  id: string;
+  type: 'DNI' | 'RUC';
+  value: string;
+  resultName: string;
+  userEmail: string;
+  at: string;
+  httpStatus?: number;
+}
+
+export interface ApisPeruAdminTelemetry {
+  configured: boolean;
+  hasCustomToken: boolean;
+  tokenMask: string;
+  tokenSource: 'admin' | 'env' | 'none';
+  monthKey: string;
+  monthUsed: number;
+  monthLimit: number;
+  percentUsed: number;
+  alertLevel: 'ok' | '70' | '90' | '100';
+  todayUsed: number;
+  weekUsed: number;
+  totalRealQueries: number;
+  cacheHitsSaved: number;
+  cachedDniCount: number;
+  cachedRucCount: number;
+  trialUserLimit: number;
+  paidUserLimit: number;
+  perMinuteUserLimit: number;
+  lastResetAt: string;
+  updatedAt: string;
+  recentRealLookups: ApisPeruQueryLogEntry[];
+}
+
+export interface DeviceSyncSummary {
+  deviceId: string;
+  userEmail: string;
+  displayName?: string;
+  role: string;
+  plate?: string;
+  pendingSyncCount: number;
+  pendingLookupCount: number;
+  isOnline: boolean;
+  lastSeenAt: string;
+  forceResyncRequestedAt?: string;
+}
+
+export interface SyncConflictRecord {
+  id: string;
+  recordId: string;
+  dni: string;
+  winner: 'local' | 'cloud';
+  localUpdatedAtMs: number;
+  cloudUpdatedAtMs: number;
+  reason: string;
+  resolvedAt: string;
+}
+
+export interface CachedPlanSnapshot {
+  userEmail: string;
+  active: boolean;
+  status: LicenseStatusCode;
+  effectiveEndsAtMs: number;
+  cachedDate: string;
+  cachedAtMs: number;
 }
 
 export interface PendingConfirmation {

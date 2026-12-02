@@ -22,8 +22,13 @@ const DATA_DIR = process.env.KRONOS_DATA_DIR || process.env.KRONO_DATA_DIR || pr
   ? path.resolve(String(process.env.KRONOS_DATA_DIR || process.env.KRONO_DATA_DIR || process.env.GABY_DATA_DIR))
   : path.resolve(__dirname, 'data');
 const DNI_CACHE_FILE = path.join(DATA_DIR, 'dni-cache.json');
+const RUC_CACHE_FILE = path.join(DATA_DIR, 'ruc-cache.json');
+const APISPERU_CONFIG_FILE = path.join(DATA_DIR, 'apisperu-config.json');
+const APISPERU_STATS_FILE = path.join(DATA_DIR, 'apisperu-stats.json');
+const DEVICE_SYNC_FILE = path.join(DATA_DIR, 'device-sync-status.json');
 const SETTINGS_FILE = path.join(DATA_DIR, 'server-settings.json');
 const INTEGRATIONS_FILE = path.join(DATA_DIR, 'integrations.json');
+const PAYMENT_WEBHOOKS_FILE = path.join(DATA_DIR, 'payment-webhooks.json');
 
 function getFirebaseConfig(): {apiKey: string; projectId: string; firestoreDatabaseId: string} {
   try {
@@ -48,12 +53,11 @@ function getFirebaseConfig(): {apiKey: string; projectId: string; firestoreDatab
 
 const CREATOR_ADMIN_EMAIL = 'acunaalachep@gmail.com';
 const AUTH_CACHE_TTL_MS = 20 * 1000;
-const MAX_DAILY_UNCACHED_LOOKUPS_PER_USER = 150;
 const authorizedUserCache = new Map<
   string,
-  {allowed: boolean; isCreator: boolean; isDriver: boolean; expiresAt: number}
+  {allowed: boolean; isCreator: boolean; isDriver: boolean; isTrial: boolean; expiresAt: number}
 >();
-const dailyUncachedUsage = new Map<string, {day: string; count: number}>();
+const userMinuteLookupTimestamps = new Map<string, number[]>();
 
 interface VerifiedFirebaseUser {
   uid: string;
@@ -61,6 +65,7 @@ interface VerifiedFirebaseUser {
   emailVerified: boolean;
   isCreator?: boolean;
   isDriver?: boolean;
+  isTrial?: boolean;
 }
 
 async function verifyFirebaseIdToken(idToken: string): Promise<VerifiedFirebaseUser | null> {
@@ -137,20 +142,27 @@ function isFirestoreCompanyActive(fields: Record<string, any> | undefined): bool
 async function isAuthorizedKronosUser(
   verified: VerifiedFirebaseUser,
   idToken: string
-): Promise<{allowed: boolean; isCreator: boolean; isDriver: boolean}> {
+): Promise<{allowed: boolean; isCreator: boolean; isDriver: boolean; isTrial: boolean}> {
   if (verified.email === CREATOR_ADMIN_EMAIL) {
-    if (!verified.emailVerified) return {allowed: false, isCreator: false, isDriver: false};
-    return {allowed: true, isCreator: true, isDriver: false};
+    if (!verified.emailVerified) {
+      return {allowed: false, isCreator: false, isDriver: false, isTrial: false};
+    }
+    return {allowed: true, isCreator: true, isDriver: false, isTrial: false};
   }
 
   const cacheKey = `${verified.uid}:${verified.email}`;
   const cached = authorizedUserCache.get(cacheKey);
   if (cached && cached.expiresAt > Date.now()) {
-    return {allowed: cached.allowed, isCreator: cached.isCreator, isDriver: cached.isDriver};
+    return {
+      allowed: cached.allowed,
+      isCreator: cached.isCreator,
+      isDriver: cached.isDriver,
+      isTrial: cached.isTrial,
+    };
   }
 
   const {projectId, firestoreDatabaseId} = getFirebaseConfig();
-  if (!projectId) return {allowed: false, isCreator: false, isDriver: false};
+  if (!projectId) return {allowed: false, isCreator: false, isDriver: false, isTrial: true};
   const baseUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
     projectId
   )}/databases/${encodeURIComponent(firestoreDatabaseId)}/documents`;
@@ -164,20 +176,45 @@ async function isAuthorizedKronosUser(
 
   let allowed = false;
   let isDriver = false;
+  let isTrial = true;
+
+  const isDocInTrial = (fields: Record<string, any> | undefined): boolean => {
+    if (!fields) return true;
+    const trialEnd = parseFirestoreTimestampMs(fields.trialEndsAt);
+    const subEnd = parseFirestoreTimestampMs(fields.subscriptionEndsAt);
+    const pkgId = String(fields.packageId?.stringValue || '').trim();
+    if (subEnd > trialEnd && subEnd > Date.now()) return false;
+    if (pkgId && pkgId !== 'trial_7_days' && subEnd > Date.now()) return false;
+    return true;
+  };
 
   if (adminDoc.exists && verified.emailVerified) {
     allowed = true;
+    isTrial = false;
   } else if (
     verified.emailVerified &&
     ownerDoc.exists &&
     String(ownerDoc.fields?.ownerEmail?.stringValue || '').toLowerCase() === verified.email
   ) {
     allowed = true;
+    isTrial = false;
   } else if (driverLicDoc.exists) {
     allowed = isFirestoreCompanyActive(driverLicDoc.fields);
     isDriver = true;
+    isTrial = isDocInTrial(driverLicDoc.fields);
+    const compId = String(driverLicDoc.fields?.companyId?.stringValue || '').trim();
+    if (compId) {
+      const compDoc = await fetchFirestoreDocWithToken(
+        baseUrl,
+        `companies/${encodeURIComponent(compId)}`,
+        idToken
+      );
+      if (compDoc.exists && isFirestoreCompanyActive(compDoc.fields)) {
+        allowed = true;
+        isTrial = isDocInTrial(compDoc.fields);
+      }
+    }
   } else {
-    // Fallback for newly signed-in drivers with buses before driver_licenses doc finishes syncing
     try {
       const qRes = await fetch(`${baseUrl}:runQuery`, {
         method: 'POST',
@@ -205,6 +242,7 @@ async function isAuthorizedKronosUser(
         if (Array.isArray(rows) && rows.some((r) => Boolean(r.document))) {
           allowed = true;
           isDriver = true;
+          isTrial = false;
         }
       }
     } catch {
@@ -217,12 +255,13 @@ async function isAuthorizedKronosUser(
       allowed: true,
       isCreator: false,
       isDriver,
+      isTrial,
       expiresAt: Date.now() + AUTH_CACHE_TTL_MS,
     });
   } else {
     authorizedUserCache.delete(cacheKey);
   }
-  return {allowed, isCreator: false, isDriver};
+  return {allowed, isCreator: false, isDriver, isTrial};
 }
 
 async function requireAuthorizedKronosUser(
@@ -255,7 +294,12 @@ async function requireAuthorizedKronosUser(
     return null;
   }
 
-  return {...verified, isCreator: authz.isCreator, isDriver: authz.isDriver};
+  return {
+    ...verified,
+    isCreator: authz.isCreator,
+    isDriver: authz.isDriver,
+    isTrial: authz.isTrial,
+  };
 }
 
 interface CachedDniRecord {
@@ -267,6 +311,67 @@ interface CachedDniRecord {
   codVerifica?: string;
   source: 'apisperu' | 'manual';
   cachedAt: string;
+}
+
+interface CachedRucRecord {
+  ruc: string;
+  razonSocial: string;
+  nombreComercial?: string;
+  estado?: string;
+  condicion?: string;
+  direccion?: string;
+  departamento?: string;
+  provincia?: string;
+  distrito?: string;
+  source: 'apisperu' | 'manual';
+  cachedAt: string;
+}
+
+interface ApisPeruConfigStore {
+  customToken: string;
+  monthlyLimit: number;
+  trialUserLimit: number;
+  paidUserLimit: number;
+  perMinuteUserLimit: number;
+  updatedAt: string;
+}
+
+interface ApisPeruQueryLogEntry {
+  id: string;
+  type: 'DNI' | 'RUC';
+  value: string;
+  resultName: string;
+  userEmail: string;
+  at: string;
+  httpStatus?: number;
+}
+
+interface ApisPeruStatsStore {
+  monthKey: string;
+  monthUsed: number;
+  dayKey: string;
+  dayUsed: number;
+  weekKey: string;
+  weekUsed: number;
+  totalRealQueries: number;
+  cacheHitsSaved: number;
+  lastResetAt: string;
+  updatedAt: string;
+  recentRealLookups: ApisPeruQueryLogEntry[];
+  userMonthlyUsage: Record<string, {monthKey: string; count: number}>;
+}
+
+interface DeviceSyncSummary {
+  deviceId: string;
+  userEmail: string;
+  displayName?: string;
+  role: string;
+  plate?: string;
+  pendingSyncCount: number;
+  pendingLookupCount: number;
+  isOnline: boolean;
+  lastSeenAt: string;
+  forceResyncRequestedAt?: string;
 }
 
 interface ServerSettings {
@@ -304,6 +409,24 @@ function ensureDataDir() {
   }
 }
 
+function getPeruDateKeys(nowMs = Date.now()): {dayKey: string; weekKey: string; monthKey: string} {
+  // Peru standard time UTC-5
+  const peru = new Date(nowMs - 5 * 3600 * 1000);
+  const y = peru.getUTCFullYear();
+  const m = String(peru.getUTCMonth() + 1).padStart(2, '0');
+  const d = String(peru.getUTCDate()).padStart(2, '0');
+  const dayKey = `${y}-${m}-${d}`;
+  const monthKey = `${y}-${m}`;
+  // Calculate Monday-start week key in UTC on shifted date
+  const temp = new Date(Date.UTC(y, peru.getUTCMonth(), peru.getUTCDate()));
+  const dayNum = temp.getUTCDay() || 7;
+  temp.setUTCDate(temp.getUTCDate() + 4 - dayNum);
+  const yearStart = new Date(Date.UTC(temp.getUTCFullYear(), 0, 1));
+  const weekNo = Math.ceil((((temp.getTime() - yearStart.getTime()) / 86400000) + 1) / 7);
+  const weekKey = `${temp.getUTCFullYear()}-W${String(weekNo).padStart(2, '0')}`;
+  return {dayKey, weekKey, monthKey};
+}
+
 function readDniCache(): Record<string, CachedDniRecord> {
   ensureDataDir();
   if (!fs.existsSync(DNI_CACHE_FILE)) return {};
@@ -317,6 +440,183 @@ function readDniCache(): Record<string, CachedDniRecord> {
 function writeDniCache(cache: Record<string, CachedDniRecord>) {
   ensureDataDir();
   fs.writeFileSync(DNI_CACHE_FILE, JSON.stringify(cache, null, 2), 'utf-8');
+}
+
+function readRucCache(): Record<string, CachedRucRecord> {
+  ensureDataDir();
+  if (!fs.existsSync(RUC_CACHE_FILE)) return {};
+  try {
+    return JSON.parse(fs.readFileSync(RUC_CACHE_FILE, 'utf-8')) as Record<string, CachedRucRecord>;
+  } catch {
+    return {};
+  }
+}
+
+function writeRucCache(cache: Record<string, CachedRucRecord>) {
+  ensureDataDir();
+  fs.writeFileSync(RUC_CACHE_FILE, JSON.stringify(cache, null, 2), 'utf-8');
+}
+
+function readApisPeruConfig(): ApisPeruConfigStore {
+  ensureDataDir();
+  const defaults: ApisPeruConfigStore = {
+    customToken: '',
+    monthlyLimit: 1000,
+    trialUserLimit: 20,
+    paidUserLimit: 300,
+    perMinuteUserLimit: 12,
+    updatedAt: new Date().toISOString(),
+  };
+  if (!fs.existsSync(APISPERU_CONFIG_FILE)) return defaults;
+  try {
+    const parsed = JSON.parse(fs.readFileSync(APISPERU_CONFIG_FILE, 'utf-8')) as Partial<ApisPeruConfigStore>;
+    return {
+      customToken: String(parsed.customToken || '').trim(),
+      monthlyLimit: Math.max(10, Math.round(Number(parsed.monthlyLimit) || 1000)),
+      trialUserLimit: Math.max(1, Math.round(Number(parsed.trialUserLimit) || 20)),
+      paidUserLimit: Math.max(5, Math.round(Number(parsed.paidUserLimit) || 300)),
+      perMinuteUserLimit: Math.max(3, Math.round(Number(parsed.perMinuteUserLimit) || 12)),
+      updatedAt: String(parsed.updatedAt || defaults.updatedAt),
+    };
+  } catch {
+    return defaults;
+  }
+}
+
+function writeApisPeruConfig(cfg: ApisPeruConfigStore) {
+  ensureDataDir();
+  fs.writeFileSync(APISPERU_CONFIG_FILE, JSON.stringify(cfg, null, 2), 'utf-8');
+}
+
+function readApisPeruStats(): ApisPeruStatsStore {
+  ensureDataDir();
+  const keys = getPeruDateKeys();
+  const defaults: ApisPeruStatsStore = {
+    monthKey: keys.monthKey,
+    monthUsed: 0,
+    dayKey: keys.dayKey,
+    dayUsed: 0,
+    weekKey: keys.weekKey,
+    weekUsed: 0,
+    totalRealQueries: 0,
+    cacheHitsSaved: 0,
+    lastResetAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+    recentRealLookups: [],
+    userMonthlyUsage: {},
+  };
+  let stats = defaults;
+  if (fs.existsSync(APISPERU_STATS_FILE)) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(APISPERU_STATS_FILE, 'utf-8')) as Partial<ApisPeruStatsStore>;
+      stats = {
+        ...defaults,
+        ...parsed,
+        recentRealLookups: Array.isArray(parsed.recentRealLookups)
+          ? parsed.recentRealLookups.slice(0, 20)
+          : [],
+        userMonthlyUsage:
+          parsed.userMonthlyUsage && typeof parsed.userMonthlyUsage === 'object'
+            ? parsed.userMonthlyUsage
+            : {},
+      };
+    } catch {
+      stats = defaults;
+    }
+  }
+  let rolled = false;
+  if (stats.monthKey !== keys.monthKey) {
+    stats.monthKey = keys.monthKey;
+    stats.monthUsed = 0;
+    stats.userMonthlyUsage = {};
+    rolled = true;
+  }
+  if (stats.weekKey !== keys.weekKey) {
+    stats.weekKey = keys.weekKey;
+    stats.weekUsed = 0;
+    rolled = true;
+  }
+  if (stats.dayKey !== keys.dayKey) {
+    stats.dayKey = keys.dayKey;
+    stats.dayUsed = 0;
+    rolled = true;
+  }
+  if (rolled) {
+    writeApisPeruStats(stats);
+  }
+  return stats;
+}
+
+function writeApisPeruStats(stats: ApisPeruStatsStore) {
+  ensureDataDir();
+  fs.writeFileSync(
+    APISPERU_STATS_FILE,
+    JSON.stringify(
+      {
+        ...stats,
+        recentRealLookups: stats.recentRealLookups.slice(0, 20),
+        updatedAt: new Date().toISOString(),
+      },
+      null,
+      2
+    ),
+    'utf-8'
+  );
+}
+
+function recordRealApisPeruQuery(
+  type: 'DNI' | 'RUC',
+  value: string,
+  resultName: string,
+  userEmail: string,
+  httpStatus = 200
+) {
+  const stats = readApisPeruStats();
+  const keys = getPeruDateKeys();
+  stats.monthUsed += 1;
+  stats.dayUsed += 1;
+  stats.weekUsed += 1;
+  stats.totalRealQueries += 1;
+  const emailKey = String(userEmail || 'desconocido').toLowerCase();
+  const prevUser = stats.userMonthlyUsage[emailKey];
+  stats.userMonthlyUsage[emailKey] = {
+    monthKey: keys.monthKey,
+    count: prevUser && prevUser.monthKey === keys.monthKey ? prevUser.count + 1 : 1,
+  };
+  stats.recentRealLookups = [
+    {
+      id: `ap_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      type,
+      value,
+      resultName: String(resultName || '-').slice(0, 120),
+      userEmail: emailKey,
+      at: new Date().toISOString(),
+      httpStatus,
+    },
+    ...stats.recentRealLookups,
+  ].slice(0, 20);
+  writeApisPeruStats(stats);
+}
+
+function recordApisPeruCacheHit() {
+  const stats = readApisPeruStats();
+  stats.cacheHitsSaved += 1;
+  writeApisPeruStats(stats);
+}
+
+function readDeviceSyncMap(): Record<string, DeviceSyncSummary> {
+  ensureDataDir();
+  if (!fs.existsSync(DEVICE_SYNC_FILE)) return {};
+  try {
+    return JSON.parse(fs.readFileSync(DEVICE_SYNC_FILE, 'utf-8')) as Record<string, DeviceSyncSummary>;
+  } catch {
+    return {};
+  }
+}
+
+function writeDeviceSyncMap(map: Record<string, DeviceSyncSummary>) {
+  ensureDataDir();
+  fs.writeFileSync(DEVICE_SYNC_FILE, JSON.stringify(map, null, 2), 'utf-8');
 }
 
 function readSettings(): ServerSettings {
@@ -496,7 +796,22 @@ async function startServer() {
     ]);
   });
 
-  const getApisPeruToken = (): string => {
+  const getApisPeruTokenInfo = (): {
+    token: string;
+    hasCustomToken: boolean;
+    source: 'admin' | 'env' | 'none';
+    mask: string;
+  } => {
+    const cfg = readApisPeruConfig();
+    if (cfg.customToken && cfg.customToken !== 'TU_TOKEN_DE_APISPERU_AQUI') {
+      const t = cfg.customToken;
+      return {
+        token: t,
+        hasCustomToken: true,
+        source: 'admin',
+        mask: t.length > 6 ? `••••••${t.slice(-4)}` : '••••',
+      };
+    }
     const candidates = [
       process.env.APISPERU_TOKEN,
       process.env.APIS_PERU_TOKEN,
@@ -507,15 +822,105 @@ async function startServer() {
     for (const raw of candidates) {
       const val = String(raw || '').trim();
       if (val && val !== 'TU_TOKEN_DE_APISPERU_AQUI') {
-        return val;
+        return {
+          token: val,
+          hasCustomToken: false,
+          source: 'env',
+          mask: val.length > 6 ? `••••••${val.slice(-4)}` : '••••',
+        };
       }
     }
-    return '';
+    return {token: '', hasCustomToken: false, source: 'none', mask: ''};
+  };
+
+  const getApisPeruToken = (): string => getApisPeruTokenInfo().token;
+
+  const checkUserLookupAllowance = (
+    authUser: VerifiedFirebaseUser
+  ): {ok: true} | {ok: false; status: number; code: string; error: string} => {
+    const cfg = readApisPeruConfig();
+    const stats = readApisPeruStats();
+
+    if (stats.monthUsed >= cfg.monthlyLimit) {
+      return {
+        ok: false,
+        status: 429,
+        code: 'GLOBAL_LIMIT_REACHED',
+        error: `Límite mensual global de APISPERU alcanzado (${stats.monthUsed} de ${cfg.monthlyLimit} créditos). Los datos en caché siguen funcionando; usa ingreso manual para nuevos registros.`,
+      };
+    }
+
+    if (authUser.isCreator) {
+      return {ok: true};
+    }
+
+    // Per-minute anti-abuse check
+    const now = Date.now();
+    const recentHits = (userMinuteLookupTimestamps.get(authUser.email) || []).filter(
+      (ts) => now - ts < 60_000
+    );
+    if (recentHits.length >= cfg.perMinuteUserLimit) {
+      return {
+        ok: false,
+        status: 429,
+        code: 'RATE_LIMIT_MINUTE',
+        error: `Demasiadas consultas en 1 minuto (máx ${cfg.perMinuteUserLimit}/min). Espera unos segundos.`,
+      };
+    }
+
+    const userLimit = authUser.isTrial ? cfg.trialUserLimit : cfg.paidUserLimit;
+    const keys = getPeruDateKeys(now);
+    const prev = stats.userMonthlyUsage[authUser.email];
+    const used = prev && prev.monthKey === keys.monthKey ? prev.count : 0;
+    if (used >= userLimit) {
+      return {
+        ok: false,
+        status: 429,
+        code: 'USER_QUOTA_REACHED',
+        error: authUser.isTrial
+          ? `Alcanzaste tu límite de ${userLimit} consultas nuevas en prueba gratis. Contrata un plan o ingresa manualmente.`
+          : `Alcanzaste tu límite mensual de ${userLimit} consultas nuevas a APISPERU. Usa registro manual para DNIs nuevos.`,
+      };
+    }
+
+    recentHits.push(now);
+    userMinuteLookupTimestamps.set(authUser.email, recentHits);
+    return {ok: true};
+  };
+
+  const buildQuotaPayload = (authUser: VerifiedFirebaseUser) => {
+    const cfg = readApisPeruConfig();
+    const stats = readApisPeruStats();
+    const keys = getPeruDateKeys();
+    const userUsed =
+      stats.userMonthlyUsage[authUser.email]?.monthKey === keys.monthKey
+        ? stats.userMonthlyUsage[authUser.email].count
+        : 0;
+    const limit = authUser.isCreator
+      ? cfg.monthlyLimit
+      : authUser.isTrial
+      ? cfg.trialUserLimit
+      : cfg.paidUserLimit;
+    const globalBlocked = stats.monthUsed >= cfg.monthlyLimit;
+    const userBlocked = !authUser.isCreator && userUsed >= limit;
+    return {
+      configured: Boolean(getApisPeruToken()),
+      unlimited: Boolean(authUser.isCreator) && !globalBlocked,
+      used: authUser.isCreator ? stats.monthUsed : userUsed,
+      limit,
+      remaining: Math.max(0, limit - (authUser.isCreator ? stats.monthUsed : userUsed)),
+      globalMonthUsed: stats.monthUsed,
+      globalMonthLimit: cfg.monthlyLimit,
+      globalBlocked,
+      userBlocked,
+      isTrial: Boolean(authUser.isTrial),
+    };
   };
 
   // Health & token status (never exposes actual token or API keys)
   app.get('/api/health', (_req, res) => {
     const cache = readDniCache();
+    const rucCache = readRucCache();
     const settings = readSettings();
     const customDomainRaw =
       [process.env.RENDER_EXTERNAL_URL, process.env.KRONOS_PUBLIC_URL, settings.publicAppUrl]
@@ -573,6 +978,7 @@ async function startServer() {
         process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY !== 'MY_GEMINI_API_KEY'
       ),
       cachedCount: Object.keys(cache).length,
+      cachedRucCount: Object.keys(rucCache).length,
       sharedAppUrl,
       customPublicUrl: customDomainRaw,
       aiStudioUrl,
@@ -725,6 +1131,200 @@ async function startServer() {
     res.json({ok: true, publicAppUrl: normalized});
   });
 
+  // --- APISPERU QUOTA & DEVELOPER ADMIN CONTROL (Token never exposed to client) ---
+  app.get('/api/apisperu/quota', async (req, res) => {
+    const authUser = await requireAuthorizedKronosUser(req, res);
+    if (!authUser) return;
+    res.json(buildQuotaPayload(authUser));
+  });
+
+  app.get('/api/apisperu/admin', async (req, res) => {
+    const authUser = await requireAuthorizedKronosUser(req, res);
+    if (!authUser) return;
+    if (!authUser.isCreator) {
+      res.status(403).json({ok: false, error: 'Solo el Desarrollador / Super Admin puede acceder.'});
+      return;
+    }
+    const cfg = readApisPeruConfig();
+    const stats = readApisPeruStats();
+    const tokenInfo = getApisPeruTokenInfo();
+    const dniCache = readDniCache();
+    const rucCache = readRucCache();
+    const percentUsed =
+      cfg.monthlyLimit > 0 ? Math.min(100, Math.round((stats.monthUsed / cfg.monthlyLimit) * 100)) : 0;
+    const alertLevel =
+      stats.monthUsed >= cfg.monthlyLimit
+        ? '100'
+        : percentUsed >= 90
+        ? '90'
+        : percentUsed >= 70
+        ? '70'
+        : 'ok';
+
+    res.json({
+      configured: Boolean(tokenInfo.token),
+      hasCustomToken: tokenInfo.hasCustomToken,
+      tokenMask: tokenInfo.mask,
+      tokenSource: tokenInfo.source,
+      monthKey: stats.monthKey,
+      monthUsed: stats.monthUsed,
+      monthLimit: cfg.monthlyLimit,
+      percentUsed,
+      alertLevel,
+      todayUsed: stats.dayUsed,
+      weekUsed: stats.weekUsed,
+      totalRealQueries: stats.totalRealQueries,
+      cacheHitsSaved: stats.cacheHitsSaved,
+      cachedDniCount: Object.keys(dniCache).length,
+      cachedRucCount: Object.keys(rucCache).length,
+      trialUserLimit: cfg.trialUserLimit,
+      paidUserLimit: cfg.paidUserLimit,
+      perMinuteUserLimit: cfg.perMinuteUserLimit,
+      lastResetAt: stats.lastResetAt,
+      updatedAt: cfg.updatedAt,
+      recentRealLookups: stats.recentRealLookups,
+    });
+  });
+
+  app.post('/api/apisperu/admin', async (req, res) => {
+    const authUser = await requireAuthorizedKronosUser(req, res);
+    if (!authUser) return;
+    if (!authUser.isCreator) {
+      res.status(403).json({ok: false, error: 'Solo el Desarrollador / Super Admin puede modificar APISPERU.'});
+      return;
+    }
+    const body = (req.body || {}) as {
+      action?: 'update_token' | 'clear_token' | 'update_limits' | 'reset_counter';
+      token?: string;
+      monthlyLimit?: number;
+      trialUserLimit?: number;
+      paidUserLimit?: number;
+      perMinuteUserLimit?: number;
+    };
+
+    const cfg = readApisPeruConfig();
+    if (body.action === 'update_token') {
+      const cleanToken = String(body.token || '').trim();
+      if (cleanToken.length < 10) {
+        res.status(400).json({ok: false, error: 'El token de APISPERU es demasiado corto.'});
+        return;
+      }
+      writeApisPeruConfig({...cfg, customToken: cleanToken, updatedAt: new Date().toISOString()});
+    } else if (body.action === 'clear_token') {
+      writeApisPeruConfig({...cfg, customToken: '', updatedAt: new Date().toISOString()});
+    } else if (body.action === 'update_limits') {
+      writeApisPeruConfig({
+        ...cfg,
+        monthlyLimit:
+          body.monthlyLimit !== undefined
+            ? Math.max(10, Math.round(Number(body.monthlyLimit) || 1000))
+            : cfg.monthlyLimit,
+        trialUserLimit:
+          body.trialUserLimit !== undefined
+            ? Math.max(1, Math.round(Number(body.trialUserLimit) || 20))
+            : cfg.trialUserLimit,
+        paidUserLimit:
+          body.paidUserLimit !== undefined
+            ? Math.max(5, Math.round(Number(body.paidUserLimit) || 300))
+            : cfg.paidUserLimit,
+        perMinuteUserLimit:
+          body.perMinuteUserLimit !== undefined
+            ? Math.max(3, Math.round(Number(body.perMinuteUserLimit) || 12))
+            : cfg.perMinuteUserLimit,
+        updatedAt: new Date().toISOString(),
+      });
+    } else if (body.action === 'reset_counter') {
+      const stats = readApisPeruStats();
+      writeApisPeruStats({
+        ...stats,
+        monthUsed: 0,
+        dayUsed: 0,
+        weekUsed: 0,
+        userMonthlyUsage: {},
+        lastResetAt: new Date().toISOString(),
+      });
+    } else {
+      res.status(400).json({ok: false, error: 'Acción no reconocida.'});
+      return;
+    }
+
+    // Return refreshed telemetry
+    const nextCfg = readApisPeruConfig();
+    const nextStats = readApisPeruStats();
+    const tokenInfo = getApisPeruTokenInfo();
+    const dniCache = readDniCache();
+    const rucCache = readRucCache();
+    const percentUsed =
+      nextCfg.monthlyLimit > 0
+        ? Math.min(100, Math.round((nextStats.monthUsed / nextCfg.monthlyLimit) * 100))
+        : 0;
+    const alertLevel =
+      nextStats.monthUsed >= nextCfg.monthlyLimit
+        ? '100'
+        : percentUsed >= 90
+        ? '90'
+        : percentUsed >= 70
+        ? '70'
+        : 'ok';
+    res.json({
+      ok: true,
+      telemetry: {
+        configured: Boolean(tokenInfo.token),
+        hasCustomToken: tokenInfo.hasCustomToken,
+        tokenMask: tokenInfo.mask,
+        tokenSource: tokenInfo.source,
+        monthKey: nextStats.monthKey,
+        monthUsed: nextStats.monthUsed,
+        monthLimit: nextCfg.monthlyLimit,
+        percentUsed,
+        alertLevel,
+        todayUsed: nextStats.dayUsed,
+        weekUsed: nextStats.weekUsed,
+        totalRealQueries: nextStats.totalRealQueries,
+        cacheHitsSaved: nextStats.cacheHitsSaved,
+        cachedDniCount: Object.keys(dniCache).length,
+        cachedRucCount: Object.keys(rucCache).length,
+        trialUserLimit: nextCfg.trialUserLimit,
+        paidUserLimit: nextCfg.paidUserLimit,
+        perMinuteUserLimit: nextCfg.perMinuteUserLimit,
+        lastResetAt: nextStats.lastResetAt,
+        updatedAt: nextCfg.updatedAt,
+        recentRealLookups: nextStats.recentRealLookups,
+      },
+    });
+  });
+
+  // Incremental central cache sync (DNIs + RUCs updated since optional ISO timestamp)
+  app.get('/api/cache/sync', async (req, res) => {
+    const authUser = await requireAuthorizedKronosUser(req, res);
+    if (!authUser) return;
+    const sinceRaw = String(req.query.since || '').trim();
+    const sinceMs = sinceRaw ? Date.parse(sinceRaw) : 0;
+    const hasSince = Number.isFinite(sinceMs) && sinceMs > 0;
+
+    const dniCache = readDniCache();
+    const rucCache = readRucCache();
+    const dnis = Object.values(dniCache).filter((item) => {
+      if (!hasSince) return true;
+      const ms = Date.parse(String(item.cachedAt || ''));
+      return !Number.isFinite(ms) || ms >= sinceMs;
+    });
+    const rucs = Object.values(rucCache).filter((item) => {
+      if (!hasSince) return true;
+      const ms = Date.parse(String(item.cachedAt || ''));
+      return !Number.isFinite(ms) || ms >= sinceMs;
+    });
+
+    res.json({
+      ok: true,
+      serverTimestamp: new Date().toISOString(),
+      dnis,
+      rucs,
+      totalDnis: Object.keys(dniCache).length,
+      totalRucs: Object.keys(rucCache).length,
+    });
+  });
+
   // Get entire DNI cache for offline sync (authorized KRONOS users only)
   app.get('/api/cache/dni', async (req, res) => {
     const authUser = await requireAuthorizedKronosUser(req, res);
@@ -773,7 +1373,44 @@ async function startServer() {
     res.json({ok: true, saved, totalCached: Object.keys(cache).length});
   });
 
-  // Single-use ApisPeru lookup with permanent server-side cache (authorized KRONOS users only)
+  // Save/merge RUC records into persistent server cache
+  app.post('/api/cache/ruc', async (req, res) => {
+    const authUser = await requireAuthorizedKronosUser(req, res);
+    if (!authUser) return;
+    const body = req.body as {records?: CachedRucRecord[]; record?: CachedRucRecord};
+    const list = body.records || (body.record ? [body.record] : []);
+    if (!Array.isArray(list) || list.length === 0) {
+      res.status(400).json({error: 'Se requiere al menos un registro de RUC.'});
+      return;
+    }
+
+    const cache = readRucCache();
+    let saved = 0;
+    for (const item of list) {
+      const ruc = String(item?.ruc || '').trim();
+      if (!/^\d{11}$/.test(ruc)) continue;
+      const razonSocial = String(item.razonSocial || '').trim().toUpperCase();
+      if (!razonSocial) continue;
+      cache[ruc] = {
+        ruc,
+        razonSocial,
+        nombreComercial: item.nombreComercial ? String(item.nombreComercial).trim().toUpperCase() : undefined,
+        estado: item.estado ? String(item.estado).trim().toUpperCase() : undefined,
+        condicion: item.condicion ? String(item.condicion).trim().toUpperCase() : undefined,
+        direccion: item.direccion ? String(item.direccion).trim().toUpperCase() : undefined,
+        departamento: item.departamento ? String(item.departamento).trim().toUpperCase() : undefined,
+        provincia: item.provincia ? String(item.provincia).trim().toUpperCase() : undefined,
+        distrito: item.distrito ? String(item.distrito).trim().toUpperCase() : undefined,
+        source: item.source || 'manual',
+        cachedAt: item.cachedAt || new Date().toISOString(),
+      };
+      saved++;
+    }
+    writeRucCache(cache);
+    res.json({ok: true, saved, totalCached: Object.keys(cache).length});
+  });
+
+  // Single-use ApisPeru DNI lookup with 3-tier global cache & credit protection
   app.get('/api/dni/:dni', async (req, res) => {
     const authUser = await requireAuthorizedKronosUser(req, res);
     if (!authUser) return;
@@ -786,35 +1423,30 @@ async function startServer() {
     }
 
     const cache = readDniCache();
-    // Protección estricta de tokens ApisPeru: si ya existe en caché, nunca volver a gastar token (salvo prueba manual del Creador)
     if (cache[dni] && !(forceRefresh && authUser.isCreator)) {
+      recordApisPeruCacheHit();
       res.json({
         found: true,
         cached: true,
         tokenSpent: false,
         record: cache[dni],
+        quota: buildQuotaPayload(authUser),
       });
       return;
     }
 
-    // Límite diario anti-abuso de consultas externas no cacheadas por usuario (Creador sin límite)
-    if (!authUser.isCreator) {
-      const todayKey = new Date().toISOString().slice(0, 10);
-      const usage = dailyUncachedUsage.get(authUser.email);
-      if (usage && usage.day === todayKey && usage.count >= MAX_DAILY_UNCACHED_LOOKUPS_PER_USER) {
-        res.status(429).json({
-          found: false,
-          cached: false,
-          tokenSpent: false,
-          error:
-            'Límite diario de consultas nuevas RENIEC alcanzado para este usuario. Usa registro manual o caché offline.',
-        });
-        return;
-      }
-      dailyUncachedUsage.set(authUser.email, {
-        day: todayKey,
-        count: usage && usage.day === todayKey ? usage.count + 1 : 1,
+    const allowance = checkUserLookupAllowance(authUser);
+    if (!allowance.ok) {
+      res.status(allowance.status).json({
+        found: false,
+        cached: false,
+        tokenSpent: false,
+        limitReached: true,
+        code: allowance.code,
+        error: allowance.error,
+        quota: buildQuotaPayload(authUser),
       });
+      return;
     }
 
     const token = getApisPeruToken();
@@ -825,7 +1457,8 @@ async function startServer() {
         tokenSpent: false,
         needsToken: true,
         error:
-          'APISPERU_TOKEN no configurado en Render → Environment. Registra los nombres manualmente una vez para guardarlos en caché.',
+          'Token APISPERU aún no configurado por el Desarrollador. Registra los nombres manualmente una vez para guardarlos en caché.',
+        quota: buildQuotaPayload(authUser),
       });
       return;
     }
@@ -838,11 +1471,18 @@ async function startServer() {
       });
 
       if (!apiRes.ok) {
+        const msg =
+          apiRes.status === 401 || apiRes.status === 403
+            ? 'Token de APISPERU inválido o expirado. El Administrador debe actualizarlo en Panel Creador.'
+            : apiRes.status === 429
+            ? 'APISPERU reportó límite de consultas temporalmente excedido. Intenta en unos momentos o registra manualmente.'
+            : `APISPERU respondió con estado ${apiRes.status}. Registra los nombres manualmente si es urgente.`;
         res.status(apiRes.status).json({
           found: false,
           cached: false,
           tokenSpent: false,
-          error: `ApisPeru respondió con estado ${apiRes.status}. Verifique su token o registre manualmente.`,
+          error: msg,
+          quota: buildQuotaPayload(authUser),
         });
         return;
       }
@@ -858,11 +1498,13 @@ async function startServer() {
       };
 
       if (data.success === false || !data.nombres) {
+        recordRealApisPeruQuery('DNI', dni, 'NO ENCONTRADO', authUser.email, 404);
         res.status(404).json({
           found: false,
           cached: false,
           tokenSpent: true,
-          error: data.message || 'DNI no encontrado en RENIEC / ApisPeru.',
+          error: data.message || 'DNI no encontrado en el padrón oficial de APISPERU.',
+          quota: buildQuotaPayload(authUser),
         });
         return;
       }
@@ -885,21 +1527,235 @@ async function startServer() {
 
       cache[dni] = record;
       writeDniCache(cache);
+      recordRealApisPeruQuery('DNI', dni, fullName, authUser.email, 200);
 
       res.json({
         found: true,
         cached: false,
         tokenSpent: true,
         record,
+        quota: buildQuotaPayload(authUser),
       });
-    } catch (err) {
+    } catch {
       res.status(502).json({
         found: false,
         cached: false,
         tokenSpent: false,
-        error: err instanceof Error ? err.message : 'Error de red al consultar ApisPeru.',
+        error: 'Tiempo de espera agotado o error de red con APISPERU. Registra manualmente para guardar en caché.',
+        quota: buildQuotaPayload(authUser),
       });
     }
+  });
+
+  // Single-use ApisPeru RUC lookup with 3-tier global cache & credit protection
+  app.get('/api/ruc/:ruc', async (req, res) => {
+    const authUser = await requireAuthorizedKronosUser(req, res);
+    if (!authUser) return;
+
+    const ruc = String(req.params.ruc || '').trim();
+    const forceRefresh = req.query.refresh === '1';
+    if (!/^\d{11}$/.test(ruc)) {
+      res.status(400).json({error: 'El RUC debe tener exactamente 11 dígitos numéricos.'});
+      return;
+    }
+
+    const cache = readRucCache();
+    if (cache[ruc] && !(forceRefresh && authUser.isCreator)) {
+      recordApisPeruCacheHit();
+      res.json({
+        found: true,
+        cached: true,
+        tokenSpent: false,
+        record: cache[ruc],
+        quota: buildQuotaPayload(authUser),
+      });
+      return;
+    }
+
+    const allowance = checkUserLookupAllowance(authUser);
+    if (!allowance.ok) {
+      res.status(allowance.status).json({
+        found: false,
+        cached: false,
+        tokenSpent: false,
+        limitReached: true,
+        code: allowance.code,
+        error: allowance.error,
+        quota: buildQuotaPayload(authUser),
+      });
+      return;
+    }
+
+    const token = getApisPeruToken();
+    if (!token) {
+      res.status(404).json({
+        found: false,
+        cached: false,
+        tokenSpent: false,
+        needsToken: true,
+        error: 'Token APISPERU no configurado por el Desarrollador.',
+        quota: buildQuotaPayload(authUser),
+      });
+      return;
+    }
+
+    try {
+      const apiUrl = `https://dniruc.apisperu.com/api/v1/ruc/${ruc}?token=${encodeURIComponent(token)}`;
+      const apiRes = await fetch(apiUrl, {
+        headers: {Accept: 'application/json'},
+        signal: AbortSignal.timeout(9000),
+      });
+
+      if (!apiRes.ok) {
+        const msg =
+          apiRes.status === 401 || apiRes.status === 403
+            ? 'Token de APISPERU inválido o expirado.'
+            : apiRes.status === 429
+            ? 'APISPERU reportó límite temporal excedido.'
+            : `APISPERU RUC respondió con estado ${apiRes.status}.`;
+        res.status(apiRes.status).json({
+          found: false,
+          cached: false,
+          tokenSpent: false,
+          error: msg,
+          quota: buildQuotaPayload(authUser),
+        });
+        return;
+      }
+
+      const data = (await apiRes.json()) as {
+        success?: boolean;
+        ruc?: string;
+        razonSocial?: string;
+        nombreComercial?: string;
+        estado?: string;
+        condicion?: string;
+        direccion?: string;
+        departamento?: string;
+        provincia?: string;
+        distrito?: string;
+        message?: string;
+      };
+
+      if (data.success === false || !data.razonSocial) {
+        recordRealApisPeruQuery('RUC', ruc, 'NO ENCONTRADO', authUser.email, 404);
+        res.status(404).json({
+          found: false,
+          cached: false,
+          tokenSpent: true,
+          error: data.message || 'RUC no encontrado en SUNAT / APISPERU.',
+          quota: buildQuotaPayload(authUser),
+        });
+        return;
+      }
+
+      const razonSocial = String(data.razonSocial || '').trim().toUpperCase();
+      const record: CachedRucRecord = {
+        ruc,
+        razonSocial,
+        nombreComercial: data.nombreComercial ? String(data.nombreComercial).trim().toUpperCase() : undefined,
+        estado: data.estado ? String(data.estado).trim().toUpperCase() : undefined,
+        condicion: data.condicion ? String(data.condicion).trim().toUpperCase() : undefined,
+        direccion: data.direccion ? String(data.direccion).trim().toUpperCase() : undefined,
+        departamento: data.departamento ? String(data.departamento).trim().toUpperCase() : undefined,
+        provincia: data.provincia ? String(data.provincia).trim().toUpperCase() : undefined,
+        distrito: data.distrito ? String(data.distrito).trim().toUpperCase() : undefined,
+        source: 'apisperu',
+        cachedAt: new Date().toISOString(),
+      };
+
+      cache[ruc] = record;
+      writeRucCache(cache);
+      recordRealApisPeruQuery('RUC', ruc, razonSocial, authUser.email, 200);
+
+      res.json({
+        found: true,
+        cached: false,
+        tokenSpent: true,
+        record,
+        quota: buildQuotaPayload(authUser),
+      });
+    } catch {
+      res.status(502).json({
+        found: false,
+        cached: false,
+        tokenSpent: false,
+        error: 'Error de red o tiempo agotado consultando RUC en APISPERU.',
+        quota: buildQuotaPayload(authUser),
+      });
+    }
+  });
+
+  // --- DEVICE PENDING SYNC HEARTBEAT & DEVELOPER FORCE RESYNC ---
+  app.post('/api/sync/devices', async (req, res) => {
+    const authUser = await requireAuthorizedKronosUser(req, res);
+    if (!authUser) return;
+    const body = (req.body || {}) as {
+      deviceId?: string;
+      displayName?: string;
+      role?: string;
+      plate?: string;
+      pendingSyncCount?: number;
+      pendingLookupCount?: number;
+      isOnline?: boolean;
+    };
+    const deviceId = String(body.deviceId || '').trim().slice(0, 80);
+    if (!deviceId) {
+      res.status(400).json({ok: false, error: 'deviceId requerido.'});
+      return;
+    }
+    const map = readDeviceSyncMap();
+    const existing = map[deviceId];
+    map[deviceId] = {
+      deviceId,
+      userEmail: authUser.email,
+      displayName: body.displayName ? String(body.displayName).slice(0, 80) : existing?.displayName,
+      role: String(body.role || (authUser.isCreator ? 'creador' : authUser.isDriver ? 'chofer' : 'empresa')).slice(0, 30),
+      plate: body.plate ? String(body.plate).slice(0, 24) : existing?.plate,
+      pendingSyncCount: Math.max(0, Math.round(Number(body.pendingSyncCount) || 0)),
+      pendingLookupCount: Math.max(0, Math.round(Number(body.pendingLookupCount) || 0)),
+      isOnline: body.isOnline !== undefined ? Boolean(body.isOnline) : true,
+      lastSeenAt: new Date().toISOString(),
+      forceResyncRequestedAt: existing?.forceResyncRequestedAt,
+    };
+    writeDeviceSyncMap(map);
+    res.json({
+      ok: true,
+      forceResyncRequestedAt: map[deviceId].forceResyncRequestedAt || null,
+    });
+  });
+
+  app.get('/api/sync/devices', async (req, res) => {
+    const authUser = await requireAuthorizedKronosUser(req, res);
+    if (!authUser) return;
+    if (!authUser.isCreator) {
+      res.status(403).json({ok: false, error: 'Solo el Desarrollador / Super Admin puede ver los dispositivos.'});
+      return;
+    }
+    const map = readDeviceSyncMap();
+    const devices = Object.values(map).sort((a, b) => b.lastSeenAt.localeCompare(a.lastSeenAt));
+    res.json({ok: true, devices});
+  });
+
+  app.post('/api/sync/force', async (req, res) => {
+    const authUser = await requireAuthorizedKronosUser(req, res);
+    if (!authUser) return;
+    if (!authUser.isCreator) {
+      res.status(403).json({ok: false, error: 'Solo el Desarrollador / Super Admin puede forzar resincronización.'});
+      return;
+    }
+    const targetDeviceId = String((req.body as {deviceId?: string})?.deviceId || '').trim();
+    const map = readDeviceSyncMap();
+    const nowIso = new Date().toISOString();
+    let updated = 0;
+    for (const key of Object.keys(map)) {
+      if (!targetDeviceId || key === targetDeviceId) {
+        map[key].forceResyncRequestedAt = nowIso;
+        updated += 1;
+      }
+    }
+    writeDeviceSyncMap(map);
+    res.json({ok: true, updated, requestedAt: nowIso});
   });
 
   // Safe PIN metadata
@@ -1458,6 +2314,180 @@ async function startServer() {
     } catch {
       res.json({ok: true, source: 'offline_kb', answer: buildQuickFallback()});
     }
+  });
+
+  // =========================================================================
+  // CONEXIÓN BOT FUTURO: Webhook receptor de pagos (Yape / Plin / Transferencia)
+  // Valida secreto, monto, código de operación y duplicados para disparar activarPlan(pagoId, 'bot')
+  // =========================================================================
+  interface StoredPaymentWebhook {
+    id: string;
+    pagoId: string;
+    codigoOperacion: string;
+    monto: number;
+    metodoPago: string;
+    remitente?: string;
+    estadoWebhook: 'verificado_listo_para_activar' | 'duplicado' | 'monto_invalido';
+    autoActivationTriggered: boolean;
+    receivedAt: string;
+  }
+
+  function readPaymentWebhooks(): StoredPaymentWebhook[] {
+    try {
+      if (!fs.existsSync(PAYMENT_WEBHOOKS_FILE)) return [];
+      const raw = fs.readFileSync(PAYMENT_WEBHOOKS_FILE, 'utf-8');
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  }
+
+  function writePaymentWebhooks(items: StoredPaymentWebhook[]): void {
+    try {
+      fs.mkdirSync(DATA_DIR, {recursive: true});
+      fs.writeFileSync(PAYMENT_WEBHOOKS_FILE, JSON.stringify(items.slice(0, 200), null, 2), 'utf-8');
+    } catch {
+      // ignore disk write error
+    }
+  }
+
+  app.get('/api/webhook-pagos', async (req, res) => {
+    const authUser = await requireAuthorizedKronosUser(req, res);
+    if (!authUser) return;
+    if (!authUser.isCreator) {
+      res.status(403).json({ok: false, error: 'Solo el Desarrollador / Super Admin puede consultar webhooks.'});
+      return;
+    }
+    const items = readPaymentWebhooks();
+    res.json({
+      ok: true,
+      webhookSecretConfigured: Boolean(
+        (process.env.KRONOS_PAYMENTS_WEBHOOK_SECRET || process.env.PAYMENTS_WEBHOOK_SECRET || '').trim()
+      ),
+      endpoint: '/api/webhook-pagos',
+      items,
+    });
+  });
+
+  app.post('/api/webhook-pagos', async (req, res) => {
+    // 1) Validar secreto del webhook (header x-kronos-webhook-secret, x-webhook-secret o x-api-key)
+    const configuredSecret = (
+      process.env.KRONOS_PAYMENTS_WEBHOOK_SECRET ||
+      process.env.PAYMENTS_WEBHOOK_SECRET ||
+      ''
+    ).trim();
+    const providedSecret = String(
+      req.headers['x-kronos-webhook-secret'] ||
+        req.headers['x-webhook-secret'] ||
+        req.headers['x-api-key'] ||
+        ''
+    ).trim();
+
+    if (!configuredSecret || providedSecret !== configuredSecret) {
+      res.status(401).json({
+        ok: false,
+        error: 'Secreto de webhook de pagos inválido o no configurado (KRONOS_PAYMENTS_WEBHOOK_SECRET).',
+      });
+      return;
+    }
+
+    const body = (req.body || {}) as {
+      pagoId?: string;
+      codigo_operacion?: string;
+      codigoOperacion?: string;
+      monto?: number | string;
+      expectedAmount?: number | string;
+      metodo_pago?: string;
+      metodoPago?: string;
+      remitente?: string;
+    };
+
+    const pagoId = String(body.pagoId || '').trim().slice(0, 128);
+    const codigoOperacion = String(body.codigo_operacion || body.codigoOperacion || '')
+      .trim()
+      .toUpperCase()
+      .slice(0, 80);
+    const monto = Number(body.monto);
+    const expectedAmount =
+      body.expectedAmount !== undefined ? Number(body.expectedAmount) : undefined;
+    const metodoPago = String(body.metodo_pago || body.metodoPago || 'Yape').trim().slice(0, 40);
+
+    if (!pagoId || !codigoOperacion || !Number.isFinite(monto) || monto <= 0) {
+      res.status(400).json({
+        ok: false,
+        error: 'Payload incompleto: se requiere pagoId, codigo_operacion y monto positivo.',
+      });
+      return;
+    }
+
+    const history = readPaymentWebhooks();
+
+    // 2) Evitar códigos de operación duplicados
+    const duplicate = history.find(
+      (item) =>
+        item.codigoOperacion.toUpperCase() === codigoOperacion &&
+        item.estadoWebhook === 'verificado_listo_para_activar'
+    );
+    if (duplicate) {
+      res.status(409).json({
+        ok: false,
+        code: 'DUPLICATE_OPERATION_CODE',
+        error: `El código de operación ${codigoOperacion} ya fue procesado anteriormente.`,
+        existingWebhookId: duplicate.id,
+      });
+      return;
+    }
+
+    // 3) Verificar que el monto coincida cuando se envía expectedAmount
+    if (expectedAmount !== undefined && Number.isFinite(expectedAmount) && monto + 0.01 < expectedAmount) {
+      const invalidEntry: StoredPaymentWebhook = {
+        id: `wh_${Date.now().toString(36)}`,
+        pagoId,
+        codigoOperacion,
+        monto,
+        metodoPago,
+        remitente: body.remitente ? String(body.remitente).slice(0, 100) : undefined,
+        estadoWebhook: 'monto_invalido',
+        autoActivationTriggered: false,
+        receivedAt: new Date().toISOString(),
+      };
+      writePaymentWebhooks([invalidEntry, ...history]);
+      res.status(422).json({
+        ok: false,
+        code: 'AMOUNT_MISMATCH',
+        error: `Monto recibido (S/ ${monto.toFixed(2)}) menor al esperado (S/ ${expectedAmount.toFixed(2)}).`,
+      });
+      return;
+    }
+
+    const entry: StoredPaymentWebhook = {
+      id: `wh_${Date.now().toString(36)}`,
+      pagoId,
+      codigoOperacion,
+      monto,
+      metodoPago,
+      remitente: body.remitente ? String(body.remitente).slice(0, 100) : undefined,
+      estadoWebhook: 'verificado_listo_para_activar',
+      autoActivationTriggered: false,
+      receivedAt: new Date().toISOString(),
+    };
+    writePaymentWebhooks([entry, ...history]);
+
+    // CONEXIÓN BOT FUTURO:
+    // Cuando el bot de Yape/Plin y el switch `autoActivationEnabled` estén activos en producción
+    // con una Cloud Function o Worker autenticado, aquí se invocará:
+    // await activarPlan(pagoId, 'bot')
+    res.json({
+      ok: true,
+      webhookId: entry.id,
+      pagoId,
+      codigo_operacion: codigoOperacion,
+      monto,
+      metodo_pago: metodoPago,
+      readyForBotActivation: true,
+      nextAction: `activarPlan('${pagoId}', 'bot')`,
+    });
   });
 
   app.all('/api/*', (_req, res) => {

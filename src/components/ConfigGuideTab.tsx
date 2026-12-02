@@ -2,6 +2,7 @@ import React, {useEffect, useMemo, useRef, useState} from 'react';
 import type {User} from 'firebase/auth';
 import {
   Activity,
+  AlertTriangle,
   ArrowUpRight,
   Building2,
   Bus,
@@ -9,6 +10,7 @@ import {
   CheckCircle2,
   CloudUpload,
   Copy,
+  CreditCard,
   Download,
   Edit3,
   FileJson,
@@ -25,6 +27,7 @@ import {
   Send,
   ShieldCheck,
   Smartphone,
+  Sparkles,
   Trash2,
   Upload,
   Users,
@@ -53,8 +56,10 @@ import type {
   MakeIntegrationStatus,
   OwnerDesignation,
   PackageTarget,
+  PaymentRequest,
   PendingConfirmation,
   PlatformSettingsConfig,
+  PlanQuotaStatus,
   PricingPackage,
   SheetConfig,
   UserRole,
@@ -68,6 +73,8 @@ import {
 } from '../utils/appUrls';
 import {AccessControlSection} from './AccessControlSection';
 import {KronosLogoMark} from './KronosLogoMark';
+import {PaymentHistoryList, PaymentReportModal} from './PaymentReportModal';
+import {PricingCardsSection} from './PricingCardsSection';
 import {ProviderContactCard} from './ProviderContactCard';
 
 type SettingsSection = 'flota' | 'paquetes' | 'sistema';
@@ -124,6 +131,8 @@ interface ConfigGuideTabProps {
   activeCompany?: CompanyLicense | null;
   driverLicenses?: DriverLicense[];
   myDriverLicense?: DriverLicense | null;
+  myPayments?: PaymentRequest[];
+  quotaStatus?: PlanQuotaStatus;
   pricingPackages?: PricingPackage[];
   initialSection?: SettingsSection;
   licenseStatus?: LicenseStatusInfo;
@@ -260,6 +269,8 @@ export const ConfigGuideTab: React.FC<ConfigGuideTabProps> = ({
   activeCompany = null,
   driverLicenses = [],
   myDriverLicense = null,
+  myPayments = [],
+  quotaStatus,
   pricingPackages = [],
   initialSection = 'flota',
   licenseStatus,
@@ -276,6 +287,9 @@ export const ConfigGuideTab: React.FC<ConfigGuideTabProps> = ({
 }) => {
   const backupInputRef = useRef<HTMLInputElement | null>(null);
   const [section, setSection] = useState<SettingsSection>(initialSection);
+  const [paymentModalOpen, setPaymentModalOpen] = useState(false);
+  const [selectedPlanForModal, setSelectedPlanForModal] = useState<PricingPackage | null>(null);
+  const [selectedExtraForModal, setSelectedExtraForModal] = useState<number>(0);
 
   useEffect(() => {
     setSection(initialSection);
@@ -327,7 +341,7 @@ export const ConfigGuideTab: React.FC<ConfigGuideTabProps> = ({
   );
   const [trialDaysInput, setTrialDaysInput] = useState(String(platformSettings.trialDays ?? 7));
   const [alertDaysInput, setAlertDaysInput] = useState(
-    String(platformSettings.alertDaysBefore ?? 2)
+    String(platformSettings.alertDaysBefore ?? 3)
   );
   const [autoBillOnBusAdd, setAutoBillOnBusAdd] = useState(
     platformSettings.autoBillOnBusAdd !== false
@@ -378,7 +392,7 @@ export const ConfigGuideTab: React.FC<ConfigGuideTabProps> = ({
     setDriverFeeInput(String(platformSettings.driverMonthlyFeePen ?? 19.9));
     setExtraBusFeeInput(String(platformSettings.extraBusFeePen ?? 5));
     setTrialDaysInput(String(platformSettings.trialDays ?? 7));
-    setAlertDaysInput(String(platformSettings.alertDaysBefore ?? 2));
+    setAlertDaysInput(String(platformSettings.alertDaysBefore ?? 3));
     setAutoBillOnBusAdd(platformSettings.autoBillOnBusAdd !== false);
     setPublicDomainInput(platformSettings.publicAppUrl || '');
     setProviderNameInput(platformSettings.providerName || 'Proveedor KRONOS');
@@ -666,7 +680,7 @@ export const ConfigGuideTab: React.FC<ConfigGuideTabProps> = ({
       const nextDriverFee = Math.max(0, Number(driverFeeInput) || 19.9);
       const nextExtraBusFee = Math.max(0, Number(extraBusFeeInput) || 5);
       const nextTrialDays = Math.max(1, Math.min(365, Math.round(Number(trialDaysInput) || 7)));
-      const nextAlertDays = Math.max(1, Math.min(29, Math.round(Number(alertDaysInput) || 2)));
+      const nextAlertDays = Math.max(1, Math.min(29, Math.round(Number(alertDaysInput) || 3)));
 
       await savePlatformSettings(adminEmail, {
         ...platformSettings,
@@ -1156,18 +1170,31 @@ export const ConfigGuideTab: React.FC<ConfigGuideTabProps> = ({
 
             {isEmpresaOwner && (
               <div className="rounded-xl border border-zinc-200 bg-zinc-50 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-700">
-                <div>
-                  Plan activo: <strong className="text-zinc-950">{myBillingSummary.packageName}</strong>
-                  {' · '}
-                  Unidades:{' '}
-                  <strong className="font-mono tabular-nums text-zinc-950">
-                    {myBillingSummary.activeBuses}/{myBillingSummary.includedBuses}
-                  </strong>
-                  {myBillingSummary.extraBuses > 0 && (
-                    <span className="text-amber-800 font-semibold">
-                      {' '}· +{myBillingSummary.extraBuses} adicional(es) (+S/{' '}
-                      {myBillingSummary.extraTotalPen.toFixed(2)})
-                    </span>
+                <div className="space-y-0.5">
+                  <div>
+                    Plan activo:{' '}
+                    <strong className="text-zinc-950">
+                      {quotaStatus?.packageName || myBillingSummary.packageName}
+                    </strong>
+                    {' · '}
+                    Buses:{' '}
+                    <strong className="font-mono tabular-nums text-zinc-950">
+                      {quotaStatus?.activeBuses ?? myBillingSummary.activeBuses} de{' '}
+                      {quotaStatus?.allowedBuses ?? myBillingSummary.includedBuses}
+                    </strong>
+                    {' · '}
+                    Usuarios:{' '}
+                    <strong className="font-mono tabular-nums text-zinc-950">
+                      {quotaStatus?.activeUsers ?? 1 + myBillingSummary.activeBuses} de{' '}
+                      {quotaStatus?.allowedUsers ?? myBillingSummary.includedBuses + 1}
+                    </strong>
+                  </div>
+                  {quotaStatus && !quotaStatus.canAddBus && (
+                    <div className="text-[11px] font-bold text-amber-800">
+                      {quotaStatus.isExpired
+                        ? 'Prueba o plan vencido: renueva o contrata un plan para registrar nuevas unidades.'
+                        : 'Cupo de buses completo: agrega más unidades o mejora tu plan para registrar nuevos buses.'}
+                    </div>
                   )}
                 </div>
                 <button
@@ -1175,7 +1202,9 @@ export const ConfigGuideTab: React.FC<ConfigGuideTabProps> = ({
                   onClick={() => setSection('paquetes')}
                   className="font-bold text-emerald-700 hover:text-emerald-900 underline underline-offset-2"
                 >
-                  Ver desglose S/ {myBillingSummary.totalMonthlyPen.toFixed(2)}/mes
+                  {quotaStatus && !quotaStatus.canAddBus
+                    ? 'Agregar más unidades / Mejorar plan'
+                    : `Ver planes y pagos (S/ ${myBillingSummary.totalMonthlyPen.toFixed(2)}/mes)`}
                 </button>
               </div>
             )}
@@ -1991,124 +2020,286 @@ export const ConfigGuideTab: React.FC<ConfigGuideTabProps> = ({
               </div>
             </>
           ) : (
-            /* Vista Empresa o Conductor: Mi Paquete Activo y Catálogo KRONOS */
+            /* Vista Empresa: Estado de Suscripción, Tarifario SaaS, Reportar Pago e Historial */
             <div className="space-y-4">
-              <div className="rounded-2xl border border-zinc-200 bg-white p-4 sm:p-5 space-y-4">
-                <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div>
-                    <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-500">
-                      {isEmpresaOwner ? 'Suscripción de Flota Empresarial' : 'Suscripción Conductor Directo'}
-                    </div>
-                    <h2 className="text-base sm:text-lg font-extrabold text-zinc-950">
-                      {myBillingSummary.packageName}
-                    </h2>
-                    <p className="text-xs text-zinc-600 mt-0.5">
-                      {isEmpresaOwner
-                        ? `Tu tarifa base cubre ${myBillingSummary.includedBuses} bus(es). Cada bus adicional tiene un costo de S/ ${myBillingSummary.extraBusFeePen.toFixed(2)}/mes.`
-                        : 'Plan individual para operar tu unidad asignada de forma aislada.'}
-                    </p>
-                  </div>
-                  <div className="rounded-xl border border-zinc-200 bg-zinc-50 px-4 py-2.5 text-right shrink-0">
-                    <div className="text-[10px] font-bold uppercase text-zinc-500">Total Mensual</div>
-                    <div className="font-mono text-xl font-extrabold tabular-nums text-emerald-700">
-                      S/ {myBillingSummary.totalMonthlyPen.toFixed(2)}
-                    </div>
-                  </div>
-                </div>
+              {(() => {
+                const endsAtMs = quotaStatus?.effectiveEndsAtMs ?? licenseStatus?.effectiveEndsAtMs ?? 0;
+                const endsDateLabel =
+                  endsAtMs > 0
+                    ? new Date(endsAtMs).toLocaleDateString('es-PE', {
+                        day: '2-digit',
+                        month: 'short',
+                        year: 'numeric',
+                      })
+                    : 'Por confirmar';
+                const daysLeft = quotaStatus?.daysRemaining ?? licenseStatus?.daysRemaining ?? 0;
+                const alertThreshold = Math.max(1, Number(platformSettings.alertDaysBefore ?? 3));
+                const recentlyActivated = Boolean(
+                  activeCompany?.lastActivatedAtMs &&
+                    Date.now() - activeCompany.lastActivatedAtMs <= 72 * 60 * 60 * 1000
+                );
+                const allowedBusesCount =
+                  quotaStatus?.allowedBuses ?? myBillingSummary.includedBuses;
+                const allowedUsersCount =
+                  quotaStatus?.allowedUsers ?? allowedBusesCount + 1;
+                const activeBusesCount = quotaStatus?.activeBuses ?? buses.length;
+                const activeUsersCount = quotaStatus?.activeUsers ?? 1 + buses.length;
+                const extraBusFee =
+                  activeCompany?.extraBusFeePen ??
+                  platformSettings.extraBusFeePen ??
+                  myBillingSummary.extraBusFeePen ??
+                  5;
 
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
-                  <div className="rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2.5">
-                    <div className="text-[10px] font-bold uppercase text-zinc-500">Tarifa Base</div>
-                    <div className="mt-0.5 font-mono text-sm font-extrabold tabular-nums text-zinc-950">
-                      S/ {myBillingSummary.basePricePen.toFixed(2)}
-                    </div>
-                  </div>
-                  <div className="rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2.5">
-                    <div className="text-[10px] font-bold uppercase text-zinc-500">Buses Activos</div>
-                    <div className="mt-0.5 font-mono text-sm font-extrabold tabular-nums text-zinc-950">
-                      {myBillingSummary.activeBuses} / {myBillingSummary.includedBuses} incl.
-                    </div>
-                  </div>
-                  <div className="rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2.5">
-                    <div className="text-[10px] font-bold uppercase text-zinc-500">Buses Extras</div>
-                    <div className="mt-0.5 font-mono text-sm font-extrabold tabular-nums text-zinc-950">
-                      {myBillingSummary.extraBuses} × S/ {myBillingSummary.extraBusFeePen.toFixed(2)}
-                    </div>
-                  </div>
-                  <div className="rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2.5">
-                    <div className="text-[10px] font-bold uppercase text-zinc-500">Vigencia</div>
-                    <div className="mt-0.5 font-mono text-sm font-extrabold tabular-nums text-zinc-950">
-                      {licenseStatus ? `${licenseStatus.daysRemaining} día(s)` : 'Activa'}
-                    </div>
-                  </div>
-                </div>
+                const empresaPkgs = activeCatalog.filter((p) => p.active && p.target === 'empresa');
+                const currentEmpresaPkg =
+                  empresaPkgs.find((p) => p.id === (activeCompany?.packageId || quotaStatus?.packageId)) ||
+                  empresaPkgs[0] ||
+                  null;
 
-                <ProviderContactCard
-                  platformSettings={platformSettings}
-                  userEmail={user?.email}
-                  companyName={
-                    isEmpresaOwner
-                      ? `${activeCompany?.companyName || activeBus.clientCompany} (${myBillingSummary.packageName})`
-                      : `${activeBus.clientCompany} (${activeBus.plate})`
-                  }
-                  context={
-                    licenseStatus && !licenseStatus.active
-                      ? 'expired'
-                      : licenseStatus && licenseStatus.daysRemaining <= 2
-                      ? 'expiring'
-                      : 'upgrade'
-                  }
-                  daysRemaining={licenseStatus?.daysRemaining}
-                  onRequestPlanRenewal={onRequestPlanRenewal}
-                  renewalRequestedAtMs={myDriverLicense?.renewalRequestedAtMs}
-                  requestingRenewal={requestingRenewal}
-                />
-              </div>
-
-              {/* Catálogo de Referencia */}
-              <div className="rounded-2xl border border-zinc-200 bg-white p-4 sm:p-5 space-y-3">
-                <h3 className="text-sm font-extrabold text-zinc-950">
-                  Paquetes Disponibles en KRONOS
-                </h3>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  {activeCatalog
-                    .filter((p) => p.active)
-                    .map((pkg) => {
-                      const isCurrent = pkg.id === myBillingSummary.packageId;
-                      return (
-                        <div
-                          key={pkg.id}
-                          className={`rounded-xl border p-3.5 space-y-1.5 ${
-                            isCurrent
-                              ? 'border-emerald-500 bg-emerald-50/40'
-                              : 'border-zinc-200 bg-zinc-50/60'
-                          }`}
-                        >
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="text-xs font-extrabold text-zinc-950">{pkg.name}</span>
-                            {isCurrent && (
-                              <span className="text-[10px] font-extrabold uppercase text-emerald-700">
-                                Actual
-                              </span>
-                            )}
+                return (
+                  <>
+                    {recentlyActivated && licenseStatus?.active && (
+                      <div className="rounded-2xl border border-emerald-300 bg-emerald-50 px-4 py-3 flex items-center gap-3 text-xs text-emerald-950">
+                        <Sparkles className="h-5 w-5 text-emerald-700 shrink-0" />
+                        <div>
+                          <div className="font-extrabold">
+                            ¡Tu plan fue activado! ({activeCompany?.lastActivatedPlanName || myBillingSummary.packageName})
                           </div>
-                          <div className="font-mono text-lg font-extrabold tabular-nums text-zinc-950">
-                            S/ {pkg.pricePen.toFixed(2)}
-                            <span className="text-xs font-normal text-zinc-500"> / mes</span>
+                          <div className="text-[11px] text-emerald-800">
+                            Tienes {allowedBusesCount} bus(es) y {allowedUsersCount} usuario(s) habilitados hasta el {endsDateLabel}.
                           </div>
-                          <div className="text-xs text-zinc-700">
-                            {pkg.includedBuses} {pkg.includedBuses === 1 ? 'bus incluido' : 'buses incluidos'}
-                            {pkg.target === 'empresa' &&
-                              ` · +S/ ${pkg.extraBusFeePen.toFixed(2)} por bus adicional`}
-                          </div>
-                          {pkg.description && (
-                            <p className="text-[11px] text-zinc-500">{pkg.description}</p>
-                          )}
                         </div>
-                      );
-                    })}
-                </div>
-              </div>
+                      </div>
+                    )}
+
+                    {quotaStatus?.exceedsPostTrialLimit && (
+                      <div className="rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-950">
+                        <div className="flex items-start gap-2.5">
+                          <AlertTriangle className="h-4 w-4 text-amber-700 shrink-0 mt-0.5" />
+                          <div>
+                            <div className="font-extrabold">
+                              Tu flota registrada supera el cupo de tu plan actual
+                            </div>
+                            <div className="text-[11px]">
+                              Conservamos todos tus buses y datos intactos, pero no podrás registrar nuevas unidades hasta ampliar o renovar tu plan.
+                            </div>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedPlanForModal(currentEmpresaPkg);
+                            setSelectedExtraForModal(
+                              Math.max(1, activeBusesCount - (currentEmpresaPkg?.includedBuses || 2))
+                            );
+                            setPaymentModalOpen(true);
+                          }}
+                          className="min-h-[36px] rounded-xl bg-amber-500 px-3 text-xs font-extrabold text-zinc-950 hover:bg-amber-400"
+                        >
+                          Agregar más unidades
+                        </button>
+                      </div>
+                    )}
+
+                    {licenseStatus && (!licenseStatus.active || licenseStatus.daysRemaining <= alertThreshold) && (
+                      <div
+                        className={`rounded-2xl border px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs ${
+                          !licenseStatus.active
+                            ? 'border-red-300 bg-red-50 text-red-950'
+                            : 'border-amber-300 bg-amber-50 text-amber-950'
+                        }`}
+                      >
+                        <div className="flex items-start gap-2.5">
+                          <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+                          <div>
+                            <div className="font-extrabold">
+                              {!licenseStatus.active
+                                ? 'Tu periodo de prueba o plan venció'
+                                : `Tu ${licenseStatus.inTrial ? 'prueba gratis' : 'plan'} vence en ${daysLeft} día(s)`}
+                            </div>
+                            <div className="text-[11px]">
+                              Elige un plan o reporta tu pago para evitar bloqueos de nuevas unidades y mantener la sincronización en la nube.
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="rounded-2xl border border-zinc-200 bg-white p-4 sm:p-5 space-y-4">
+                      <div className="flex flex-wrap items-start justify-between gap-3">
+                        <div>
+                          <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-500">
+                            Suscripción de Flota Empresarial
+                          </div>
+                          <h2 className="text-base sm:text-lg font-extrabold text-zinc-950">
+                            {quotaStatus?.packageName || myBillingSummary.packageName}
+                          </h2>
+                          <p className="text-xs text-zinc-600 mt-0.5">
+                            Fórmula de usuarios incluidos: <strong>{allowedBusesCount} buses + 1 dueño = {allowedUsersCount} usuarios</strong>. Bus adicional: +S/ {extraBusFee.toFixed(2)}/mes.
+                          </p>
+                        </div>
+                        <div className="rounded-xl border border-zinc-200 bg-zinc-50 px-4 py-2.5 text-right shrink-0">
+                          <div className="text-[10px] font-bold uppercase text-zinc-500">
+                            Vence ({daysLeft}d)
+                          </div>
+                          <div className="font-mono text-sm sm:text-base font-extrabold tabular-nums text-zinc-950">
+                            {endsDateLabel}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
+                        <div className="rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2.5">
+                          <div className="text-[10px] font-bold uppercase text-zinc-500">
+                            Usuarios Contratados
+                          </div>
+                          <div className="mt-0.5 font-mono text-sm font-extrabold tabular-nums text-zinc-950">
+                            {allowedUsersCount} usuarios
+                          </div>
+                        </div>
+                        <div className="rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2.5">
+                          <div className="text-[10px] font-bold uppercase text-zinc-500">
+                            Usuarios en Uso
+                          </div>
+                          <div className="mt-0.5 font-mono text-sm font-extrabold tabular-nums text-zinc-950">
+                            {activeUsersCount} de {allowedUsersCount}
+                          </div>
+                        </div>
+                        <div className="rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2.5">
+                          <div className="text-[10px] font-bold uppercase text-zinc-500">
+                            Buses Registrados
+                          </div>
+                          <div className="mt-0.5 font-mono text-sm font-extrabold tabular-nums text-zinc-950">
+                            {activeBusesCount} de {allowedBusesCount}
+                          </div>
+                        </div>
+                        <div className="rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2.5">
+                          <div className="text-[10px] font-bold uppercase text-zinc-500">
+                            Estado
+                          </div>
+                          <div
+                            className={`mt-0.5 font-mono text-sm font-extrabold tabular-nums ${
+                              licenseStatus?.active ? 'text-emerald-700' : 'text-red-600'
+                            }`}
+                          >
+                            {!licenseStatus?.active
+                              ? 'VENCIDO'
+                              : quotaStatus?.inTrial
+                              ? `PRUEBA (${daysLeft}d)`
+                              : `ACTIVO (${daysLeft}d)`}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2 pt-1">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedPlanForModal(currentEmpresaPkg);
+                            setSelectedExtraForModal(
+                              Math.max(0, activeCompany?.extraBusesPurchased ?? 0)
+                            );
+                            setPaymentModalOpen(true);
+                          }}
+                          className="min-h-[42px] inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-extrabold text-white hover:bg-emerald-700 shadow-xs"
+                        >
+                          <CreditCard className="h-4 w-4" />
+                          <span>Ya pagué / Reportar pago</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedPlanForModal(currentEmpresaPkg);
+                            setSelectedExtraForModal(
+                              Math.max(1, (activeCompany?.extraBusesPurchased ?? 0) + 1)
+                            );
+                            setPaymentModalOpen(true);
+                          }}
+                          className="min-h-[42px] inline-flex items-center gap-2 rounded-xl border border-zinc-300 bg-white px-4 py-2 text-xs font-extrabold text-zinc-900 hover:bg-zinc-100"
+                        >
+                          <Plus className="h-4 w-4 text-emerald-700" />
+                          <span>Agregar más unidades (+S/ {extraBusFee.toFixed(2)}/bus)</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Tarifario SaaS de Empresas */}
+                    <div className="rounded-2xl border border-zinc-200 bg-white p-4 sm:p-5 space-y-4">
+                      <div>
+                        <h3 className="text-sm sm:text-base font-extrabold text-zinc-950">
+                          Planes y Tarifas para Empresas
+                        </h3>
+                        <p className="text-xs text-zinc-600 mt-0.5">
+                          Elige o renueva tu plan. Todos incluyen 1 cuenta extra para el dueño sin costo adicional.
+                        </p>
+                      </div>
+
+                      <PricingCardsSection
+                        target="empresa"
+                        packages={activeCatalog}
+                        currentPackageId={activeCompany?.packageId}
+                        currentExtraBuses={activeCompany?.extraBusesPurchased ?? 0}
+                        defaultExtraBusFeePen={extraBusFee}
+                        onSelectPlan={(pkg, extraBuses) => {
+                          setSelectedPlanForModal(pkg);
+                          setSelectedExtraForModal(extraBuses);
+                          setPaymentModalOpen(true);
+                        }}
+                      />
+                    </div>
+
+                    {/* Historial de Pagos Reportados */}
+                    <div className="rounded-2xl border border-zinc-200 bg-white p-4 sm:p-5 space-y-3">
+                      <h3 className="text-sm font-extrabold text-zinc-950">
+                        Mis Pagos Reportados ({myPayments.length})
+                      </h3>
+                      <PaymentHistoryList payments={myPayments} />
+                    </div>
+
+                    {/* Contacto directo opcional */}
+                    <ProviderContactCard
+                      platformSettings={platformSettings}
+                      userEmail={user?.email}
+                      companyName={`${activeCompany?.companyName || activeBus.clientCompany} (${myBillingSummary.packageName})`}
+                      context={
+                        licenseStatus && !licenseStatus.active
+                          ? 'expired'
+                          : licenseStatus && licenseStatus.daysRemaining <= alertThreshold
+                          ? 'expiring'
+                          : 'upgrade'
+                      }
+                      daysRemaining={licenseStatus?.daysRemaining}
+                      onRequestPlanRenewal={onRequestPlanRenewal}
+                      renewalRequestedAtMs={myDriverLicense?.renewalRequestedAtMs}
+                      requestingRenewal={requestingRenewal}
+                    />
+
+                    {user && (
+                      <PaymentReportModal
+                        open={paymentModalOpen}
+                        user={user}
+                        usuarioNombre={
+                          activeCompany?.companyName ||
+                          activeCompany?.ownerName ||
+                          user.displayName ||
+                          user.email ||
+                          'Empresa'
+                        }
+                        empresaId={activeCompany?.id}
+                        tipo="empresa"
+                        packages={activeCatalog}
+                        initialPackage={selectedPlanForModal}
+                        initialExtraBuses={selectedExtraForModal}
+                        platformSettings={platformSettings}
+                        onClose={() => setPaymentModalOpen(false)}
+                        onSubmitted={() => setPaymentModalOpen(false)}
+                        onNotify={(text, tone) => onNotify?.(text, tone)}
+                      />
+                    )}
+                  </>
+                );
+              })()}
             </div>
           )}
         </div>

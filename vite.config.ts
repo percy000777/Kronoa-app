@@ -86,44 +86,10 @@ export default defineConfig(() => {
               purpose: 'any',
             },
             {
-              src: '/kronos-icon-maskable-192.png',
-              sizes: '192x192',
-              type: 'image/png',
-              purpose: 'maskable',
-            },
-            {
               src: '/kronos-icon-maskable-512.png',
               sizes: '512x512',
               type: 'image/png',
               purpose: 'maskable',
-            },
-          ],
-          shortcuts: [
-            {
-              name: 'Escanear DNI',
-              short_name: 'Escanear',
-              description: 'Abrir escáner y registro diario de pasajeros',
-              url: '/?tab=registro',
-              icons: [
-                {
-                  src: '/kronos-icon-192.png',
-                  sizes: '192x192',
-                  type: 'image/png',
-                },
-              ],
-            },
-            {
-              name: 'Hoja de Garita',
-              short_name: 'Garita',
-              description: 'Ver hoja de garita y exportar PDF del día',
-              url: '/?tab=garita',
-              icons: [
-                {
-                  src: '/kronos-icon-192.png',
-                  sizes: '192x192',
-                  type: 'image/png',
-                },
-              ],
             },
           ],
         },
@@ -159,8 +125,6 @@ export default defineConfig(() => {
             '**/assets/aistudio/**',
             '**/src/assets/**',
             '**/kronos-titan-backdrop.jpg',
-            '**/pwa-*.png',
-            '**/kronos-apple-touch.png',
             '**/*gabyt*',
             '**/*gaby_t*',
           ],

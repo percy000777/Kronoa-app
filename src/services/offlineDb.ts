@@ -1,38 +1,48 @@
 import type {
   BusUnit,
   CachedDniRecord,
+  CachedPlanSnapshot,
+  CachedRucRecord,
   DailyRecord,
   GaritaSignatures,
   RosterMember,
   SheetConfig,
+  SyncConflictRecord,
   TripConfig,
 } from '../types';
 
 const DB_NAME = 'kronos_db';
 const LEGACY_DB_NAME = 'servis_gaby_db';
-const DB_VERSION = 3;
+const DB_VERSION = 6;
 
 const STORE_DNI_CACHE = 'dni_cache';
+const STORE_RUC_CACHE = 'ruc_cache';
 const STORE_ROSTER = 'roster';
 const STORE_DAILY = 'daily_records';
 const STORE_META = 'app_meta';
 const STORE_BUSES = 'bus_units';
 const STORE_SIGNATURES = 'garita_signatures';
 const STORE_BILLING = 'billing_rates';
+const STORE_SYNC_CONFLICTS = 'sync_conflicts';
 
 const ALL_STORES = [
   STORE_DNI_CACHE,
+  STORE_RUC_CACHE,
   STORE_ROSTER,
   STORE_DAILY,
   STORE_META,
   STORE_BUSES,
   STORE_SIGNATURES,
   STORE_BILLING,
+  STORE_SYNC_CONFLICTS,
 ];
 
 function ensureStores(db: IDBDatabase) {
   if (!db.objectStoreNames.contains(STORE_DNI_CACHE)) {
     db.createObjectStore(STORE_DNI_CACHE, {keyPath: 'dni'});
+  }
+  if (!db.objectStoreNames.contains(STORE_RUC_CACHE)) {
+    db.createObjectStore(STORE_RUC_CACHE, {keyPath: 'ruc'});
   }
   if (!db.objectStoreNames.contains(STORE_ROSTER)) {
     db.createObjectStore(STORE_ROSTER, {keyPath: 'dni'});
@@ -52,6 +62,9 @@ function ensureStores(db: IDBDatabase) {
   }
   if (!db.objectStoreNames.contains(STORE_BILLING)) {
     db.createObjectStore(STORE_BILLING, {keyPath: 'id'});
+  }
+  if (!db.objectStoreNames.contains(STORE_SYNC_CONFLICTS)) {
+    db.createObjectStore(STORE_SYNC_CONFLICTS, {keyPath: 'id'});
   }
 }
 
@@ -179,6 +192,33 @@ export async function bulkPutCachedDnisLocal(records: CachedDniRecord[]): Promis
   });
 }
 
+// --- RUC CACHE (3 niveles + Offline) ---
+export async function getCachedRucLocal(ruc: string): Promise<CachedRucRecord | undefined> {
+  return txPromise<CachedRucRecord | undefined>(STORE_RUC_CACHE, 'readonly', (s) => s.get(ruc));
+}
+
+export async function putCachedRucLocal(record: CachedRucRecord): Promise<void> {
+  await txPromise(STORE_RUC_CACHE, 'readwrite', (s) => s.put(record));
+}
+
+export async function getAllCachedRucsLocal(): Promise<CachedRucRecord[]> {
+  return txPromise<CachedRucRecord[]>(STORE_RUC_CACHE, 'readonly', (s) => s.getAll());
+}
+
+export async function bulkPutCachedRucsLocal(records: CachedRucRecord[]): Promise<void> {
+  if (records.length === 0) return;
+  const db = await openDb();
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(STORE_RUC_CACHE, 'readwrite');
+    const store = tx.objectStore(STORE_RUC_CACHE);
+    for (const r of records) {
+      if (r && r.ruc) store.put(r);
+    }
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
 // --- BUS UNITS (Flota multi-bus independiente por empresa cliente) ---
 export async function getAllBusesLocal(): Promise<BusUnit[]> {
   const list = await txPromise<BusUnit[]>(STORE_BUSES, 'readonly', (s) => s.getAll());
@@ -283,16 +323,100 @@ export async function setMeta<T>(key: string, value: T): Promise<void> {
 export async function clearTenantDataLocal(): Promise<void> {
   const db = await openDb();
   await new Promise<void>((resolve, reject) => {
-    const stores = [STORE_BUSES, STORE_DAILY, STORE_ROSTER, STORE_SIGNATURES];
+    const stores = [STORE_BUSES, STORE_DAILY, STORE_ROSTER, STORE_SIGNATURES, STORE_SYNC_CONFLICTS];
     const tx = db.transaction(stores, 'readwrite');
     for (const name of stores) {
-      tx.objectStore(name).clear();
+      if (db.objectStoreNames.contains(name)) {
+        tx.objectStore(name).clear();
+      }
     }
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error);
   });
   await setMeta('active_bus_id', 'bus_principal');
   await setMeta('sheet_config', DEFAULT_SHEET_CONFIG);
+}
+
+export async function clearSensitiveDataOnLogout(): Promise<void> {
+  try {
+    const db = await openDb();
+    await new Promise<void>((resolve, reject) => {
+      const stores = [
+        STORE_DNI_CACHE,
+        STORE_RUC_CACHE,
+        STORE_ROSTER,
+        STORE_DAILY,
+        STORE_BUSES,
+        STORE_SIGNATURES,
+        STORE_BILLING,
+        STORE_SYNC_CONFLICTS,
+      ];
+      const tx = db.transaction(stores, 'readwrite');
+      for (const name of stores) {
+        if (db.objectStoreNames.contains(name)) {
+          tx.objectStore(name).clear();
+        }
+      }
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+    await setMeta('active_bus_id', 'bus_principal');
+    await setMeta('sheet_config', DEFAULT_SHEET_CONFIG);
+    await setMeta<CachedPlanSnapshot | null>('cached_plan_snapshot', null);
+    await setMeta<string>('last_auth_email', '');
+    await setMeta<string>('last_cache_sync_iso', '');
+  } catch {
+    // non-fatal logout cleanup
+  }
+  if (typeof localStorage !== 'undefined') {
+    try {
+      const keysToRemove: string[] = [];
+      for (let i = 0; i < localStorage.length; i += 1) {
+        const k = localStorage.key(i);
+        if (
+          k &&
+          (k.startsWith('kronos_garita_ref__') ||
+            k.startsWith('kronos_last_') ||
+            k.startsWith('kronos_user_'))
+        ) {
+          keysToRemove.push(k);
+        }
+      }
+      keysToRemove.forEach((k) => localStorage.removeItem(k));
+    } catch {
+      // ignore storage errors
+    }
+  }
+}
+
+export async function getOrCreateDeviceId(): Promise<string> {
+  const existing = await getMeta<string>('kronos_device_id', '');
+  if (existing && existing.length >= 8) return existing;
+  const generated =
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : `dev_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+  await setMeta('kronos_device_id', generated);
+  return generated;
+}
+
+export async function getCachedPlanSnapshotLocal(): Promise<CachedPlanSnapshot | null> {
+  return getMeta<CachedPlanSnapshot | null>('cached_plan_snapshot', null);
+}
+
+export async function setCachedPlanSnapshotLocal(snapshot: CachedPlanSnapshot | null): Promise<void> {
+  await setMeta<CachedPlanSnapshot | null>('cached_plan_snapshot', snapshot);
+}
+
+export async function logSyncConflictLocal(conflict: SyncConflictRecord): Promise<void> {
+  await txPromise(STORE_SYNC_CONFLICTS, 'readwrite', (s) => s.put(conflict));
+}
+
+export async function getAllSyncConflictsLocal(): Promise<SyncConflictRecord[]> {
+  const list = await txPromise<SyncConflictRecord[]>(STORE_SYNC_CONFLICTS, 'readonly', (s) =>
+    s.getAll()
+  );
+  return list.sort((a, b) => b.resolvedAt.localeCompare(a.resolvedAt));
 }
 
 export const DEFAULT_TRIP_CONFIG: TripConfig = {

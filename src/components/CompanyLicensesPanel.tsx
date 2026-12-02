@@ -3,20 +3,25 @@ import {
   Ban,
   BellRing,
   Building2,
+  Bus,
   CalendarPlus,
   Check,
   CheckCircle2,
+  ChevronDown,
   Copy,
+  CreditCard,
   Globe,
   Mail,
   MessageCircle,
   MessageSquare,
+  Minus,
   Plus,
   ShieldCheck,
   Trash2,
 } from 'lucide-react';
 import {auth} from '../services/googleAuth';
 import {
+  adjustCompanyUnitsAndRenewal,
   computeCompanyLicenseStatus,
   createClientCompany,
   deleteClientCompany,
@@ -26,6 +31,7 @@ import {
 } from '../services/firebaseDb';
 import type {
   CompanyLicense,
+  PaymentRequest,
   PlatformSettingsConfig,
 } from '../types';
 import {
@@ -40,6 +46,7 @@ interface CompanyLicensesPanelProps {
   creatorEmail: string;
   platformSettings: PlatformSettingsConfig;
   companies: CompanyLicense[];
+  payments?: PaymentRequest[];
   sharedAppUrl?: string;
   onNotify?: (text: string, tone?: 'ok' | 'err' | 'info') => void;
 }
@@ -48,13 +55,14 @@ export const CompanyLicensesPanel: React.FC<CompanyLicensesPanelProps> = ({
   creatorEmail,
   platformSettings,
   companies,
+  payments = [],
   sharedAppUrl,
   onNotify,
 }) => {
   // Configuración global de acceso (7 días por defecto), alertas y contacto del proveedor
   const [defaultTrialDays, setDefaultTrialDays] = useState(String(platformSettings.trialDays || 7));
   const [alertDaysBefore, setAlertDaysBefore] = useState(
-    String(platformSettings.alertDaysBefore || 2)
+    String(platformSettings.alertDaysBefore || 3)
   );
   const [publicAppUrl, setPublicAppUrl] = useState(platformSettings.publicAppUrl || '');
   const [providerName, setProviderName] = useState(
@@ -89,12 +97,13 @@ export const CompanyLicensesPanel: React.FC<CompanyLicensesPanelProps> = ({
 
   // Acciones en línea por empresa
   const [busyCompanyId, setBusyCompanyId] = useState<string | null>(null);
+  const [expandedPaymentsId, setExpandedPaymentsId] = useState<string | null>(null);
 
   const [copiedRoleLink, setCopiedRoleLink] = useState<'empresa' | 'chofer' | null>(null);
 
   useEffect(() => {
     setDefaultTrialDays(String(platformSettings.trialDays || 7));
-    setAlertDaysBefore(String(platformSettings.alertDaysBefore || 2));
+    setAlertDaysBefore(String(platformSettings.alertDaysBefore || 3));
     setPublicAppUrl(platformSettings.publicAppUrl || '');
     setProviderName(platformSettings.providerName || 'Proveedor KRONOS');
     setProviderWhatsapp(platformSettings.providerWhatsapp || '');
@@ -109,7 +118,7 @@ export const CompanyLicensesPanel: React.FC<CompanyLicensesPanelProps> = ({
       await savePlatformSettings(creatorEmail, {
         ...platformSettings,
         trialDays: Math.max(1, Math.min(365, Math.round(Number(defaultTrialDays) || 7))),
-        alertDaysBefore: Math.max(1, Math.min(29, Math.round(Number(alertDaysBefore) || 2))),
+        alertDaysBefore: Math.max(1, Math.min(29, Math.round(Number(alertDaysBefore) || 3))),
         publicAppUrl: normalizedUrl,
         providerName: providerName.trim() || 'Proveedor KRONOS',
         providerWhatsapp: providerWhatsapp.trim(),
@@ -230,6 +239,27 @@ export const CompanyLicensesPanel: React.FC<CompanyLicensesPanelProps> = ({
     }
   };
 
+  const handleAdjustExtraBuses = async (c: CompanyLicense, delta: number) => {
+    setBusyCompanyId(c.id);
+    try {
+      await adjustCompanyUnitsAndRenewal({
+        company: c,
+        creatorEmail,
+        deltaExtraBuses: delta,
+      });
+      onNotify?.(
+        delta > 0
+          ? `Se agregó +1 bus adicional a "${c.companyName}".`
+          : `Se redujo -1 bus adicional a "${c.companyName}".`,
+        'ok'
+      );
+    } catch (err) {
+      onNotify?.(err instanceof Error ? err.message : 'No se pudo ajustar las unidades.', 'err');
+    } finally {
+      setBusyCompanyId(null);
+    }
+  };
+
   const handleDeleteCompany = async (c: CompanyLicense) => {
     setBusyCompanyId(c.id);
     try {
@@ -249,7 +279,7 @@ export const CompanyLicensesPanel: React.FC<CompanyLicensesPanelProps> = ({
   const empresaShareUrl = getRoleShareUrl(effectivePublicUrl, 'empresa');
   const choferShareUrl = getRoleShareUrl(effectivePublicUrl, 'chofer');
   const isUsingAiStudioDomain = isAiStudioUrl(effectivePublicUrl);
-  const alertDaysThreshold = Math.max(1, Math.min(29, platformSettings.alertDaysBefore || 2));
+  const alertDaysThreshold = Math.max(1, Math.min(29, platformSettings.alertDaysBefore || 3));
 
   return (
     <div className="space-y-5">
@@ -619,206 +649,320 @@ export const CompanyLicensesPanel: React.FC<CompanyLicensesPanelProps> = ({
                   )}&body=${encodeURIComponent(inviteMessage)}`
                 : '';
 
+              const companyPayments = payments.filter(
+                (p) =>
+                  (p.empresa_id && p.empresa_id === c.id) ||
+                  (c.ownerEmail && p.usuario_email === c.ownerEmail.toLowerCase())
+              );
+              const includedPlanBuses = Math.max(1, c.includedBuses ?? 2);
+              const extraPurchased = Math.max(0, c.extraBusesPurchased ?? 0);
+              const allowedBuses = st.inTrial ? 3 : includedPlanBuses + extraPurchased;
+              const allowedUsers = st.inTrial ? 4 : allowedBuses + 1;
+              const showCompanyPayments = expandedPaymentsId === c.id;
+
               return (
                 <div
                   key={c.id}
-                  className="p-3.5 sm:p-4 flex flex-wrap items-center justify-between gap-3 bg-white hover:bg-zinc-50/70 min-w-0"
+                  className="p-3.5 sm:p-4 space-y-3 bg-white hover:bg-zinc-50/70 min-w-0"
                 >
-                  <div className="space-y-1.5 min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-sm font-extrabold text-zinc-950">{c.companyName}</span>
-                      {c.ruc && (
-                        <span className="font-mono text-[11px] text-zinc-500">RUC {c.ruc}</span>
-                      )}
-                      <span
-                        className={`rounded-md px-2 py-0.5 text-[10px] font-extrabold uppercase ${
-                          st.status === 'SUSPENDED'
-                            ? 'bg-red-600 text-white'
-                            : st.status === 'EXPIRED'
-                            ? 'bg-amber-500 text-zinc-950'
-                            : st.status === 'TRIAL'
-                            ? 'bg-blue-100 text-blue-900'
-                            : 'bg-emerald-100 text-emerald-900'
-                        }`}
-                      >
-                        {st.status === 'SUSPENDED'
-                          ? 'SUSPENDIDO'
-                          : st.status === 'EXPIRED'
-                          ? 'VENCIDO'
-                          : st.status === 'TRIAL'
-                          ? `PRUEBA GRATIS · ${st.daysRemaining}d`
-                          : `ACTIVO · ${st.daysRemaining}d`}
-                      </span>
-                      {isExpiringSoon && (
-                        <span className="inline-flex items-center gap-1 rounded-md bg-amber-100 border border-amber-300 px-2 py-0.5 text-[10px] font-extrabold text-amber-900 uppercase">
-                          <BellRing className="h-3 w-3" />
-                          <span>¡Vence pronto!</span>
-                        </span>
-                      )}
-                      <span
-                        className={`rounded-md px-2 py-0.5 text-[10px] font-bold uppercase ${
-                          c.buyerConfirmed === false
-                            ? 'bg-amber-50 border border-amber-300 text-amber-800'
-                            : 'bg-zinc-100 text-zinc-700'
-                        }`}
-                      >
-                        {c.buyerConfirmed === false ? 'Pendiente Confirmar' : 'Compra Confirmada'}
-                      </span>
-                    </div>
-                    <div className="text-xs text-zinc-600 flex flex-wrap items-center gap-x-2 gap-y-1">
-                      <span>
-                        Dueño: <strong className="text-zinc-900">{c.ownerName}</strong> (
-                        {c.ownerEmail || 'Pendiente de correo'})
-                      </span>
-                      {c.ownerPhone && (
-                        <span className="font-mono text-zinc-700">· Tel: {c.ownerPhone}</span>
-                      )}
-                      <span>
-                        · Vence: <strong className="font-mono">{endStr}</strong>
-                      </span>
-                      {c.activationCode && (
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            try {
-                              await navigator.clipboard.writeText(c.activationCode || '');
-                              setCopiedCodeId(c.id);
-                              setTimeout(() => setCopiedCodeId(null), 1800);
-                            } catch {
-                              // ignore
-                            }
-                          }}
-                          className="inline-flex items-center gap-1 rounded border border-zinc-300 bg-zinc-50 px-1.5 py-0.5 font-mono text-[11px] font-extrabold text-zinc-900 hover:bg-zinc-100"
-                          title="Copiar código de confirmación"
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="space-y-1.5 min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-sm font-extrabold text-zinc-950">{c.companyName}</span>
+                        {c.ruc && (
+                          <span className="font-mono text-[11px] text-zinc-500">RUC {c.ruc}</span>
+                        )}
+                        <span
+                          className={`rounded-md px-2 py-0.5 text-[10px] font-extrabold uppercase ${
+                            st.status === 'SUSPENDED'
+                              ? 'bg-red-600 text-white'
+                              : st.status === 'EXPIRED'
+                              ? 'bg-amber-500 text-zinc-950'
+                              : st.status === 'TRIAL'
+                              ? 'bg-blue-100 text-blue-900'
+                              : 'bg-emerald-100 text-emerald-900'
+                          }`}
                         >
-                          <span>Cód: {c.activationCode}</span>
-                          {copiedCodeId === c.id ? (
-                            <Check className="h-3 w-3 text-emerald-600" />
-                          ) : (
-                            <Copy className="h-3 w-3 text-zinc-500" />
-                          )}
-                        </button>
+                          {st.status === 'SUSPENDED'
+                            ? 'SUSPENDIDO'
+                            : st.status === 'EXPIRED'
+                            ? 'VENCIDO'
+                            : st.status === 'TRIAL'
+                            ? `PRUEBA GRATIS · ${st.daysRemaining}d`
+                            : `ACTIVO · ${st.daysRemaining}d`}
+                        </span>
+                        {isExpiringSoon && (
+                          <span className="inline-flex items-center gap-1 rounded-md bg-amber-100 border border-amber-300 px-2 py-0.5 text-[10px] font-extrabold text-amber-900 uppercase">
+                            <BellRing className="h-3 w-3" />
+                            <span>¡Vence pronto!</span>
+                          </span>
+                        )}
+                        <span
+                          className={`rounded-md px-2 py-0.5 text-[10px] font-bold uppercase ${
+                            c.buyerConfirmed === false
+                              ? 'bg-amber-50 border border-amber-300 text-amber-800'
+                              : 'bg-zinc-100 text-zinc-700'
+                          }`}
+                        >
+                          {c.buyerConfirmed === false ? 'Pendiente Confirmar' : 'Compra Confirmada'}
+                        </span>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2 text-[11px] font-semibold text-zinc-700">
+                        <span className="inline-flex items-center gap-1 rounded bg-zinc-100 px-2 py-0.5 text-zinc-800">
+                          <Bus className="h-3 w-3 text-emerald-700" />
+                          <span>
+                            {c.packageName || (st.inTrial ? 'Prueba 7d' : 'Plan Básico')}: {allowedBuses}{' '}
+                            buses · {allowedUsers} usuarios ({allowedBuses} + 1 dueño)
+                          </span>
+                        </span>
+                        {typeof c.monthlyFeePen === 'number' && !st.inTrial && (
+                          <span className="font-mono text-emerald-800 font-extrabold">
+                            S/ {c.monthlyFeePen.toFixed(2)}/mes
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="text-xs text-zinc-600 flex flex-wrap items-center gap-x-2 gap-y-1">
+                        <span>
+                          Dueño: <strong className="text-zinc-900">{c.ownerName}</strong> (
+                          {c.ownerEmail || 'Pendiente de correo'})
+                        </span>
+                        {c.ownerPhone && (
+                          <span className="font-mono text-zinc-700">· Tel: {c.ownerPhone}</span>
+                        )}
+                        <span>
+                          · Vence: <strong className="font-mono">{endStr}</strong>
+                        </span>
+                        {c.activationCode && (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                await navigator.clipboard.writeText(c.activationCode || '');
+                                setCopiedCodeId(c.id);
+                                setTimeout(() => setCopiedCodeId(null), 1800);
+                              } catch {
+                                // ignore
+                              }
+                            }}
+                            className="inline-flex items-center gap-1 rounded border border-zinc-300 bg-zinc-50 px-1.5 py-0.5 font-mono text-[11px] font-extrabold text-zinc-900 hover:bg-zinc-100"
+                            title="Copiar código de confirmación"
+                          >
+                            <span>Cód: {c.activationCode}</span>
+                            {copiedCodeId === c.id ? (
+                              <Check className="h-3 w-3 text-emerald-600" />
+                            ) : (
+                              <Copy className="h-3 w-3 text-zinc-500" />
+                            )}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {smsHref && (
+                        <a
+                          href={smsHref}
+                          className="min-h-[36px] inline-flex items-center gap-1 rounded-lg border border-sky-300 bg-sky-50 px-2.5 py-1 text-xs font-bold text-sky-900 hover:bg-sky-100"
+                          title="Enviar enlace y código por SMS"
+                        >
+                          <MessageSquare className="h-3.5 w-3.5" />
+                          <span className="hidden sm:inline">SMS</span>
+                        </a>
                       )}
+
+                      <a
+                        href={waHref}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="min-h-[36px] inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 px-2.5 py-1 text-xs font-bold text-emerald-900 hover:bg-emerald-100"
+                        title={
+                          isExpiringSoon || !st.active
+                            ? 'Enviar recordatorio de renovación por WhatsApp'
+                            : 'Enviar link y código de confirmación por WhatsApp'
+                        }
+                      >
+                        <MessageCircle className="h-3.5 w-3.5" />
+                        <span className="hidden sm:inline">
+                          {isExpiringSoon || !st.active ? 'Recordar WA' : 'WhatsApp'}
+                        </span>
+                      </a>
+
+                      {mailHref && (
+                        <a
+                          href={mailHref}
+                          className="min-h-[36px] inline-flex items-center gap-1 rounded-lg border border-zinc-300 bg-white px-2.5 py-1 text-xs font-bold text-zinc-800 hover:bg-zinc-100"
+                          title="Enviar acceso y código por Correo"
+                        >
+                          <Mail className="h-3.5 w-3.5" />
+                          <span className="hidden sm:inline">Correo</span>
+                        </a>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          try {
+                            await navigator.clipboard.writeText(inviteMessage);
+                            setCopiedInviteId(c.id);
+                            setTimeout(() => setCopiedInviteId(null), 1800);
+                            onNotify?.(`Mensaje de invitación copiado para ${c.companyName}.`, 'info');
+                          } catch {
+                            // ignore
+                          }
+                        }}
+                        className="min-h-[36px] inline-flex items-center gap-1 rounded-lg border border-zinc-300 bg-white px-2.5 py-1 text-xs font-bold text-zinc-700 hover:bg-zinc-100"
+                        title="Copiar mensaje completo con enlace y código"
+                      >
+                        {copiedInviteId === c.id ? (
+                          <Check className="h-3.5 w-3.5 text-emerald-600" />
+                        ) : (
+                          <Copy className="h-3.5 w-3.5" />
+                        )}
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => handleAdjustExtraBuses(c, 1)}
+                        className="min-h-[36px] inline-flex items-center gap-1 rounded-lg border border-zinc-300 bg-white px-2.5 py-1 text-xs font-extrabold text-zinc-800 hover:bg-zinc-100 disabled:opacity-50 whitespace-nowrap"
+                        title="Agregar +1 bus/usuario al cupo"
+                      >
+                        <Plus className="h-3.5 w-3.5 text-emerald-700" />
+                        <span>1 Bus</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={isBusy || extraPurchased <= 0}
+                        onClick={() => handleAdjustExtraBuses(c, -1)}
+                        className="min-h-[36px] inline-flex items-center gap-1 rounded-lg border border-zinc-300 bg-white px-2.5 py-1 text-xs font-bold text-zinc-700 hover:bg-zinc-100 disabled:opacity-40 whitespace-nowrap"
+                        title="Quitar 1 bus adicional"
+                      >
+                        <Minus className="h-3.5 w-3.5" />
+                        <span>1 Bus</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => handleExtendDays(c, 7)}
+                        className="min-h-[36px] inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 px-2.5 py-1 text-xs font-extrabold text-emerald-900 hover:bg-emerald-100 disabled:opacity-50 whitespace-nowrap"
+                        title="Dar +7 días de acceso"
+                      >
+                        <CalendarPlus className="h-3.5 w-3.5" />
+                        <span>+7 días</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => handleExtendDays(c, 30)}
+                        className="min-h-[36px] inline-flex items-center gap-1 rounded-lg border border-blue-300 bg-blue-50 px-2.5 py-1 text-xs font-bold text-blue-900 hover:bg-blue-100 disabled:opacity-50 whitespace-nowrap"
+                        title="Sumar +30 días de licencia"
+                      >
+                        <CalendarPlus className="h-3.5 w-3.5" />
+                        <span>+30 días</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setExpandedPaymentsId((prev) => (prev === c.id ? null : c.id))
+                        }
+                        className="min-h-[36px] inline-flex items-center gap-1 rounded-lg border border-zinc-300 bg-white px-2.5 py-1 text-xs font-bold text-zinc-800 hover:bg-zinc-100 whitespace-nowrap"
+                      >
+                        <CreditCard className="h-3.5 w-3.5 text-zinc-600" />
+                        <span>Pagos ({companyPayments.length})</span>
+                        <ChevronDown
+                          className={`h-3.5 w-3.5 transition-transform ${
+                            showCompanyPayments ? 'rotate-180' : ''
+                          }`}
+                        />
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => handleToggleSuspend(c, !c.manualSuspended)}
+                        className={`min-h-[36px] inline-flex items-center gap-1 rounded-lg px-3 py-1 text-xs font-extrabold transition-colors disabled:opacity-50 ${
+                          c.manualSuspended
+                            ? 'bg-emerald-600 text-white hover:bg-emerald-700'
+                            : 'bg-red-600 text-white hover:bg-red-700'
+                        }`}
+                      >
+                        {c.manualSuspended ? (
+                          <>
+                            <ShieldCheck className="h-3.5 w-3.5" />
+                            <span>Reactivar</span>
+                          </>
+                        ) : (
+                          <>
+                            <Ban className="h-3.5 w-3.5" />
+                            <span>Quitar Acceso</span>
+                          </>
+                        )}
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => handleDeleteCompany(c)}
+                        className="min-h-[36px] rounded-lg border border-zinc-200 p-2 text-zinc-400 hover:bg-red-50 hover:text-red-600 disabled:opacity-50"
+                        title="Eliminar empresa"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
                     </div>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    {smsHref && (
-                      <a
-                        href={smsHref}
-                        className="min-h-[36px] inline-flex items-center gap-1 rounded-lg border border-sky-300 bg-sky-50 px-2.5 py-1 text-xs font-bold text-sky-900 hover:bg-sky-100"
-                        title="Enviar enlace y código por SMS"
-                      >
-                        <MessageSquare className="h-3.5 w-3.5" />
-                        <span className="hidden sm:inline">SMS</span>
-                      </a>
-                    )}
-
-                    <a
-                      href={waHref}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="min-h-[36px] inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 px-2.5 py-1 text-xs font-bold text-emerald-900 hover:bg-emerald-100"
-                      title={
-                        isExpiringSoon || !st.active
-                          ? 'Enviar recordatorio de renovación por WhatsApp'
-                          : 'Enviar link y código de confirmación por WhatsApp'
-                      }
-                    >
-                      <MessageCircle className="h-3.5 w-3.5" />
-                      <span className="hidden sm:inline">
-                        {isExpiringSoon || !st.active ? 'Recordar WA' : 'WhatsApp'}
-                      </span>
-                    </a>
-
-                    {mailHref && (
-                      <a
-                        href={mailHref}
-                        className="min-h-[36px] inline-flex items-center gap-1 rounded-lg border border-zinc-300 bg-white px-2.5 py-1 text-xs font-bold text-zinc-800 hover:bg-zinc-100"
-                        title="Enviar acceso y código por Correo"
-                      >
-                        <Mail className="h-3.5 w-3.5" />
-                        <span className="hidden sm:inline">Correo</span>
-                      </a>
-                    )}
-
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        try {
-                          await navigator.clipboard.writeText(inviteMessage);
-                          setCopiedInviteId(c.id);
-                          setTimeout(() => setCopiedInviteId(null), 1800);
-                          onNotify?.(`Mensaje de invitación copiado para ${c.companyName}.`, 'info');
-                        } catch {
-                          // ignore
-                        }
-                      }}
-                      className="min-h-[36px] inline-flex items-center gap-1 rounded-lg border border-zinc-300 bg-white px-2.5 py-1 text-xs font-bold text-zinc-700 hover:bg-zinc-100"
-                      title="Copiar mensaje completo con enlace y código"
-                    >
-                      {copiedInviteId === c.id ? (
-                        <Check className="h-3.5 w-3.5 text-emerald-600" />
+                  {showCompanyPayments && (
+                    <div className="rounded-xl border border-zinc-200 bg-zinc-50 p-3 space-y-2">
+                      <div className="text-[11px] font-extrabold uppercase tracking-wide text-zinc-700">
+                        Historial de Pagos Reportados ({companyPayments.length})
+                      </div>
+                      {companyPayments.length === 0 ? (
+                        <p className="text-xs text-zinc-500">
+                          Aún no registra pagos reportados en el sistema.
+                        </p>
                       ) : (
-                        <Copy className="h-3.5 w-3.5" />
+                        <div className="space-y-1.5">
+                          {companyPayments.map((p) => (
+                            <div
+                              key={p.id}
+                              className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-zinc-200 bg-white px-3 py-2 text-xs"
+                            >
+                              <div>
+                                <span className="font-bold text-zinc-900">
+                                  {p.plan_solicitado_nombre}
+                                </span>{' '}
+                                <span className="font-mono text-zinc-600">
+                                  · {p.metodo_pago} Op: {p.codigo_operacion}
+                                </span>
+                              </div>
+                              <div className="flex items-center gap-2">
+                                <span className="font-mono font-extrabold text-zinc-950">
+                                  S/ {p.monto.toFixed(2)}
+                                </span>
+                                <span
+                                  className={`rounded px-1.5 py-0.5 text-[10px] font-extrabold uppercase ${
+                                    p.estado === 'aprobado'
+                                      ? 'bg-emerald-100 text-emerald-800'
+                                      : p.estado === 'rechazado'
+                                      ? 'bg-red-100 text-red-800'
+                                      : 'bg-amber-100 text-amber-900'
+                                  }`}
+                                >
+                                  {p.estado}
+                                </span>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
                       )}
-                    </button>
-
-                    <button
-                      type="button"
-                      disabled={isBusy}
-                      onClick={() => handleExtendDays(c, 7)}
-                      className="min-h-[36px] inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 px-2.5 py-1 text-xs font-extrabold text-emerald-900 hover:bg-emerald-100 disabled:opacity-50 whitespace-nowrap"
-                      title="Dar +7 días de acceso"
-                    >
-                      <CalendarPlus className="h-3.5 w-3.5" />
-                      <span>+7 días</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      disabled={isBusy}
-                      onClick={() => handleExtendDays(c, 30)}
-                      className="min-h-[36px] inline-flex items-center gap-1 rounded-lg border border-blue-300 bg-blue-50 px-2.5 py-1 text-xs font-bold text-blue-900 hover:bg-blue-100 disabled:opacity-50 whitespace-nowrap"
-                      title="Sumar +30 días de licencia"
-                    >
-                      <CalendarPlus className="h-3.5 w-3.5" />
-                      <span>+30 días</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      disabled={isBusy}
-                      onClick={() => handleToggleSuspend(c, !c.manualSuspended)}
-                      className={`min-h-[36px] inline-flex items-center gap-1 rounded-lg px-3 py-1 text-xs font-extrabold transition-colors disabled:opacity-50 ${
-                        c.manualSuspended
-                          ? 'bg-emerald-600 text-white hover:bg-emerald-700'
-                          : 'bg-red-600 text-white hover:bg-red-700'
-                      }`}
-                    >
-                      {c.manualSuspended ? (
-                        <>
-                          <ShieldCheck className="h-3.5 w-3.5" />
-                          <span>Reactivar</span>
-                        </>
-                      ) : (
-                        <>
-                          <Ban className="h-3.5 w-3.5" />
-                          <span>Quitar Acceso</span>
-                        </>
-                      )}
-                    </button>
-
-                    <button
-                      type="button"
-                      disabled={isBusy}
-                      onClick={() => handleDeleteCompany(c)}
-                      className="min-h-[36px] rounded-lg border border-zinc-200 p-2 text-zinc-400 hover:bg-red-50 hover:text-red-600 disabled:opacity-50"
-                      title="Eliminar empresa"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
+                    </div>
+                  )}
                 </div>
               );
             })}

@@ -1,23 +1,31 @@
-import React from 'react';
+import React, {useMemo, useState} from 'react';
 import type {User} from 'firebase/auth';
 import {
+  AlertTriangle,
   Bus,
   CalendarClock,
   CheckCircle2,
+  CreditCard,
   Edit3,
   Lock,
   LogOut,
   Plus,
   RefreshCw,
   ShieldCheck,
+  Sparkles,
 } from 'lucide-react';
 import type {
   BusUnit,
   DriverLicense,
   LicenseStatusInfo,
   PackageBillingSummary,
+  PaymentRequest,
   PlatformSettingsConfig,
+  PricingPackage,
 } from '../types';
+import {DEFAULT_PRICING_PACKAGES} from '../services/firebaseDb';
+import {PaymentHistoryList, PaymentReportModal} from './PaymentReportModal';
+import {PricingCardsSection} from './PricingCardsSection';
 import {ProviderContactCard} from './ProviderContactCard';
 
 interface DriverPlanTabProps {
@@ -25,11 +33,17 @@ interface DriverPlanTabProps {
   license: DriverLicense | null;
   licenseStatus: LicenseStatusInfo;
   platformSettings: PlatformSettingsConfig;
+  pricingPackages?: PricingPackage[];
+  myPayments?: PaymentRequest[];
   buses: BusUnit[];
   activeBus: BusUnit;
   pendingSyncCount: number;
   isOnline: boolean;
   isExpiredGate?: boolean;
+  isCompanyAssignedDriver?: boolean;
+  accountType?: 'conductor' | 'empresa';
+  empresaId?: string;
+  companyName?: string;
   canCreateBus?: boolean;
   isSingleBusScoped?: boolean;
   billingSummary?: PackageBillingSummary;
@@ -42,6 +56,7 @@ interface DriverPlanTabProps {
   onSyncNow: () => Promise<void>;
   onRefreshStatus: () => Promise<void>;
   onRequestPlanRenewal?: () => Promise<void>;
+  onNotify?: (text: string, tone?: 'ok' | 'err' | 'info') => void;
   onSignOut: () => Promise<void>;
 }
 
@@ -50,11 +65,17 @@ export const DriverPlanTab: React.FC<DriverPlanTabProps> = ({
   license,
   licenseStatus,
   platformSettings,
+  pricingPackages = [],
+  myPayments = [],
   buses,
   activeBus,
   pendingSyncCount,
   isOnline,
   isExpiredGate = false,
+  isCompanyAssignedDriver = false,
+  accountType = 'conductor',
+  empresaId,
+  companyName,
   canCreateBus = false,
   isSingleBusScoped = true,
   billingSummary,
@@ -67,10 +88,22 @@ export const DriverPlanTab: React.FC<DriverPlanTabProps> = ({
   onSyncNow,
   onRefreshStatus,
   onRequestPlanRenewal,
+  onNotify,
   onSignOut,
 }) => {
+  const [paymentModalOpen, setPaymentModalOpen] = useState(false);
+  const [selectedPlanForModal, setSelectedPlanForModal] = useState<PricingPackage | null>(null);
+  const [selectedExtraBuses, setSelectedExtraBuses] = useState<number>(0);
+
+  const isEmpresaMode = accountType === 'empresa';
   const driverEmail = user?.email || license?.email || '';
-  const driverName = license?.displayName || user?.displayName || activeBus.driverName || 'Conductor';
+  const driverName =
+    (isEmpresaMode && companyName) ||
+    license?.displayName ||
+    user?.displayName ||
+    activeBus.driverName ||
+    'Conductor';
+  const alertThresholdDays = Math.max(1, Number(platformSettings.alertDaysBefore ?? 3));
   const endsDateStr =
     licenseStatus.effectiveEndsAtMs > 0
       ? new Date(licenseStatus.effectiveEndsAtMs).toLocaleDateString('es-PE', {
@@ -79,6 +112,65 @@ export const DriverPlanTab: React.FC<DriverPlanTabProps> = ({
           year: 'numeric',
         })
       : 'Por confirmar';
+
+  const recentlyActivated = Boolean(
+    license?.lastActivatedAtMs && Date.now() - license.lastActivatedAtMs <= 72 * 60 * 60 * 1000
+  );
+
+  const driverPackages = useMemo(() => {
+    const source = pricingPackages.length > 0 ? pricingPackages : DEFAULT_PRICING_PACKAGES;
+    const filtered = source.filter((p) => p.active && p.target === accountType);
+    return filtered.length > 0
+      ? filtered
+      : DEFAULT_PRICING_PACKAGES.filter((p) => p.target === accountType);
+  }, [pricingPackages, accountType]);
+
+  // Seguridad estricta: Un chofer asignado por una empresa NO ve tarifario, planes ni pagos.
+  if (isCompanyAssignedDriver) {
+    return (
+      <div className="mx-auto max-w-lg mt-4 space-y-4">
+        <div className="rounded-2xl border border-zinc-800 bg-zinc-950 p-5 text-white shadow-xl space-y-4">
+          <div className="flex items-start gap-3">
+            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-red-600 text-white">
+              <Lock className="h-5 w-5" />
+            </div>
+            <div>
+              <span className="inline-block rounded-md bg-red-600 px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-white">
+                LICENCIA DE EMPRESA INACTIVA
+              </span>
+              <h1 className="mt-1 font-display text-lg font-extrabold text-white">
+                Tu empresa debe renovar el plan
+              </h1>
+            </div>
+          </div>
+          <p className="text-xs leading-relaxed text-zinc-300">
+            Tu cuenta pertenece a una flota empresarial ({activeBus.clientCompany || 'Empresa'}). La
+            renovación y facturación la administra el dueño de tu empresa. Comunícate con tu
+            administrador para restablecer el acceso.
+          </p>
+          <div className="flex flex-wrap items-center gap-2 pt-1">
+            <button
+              type="button"
+              disabled={refreshing || !isOnline}
+              onClick={() => void onRefreshStatus()}
+              className="min-h-[42px] flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-extrabold text-white hover:bg-emerald-700 disabled:opacity-50"
+            >
+              <RefreshCw className={`h-4 w-4 ${refreshing ? 'animate-spin' : ''}`} />
+              <span>{refreshing ? 'Verificando...' : 'Verificar acceso'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => void onSignOut()}
+              className="min-h-[42px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-zinc-700 bg-zinc-900 px-4 py-2 text-xs font-bold text-zinc-200 hover:bg-zinc-800"
+            >
+              <LogOut className="h-4 w-4" />
+              <span>Cerrar Sesión</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   const statusConfig = !licenseStatus.active
     ? {
@@ -90,24 +182,75 @@ export const DriverPlanTab: React.FC<DriverPlanTabProps> = ({
             : 'Tu prueba gratis de 7 días terminó',
         desc:
           license?.suspensionReason ||
-          `El acceso para tu correo (${driverEmail}) está bloqueado hasta renovar tu licencia. Comunícate con el desarrollador para reactivar Escanear, Control y Garita.`,
+          `El acceso para tu correo (${driverEmail}) está bloqueado hasta renovar tu plan. Elige un plan abajo y reporta tu pago para reactivar Escanear, Control y Garita.`,
       }
     : licenseStatus.inTrial
     ? {
         badge: `PRUEBA GRATIS · ${licenseStatus.daysRemaining} DÍA${licenseStatus.daysRemaining === 1 ? '' : 'S'}`,
-        badgeCls: licenseStatus.daysRemaining <= 2 ? 'bg-amber-400 text-zinc-950' : 'bg-emerald-500 text-zinc-950',
+        badgeCls:
+          licenseStatus.daysRemaining <= alertThresholdDays
+            ? 'bg-amber-400 text-zinc-950'
+            : 'bg-emerald-500 text-zinc-950',
         title: `Tienes ${licenseStatus.daysRemaining} día${licenseStatus.daysRemaining === 1 ? '' : 's'} gratis restantes`,
-        desc: `Tu acceso gratuito vence el ${endsDateStr}. Al terminar los 7 días el correo se bloqueará hasta que renueves tu licencia con el desarrollador.`,
+        desc: `Tu prueba gratuita de 7 días vence el ${endsDateStr}. Puedes activar tu plan mensual en cualquier momento desde aquí.`,
       }
     : {
-        badge: `LICENCIA ACTIVA · ${licenseStatus.daysRemaining} DÍA${licenseStatus.daysRemaining === 1 ? '' : 'S'}`,
-        badgeCls: 'bg-emerald-500 text-zinc-950',
-        title: `Licencia activa por ${licenseStatus.daysRemaining} día${licenseStatus.daysRemaining === 1 ? '' : 's'}`,
-        desc: `Vence el ${endsDateStr}. Puedes renovar o ampliar tu tiempo directamente con el desarrollador.`,
+        badge: `PLAN ACTIVO · ${licenseStatus.daysRemaining} DÍA${licenseStatus.daysRemaining === 1 ? '' : 'S'}`,
+        badgeCls:
+          licenseStatus.daysRemaining <= alertThresholdDays
+            ? 'bg-amber-400 text-zinc-950'
+            : 'bg-emerald-500 text-zinc-950',
+        title: `Plan activo por ${licenseStatus.daysRemaining} día${licenseStatus.daysRemaining === 1 ? '' : 's'}`,
+        desc: `Vence el ${endsDateStr}. Puedes renovar anticipadamente en cualquier momento; los días nuevos se suman a tu fecha vigente.`,
       };
 
+  const handleOpenPaymentModal = (pkg?: PricingPackage, extraBuses = 0) => {
+    setSelectedPlanForModal(pkg || driverPackages[0] || null);
+    setSelectedExtraBuses(isEmpresaMode ? Math.max(0, extraBuses) : 0);
+    setPaymentModalOpen(true);
+  };
+
   return (
-    <div className={isExpiredGate ? 'mx-auto max-w-lg mt-4 space-y-4' : 'space-y-4 min-w-0'}>
+    <div className={isExpiredGate ? 'mx-auto max-w-2xl mt-4 space-y-4' : 'space-y-4 min-w-0'}>
+      {recentlyActivated && licenseStatus.active && (
+        <div className="rounded-2xl border border-emerald-300 bg-emerald-50 px-4 py-3 flex items-center gap-3 text-emerald-950 shadow-xs">
+          <div className="w-9 h-9 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0">
+            <Sparkles className="w-5 h-5" />
+          </div>
+          <div className="text-xs">
+            <p className="font-black text-emerald-950">¡Tu plan fue activado!</p>
+            <p className="text-emerald-800">
+              {license?.lastActivatedPlanName || billingSummary?.packageName || 'Plan Conductor'}{' '}
+              vigente hasta el <strong>{endsDateStr}</strong>.
+            </p>
+          </div>
+        </div>
+      )}
+
+      {licenseStatus.active && licenseStatus.daysRemaining <= alertThresholdDays && (
+        <div className="rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-amber-950">
+          <div className="flex items-center gap-2.5 text-xs">
+            <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0" />
+            <div>
+              <p className="font-extrabold">
+                Tu plan vence en {licenseStatus.daysRemaining} día
+                {licenseStatus.daysRemaining === 1 ? '' : 's'} ({endsDateStr})
+              </p>
+              <p className="text-[11px] text-amber-800">
+                Reporta tu pago antes del vencimiento para no interrumpir tus escaneos ni Garita.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => handleOpenPaymentModal()}
+            className="rounded-xl bg-amber-600 hover:bg-amber-700 px-3.5 py-2 text-xs font-extrabold text-white"
+          >
+            Ya pagué / Reportar pago
+          </button>
+        </div>
+      )}
+
       {/* Tarjeta Principal de Estado del Plan */}
       <div className="rounded-2xl border border-zinc-800 bg-zinc-950 p-4 sm:p-5 text-white shadow-xl space-y-4 overflow-hidden min-w-0">
         <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3 min-w-0">
@@ -133,62 +276,110 @@ export const DriverPlanTab: React.FC<DriverPlanTabProps> = ({
 
           {!isExpiredGate && (
             <div className="rounded-xl border border-zinc-800 bg-zinc-900 px-3.5 py-2 flex sm:block items-center justify-between sm:text-right shrink-0">
-              <div className="text-[11px] font-semibold text-zinc-400 sm:hidden">Días disponibles</div>
+              <div className="text-[11px] font-semibold text-zinc-400 sm:hidden">Días restantes</div>
               <div className="font-mono text-xl font-extrabold tabular-nums text-amber-300">
                 {licenseStatus.daysRemaining}d
               </div>
-              <div className="hidden sm:block text-[10px] font-semibold text-zinc-400">Disponibles</div>
+              <div className="hidden sm:block text-[10px] font-semibold text-zinc-400">Restantes</div>
             </div>
           )}
         </div>
 
         <p className="text-xs leading-relaxed text-zinc-300">{statusConfig.desc}</p>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
           <div className="rounded-xl border border-zinc-800 bg-zinc-900/80 px-3.5 py-2.5">
-            <div className="text-[10px] font-bold uppercase text-zinc-400">Cuenta</div>
+            <div className="text-[10px] font-bold uppercase text-zinc-400">
+              {isEmpresaMode ? 'Empresa' : 'Conductor Independiente'}
+            </div>
             <div className="mt-0.5 font-bold text-white truncate">{driverName}</div>
             <div className="font-mono text-[11px] text-zinc-400 truncate">{driverEmail}</div>
           </div>
           <div className="rounded-xl border border-zinc-800 bg-zinc-900/80 px-3.5 py-2.5">
-            <div className="text-[10px] font-bold uppercase text-zinc-400">Vencimiento</div>
+            <div className="text-[10px] font-bold uppercase text-zinc-400">Estado Actual</div>
+            <div className="mt-0.5 font-extrabold text-emerald-400">
+              {licenseStatus.active
+                ? licenseStatus.inTrial
+                  ? 'Prueba Gratuita Activa'
+                  : 'Suscripción Activa'
+                : 'Vencida / Suspendida'}
+            </div>
+            <div className="text-[11px] text-zinc-400">
+              {isEmpresaMode ? 'Flota empresarial (buses + dueño)' : '1 usuario · 1 bus único'}
+            </div>
+          </div>
+          <div className="rounded-xl border border-zinc-800 bg-zinc-900/80 px-3.5 py-2.5">
+            <div className="text-[10px] font-bold uppercase text-zinc-400">Fecha de Vencimiento</div>
             <div className="mt-0.5 font-mono text-sm font-extrabold tabular-nums text-white">
               {endsDateStr}
             </div>
             <div className="text-[11px] text-zinc-400">
-              {licenseStatus.active ? 'Acceso completo activo' : 'Renovación requerida'}
+              {licenseStatus.active ? `${licenseStatus.daysRemaining} días restantes` : 'Renovación requerida'}
             </div>
           </div>
         </div>
 
-        {billingSummary && (
-          <div className="rounded-xl border border-zinc-800 bg-zinc-900/80 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+        <div className="flex flex-wrap items-center gap-2 pt-1">
+          <button
+            type="button"
+            onClick={() => handleOpenPaymentModal()}
+            className="min-h-[42px] flex-1 sm:flex-none inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 px-4 py-2 text-xs font-black text-zinc-950 shadow-sm cursor-pointer"
+          >
+            <CreditCard className="h-4 w-4" />
+            <span>Ya pagué / Reportar pago</span>
+          </button>
+          <button
+            type="button"
+            disabled={refreshing || !isOnline}
+            onClick={() => void onRefreshStatus()}
+            className="min-h-[42px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-zinc-700 bg-zinc-900 px-4 py-2 text-xs font-extrabold text-white hover:bg-zinc-800 disabled:opacity-50"
+          >
+            <RefreshCw className={`h-4 w-4 ${refreshing ? 'animate-spin' : ''}`} />
+            <span>{refreshing ? 'Verificando...' : 'Verificar activación'}</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Tarifario de Planes para Choferes */}
+      <div className="kronos-surface rounded-2xl border border-zinc-300 p-4 sm:p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <ShieldCheck className="h-5 w-5 text-emerald-600 shrink-0" />
             <div>
-              <span className="text-zinc-400">Paquete asignado: </span>
-              <span className="font-bold text-white">{billingSummary.packageName}</span>
-              <span className="text-zinc-400"> · {billingSummary.includedBuses} bus único</span>
+              <h2 className="text-sm sm:text-base font-extrabold text-zinc-950">
+                {isEmpresaMode
+                  ? 'Tarifario de Planes — Empresa'
+                  : 'Tarifario de Planes — Chofer Independiente'}
+              </h2>
+              <p className="text-xs text-zinc-600">
+                {isEmpresaMode
+                  ? 'Elige o renueva el plan de tu flota (incluye dueño + buses). Reporta tu pago para reactivar al instante.'
+                  : 'Elige o renueva tu plan personal. Al reportar tu pago, el desarrollador activa tu acceso al instante.'}
+              </p>
             </div>
-            <div className="font-mono font-extrabold tabular-nums text-emerald-400">
-              S/ {billingSummary.totalMonthlyPen.toFixed(2)} / mes
-            </div>
+          </div>
+        </div>
+
+        <PricingCardsSection
+          target={accountType}
+          packages={driverPackages}
+          currentPackageId={license?.packageId || billingSummary?.packageId}
+          actionLabelOverride={licenseStatus.active ? 'Renovar o elegir plan' : 'Elegir plan y reportar pago'}
+          onSelectPlan={(pkg, extraBuses) => handleOpenPaymentModal(pkg, extraBuses)}
+        />
+
+        {myPayments.length > 0 && (
+          <div className="pt-2 border-t border-zinc-200">
+            <PaymentHistoryList payments={myPayments} />
           </div>
         )}
       </div>
 
-      {/* Tarjeta para Actualizar Plan / Contactar al Desarrollador */}
+      {/* Contacto directo con el Proveedor */}
       <div className="kronos-surface rounded-2xl border border-zinc-300 p-4 sm:p-5 space-y-3">
-        <div className="flex items-center gap-2">
-          <ShieldCheck className="h-5 w-5 text-emerald-600 shrink-0" />
-          <div>
-            <h2 className="text-sm font-extrabold text-zinc-950">
-              {isExpiredGate ? 'Renovar Licencia para Desbloquear' : 'Renovar o Ampliar Licencia'}
-            </h2>
-            <p className="text-xs text-zinc-600">
-              Comunícate directo con el desarrollador indicando tu correo para activar más días.
-            </p>
-          </div>
-        </div>
-
+        <h3 className="text-xs font-extrabold uppercase tracking-wider text-zinc-700">
+          Soporte y Contacto Directo del Desarrollador
+        </h3>
         <ProviderContactCard
           platformSettings={platformSettings}
           userEmail={driverEmail}
@@ -196,7 +387,7 @@ export const DriverPlanTab: React.FC<DriverPlanTabProps> = ({
           context={
             isExpiredGate
               ? 'expired'
-              : licenseStatus.daysRemaining <= 2
+              : licenseStatus.daysRemaining <= alertThresholdDays
               ? 'expiring'
               : 'upgrade'
           }
@@ -206,31 +397,21 @@ export const DriverPlanTab: React.FC<DriverPlanTabProps> = ({
           requestingRenewal={requestingRenewal}
         />
 
-        <div className="flex flex-wrap items-center gap-2 pt-1">
-          <button
-            type="button"
-            disabled={refreshing || !isOnline}
-            onClick={() => void onRefreshStatus()}
-            className="min-h-[42px] flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl bg-zinc-900 px-4 py-2 text-xs font-extrabold text-white hover:bg-zinc-800 disabled:opacity-50"
-          >
-            <RefreshCw className={`h-4 w-4 ${refreshing ? 'animate-spin' : ''}`} />
-            <span>{refreshing ? 'Verificando...' : 'Ya renové / Verificar acceso'}</span>
-          </button>
-
-          {isExpiredGate && (
+        {isExpiredGate && (
+          <div className="flex justify-end">
             <button
               type="button"
               onClick={() => void onSignOut()}
-              className="min-h-[42px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-zinc-300 bg-white px-4 py-2 text-xs font-bold text-zinc-700 hover:bg-zinc-100"
+              className="min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-zinc-300 bg-white px-4 py-2 text-xs font-bold text-zinc-700 hover:bg-zinc-100"
             >
               <LogOut className="h-4 w-4" />
               <span>Cerrar Sesión</span>
             </button>
-          )}
-        </div>
+          </div>
+        )}
       </div>
 
-      {/* Configuración de Buses del Conductor (solo cuando el plan está activo) */}
+      {/* Configuración de Unidad del Conductor (solo cuando el plan está activo) */}
       {!isExpiredGate && (
         <div className="kronos-surface rounded-2xl border border-zinc-300 p-4 sm:p-5 space-y-3.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -244,7 +425,7 @@ export const DriverPlanTab: React.FC<DriverPlanTabProps> = ({
                 </h2>
                 <p className="text-xs text-zinc-600">
                   {isSingleBusScoped
-                    ? 'Acceso exclusivo a tu bus asignado sin visibilidad de otras unidades.'
+                    ? 'Acceso exclusivo a tu bus propio sin visibilidad de otras unidades.'
                     : 'Cambia el nombre, placa o ruta de tus buses en cualquier momento.'}
                 </p>
               </div>
@@ -302,7 +483,7 @@ export const DriverPlanTab: React.FC<DriverPlanTabProps> = ({
                     className="min-h-[38px] inline-flex items-center gap-1.5 rounded-xl border border-zinc-300 bg-white px-3 py-1.5 text-xs font-bold text-zinc-800 hover:bg-zinc-100 shrink-0"
                   >
                     <Edit3 className="h-3.5 w-3.5" />
-                    <span>Cambiar Nombre</span>
+                    <span>Editar Datos del Bus</span>
                   </button>
                 </div>
               );
@@ -337,6 +518,28 @@ export const DriverPlanTab: React.FC<DriverPlanTabProps> = ({
             </button>
           </div>
         </div>
+      )}
+
+      {user && (
+        <PaymentReportModal
+          open={paymentModalOpen}
+          user={user}
+          usuarioNombre={driverName}
+          empresaId={isEmpresaMode ? empresaId : undefined}
+          tipo={isEmpresaMode ? 'empresa' : 'chofer'}
+          packages={driverPackages}
+          initialPackage={selectedPlanForModal}
+          initialExtraBuses={isEmpresaMode ? selectedExtraBuses : 0}
+          platformSettings={platformSettings}
+          onClose={() => setPaymentModalOpen(false)}
+          onSubmitted={() => {
+            onNotify?.(
+              'Pago reportado correctamente. Queda pendiente de aprobación por el desarrollador.',
+              'ok'
+            );
+          }}
+          onNotify={(text, tone) => onNotify?.(text, tone)}
+        />
       )}
     </div>
   );

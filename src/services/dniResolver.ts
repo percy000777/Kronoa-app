@@ -1,7 +1,23 @@
-import type {CachedDniRecord, RosterMember} from '../types';
+import type {
+  ApisPeruAdminTelemetry,
+  ApisPeruQuotaInfo,
+  CachedDniRecord,
+  CachedRucRecord,
+  DeviceSyncSummary,
+  RosterMember,
+} from '../types';
 import {apiUrl, remoteFallbackApiUrl} from '../utils/appUrls';
 import {auth} from './googleAuth';
-import {getCachedDniLocal, putCachedDniLocal} from './offlineDb';
+import {
+  bulkPutCachedDnisLocal,
+  bulkPutCachedRucsLocal,
+  getCachedDniLocal,
+  getCachedRucLocal,
+  getMeta,
+  putCachedDniLocal,
+  putCachedRucLocal,
+  setMeta,
+} from './offlineDb';
 
 export function extractDniFromRawScan(raw: string): string | null {
   const cleaned = raw.trim();
@@ -26,51 +42,88 @@ export interface DniLookupResult {
   source: 'local_cache' | 'roster' | 'server_cache' | 'apisperu' | 'not_found';
   tokenSpent: boolean;
   needsToken?: boolean;
+  limitReached?: boolean;
+  code?: string;
+  quota?: ApisPeruQuotaInfo;
   error?: string;
 }
 
-async function fetchDniJsonFromUrl(url: string): Promise<{
-  ok: boolean;
-  status: number;
-  data: {
-    found?: boolean;
-    cached?: boolean;
-    tokenSpent?: boolean;
-    needsToken?: boolean;
-    error?: string;
-    record?: CachedDniRecord;
-  } | null;
-}> {
-  const doFetch = async (forceRefreshToken: boolean) => {
-    const idToken = await auth.currentUser?.getIdToken(forceRefreshToken).catch(() => '');
-    const headers: Record<string, string> = {};
-    if (idToken) headers.Authorization = `Bearer ${idToken}`;
-    return fetch(url, {
-      headers,
-      signal:
-        typeof AbortSignal !== 'undefined' && AbortSignal.timeout
-          ? AbortSignal.timeout(20000)
-          : undefined,
-    });
+export interface RucLookupResult {
+  found: boolean;
+  ruc: string;
+  razonSocial: string;
+  nombreComercial?: string;
+  estado?: string;
+  condicion?: string;
+  direccion?: string;
+  source: 'local_cache' | 'server_cache' | 'apisperu' | 'not_found';
+  tokenSpent: boolean;
+  limitReached?: boolean;
+  quota?: ApisPeruQuotaInfo;
+  error?: string;
+}
+
+async function fetchAuthedJson<T>(
+  path: string,
+  init: RequestInit = {},
+  timeoutMs = 18000
+): Promise<{ok: boolean; status: number; data: T | null}> {
+  const primaryUrl = apiUrl(path);
+  const fallbackUrl = remoteFallbackApiUrl(path);
+  const currentOrigin =
+    typeof window !== 'undefined' ? window.location.origin.replace(/\/+$/, '') : '';
+  const hasDistinctFallback =
+    Boolean(fallbackUrl) &&
+    fallbackUrl !== primaryUrl &&
+    (!primaryUrl.startsWith('/') || `${currentOrigin}${primaryUrl}` !== fallbackUrl);
+
+  const callSingle = async (targetUrl: string) => {
+    const doFetch = async (forceRefresh: boolean) => {
+      const idToken = await auth.currentUser?.getIdToken(forceRefresh).catch(() => '');
+      const headers: Record<string, string> = {
+        ...((init.headers as Record<string, string>) || {}),
+      };
+      if (idToken) headers.Authorization = `Bearer ${idToken}`;
+      return fetch(targetUrl, {
+        ...init,
+        headers,
+        signal:
+          typeof AbortSignal !== 'undefined' && AbortSignal.timeout
+            ? AbortSignal.timeout(timeoutMs)
+            : undefined,
+      });
+    };
+
+    let res = await doFetch(false);
+    if (res.status === 401 && auth.currentUser) {
+      res = await doFetch(true);
+    }
+    const contentType = (res.headers.get('content-type') || '').toLowerCase();
+    if (!contentType.includes('application/json')) {
+      return {ok: false, status: res.status, data: null as T | null};
+    }
+    const data = (await res.json().catch(() => null)) as T | null;
+    return {ok: res.ok, status: res.status, data};
   };
 
-  let res = await doFetch(false);
-  if (res.status === 401 && auth.currentUser) {
-    res = await doFetch(true);
+  let res: {ok: boolean; status: number; data: T | null};
+  try {
+    res = await callSingle(primaryUrl);
+  } catch {
+    res = {ok: false, status: 0, data: null};
   }
-  const contentType = (res.headers.get('content-type') || '').toLowerCase();
-  if (!contentType.includes('application/json')) {
-    return {ok: false, status: res.status, data: null};
+
+  if (hasDistinctFallback && (!res.data || (!res.ok && res.status >= 500))) {
+    try {
+      const fb = await callSingle(fallbackUrl);
+      if (fb.data && (fb.ok || !res.data)) {
+        res = fb;
+      }
+    } catch {
+      // keep primary result
+    }
   }
-  const data = (await res.json().catch(() => null)) as {
-    found?: boolean;
-    cached?: boolean;
-    tokenSpent?: boolean;
-    needsToken?: boolean;
-    error?: string;
-    record?: CachedDniRecord;
-  } | null;
-  return {ok: res.ok, status: res.status, data};
+  return res;
 }
 
 export async function resolveDniZeroToken(
@@ -80,7 +133,7 @@ export async function resolveDniZeroToken(
 ): Promise<DniLookupResult> {
   // 1. Verificar Padrón Local (0 tokens, instantáneo)
   const inRoster = roster.find((m) => m.dni === dni);
-  if (inRoster && inRoster.fullName) {
+  if (inRoster && inRoster.fullName && !inRoster.fullName.startsWith('PENDIENTE')) {
     return {
       found: true,
       dni,
@@ -95,7 +148,7 @@ export async function resolveDniZeroToken(
 
   // 2. Verificar Caché IndexedDB del dispositivo (0 tokens, funciona Offline)
   const localCached = await getCachedDniLocal(dni);
-  if (localCached && localCached.fullName) {
+  if (localCached && localCached.fullName && !localCached.fullName.startsWith('PENDIENTE')) {
     return {
       found: true,
       dni,
@@ -108,7 +161,7 @@ export async function resolveDniZeroToken(
     };
   }
 
-  // 3. Si no hay conexión, no se puede consultar servidor; permitir ingreso manual en caché local
+  // 3. Si no hay conexión, no se puede consultar servidor
   if (!isOnline) {
     return {
       found: false,
@@ -119,47 +172,25 @@ export async function resolveDniZeroToken(
       apellidoMaterno: '',
       source: 'not_found',
       tokenSpent: false,
-      error: 'Sin conexión a internet y DNI no está en caché offline. Ingréselo manualmente una vez.',
+      error: 'Sin conexión a internet y DNI no está en caché offline.',
     };
   }
 
-  // 4. Consultar servidor (/api/dni/:dni): verifica caché compartida primero y SOLO si es nuevo llama a ApisPeru
-  const path = `/api/dni/${dni}`;
-  const primaryUrl = apiUrl(path);
-  const fallbackUrl = remoteFallbackApiUrl(path);
-  const currentOrigin = typeof window !== 'undefined' ? window.location.origin.replace(/\/+$/, '') : '';
-  const hasDistinctFallback =
-    Boolean(fallbackUrl) &&
-    fallbackUrl !== primaryUrl &&
-    (!primaryUrl.startsWith('/') || `${currentOrigin}${primaryUrl}` !== fallbackUrl);
+  // 4. Consultar servidor (/api/dni/:dni): cache_dni central primero -> APISPERU solo si es nuevo
+  const result = await fetchAuthedJson<{
+    found?: boolean;
+    cached?: boolean;
+    tokenSpent?: boolean;
+    needsToken?: boolean;
+    limitReached?: boolean;
+    code?: string;
+    quota?: ApisPeruQuotaInfo;
+    error?: string;
+    record?: CachedDniRecord;
+  }>(`/api/dni/${dni}`);
 
-  let lastResult: Awaited<ReturnType<typeof fetchDniJsonFromUrl>> | null = null;
-  try {
-    lastResult = await fetchDniJsonFromUrl(primaryUrl);
-  } catch {
-    lastResult = null;
-  }
-
-  const shouldTryFallback =
-    hasDistinctFallback &&
-    (!lastResult ||
-      !lastResult.data ||
-      lastResult.data.needsToken ||
-      (!lastResult.ok && !lastResult.data.found));
-
-  if (shouldTryFallback) {
-    try {
-      const fb = await fetchDniJsonFromUrl(fallbackUrl);
-      if (fb.data && (fb.ok || fb.data.found || !lastResult?.data)) {
-        lastResult = fb;
-      }
-    } catch {
-      // mantener resultado anterior si falla respaldo
-    }
-  }
-
-  if (lastResult?.ok && lastResult.data?.found && lastResult.data.record) {
-    const rec = lastResult.data.record;
+  if (result.ok && result.data?.found && result.data.record) {
+    const rec = result.data.record;
     await putCachedDniLocal(rec);
     return {
       found: true,
@@ -168,12 +199,13 @@ export async function resolveDniZeroToken(
       nombres: rec.nombres,
       apellidoPaterno: rec.apellidoPaterno,
       apellidoMaterno: rec.apellidoMaterno,
-      source: lastResult.data.cached ? 'server_cache' : 'apisperu',
-      tokenSpent: Boolean(lastResult.data.tokenSpent),
+      source: result.data.cached ? 'server_cache' : 'apisperu',
+      tokenSpent: Boolean(result.data.tokenSpent),
+      quota: result.data.quota,
     };
   }
 
-  if (lastResult?.data) {
+  if (result.data) {
     return {
       found: false,
       dni,
@@ -182,9 +214,12 @@ export async function resolveDniZeroToken(
       apellidoPaterno: '',
       apellidoMaterno: '',
       source: 'not_found',
-      tokenSpent: Boolean(lastResult.data.tokenSpent),
-      needsToken: Boolean(lastResult.data.needsToken),
-      error: lastResult.data.error || 'No se pudo obtener datos del DNI.',
+      tokenSpent: Boolean(result.data.tokenSpent),
+      needsToken: Boolean(result.data.needsToken),
+      limitReached: Boolean(result.data.limitReached),
+      code: result.data.code,
+      quota: result.data.quota,
+      error: result.data.error || 'No se pudo obtener datos del DNI.',
     };
   }
 
@@ -197,41 +232,219 @@ export async function resolveDniZeroToken(
     apellidoMaterno: '',
     source: 'not_found',
     tokenSpent: false,
-    error: 'Sin respuesta rápida de red. Regístralo manualmente una sola vez para guardarlo offline.',
+    error: 'Sin respuesta rápida de red. Regístralo manualmente o guarda en cola offline.',
+  };
+}
+
+export async function resolveRucThreeTier(
+  rawRuc: string,
+  isOnline: boolean
+): Promise<RucLookupResult> {
+  const ruc = String(rawRuc || '').replace(/\D/g, '').trim();
+  if (!/^\d{11}$/.test(ruc)) {
+    return {
+      found: false,
+      ruc,
+      razonSocial: '',
+      source: 'not_found',
+      tokenSpent: false,
+      error: 'El RUC debe tener exactamente 11 dígitos.',
+    };
+  }
+
+  // Nivel 1: IndexedDB local
+  const local = await getCachedRucLocal(ruc);
+  if (local && local.razonSocial) {
+    return {
+      found: true,
+      ruc,
+      razonSocial: local.razonSocial,
+      nombreComercial: local.nombreComercial,
+      estado: local.estado,
+      condicion: local.condicion,
+      direccion: local.direccion,
+      source: 'local_cache',
+      tokenSpent: false,
+    };
+  }
+
+  if (!isOnline) {
+    return {
+      found: false,
+      ruc,
+      razonSocial: '',
+      source: 'not_found',
+      tokenSpent: false,
+      error: 'Sin conexión a internet y el RUC no está en caché local.',
+    };
+  }
+
+  // Nivel 2 y 3: Servidor (/api/ruc/:ruc -> cache_ruc central -> APISPERU)
+  const result = await fetchAuthedJson<{
+    found?: boolean;
+    cached?: boolean;
+    tokenSpent?: boolean;
+    limitReached?: boolean;
+    quota?: ApisPeruQuotaInfo;
+    error?: string;
+    record?: CachedRucRecord;
+  }>(`/api/ruc/${ruc}`);
+
+  if (result.ok && result.data?.found && result.data.record) {
+    const rec = result.data.record;
+    await putCachedRucLocal(rec);
+    return {
+      found: true,
+      ruc,
+      razonSocial: rec.razonSocial,
+      nombreComercial: rec.nombreComercial,
+      estado: rec.estado,
+      condicion: rec.condicion,
+      direccion: rec.direccion,
+      source: result.data.cached ? 'server_cache' : 'apisperu',
+      tokenSpent: Boolean(result.data.tokenSpent),
+      quota: result.data.quota,
+    };
+  }
+
+  return {
+    found: false,
+    ruc,
+    razonSocial: '',
+    source: 'not_found',
+    tokenSpent: Boolean(result.data?.tokenSpent),
+    limitReached: Boolean(result.data?.limitReached),
+    quota: result.data?.quota,
+    error: result.data?.error || 'No se encontró razón social para ese RUC.',
   };
 }
 
 export async function saveDniEverywhere(record: CachedDniRecord, isOnline: boolean) {
   await putCachedDniLocal(record);
   if (!isOnline) return;
-
-  const idToken = await auth.currentUser?.getIdToken().catch(() => '');
-  const headers: Record<string, string> = {'Content-Type': 'application/json'};
-  if (idToken) headers.Authorization = `Bearer ${idToken}`;
-  const body = JSON.stringify({record});
-  const primaryUrl = apiUrl('/api/cache/dni');
-  const fallbackUrl = remoteFallbackApiUrl('/api/cache/dni');
-  const currentOrigin = typeof window !== 'undefined' ? window.location.origin.replace(/\/+$/, '') : '';
-  const hasDistinctFallback =
-    Boolean(fallbackUrl) &&
-    fallbackUrl !== primaryUrl &&
-    (!primaryUrl.startsWith('/') || `${currentOrigin}${primaryUrl}` !== fallbackUrl);
-
-  fetch(primaryUrl, {
+  await fetchAuthedJson('/api/cache/dni', {
     method: 'POST',
-    headers,
-    body,
-    signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(5500) : undefined,
-  })
-    .then((res) => {
-      if (!res.ok && hasDistinctFallback) {
-        return fetch(fallbackUrl, {method: 'POST', headers, body});
-      }
-      return undefined;
-    })
-    .catch(() => {
-      if (hasDistinctFallback) {
-        fetch(fallbackUrl, {method: 'POST', headers, body}).catch(() => {});
-      }
-    });
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({record}),
+  }, 6000).catch(() => {});
+}
+
+export async function saveRucEverywhere(record: CachedRucRecord, isOnline: boolean) {
+  await putCachedRucLocal(record);
+  if (!isOnline) return;
+  await fetchAuthedJson('/api/cache/ruc', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({record}),
+  }, 6000).catch(() => {});
+}
+
+export async function syncCentralCacheIncremental(): Promise<{
+  syncedDnis: number;
+  syncedRucs: number;
+}> {
+  try {
+    const lastSince = await getMeta<string>('last_cache_sync_iso', '');
+    const qs = lastSince ? `?since=${encodeURIComponent(lastSince)}` : '';
+    const res = await fetchAuthedJson<{
+      ok?: boolean;
+      serverTimestamp?: string;
+      dnis?: CachedDniRecord[];
+      rucs?: CachedRucRecord[];
+    }>(`/api/cache/sync${qs}`, {}, 12000);
+    if (!res.ok || !res.data?.ok) {
+      return {syncedDnis: 0, syncedRucs: 0};
+    }
+    const dnis = Array.isArray(res.data.dnis) ? res.data.dnis : [];
+    const rucs = Array.isArray(res.data.rucs) ? res.data.rucs : [];
+    if (dnis.length > 0) await bulkPutCachedDnisLocal(dnis);
+    if (rucs.length > 0) await bulkPutCachedRucsLocal(rucs);
+    if (res.data.serverTimestamp) {
+      await setMeta('last_cache_sync_iso', res.data.serverTimestamp);
+    }
+    return {syncedDnis: dnis.length, syncedRucs: rucs.length};
+  } catch {
+    return {syncedDnis: 0, syncedRucs: 0};
+  }
+}
+
+export async function fetchMyApisPeruQuota(): Promise<ApisPeruQuotaInfo | null> {
+  const res = await fetchAuthedJson<ApisPeruQuotaInfo>('/api/apisperu/quota', {}, 8000);
+  return res.ok ? res.data : null;
+}
+
+export async function fetchApisPeruAdminTelemetry(): Promise<ApisPeruAdminTelemetry | null> {
+  const res = await fetchAuthedJson<ApisPeruAdminTelemetry>('/api/apisperu/admin', {}, 10000);
+  return res.ok ? res.data : null;
+}
+
+export async function postApisPeruAdminAction(payload: {
+  action: 'update_token' | 'clear_token' | 'update_limits' | 'reset_counter';
+  token?: string;
+  monthlyLimit?: number;
+  trialUserLimit?: number;
+  paidUserLimit?: number;
+  perMinuteUserLimit?: number;
+}): Promise<{ok: boolean; telemetry?: ApisPeruAdminTelemetry; error?: string}> {
+  const res = await fetchAuthedJson<{
+    ok?: boolean;
+    telemetry?: ApisPeruAdminTelemetry;
+    error?: string;
+  }>(
+    '/api/apisperu/admin',
+    {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(payload),
+    },
+    12000
+  );
+  return {
+    ok: Boolean(res.ok && res.data?.ok),
+    telemetry: res.data?.telemetry,
+    error: res.data?.error || (!res.ok ? 'No se pudo actualizar APISPERU.' : undefined),
+  };
+}
+
+export async function postDeviceSyncHeartbeat(payload: {
+  deviceId: string;
+  displayName?: string;
+  role?: string;
+  plate?: string;
+  pendingSyncCount: number;
+  pendingLookupCount: number;
+  isOnline: boolean;
+}): Promise<{forceResyncRequestedAt: string | null}> {
+  const res = await fetchAuthedJson<{ok?: boolean; forceResyncRequestedAt?: string | null}>(
+    '/api/sync/devices',
+    {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(payload),
+    },
+    6000
+  );
+  return {forceResyncRequestedAt: res.data?.forceResyncRequestedAt || null};
+}
+
+export async function fetchDevicesSyncStatus(): Promise<DeviceSyncSummary[]> {
+  const res = await fetchAuthedJson<{ok?: boolean; devices?: DeviceSyncSummary[]}>(
+    '/api/sync/devices',
+    {},
+    9000
+  );
+  return res.ok && Array.isArray(res.data?.devices) ? res.data.devices : [];
+}
+
+export async function triggerForceDeviceResync(deviceId?: string): Promise<boolean> {
+  const res = await fetchAuthedJson<{ok?: boolean}>(
+    '/api/sync/force',
+    {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(deviceId ? {deviceId} : {}),
+    },
+    9000
+  );
+  return Boolean(res.ok && res.data?.ok);
 }

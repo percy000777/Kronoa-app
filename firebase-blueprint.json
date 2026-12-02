@@ -98,6 +98,9 @@
         "autoBillOnBusAdd": {
           "type": "boolean"
         },
+        "autoActivationEnabled": {
+          "type": "boolean"
+        },
         "automationWebhookUrl": {
           "type": "string",
           "maxLength": 240
@@ -300,6 +303,12 @@
         "includedBuses": {
           "type": "number"
         },
+        "extraBusesPurchased": {
+          "type": "number"
+        },
+        "allowedUsers": {
+          "type": "number"
+        },
         "extraBusFeePen": {
           "type": "number"
         },
@@ -325,6 +334,14 @@
         "suspensionReason": {
           "type": "string",
           "maxLength": 200
+        },
+        "lastActivatedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "lastActivatedPlanName": {
+          "type": "string",
+          "maxLength": 80
         },
         "lastPaymentClaimId": {
           "type": "string",
@@ -1021,6 +1038,12 @@
         "includedBuses": {
           "type": "number"
         },
+        "extraBusesPurchased": {
+          "type": "number"
+        },
+        "allowedUsers": {
+          "type": "number"
+        },
         "extraBusFeePen": {
           "type": "number"
         },
@@ -1049,6 +1072,14 @@
         "suspensionReason": {
           "type": "string",
           "maxLength": 200
+        },
+        "lastActivatedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "lastActivatedPlanName": {
+          "type": "string",
+          "maxLength": 80
         },
         "renewalRequestedAt": {
           "type": "string",
@@ -1226,6 +1257,67 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "PagoRecord": {
+      "title": "PagoRecord",
+      "description": "User payment reports (Yape/Plin/Transfer) pending Developer verification or automated bot activation.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "usuario_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "usuario_nombre": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "usuario_email": { "type": "string", "minLength": 5, "maxLength": 120 },
+        "empresa_id": { "type": "string", "maxLength": 128 },
+        "tipo": { "type": "string", "enum": ["chofer", "empresa"] },
+        "plan_solicitado_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "plan_solicitado_nombre": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "buses_plan": { "type": "number" },
+        "buses_adicionales": { "type": "number" },
+        "monto": { "type": "number" },
+        "metodo_pago": { "type": "string", "enum": ["Yape", "Plin", "Transferencia"] },
+        "codigo_operacion": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "comprobante": { "type": "string", "maxLength": 350000 },
+        "fecha_reporte": { "type": "string", "format": "date-time" },
+        "estado": { "type": "string", "enum": ["pendiente", "aprobado", "rechazado"] },
+        "motivo_rechazo": { "type": "string", "maxLength": 240 },
+        "fecha_aprobacion": { "type": "string", "format": "date-time" },
+        "aprobado_por": { "type": "string", "enum": ["manual", "bot"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "usuario_id",
+        "usuario_nombre",
+        "usuario_email",
+        "tipo",
+        "plan_solicitado_id",
+        "plan_solicitado_nombre",
+        "buses_plan",
+        "buses_adicionales",
+        "monto",
+        "metodo_pago",
+        "codigo_operacion",
+        "fecha_reporte",
+        "estado",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AuditoriaRecord": {
+      "title": "AuditoriaRecord",
+      "description": "Immutable Super Admin audit trail for payments, plan activations, unit changes, and suspensions.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "quien": { "type": "string", "minLength": 3, "maxLength": 120 },
+        "accion": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "objetivo": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "detalle": { "type": "string", "maxLength": 400 },
+        "fecha": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "quien", "accion", "objetivo", "detalle", "fecha", "createdAt"]
     }
   },
   "firestore": {
@@ -1282,6 +1374,18 @@
         "$ref": "#/entities/PaymentClaim"
       },
       "description": "Verified Yape/Plin payment claims linked to company renewals."
+    },
+    "/pagos/{pagoId}": {
+      "schema": {
+        "$ref": "#/entities/PagoRecord"
+      },
+      "description": "Reported Yape/Plin/Transfer payments awaiting verification and plan activation."
+    },
+    "/auditoria/{auditId}": {
+      "schema": {
+        "$ref": "#/entities/AuditoriaRecord"
+      },
+      "description": "Immutable audit log of Developer / Super Admin actions."
     },
     "/owner_designation/{docId}": {
       "schema": {
