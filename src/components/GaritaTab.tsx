@@ -41,6 +41,7 @@ import {
   preloadExcelJs,
 } from '../services/pdfExport';
 import {triggerDuplicateFeedback, triggerScanFeedback} from '../services/sound';
+import {formatShortDmy, getLocalYmd} from '../utils/operationalDate';
 import {BluetoothHidCapture} from './BluetoothHidCapture';
 import {GaritaArchiveSection} from './GaritaArchiveSection';
 import {SignatureModal} from './SignatureModal';
@@ -917,6 +918,11 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
               <span className="inline-flex items-center gap-1 rounded-full border border-emerald-400/45 bg-emerald-500/20 px-2.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wide text-emerald-200">
                 <Lock className="h-3 w-3 shrink-0" />
                 <span>Conformidad Sellada · PDF No Editable</span>
+              </span>
+            )}
+            {activeBus.shift === 'NOCHE' && todayStr !== getLocalYmd() && (
+              <span className="inline-flex items-center gap-1 rounded-full border border-amber-400/40 bg-amber-400/15 px-2.5 py-0.5 text-[10px] font-bold text-amber-200">
+                Turno Noche · {formatShortDmy(todayStr)}
               </span>
             )}
           </div>

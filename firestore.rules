@@ -45,8 +45,28 @@ service cloud.firestore {
         (request.auth.token.email in listVal || tokenEmailLower() in listVal);
     }
 
-    function isOwnerAdminEmail() {
+    // Custom claims de Firebase ({ admin: true } o { role: 'creator' }) para Super Admin / Creador
+    function hasAdminClaim() {
+      return isVerified() &&
+        (('admin' in request.auth.token && request.auth.token.admin == true) ||
+         ('role' in request.auth.token && request.auth.token.role == 'creator'));
+    }
+
+    // Respaldo temporal de bootstrap mientras todos los entornos migran a Custom Claims o /admins/{uid}
+    function isBootstrapCreatorEmailFallback() {
       return isVerified() && tokenEmailLower() == 'acunaalachep@gmail.com';
+    }
+
+    // Predicado sin get()/exists() permitido dentro de reglas `allow list` (Pillar 8)
+    function isCreatorListAllowed() {
+      return hasAdminClaim() || isBootstrapCreatorEmailFallback();
+    }
+
+    // Super Admin / Creador: Custom Claims + /admins/{uid} + respaldo temporal de bootstrap
+    function isCreatorSuperAdmin() {
+      return hasAdminClaim() ||
+        isBootstrapCreatorEmailFallback() ||
+        (isVerified() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
     }
 
     function isDesignatedOwner() {
@@ -56,9 +76,7 @@ service cloud.firestore {
     }
 
     function isAdmin() {
-      return isOwnerAdminEmail() ||
-        isDesignatedOwner() ||
-        (isVerified() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+      return isCreatorSuperAdmin() || isDesignatedOwner();
     }
 
     function hasActiveDriverLicense() {
@@ -929,42 +947,42 @@ service cloud.firestore {
     // Creator contact and trial settings (readable by verified users)
     match /platform_settings/{docId} {
       allow get: if isValidId(docId) && docId == 'yape_plin' && isVerified();
-      allow list: if isOwnerAdminEmail();
-      allow create, update: if isValidId(docId) && docId == 'yape_plin' && isOwnerAdminEmail() &&
+      allow list: if isCreatorListAllowed();
+      allow create, update: if isValidId(docId) && docId == 'yape_plin' && isCreatorSuperAdmin() &&
         isValidPlatformSettings(incoming()) &&
         isSameCallerEmail(incoming().updatedByEmail) &&
         incoming().updatedAt == request.time;
-      allow delete: if isValidId(docId) && docId == 'yape_plin' && isOwnerAdminEmail();
+      allow delete: if isValidId(docId) && docId == 'yape_plin' && isCreatorSuperAdmin();
     }
 
     // Paquetes de suscripción y tarifas por bus (configurados por Creador, visibles para usuarios verificados)
     match /pricing_packages/{packageId} {
       allow get: if isValidId(packageId) && isVerified();
       allow list: if isVerified();
-      allow create: if isValidId(packageId) && isOwnerAdminEmail() &&
+      allow create: if isValidId(packageId) && isCreatorSuperAdmin() &&
         isValidPricingPackage(incoming()) &&
         isSameCallerEmail(incoming().updatedByEmail) &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time;
-      allow update: if isValidId(packageId) && isOwnerAdminEmail() &&
+      allow update: if isValidId(packageId) && isCreatorSuperAdmin() &&
         isValidPricingPackage(incoming()) &&
         incoming().createdAt == existing().createdAt &&
         isSameCallerEmail(incoming().updatedByEmail) &&
         incoming().updatedAt == request.time;
-      allow delete: if isValidId(packageId) && isOwnerAdminEmail();
+      allow delete: if isValidId(packageId) && isCreatorSuperAdmin();
     }
 
     // Independent Driver Licenses (7-day automatic free trial + Creator-managed renewals)
     match /driver_licenses/{uid} {
       allow get: if isValidId(uid) && isVerified() &&
-        (isOwnerAdminEmail() || request.auth.uid == uid);
-      allow list: if isOwnerAdminEmail();
+        (isCreatorSuperAdmin() || request.auth.uid == uid);
+      allow list: if isCreatorListAllowed();
       allow create: if isValidId(uid) && isVerified() &&
         isValidDriverLicense(incoming()) &&
         incoming().uid == uid &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time &&
-        (isOwnerAdminEmail() ||
+        (isCreatorSuperAdmin() ||
           (request.auth.uid == uid &&
             isSameCallerEmail(incoming().email) &&
             incoming().manualSuspended == false &&
@@ -987,7 +1005,7 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         incoming().trialStartedAt == existing().trialStartedAt &&
         incoming().updatedAt == request.time &&
-        (isOwnerAdminEmail() ||
+        (isCreatorSuperAdmin() ||
           (request.auth.uid == uid &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'displayName',
@@ -1002,40 +1020,40 @@ service cloud.firestore {
               'renewalNote',
               'updatedAt'
             ])));
-      allow delete: if isValidId(uid) && isOwnerAdminEmail();
+      allow delete: if isValidId(uid) && isCreatorSuperAdmin();
     }
 
-   // Delegated admins collection
+    // Delegated admins collection (escritura exclusiva de Super Admin por Custom Claim o bootstrap)
     match /admins/{uid} {
-      allow get: if isValidId(uid) && (isAdmin() || (isVerified() && request.auth.uid == uid));
-      allow list: if isOwnerAdminEmail();
-      allow create: if isValidId(uid) && isAdmin() && isValidAdmin(incoming()) &&
+      allow get: if isValidId(uid) && (isCreatorSuperAdmin() || (isVerified() && request.auth.uid == uid));
+      allow list: if isCreatorListAllowed();
+      allow create: if isValidId(uid) && isCreatorListAllowed() && isValidAdmin(incoming()) &&
         incoming().grantedBy == request.auth.uid &&
         incoming().createdAt == request.time;
-      allow update: if isValidId(uid) && isAdmin() && isValidAdmin(incoming()) &&
+      allow update: if isValidId(uid) && isCreatorListAllowed() && isValidAdmin(incoming()) &&
         incoming().grantedBy == existing().grantedBy &&
         incoming().createdAt == existing().createdAt &&
         incoming().diff(existing()).affectedKeys().hasOnly(['email']);
-      allow delete: if isValidId(uid) && isAdmin();
+      allow delete: if isValidId(uid) && isCreatorListAllowed();
     }
 
     // Legacy primary designated Owner (maintained for backward compatibility)
     match /owner_designation/{docId} {
       allow get: if isValidId(docId) && docId == 'primary' && isVerified() &&
-        (isOwnerAdminEmail() || resource == null || isSameCallerEmail(existing().ownerEmail));
-      allow list: if isOwnerAdminEmail();
-      allow create: if isValidId(docId) && docId == 'primary' && isOwnerAdminEmail() &&
+        (isCreatorSuperAdmin() || resource == null || isSameCallerEmail(existing().ownerEmail));
+      allow list: if isCreatorListAllowed();
+      allow create: if isValidId(docId) && docId == 'primary' && isCreatorSuperAdmin() &&
         isValidOwnerDesignation(incoming()) &&
         isSameCallerEmail(incoming().assignedByEmail) &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time;
-      allow update: if isValidId(docId) && docId == 'primary' && isOwnerAdminEmail() &&
+      allow update: if isValidId(docId) && docId == 'primary' && isCreatorSuperAdmin() &&
         isValidOwnerDesignation(incoming()) &&
         incoming().assignedByEmail == existing().assignedByEmail &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
         incoming().diff(existing()).affectedKeys().hasOnly(['ownerEmail', 'ownerName', 'updatedAt']);
-      allow delete: if isValidId(docId) && docId == 'primary' && isOwnerAdminEmail();
+      allow delete: if isValidId(docId) && docId == 'primary' && isCreatorSuperAdmin();
     }
    // Buses aislados por Empresa / Conductor (bloqueados automáticamente al vencer la prueba/licencia)
     match /buses/{busId} {
@@ -1048,7 +1066,7 @@ service cloud.firestore {
           isSameCallerEmail(existing().driverEmail) ||
           isCallerInEmailList(existing().allowedEmails));
       allow list: if hasActiveDriverLicense() &&
-        (isOwnerAdminEmail() ||
+        (isCreatorListAllowed() ||
           resource.data.ownerUid == request.auth.uid ||
           resource.data.creatorEmail == request.auth.token.email ||
           resource.data.creatorEmail == request.auth.token.email.lower() ||
@@ -1064,13 +1082,13 @@ service cloud.firestore {
         (isAdmin() || isSameCallerEmail(incoming().creatorEmail) || isSameCallerEmail(incoming().companyOwnerEmail)) &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time &&
-        'acunaalachep@gmail.com' in incoming().allowedEmails;
+        (isCreatorSuperAdmin() || 'acunaalachep@gmail.com' in incoming().allowedEmails);
       allow update: if isValidId(busId) && hasActiveDriverLicense() &&
         isValidBus(incoming()) &&
         incoming().ownerUid == existing().ownerUid &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
-        'acunaalachep@gmail.com' in incoming().allowedEmails &&
+        (isCreatorSuperAdmin() || 'acunaalachep@gmail.com' in incoming().allowedEmails) &&
         (isAdmin() ||
           existing().ownerUid == request.auth.uid ||
           isSameCallerEmail(existing().creatorEmail) ||
@@ -1094,7 +1112,7 @@ service cloud.firestore {
           isSameCallerEmail(existing().companyOwnerEmail) ||
           isCallerInEmailList(existing().allowedEmails));
       allow list: if hasActiveDriverLicense() &&
-        (isOwnerAdminEmail() ||
+        (isCreatorListAllowed() ||
           resource.data.createdByUid == request.auth.uid ||
           resource.data.companyOwnerEmail == request.auth.token.email ||
           resource.data.companyOwnerEmail == request.auth.token.email.lower() ||
@@ -1105,14 +1123,14 @@ service cloud.firestore {
         incoming().createdByUid == request.auth.uid &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time &&
-        'acunaalachep@gmail.com' in incoming().allowedEmails &&
+        (isCreatorSuperAdmin() || 'acunaalachep@gmail.com' in incoming().allowedEmails) &&
         (isAdmin() || isCallerInEmailList(incoming().allowedEmails));
       allow update: if isValidId(recordId) && hasActiveDriverLicense() &&
         isValidDailyRecord(incoming()) &&
         incoming().createdByUid == existing().createdByUid &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
-        'acunaalachep@gmail.com' in incoming().allowedEmails &&
+        (isCreatorSuperAdmin() || 'acunaalachep@gmail.com' in incoming().allowedEmails) &&
         (isAdmin() ||
           existing().createdByUid == request.auth.uid ||
           isSameCallerEmail(existing().companyOwnerEmail) ||
@@ -1144,7 +1162,7 @@ service cloud.firestore {
           isSameCallerEmail(existing().companyOwnerEmail) ||
           isCallerInEmailList(existing().allowedEmails));
       allow list: if hasActiveDriverLicense() &&
-        (isOwnerAdminEmail() ||
+        (isCreatorListAllowed() ||
           resource.data.updatedByUid == request.auth.uid ||
           resource.data.companyOwnerEmail == request.auth.token.email ||
           resource.data.companyOwnerEmail == request.auth.token.email.lower() ||
@@ -1155,14 +1173,14 @@ service cloud.firestore {
         incoming().updatedByUid == request.auth.uid &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time &&
-        'acunaalachep@gmail.com' in incoming().allowedEmails &&
+        (isCreatorSuperAdmin() || 'acunaalachep@gmail.com' in incoming().allowedEmails) &&
         (isAdmin() || isCallerInEmailList(incoming().allowedEmails));
       allow update: if isValidId(sigId) && hasActiveDriverLicense() &&
         isValidGaritaSignature(incoming()) &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedByUid == request.auth.uid &&
         incoming().updatedAt == request.time &&
-        'acunaalachep@gmail.com' in incoming().allowedEmails &&
+        (isCreatorSuperAdmin() || 'acunaalachep@gmail.com' in incoming().allowedEmails) &&
         (isAdmin() ||
           existing().updatedByUid == request.auth.uid ||
           isSameCallerEmail(existing().companyOwnerEmail) ||
@@ -1210,7 +1228,7 @@ service cloud.firestore {
           isSameCallerEmail(existing().ownerEmail) ||
           isCallerInEmailList(existing().memberEmails));
       allow list: if isVerified() &&
-        (isOwnerAdminEmail() ||
+        (isCreatorListAllowed() ||
           resource.data.ownerEmail == request.auth.token.email ||
           resource.data.ownerEmail == request.auth.token.email.lower() ||
           request.auth.token.email in resource.data.memberEmails ||
@@ -1280,7 +1298,7 @@ service cloud.firestore {
       allow get: if isValidId(requestId) && isVerified() &&
         (isAdmin() || requestId == request.auth.uid || (resource != null && isSameCallerEmail(existing().email)));
       allow list: if isVerified() &&
-        (isOwnerAdminEmail() ||
+        (isCreatorListAllowed() ||
           resource.data.uid == request.auth.uid ||
           resource.data.email == request.auth.token.email ||
           resource.data.email == request.auth.token.email.lower());
@@ -1315,7 +1333,7 @@ service cloud.firestore {
     match /activation_invites/{inviteCode} {
       allow get: if isValidId(inviteCode) && isVerified();
       allow list: if isVerified() &&
-        (isOwnerAdminEmail() ||
+        (isCreatorListAllowed() ||
           resource.data.expectedEmail == request.auth.token.email ||
           resource.data.expectedEmail == request.auth.token.email.lower());
       allow create: if isValidId(inviteCode) && isAdmin() &&
@@ -1344,7 +1362,7 @@ service cloud.firestore {
     match /driver_invites/{inviteCode} {
       allow get: if isValidId(inviteCode) && isVerified();
       allow list: if isVerified() &&
-        (isOwnerAdminEmail() ||
+        (isCreatorListAllowed() ||
           resource.data.ownerUid == request.auth.uid ||
           resource.data.companyOwnerEmail == request.auth.token.email ||
           resource.data.companyOwnerEmail == request.auth.token.email.lower() ||
@@ -1401,7 +1419,7 @@ service cloud.firestore {
           isSameCallerEmail(existing().email) ||
           isSameCallerEmail(existing().companyOwnerEmail));
       allow list: if isVerified() &&
-        (isOwnerAdminEmail() ||
+        (isCreatorListAllowed() ||
           resource.data.ownerUid == request.auth.uid ||
           resource.data.email == request.auth.token.email ||
           resource.data.email == request.auth.token.email.lower() ||
@@ -1443,7 +1461,7 @@ service cloud.firestore {
       allow get: if isValidId(claimId) && isVerified() &&
         (isAdmin() || isSameCallerEmail(existing().payerEmail));
       allow list: if isVerified() &&
-        (isOwnerAdminEmail() ||
+        (isCreatorListAllowed() ||
           resource.data.payerEmail == request.auth.token.email ||
           resource.data.payerEmail == request.auth.token.email.lower());
       allow write: if false;
@@ -1452,12 +1470,12 @@ service cloud.firestore {
     // Reportes de pagos (Chofer independiente o Empresa -> revisado y activado por Desarrollador / Bot)
     match /pagos/{pagoId} {
       allow get: if isValidId(pagoId) && isVerified() &&
-        (isOwnerAdminEmail() ||
+        (isCreatorSuperAdmin() ||
           resource == null ||
           existing().usuario_id == request.auth.uid ||
           isSameCallerEmail(existing().usuario_email));
       allow list: if isVerified() &&
-        (isOwnerAdminEmail() ||
+        (isCreatorListAllowed() ||
           resource.data.usuario_id == request.auth.uid ||
           resource.data.usuario_email == request.auth.token.email ||
           resource.data.usuario_email == request.auth.token.email.lower());
@@ -1472,20 +1490,20 @@ service cloud.firestore {
         incoming().fecha_reporte == request.time &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time;
-      allow update: if isValidId(pagoId) && isOwnerAdminEmail() &&
+      allow update: if isValidId(pagoId) && isCreatorSuperAdmin() &&
         isValidPago(incoming()) &&
         incoming().id == existing().id &&
         incoming().usuario_id == existing().usuario_id &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time;
-      allow delete: if isValidId(pagoId) && isOwnerAdminEmail();
+      allow delete: if isValidId(pagoId) && isCreatorSuperAdmin();
     }
 
     // Registro inmutable de auditoría del Desarrollador / Super Admin
     match /auditoria/{auditId} {
-      allow get: if isValidId(auditId) && isOwnerAdminEmail();
-      allow list: if isOwnerAdminEmail();
-      allow create: if isValidId(auditId) && isOwnerAdminEmail() &&
+      allow get: if isValidId(auditId) && isCreatorSuperAdmin();
+      allow list: if isCreatorListAllowed();
+      allow create: if isValidId(auditId) && isCreatorSuperAdmin() &&
         isValidAuditoria(incoming()) &&
         incoming().id == auditId &&
         incoming().fecha == request.time &&

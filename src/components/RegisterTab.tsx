@@ -46,6 +46,7 @@ import {
 import {getCachedDniLocal, getOrCreateDeviceIdSync} from '../services/offlineDb';
 import {triggerDuplicateFeedback, triggerScanFeedback, unlockAudioContext} from '../services/sound';
 import {extractSpokenDni} from '../services/voiceInput';
+import {formatShortDmy, getLocalYmd} from '../utils/operationalDate';
 import {BarcodeScanner} from './BarcodeScanner';
 import {BluetoothHidCapture} from './BluetoothHidCapture';
 import {KronosLogoMark} from './KronosLogoMark';
@@ -936,6 +937,11 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
               <p className="text-xs text-zinc-400 truncate mt-1">
                 {activeBus.route} · {activeBus.driverName} · {activeBus.shift}
               </p>
+              {activeBus.shift === 'NOCHE' && todayStr !== getLocalYmd() && (
+                <p className="mt-1 inline-flex items-center gap-1.5 rounded-md border border-amber-400/40 bg-amber-400/15 px-2 py-0.5 text-[11px] font-semibold text-amber-200">
+                  Jornada turno noche · Fecha operativa {formatShortDmy(todayStr)}
+                </p>
+              )}
             </div>
           </div>
 

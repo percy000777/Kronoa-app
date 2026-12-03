@@ -171,6 +171,7 @@ import {
 } from './services/offlineDb';
 import {buildGaritaRows} from './services/garitaRows';
 import {getDeviceHhMm} from './services/pdfExport';
+import {getLocalYmd, getOperationalDateInfo} from './utils/operationalDate';
 import type {
   AccessGrant,
   AccessPermissions,
@@ -230,12 +231,6 @@ function getInitialTabFromUrl(): ActiveTab {
   return 'registro';
 }
 
-function getTodayStr(): string {
-  const now = new Date();
-  const offsetMs = now.getTimezoneOffset() * 60000;
-  return new Date(now.getTime() - offsetMs).toISOString().slice(0, 10);
-}
-
 function resolveBusForRecord(record: DailyRecord, buses: BusUnit[]): BusUnit | undefined {
   if (record.busId) {
     const byId = buses.find((b) => b.id === record.busId);
@@ -246,7 +241,39 @@ function resolveBusForRecord(record: DailyRecord, buses: BusUnit[]): BusUnit | u
 
 export default function App() {
   const isOnline = useOnlineStatus();
-  const todayStr = useMemo(() => getTodayStr(), []);
+  const [clockTick, setClockTick] = useState<number>(() => Date.now());
+  const calendarTodayStr = useMemo(() => getLocalYmd(new Date(clockTick)), [clockTick]);
+
+  useEffect(() => {
+    const refreshClockIfChanged = () => {
+      const nowMs = Date.now();
+      const nowDate = new Date(nowMs);
+      setClockTick((prevMs) => {
+        const prevDate = new Date(prevMs);
+        if (
+          getLocalYmd(prevDate) !== getLocalYmd(nowDate) ||
+          prevDate.getHours() !== nowDate.getHours()
+        ) {
+          return nowMs;
+        }
+        return prevMs;
+      });
+    };
+
+    const intervalId = window.setInterval(refreshClockIfChanged, 60_000);
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        refreshClockIfChanged();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('focus', refreshClockIfChanged);
+    return () => {
+      window.clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('focus', refreshClockIfChanged);
+    };
+  }, []);
 
   const [activeTab, setActiveTab] = useState<ActiveTab>(getInitialTabFromUrl);
   const [legalModalTab, setLegalModalTab] = useState<LegalTab | null>(null);
@@ -282,6 +309,7 @@ export default function App() {
   const [authOwnerPhone, setAuthOwnerPhone] = useState('');
   const [authDriverInviteCode, setAuthDriverInviteCode] = useState('');
   const [isRegisterMode, setIsRegisterMode] = useState(false);
+  const [hasAdminClaim, setHasAdminClaim] = useState(false);
   const [isDelegatedAdmin, setIsDelegatedAdmin] = useState(false);
 
   const [platformSettings, setPlatformSettings] = useState<PlatformSettingsConfig>(
@@ -318,7 +346,7 @@ export default function App() {
   const [extraTripsByBusDate, setExtraTripsByBusDate] = useState<Record<string, number[]>>({});
   const [garitaSignatures, setGaritaSignatures] = useState<GaritaSignatures>({
     busId: 'bus_principal',
-    date: todayStr,
+    date: calendarTodayStr,
     tripNumber: 1,
   });
   const [allGaritaSignatures, setAllGaritaSignatures] = useState<GaritaSignatures[]>([]);
@@ -360,7 +388,11 @@ export default function App() {
   const accessGrantsRef = useRef(accessGrants);
   accessGrantsRef.current = accessGrants;
 
-  const isCreator = useMemo(() => isOwnerAdminUser(user), [user]);
+  // Prioriza custom claims de Firebase y colección /admins/{uid}; OWNER_ADMIN_EMAIL queda como respaldo temporal
+  const isCreator = useMemo(
+    () => hasAdminClaim || isDelegatedAdmin || isOwnerAdminUser(user),
+    [hasAdminClaim, isDelegatedAdmin, user]
+  );
 
   const ownedCompany = useMemo(() => {
     if (!user || !user.email || isCreator) return null;
@@ -416,10 +448,10 @@ export default function App() {
     return Boolean(
       offlinePlanSnapshot &&
         offlinePlanSnapshot.userEmail === userEmail &&
-        offlinePlanSnapshot.cachedDate === todayStr &&
+        offlinePlanSnapshot.cachedDate === calendarTodayStr &&
         offlinePlanSnapshot.active
     );
-  }, [isOnline, user, isCreator, driverLicenseLoaded, offlinePlanSnapshot, todayStr]);
+  }, [isOnline, user, isCreator, driverLicenseLoaded, offlinePlanSnapshot, calendarTodayStr]);
 
   const driverLicenseStatus = useMemo(() => {
     if (hasSameDayOfflineGrace && offlinePlanSnapshot) {
@@ -549,6 +581,12 @@ export default function App() {
     ownedCompany?.companyName,
     myDriverLicense?.companyName,
   ]);
+
+  const operationalDateInfo = useMemo(
+    () => getOperationalDateInfo(activeBus.shift, new Date(clockTick)),
+    [activeBus.shift, clockTick]
+  );
+  const todayStr = operationalDateInfo.operationalDateStr;
 
   const visibleRecords = useMemo(() => {
     if (!user || isCreator) return records;
@@ -852,7 +890,7 @@ export default function App() {
   const activeBusRef = useRef(activeBus);
   activeBusRef.current = activeBus;
 
-  // Guardar snapshot diario de licencia para gracia offline del mismo día
+  // Guardar snapshot diario de licencia para gracia offline del mismo día calendario
   useEffect(() => {
     if (!user || isCreator || !isOnline || !driverLicenseLoaded) return;
     const emailLower = (user.email || '').trim().toLowerCase();
@@ -862,7 +900,7 @@ export default function App() {
       active: driverLicenseStatus.active,
       status: driverLicenseStatus.status,
       effectiveEndsAtMs: driverLicenseStatus.effectiveEndsAtMs,
-      cachedDate: todayStr,
+      cachedDate: calendarTodayStr,
       cachedAtMs: Date.now(),
     };
     setOfflinePlanSnapshot(snap);
@@ -875,7 +913,7 @@ export default function App() {
     driverLicenseStatus.active,
     driverLicenseStatus.status,
     driverLicenseStatus.effectiveEndsAtMs,
-    todayStr,
+    calendarTodayStr,
   ]);
 
   const runFullReconnectSync = useCallback(
@@ -1096,6 +1134,7 @@ export default function App() {
       () => {
         setUser(null);
         setAuthInitialized(true);
+        setHasAdminClaim(false);
         setIsDelegatedAdmin(false);
         setDriverLicenses([]);
         setMyDriverLicense(null);
@@ -1116,16 +1155,37 @@ export default function App() {
     return () => unsub();
   }, []);
 
-  // Verificar si el usuario autenticado es admin delegado
+  // Leer custom claims de Firebase (admin / role=creator) y colección /admins/{uid}
   useEffect(() => {
-    if (!user || isCreator) {
+    if (!user) {
+      setHasAdminClaim(false);
       setIsDelegatedAdmin(false);
       return;
     }
+    let cancelled = false;
+    user
+      .getIdTokenResult()
+      .then((res) => {
+        if (cancelled) return;
+        const claims = (res.claims || {}) as Record<string, unknown>;
+        setHasAdminClaim(claims.admin === true || claims.role === 'creator');
+      })
+      .catch(() => {
+        if (!cancelled) setHasAdminClaim(false);
+      });
+
     checkIsDelegatedAdmin(user.uid)
-      .then(setIsDelegatedAdmin)
-      .catch(() => setIsDelegatedAdmin(false));
-  }, [user, isCreator]);
+      .then((flag) => {
+        if (!cancelled) setIsDelegatedAdmin(flag);
+      })
+      .catch(() => {
+        if (!cancelled) setIsDelegatedAdmin(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [user]);
 
   // Posicionar al Creador en su Panel Principal intuitivo al iniciar sesión
   useEffect(() => {
@@ -4291,7 +4351,7 @@ export default function App() {
 
                   {activeTab === 'empresas' && isCreator && user && (
                     <CreatorCompaniesTab
-                      creatorEmail={OWNER_ADMIN_EMAIL}
+                      creatorEmail={(user.email || OWNER_ADMIN_EMAIL).toLowerCase()}
                       platformSettings={effectivePlatformSettings}
                       driverLicenses={driverLicenses}
                       companies={companies}
@@ -4331,7 +4391,7 @@ export default function App() {
                       isCreator={isCreator}
                       isEmpresaOwner={isEmpresaOwner}
                       isCreatorOrOwner={isCreatorOrOwner}
-                      adminEmail={OWNER_ADMIN_EMAIL}
+                      adminEmail={(user?.email || OWNER_ADMIN_EMAIL).toLowerCase()}
                       ownerDesignation={null}
                       onSaveOwnerDesignation={async () => {}}
                       onClearOwnerDesignation={async () => {}}

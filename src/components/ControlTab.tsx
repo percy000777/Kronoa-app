@@ -1,4 +1,4 @@
-import React, {useMemo, useState} from 'react';
+import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {
   Calendar,
   Check,
@@ -159,10 +159,36 @@ export const ControlTab: React.FC<ControlTabProps> = ({
   const [spotlightDate, setSpotlightDate] = useState<string | null>(null);
   const [collapsedDays, setCollapsedDays] = useState<Record<string, boolean>>({});
 
+  // Mantener la fecha diaria e histórica sincronizada al cruzar medianoche o turno noche
+  const prevTodayRef = useRef(todayStr);
+  useEffect(() => {
+    if (prevTodayRef.current !== todayStr) {
+      const prevToday = prevTodayRef.current;
+      setDateFilter((curr) => (curr === prevToday ? todayStr : curr));
+      setHistoryTo((curr) => (curr === prevToday ? todayStr : curr));
+      setHistoryFrom((curr) =>
+        curr === addDaysToYmd(prevToday, -14) ? addDaysToYmd(todayStr, -14) : curr
+      );
+      prevTodayRef.current = todayStr;
+    }
+  }, [todayStr]);
+
   // Claves de acceso: Chofer (solo su bus) vs Dueña/Supervisor (acceso a todo)
   const [pinInput, setPinInput] = useState('');
   const [pinError, setPinError] = useState<string | null>(null);
   const [verifyingPin, setVerifyingPin] = useState(false);
+  const [adminPinConfigured, setAdminPinConfigured] = useState<boolean | null>(null);
+
+  useEffect(() => {
+    fetch(apiUrl('/api/pin/meta'))
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: {adminPinConfigured?: boolean} | null) => {
+        if (d && typeof d.adminPinConfigured === 'boolean') {
+          setAdminPinConfigured(d.adminPinConfigured);
+        }
+      })
+      .catch(() => {});
+  }, []);
 
   const isPadronUnlocked = unlockedPinLevel === 'admin';
   const canEditDailyRecords = Boolean(canEditRecords ?? (canEditRoster || isPadronUnlocked));
@@ -487,10 +513,17 @@ export const ControlTab: React.FC<ControlTabProps> = ({
       const data = (await res.json()) as {
         valid?: boolean;
         accessLevel?: 'none' | 'chofer' | 'admin';
+        pinNotConfigured?: boolean;
+        error?: string;
       };
       if (data.valid && data.accessLevel && data.accessLevel !== 'none') {
         onPinUnlockChange?.(data.accessLevel);
         setPinInput('');
+      } else if (data.pinNotConfigured) {
+        setPinError(
+          data.error ||
+            'El PIN maestro no está configurado en el servidor (KRONOS_SHEET_EDIT_PIN). Inicia sesión con tu cuenta autorizada.'
+        );
       } else {
         setPinError(
           requiredLevel === 'admin'
@@ -499,16 +532,9 @@ export const ControlTab: React.FC<ControlTabProps> = ({
         );
       }
     } catch {
-      const cleaned = pinInput.trim();
-      if (cleaned === '2026') {
-        onPinUnlockChange?.('admin');
-        setPinInput('');
-      } else if (requiredLevel !== 'admin' && cleaned === '1234') {
-        onPinUnlockChange?.('chofer');
-        setPinInput('');
-      } else {
-        setPinError('Sin conexión para validar clave en servidor.');
-      }
+      setPinError(
+        'Sin conexión para validar la clave con el servidor. Conéctate a internet o inicia sesión con tu cuenta.'
+      );
     } finally {
       setVerifyingPin(false);
     }
@@ -1805,9 +1831,9 @@ export const ControlTab: React.FC<ControlTabProps> = ({
                   Padrón Maestro — Clave Matriz del Dueño (Acceso Total)
                 </h3>
                 <p className="mt-1 text-xs text-slate-500">
-                  Ingresa tu Clave Matriz de Dueño / Supervisor para editar manualmente el padrón
-                  maestro (Trabajando / Nuevo) y administrar el personal en tiempo real.
-                  Clave matriz inicial: <span className="font-mono font-bold">2026</span>.
+                  {adminPinConfigured === false
+                    ? 'Desbloqueo por PIN deshabilitado: aún no se ha configurado un PIN maestro en el servidor (KRONOS_SHEET_EDIT_PIN). Inicia sesión como Empresa o Creador para administrar el padrón.'
+                    : 'Ingresa la Clave Maestra configurada en el servidor para editar el padrón (Trabajando / Nuevo) en tiempo real.'}
                 </p>
               </div>
 

@@ -25,7 +25,10 @@ export const BarcodeScanner: React.FC<BarcodeScannerProps> = ({onDniDetected, di
   const [torchOn, setTorchOn] = useState(false);
   const [togglingTorch, setTogglingTorch] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [lastRaw, setLastRaw] = useState<string>('');
+  const [lastScanDisplay, setLastScanDisplay] = useState<{
+    recognized: boolean;
+    label: string;
+  } | null>(null);
 
   const getActiveVideoTrack = (): MediaStreamTrack | null => {
     const container = document.getElementById(containerId);
@@ -130,12 +133,14 @@ export const BarcodeScanner: React.FC<BarcodeScannerProps> = ({onDniDetected, di
     setTorchOn(false);
     setTorchSupported(false);
     setIsActive(false);
+    setLastScanDisplay(null);
   };
 
   const startScanner = async () => {
     if (starting || disabled) return;
     unlockAudioContext();
     setErrorMsg(null);
+    setLastScanDisplay(null);
     setStarting(true);
 
     try {
@@ -161,9 +166,12 @@ export const BarcodeScanner: React.FC<BarcodeScannerProps> = ({onDniDetected, di
           aspectRatio: 1.5,
         },
         (decodedText) => {
-          setLastRaw(decodedText);
           const dni = extractDniFromRawScan(decodedText);
-          if (!dni) return;
+          if (!dni) {
+            setLastScanDisplay({recognized: false, label: 'Código no reconocido'});
+            return;
+          }
+          setLastScanDisplay({recognized: true, label: `DNI ${dni}`});
           const now = Date.now();
           if (lastScanRef.current.dni === dni && now - lastScanRef.current.time < 2600) {
             return;
@@ -302,9 +310,13 @@ export const BarcodeScanner: React.FC<BarcodeScannerProps> = ({onDniDetected, di
         </div>
       )}
 
-      {lastRaw && isActive && (
-        <p className="mt-2 truncate font-mono text-[11px] text-zinc-400">
-          Última lectura: {lastRaw}
+      {lastScanDisplay && isActive && (
+        <p
+          className={`mt-2 truncate font-mono text-xs font-semibold ${
+            lastScanDisplay.recognized ? 'text-emerald-700' : 'text-amber-700'
+          }`}
+        >
+          Última lectura: {lastScanDisplay.label}
         </p>
       )}
     </div>

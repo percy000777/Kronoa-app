@@ -612,9 +612,10 @@ export async function grantDriverLicenseDays(
       renewalNote: '',
       updatedAt: serverTimestamp(),
     });
-    if ((auth.currentUser?.email || '').toLowerCase() === OWNER_ADMIN_EMAIL) {
+    const actorEmail = (auth.currentUser?.email || '').trim().toLowerCase();
+    if (actorEmail && auth.currentUser?.emailVerified) {
       await logAuditAction({
-        quien: OWNER_ADMIN_EMAIL,
+        quien: actorEmail,
         accion: 'EXTENDER_DIAS_CHOFER',
         objetivo: license.email || safeUid,
         detalle: `+${Math.max(1, Math.round(extraDays))} días otorgados manualmente.`,
@@ -640,9 +641,10 @@ export async function toggleDriverLicenseSuspension(
         : '',
       updatedAt: serverTimestamp(),
     });
-    if ((auth.currentUser?.email || '').toLowerCase() === OWNER_ADMIN_EMAIL) {
+    const actorEmail = (auth.currentUser?.email || '').trim().toLowerCase();
+    if (actorEmail && auth.currentUser?.emailVerified) {
       await logAuditAction({
-        quien: OWNER_ADMIN_EMAIL,
+        quien: actorEmail,
         accion: suspend ? 'SUSPENDER_CHOFER' : 'REACTIVAR_CHOFER',
         objetivo: license.email || safeUid,
         detalle: suspend ? clampStr(reason || 'Suspensión manual', 200) : 'Cuenta reactivada',
@@ -1375,9 +1377,10 @@ export async function assignPackageToCompany(
       monthlyFeePen: Math.max(0, Math.min(10000, roundCurrency(pkg.pricePen || 0))),
       updatedAt: serverTimestamp(),
     });
-    if ((auth.currentUser?.email || '').toLowerCase() === OWNER_ADMIN_EMAIL) {
+    const actorEmail = (auth.currentUser?.email || '').trim().toLowerCase();
+    if (actorEmail && auth.currentUser?.emailVerified) {
       await logAuditAction({
-        quien: OWNER_ADMIN_EMAIL,
+        quien: actorEmail,
         accion: 'ASIGNAR_PAQUETE_EMPRESA',
         objetivo: safeId,
         detalle: `Plan ${pkg.name} (${includedBuses} buses / ${includedBuses + 1} usuarios)`,
@@ -1405,9 +1408,10 @@ export async function assignPackageToDriver(
       monthlyFeePen: Math.max(0, Math.min(10000, roundCurrency(pkg.pricePen || 0))),
       updatedAt: serverTimestamp(),
     });
-    if ((auth.currentUser?.email || '').toLowerCase() === OWNER_ADMIN_EMAIL) {
+    const actorEmail = (auth.currentUser?.email || '').trim().toLowerCase();
+    if (actorEmail && auth.currentUser?.emailVerified) {
       await logAuditAction({
-        quien: OWNER_ADMIN_EMAIL,
+        quien: actorEmail,
         accion: 'ASIGNAR_PAQUETE_CHOFER',
         objetivo: safeUid,
         detalle: `Plan ${pkg.name} (S/ ${pkg.pricePen.toFixed(2)})`,
@@ -1838,9 +1842,10 @@ export async function toggleCompanySuspension(
         : '',
       updatedAt: serverTimestamp(),
     });
-    if ((auth.currentUser?.email || '').toLowerCase() === OWNER_ADMIN_EMAIL) {
+    const actorEmail = (auth.currentUser?.email || '').trim().toLowerCase();
+    if (actorEmail && auth.currentUser?.emailVerified) {
       await logAuditAction({
-        quien: OWNER_ADMIN_EMAIL,
+        quien: actorEmail,
         accion: suspend ? 'SUSPENDER_EMPRESA' : 'REACTIVAR_EMPRESA',
         objetivo: company.companyName || safeId,
         detalle: suspend ? clampStr(reason || 'Suspensión manual', 200) : 'Empresa reactivada',
@@ -1868,9 +1873,10 @@ export async function extendCompanyDays(
       lastActivatedPlanName: clampStr(company.packageName || 'Plan Empresa', 80),
       updatedAt: serverTimestamp(),
     });
-    if ((auth.currentUser?.email || '').toLowerCase() === OWNER_ADMIN_EMAIL) {
+    const actorEmail = (auth.currentUser?.email || '').trim().toLowerCase();
+    if (actorEmail && auth.currentUser?.emailVerified) {
       await logAuditAction({
-        quien: OWNER_ADMIN_EMAIL,
+        quien: actorEmail,
         accion: 'EXTENDER_DIAS_EMPRESA',
         objetivo: company.companyName || safeId,
         detalle: `+${Math.max(1, Math.round(extraDays))} días otorgados manualmente.`,

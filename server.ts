@@ -26,6 +26,7 @@ import {
   getConfiguredGatewaysSummary,
   procesarWebhook as procesarWebhookPasarela,
 } from './server/paymentGateways';
+import {consumeRateLimit, extractClientIp} from './server/rateLimiter';
 
 const __filename =
   typeof import.meta?.url === 'string' ? fileURLToPath(import.meta.url) : __filenameFallback();
@@ -71,6 +72,7 @@ function getFirebaseConfig(): {apiKey: string; projectId: string; firestoreDatab
   return {apiKey: '', projectId: '', firestoreDatabaseId: '(default)'};
 }
 
+// Respaldo temporal de bootstrap mientras se configuran Custom Claims ({ admin: true } / { role: 'creator' }) y /admins/{uid}
 const CREATOR_ADMIN_EMAIL = 'acunaalachep@gmail.com';
 const AUTH_CACHE_TTL_MS = 20 * 1000;
 const authorizedUserCache = new Map<
@@ -83,6 +85,7 @@ interface VerifiedFirebaseUser {
   uid: string;
   email: string;
   emailVerified: boolean;
+  hasAdminClaim?: boolean;
   isCreator?: boolean;
   isDriver?: boolean;
   isTrial?: boolean;
@@ -105,14 +108,29 @@ async function verifyFirebaseIdToken(idToken: string): Promise<VerifiedFirebaseU
     );
     if (!res.ok) return null;
     const data = (await res.json()) as {
-      users?: Array<{localId?: string; email?: string; emailVerified?: boolean}>;
+      users?: Array<{
+        localId?: string;
+        email?: string;
+        emailVerified?: boolean;
+        customAttributes?: string;
+      }>;
     };
     const u = data.users?.[0];
     if (!u || !u.localId || !u.email) return null;
+    let hasAdminClaim = false;
+    if (u.customAttributes) {
+      try {
+        const claims = JSON.parse(u.customAttributes) as Record<string, unknown>;
+        hasAdminClaim = claims.admin === true || claims.role === 'creator';
+      } catch {
+        hasAdminClaim = false;
+      }
+    }
     return {
       uid: u.localId,
       email: u.email.toLowerCase(),
       emailVerified: Boolean(u.emailVerified),
+      hasAdminClaim,
     };
   } catch {
     return null;
@@ -163,6 +181,9 @@ async function isAuthorizedKronosUser(
   verified: VerifiedFirebaseUser,
   idToken: string
 ): Promise<{allowed: boolean; isCreator: boolean; isDriver: boolean; isTrial: boolean}> {
+  if (verified.hasAdminClaim && verified.emailVerified) {
+    return {allowed: true, isCreator: true, isDriver: false, isTrial: false};
+  }
   if (verified.email === CREATOR_ADMIN_EMAIL) {
     if (!verified.emailVerified) {
       return {allowed: false, isCreator: false, isDriver: false, isTrial: false};
@@ -195,6 +216,7 @@ async function isAuthorizedKronosUser(
   ]);
 
   let allowed = false;
+  let isCreatorResolved = false;
   let isDriver = false;
   let isTrial = true;
 
@@ -210,6 +232,7 @@ async function isAuthorizedKronosUser(
 
   if (adminDoc.exists && verified.emailVerified) {
     allowed = true;
+    isCreatorResolved = true;
     isTrial = false;
   } else if (
     verified.emailVerified &&
@@ -217,6 +240,7 @@ async function isAuthorizedKronosUser(
     String(ownerDoc.fields?.ownerEmail?.stringValue || '').toLowerCase() === verified.email
   ) {
     allowed = true;
+    isCreatorResolved = true;
     isTrial = false;
   } else if (driverLicDoc.exists) {
     allowed = isFirestoreCompanyActive(driverLicDoc.fields);
@@ -273,7 +297,7 @@ async function isAuthorizedKronosUser(
   if (allowed) {
     authorizedUserCache.set(cacheKey, {
       allowed: true,
-      isCreator: false,
+      isCreator: isCreatorResolved,
       isDriver,
       isTrial,
       expiresAt: Date.now() + AUTH_CACHE_TTL_MS,
@@ -281,7 +305,7 @@ async function isAuthorizedKronosUser(
   } else {
     authorizedUserCache.delete(cacheKey);
   }
-  return {allowed, isCreator: false, isDriver, isTrial};
+  return {allowed, isCreator: isCreatorResolved, isDriver, isTrial};
 }
 
 async function requireSignedInFirebaseUser(
@@ -302,9 +326,31 @@ async function requireSignedInFirebaseUser(
     res.status(401).json({error: 'Sesión inválida o expirada.'});
     return null;
   }
+
+  let isCreator =
+    verified.emailVerified &&
+    (Boolean(verified.hasAdminClaim) || verified.email === CREATOR_ADMIN_EMAIL);
+
+  if (!isCreator && verified.emailVerified) {
+    const {projectId, firestoreDatabaseId} = getFirebaseConfig();
+    if (projectId) {
+      const baseUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+        projectId
+      )}/databases/${encodeURIComponent(firestoreDatabaseId)}/documents`;
+      const adminDoc = await fetchFirestoreDocWithToken(
+        baseUrl,
+        `admins/${encodeURIComponent(verified.uid)}`,
+        token
+      );
+      if (adminDoc.exists) {
+        isCreator = true;
+      }
+    }
+  }
+
   return {
     ...verified,
-    isCreator: verified.email === CREATOR_ADMIN_EMAIL && verified.emailVerified,
+    isCreator,
   };
 }
 
@@ -676,8 +722,8 @@ function readSettings(): ServerSettings {
     process.env.GABY_CHOFER_PIN
   )?.trim();
   const defaults: ServerSettings = {
-    adminPin: envAdminPin || '2026',
-    choferPin: envChoferPin || '1234',
+    adminPin: envAdminPin || '',
+    choferPin: envChoferPin || '',
     busPins: {},
     publicAppUrl: (process.env.RENDER_EXTERNAL_URL || process.env.KRONOS_PUBLIC_URL || '').trim(),
     updatedAt: new Date().toISOString(),
@@ -687,8 +733,8 @@ function readSettings(): ServerSettings {
   try {
     const parsed = JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf-8')) as Partial<ServerSettings>;
     return {
-      adminPin: parsed.adminPin || parsed.sheetEditPin || defaults.adminPin,
-      choferPin: parsed.choferPin || defaults.choferPin,
+      adminPin: String(parsed.adminPin || parsed.sheetEditPin || defaults.adminPin || '').trim(),
+      choferPin: String(parsed.choferPin || defaults.choferPin || '').trim(),
       busPins: parsed.busPins && typeof parsed.busPins === 'object' ? parsed.busPins : {},
       publicAppUrl: String(parsed.publicAppUrl || defaults.publicAppUrl || '').trim(),
       updatedAt: parsed.updatedAt || defaults.updatedAt,
@@ -1466,6 +1512,41 @@ async function startServer() {
     const authUser = await requireAuthorizedKronosUser(req, res);
     if (!authUser) return;
 
+    const clientIp = extractClientIp(req);
+    const ipLimit = consumeRateLimit(`lookup_ip:${clientIp}`, 60, 60_000);
+    if (!ipLimit.allowed) {
+      res.setHeader('Retry-After', String(ipLimit.retryAfterSeconds));
+      res.status(429).json({
+        found: false,
+        cached: false,
+        tokenSpent: false,
+        limitReached: true,
+        code: 'IP_RATE_LIMIT',
+        error: `Demasiadas consultas desde esta red. Espera ${ipLimit.retryAfterSeconds} segundos e intenta de nuevo.`,
+        quota: buildQuotaPayload(authUser),
+      });
+      return;
+    }
+
+    const userLimit = consumeRateLimit(
+      `lookup_user:${authUser.uid}`,
+      authUser.isCreator ? 120 : 35,
+      60_000
+    );
+    if (!userLimit.allowed) {
+      res.setHeader('Retry-After', String(userLimit.retryAfterSeconds));
+      res.status(429).json({
+        found: false,
+        cached: false,
+        tokenSpent: false,
+        limitReached: true,
+        code: 'USER_RATE_LIMIT',
+        error: `Demasiadas consultas seguidas. Espera ${userLimit.retryAfterSeconds} segundos e intenta de nuevo.`,
+        quota: buildQuotaPayload(authUser),
+      });
+      return;
+    }
+
     const dni = String(req.params.dni || '').trim();
     const forceRefresh = req.query.refresh === '1';
     if (!/^\d{8}$/.test(dni)) {
@@ -1602,6 +1683,41 @@ async function startServer() {
   app.get('/api/ruc/:ruc', async (req, res) => {
     const authUser = await requireAuthorizedKronosUser(req, res);
     if (!authUser) return;
+
+    const clientIp = extractClientIp(req);
+    const ipLimit = consumeRateLimit(`lookup_ip:${clientIp}`, 60, 60_000);
+    if (!ipLimit.allowed) {
+      res.setHeader('Retry-After', String(ipLimit.retryAfterSeconds));
+      res.status(429).json({
+        found: false,
+        cached: false,
+        tokenSpent: false,
+        limitReached: true,
+        code: 'IP_RATE_LIMIT',
+        error: `Demasiadas consultas desde esta red. Espera ${ipLimit.retryAfterSeconds} segundos e intenta de nuevo.`,
+        quota: buildQuotaPayload(authUser),
+      });
+      return;
+    }
+
+    const userLimit = consumeRateLimit(
+      `lookup_user:${authUser.uid}`,
+      authUser.isCreator ? 120 : 35,
+      60_000
+    );
+    if (!userLimit.allowed) {
+      res.setHeader('Retry-After', String(userLimit.retryAfterSeconds));
+      res.status(429).json({
+        found: false,
+        cached: false,
+        tokenSpent: false,
+        limitReached: true,
+        code: 'USER_RATE_LIMIT',
+        error: `Demasiadas consultas seguidas. Espera ${userLimit.retryAfterSeconds} segundos e intenta de nuevo.`,
+        quota: buildQuotaPayload(authUser),
+      });
+      return;
+    }
 
     const ruc = String(req.params.ruc || '').trim();
     const forceRefresh = req.query.refresh === '1';
@@ -1815,10 +1931,26 @@ async function startServer() {
     const configuredBusPinIds = Object.keys(settings.busPins).filter((id) =>
       Boolean(settings.busPins[id])
     );
-    res.json({configuredBusPinIds});
+    res.json({
+      configuredBusPinIds,
+      adminPinConfigured: Boolean(settings.adminPin),
+      choferPinConfigured: Boolean(settings.choferPin),
+    });
   });
 
   app.post('/api/pin/verify', (req, res) => {
+    const clientIp = extractClientIp(req);
+    const pinRate = consumeRateLimit(`pin_verify_ip:${clientIp}`, 12, 5 * 60_000);
+    if (!pinRate.allowed) {
+      res.setHeader('Retry-After', String(pinRate.retryAfterSeconds));
+      res.status(429).json({
+        valid: false,
+        accessLevel: 'none',
+        error: `Demasiados intentos de PIN. Espera ${pinRate.retryAfterSeconds} segundos.`,
+      });
+      return;
+    }
+
     const {pin, requiredLevel, busId} = req.body as {
       pin?: string;
       requiredLevel?: 'any' | 'admin';
@@ -1827,7 +1959,18 @@ async function startServer() {
     const cleaned = String(pin || '').trim();
     const settings = readSettings();
 
-    if (cleaned && cleaned === settings.adminPin) {
+    if (requiredLevel === 'admin' && !settings.adminPin) {
+      res.status(403).json({
+        valid: false,
+        accessLevel: 'none',
+        pinNotConfigured: true,
+        error:
+          'El PIN maestro no está configurado en el servidor (KRONOS_SHEET_EDIT_PIN). Las acciones protegidas por PIN están deshabilitadas.',
+      });
+      return;
+    }
+
+    if (cleaned && settings.adminPin && cleaned === settings.adminPin) {
       res.json({valid: true, accessLevel: 'admin'});
       return;
     }
@@ -1835,7 +1978,16 @@ async function startServer() {
     if (requiredLevel !== 'admin' && cleaned) {
       const customBusPin = busId ? settings.busPins[busId] : undefined;
       const expectedChoferPin = customBusPin || settings.choferPin;
-      if (cleaned === expectedChoferPin) {
+      if (!expectedChoferPin && !settings.adminPin) {
+        res.status(403).json({
+          valid: false,
+          accessLevel: 'none',
+          pinNotConfigured: true,
+          error: 'No hay PIN configurado en el servidor (KRONOS_CHOFER_PIN / KRONOS_SHEET_EDIT_PIN).',
+        });
+        return;
+      }
+      if (expectedChoferPin && cleaned === expectedChoferPin) {
         res.json({valid: true, accessLevel: 'chofer', scopedBusId: busId || null});
         return;
       }
@@ -1844,7 +1996,7 @@ async function startServer() {
     res.json({valid: false, accessLevel: 'none'});
   });
 
-  app.post('/api/pin/update', (req, res) => {
+  app.post('/api/pin/update', async (req, res) => {
     const {currentPin, currentAdminPin, target, busId, newPin} = req.body as {
       currentPin?: string;
       currentAdminPin?: string;
@@ -1855,7 +2007,18 @@ async function startServer() {
     const settings = readSettings();
     const authPin = String(currentAdminPin ?? currentPin ?? '').trim();
 
-    if (authPin !== settings.adminPin) {
+    if (!settings.adminPin) {
+      const signedUser = await requireSignedInFirebaseUser(req, res);
+      if (!signedUser) return;
+      if (!signedUser.isCreator) {
+        res.status(403).json({
+          ok: false,
+          error:
+            'No hay PIN maestro configurado en el servidor. Solo el Creador autenticado puede definir el PIN inicial o configúralo en KRONOS_SHEET_EDIT_PIN.',
+        });
+        return;
+      }
+    } else if (!authPin || authPin !== settings.adminPin) {
       res.status(403).json({
         ok: false,
         error: 'La clave maestra actual de Dueño / Supervisor es incorrecta.',
@@ -1889,6 +2052,8 @@ async function startServer() {
       res.json({
         ok: true,
         configuredBusPinIds: Object.keys(nextBusPins).filter((id) => Boolean(nextBusPins[id])),
+        adminPinConfigured: Boolean(settings.adminPin),
+        choferPinConfigured: Boolean(settings.choferPin),
       });
       return;
     }
@@ -1904,7 +2069,11 @@ async function startServer() {
         choferPin: cleaned,
         updatedAt: new Date().toISOString(),
       });
-      res.json({ok: true});
+      res.json({
+        ok: true,
+        adminPinConfigured: Boolean(settings.adminPin),
+        choferPinConfigured: true,
+      });
       return;
     }
 
@@ -1914,7 +2083,11 @@ async function startServer() {
       sheetEditPin: cleaned,
       updatedAt: new Date().toISOString(),
     });
-    res.json({ok: true});
+    res.json({
+      ok: true,
+      adminPinConfigured: true,
+      choferPinConfigured: Boolean(settings.choferPin),
+    });
   });
 
   // --- MAKE (INTEGROMAT) & BOTS ECOSYSTEM ---

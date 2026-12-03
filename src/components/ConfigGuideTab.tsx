@@ -358,6 +358,8 @@ export const ConfigGuideTab: React.FC<ConfigGuideTabProps> = ({
   const [pinTarget, setPinTarget] = useState<'admin' | 'chofer' | 'bus'>('admin');
   const [targetBusId, setTargetBusId] = useState<string>(activeBus.id);
   const [configuredBusPinIds, setConfiguredBusPinIds] = useState<string[]>([]);
+  const [adminPinConfigured, setAdminPinConfigured] = useState<boolean | null>(null);
+  const [choferPinConfigured, setChoferPinConfigured] = useState<boolean | null>(null);
   const [currentPin, setCurrentPin] = useState('');
   const [newPin, setNewPin] = useState('');
   const [pinMsg, setPinMsg] = useState<{ok: boolean; text: string} | null>(null);
@@ -505,11 +507,23 @@ export const ConfigGuideTab: React.FC<ConfigGuideTabProps> = ({
 
     fetch(apiUrl('/api/pin/meta'))
       .then((r) => r.json())
-      .then((d: {configuredBusPinIds?: string[]}) => {
-        if (Array.isArray(d.configuredBusPinIds)) {
-          setConfiguredBusPinIds(d.configuredBusPinIds);
+      .then(
+        (d: {
+          configuredBusPinIds?: string[];
+          adminPinConfigured?: boolean;
+          choferPinConfigured?: boolean;
+        }) => {
+          if (Array.isArray(d.configuredBusPinIds)) {
+            setConfiguredBusPinIds(d.configuredBusPinIds);
+          }
+          if (typeof d.adminPinConfigured === 'boolean') {
+            setAdminPinConfigured(d.adminPinConfigured);
+          }
+          if (typeof d.choferPinConfigured === 'boolean') {
+            setChoferPinConfigured(d.choferPinConfigured);
+          }
         }
-      })
+      )
       .catch(() => {});
   }, []);
 
@@ -686,9 +700,14 @@ export const ConfigGuideTab: React.FC<ConfigGuideTabProps> = ({
     e.preventDefault();
     setPinMsg(null);
     try {
+      const headers: Record<string, string> = {'Content-Type': 'application/json'};
+      const idToken = await auth.currentUser?.getIdToken().catch(() => '');
+      if (idToken) {
+        headers.Authorization = `Bearer ${idToken}`;
+      }
       const res = await fetch(apiUrl('/api/pin/update'), {
         method: 'POST',
-        headers: {'Content-Type': 'application/json'},
+        headers,
         body: JSON.stringify({
           currentAdminPin: currentPin,
           target: pinTarget,
@@ -700,10 +719,18 @@ export const ConfigGuideTab: React.FC<ConfigGuideTabProps> = ({
         ok?: boolean;
         error?: string;
         configuredBusPinIds?: string[];
+        adminPinConfigured?: boolean;
+        choferPinConfigured?: boolean;
       };
       if (res.ok && data.ok) {
         if (Array.isArray(data.configuredBusPinIds)) {
           setConfiguredBusPinIds(data.configuredBusPinIds);
+        }
+        if (typeof data.adminPinConfigured === 'boolean') {
+          setAdminPinConfigured(data.adminPinConfigured);
+        }
+        if (typeof data.choferPinConfigured === 'boolean') {
+          setChoferPinConfigured(data.choferPinConfigured);
         }
         setPinMsg({
           ok: true,
@@ -1529,8 +1556,11 @@ export const ConfigGuideTab: React.FC<ConfigGuideTabProps> = ({
                       {isCreator ? 'Modo de Vista y Claves PIN' : 'Claves PIN de Flota'}
                     </h3>
                     <p className="text-xs text-zinc-600">
-                      Dueño/Supervisor (defecto <span className="font-mono font-bold">2026</span>) ·
-                      Conductor (defecto <span className="font-mono font-bold">1234</span>)
+                      {adminPinConfigured === false
+                        ? 'Sin PIN maestro definido en entorno (KRONOS_SHEET_EDIT_PIN). El Creador autenticado puede fijar uno abajo o usar variables de servidor.'
+                        : `Maestra: ${adminPinConfigured ? 'Activa' : 'Verificando...'} · Conductores: ${
+                            choferPinConfigured ? 'Activa' : 'Sin clave general'
+                          }`}
                     </p>
                   </div>
                 </div>
