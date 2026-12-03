@@ -54,8 +54,16 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
   dismissible = false,
   alwaysShowInBrowser = false,
 }) => {
-  const {isInstallable, isInstalled, isStandalone, isNativeApp, isIOS, isAndroid, install} =
-    usePWAInstall();
+  const {
+    isInstallable,
+    isInstalled,
+    hasPriorInstallHint,
+    isStandalone,
+    isNativeApp,
+    isIOS,
+    isAndroid,
+    install,
+  } = usePWAInstall();
   const [showGuide, setShowGuide] = useState(false);
   const [apkDownloadStarted, setApkDownloadStarted] = useState(false);
   const [copiedUrl, setCopiedUrl] = useState(false);
@@ -87,6 +95,22 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
   const publicUrl = getPublicShareUrl(sharedAppUrl, customPublicUrl);
   const needsExternalOpen = isInIframe || inAppBrowser || onPrivateDev;
 
+  const currentOrigin = typeof window !== 'undefined' ? window.location.origin : '';
+  const isLocalhost = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(currentOrigin);
+  let canonicalOrigin = '';
+  try {
+    if (publicUrl) canonicalOrigin = new URL(publicUrl).origin;
+  } catch {
+    canonicalOrigin = '';
+  }
+  const hasCanonicalMismatch = Boolean(
+    !isLocalhost &&
+      !isNativeApp &&
+      canonicalOrigin &&
+      currentOrigin &&
+      canonicalOrigin !== currentOrigin
+  );
+
   const directApkHref = isNativeApp
     ? `${getRemoteApiFallbackUrl()}/download/KRONOS-Android.apk`
     : apkDownloadUrl && (apkDownloadUrl.startsWith('/download/') || apkDownloadUrl.includes('/download/'))
@@ -103,7 +127,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
       if (typeof navigator !== 'undefined' && navigator.share) {
         await navigator.share({
           title: 'KRONOS · Control de Flotas',
-          text: 'Abre en Chrome o Safari y toca "Instalar app" para crear el ícono de KRONOS:',
+          text: 'Abre en Chrome o Safari y toca "Instalar app" para crear el único ícono de KRONOS:',
           url: publicUrl,
         });
         return;
@@ -162,17 +186,17 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
   return (
     <>
       {variant === 'discreet' ? (
-        <div className="flex items-center justify-between gap-2.5 rounded-2xl border border-zinc-800/90 bg-zinc-900/90 px-3 py-2 text-left">
+        <div className="flex items-center justify-between gap-2.5 rounded-2xl border border-zinc-800/90 bg-zinc-900/90 px-3.5 py-2.5 text-left">
           <div className="flex items-center gap-2.5 min-w-0">
-            <KronosLogoMark className="h-8 w-8 rounded-lg border border-zinc-700/80" />
+            <KronosLogoMark className="h-9 w-9 rounded-lg border border-zinc-700/80" />
             <div className="min-w-0">
-              <div className="text-xs font-bold text-zinc-100 truncate">
+              <div className="text-sm font-bold text-zinc-100 truncate">
                 Instalar app KRONOS
               </div>
-              <p className="text-[10px] text-zinc-400 truncate">
+              <p className="text-xs text-zinc-300 truncate">
                 {readyDirectInstall
-                  ? '1 ícono en tu pantalla · Auto-actualizable'
-                  : '1 ícono directo en tu celular · Sin fallas'}
+                  ? '1 ícono en tu celular · Auto-actualizable'
+                  : '1 solo ícono · Funciona sin internet'}
               </p>
             </div>
           </div>
@@ -180,27 +204,27 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
             type="button"
             disabled={installingNow}
             onClick={triggerInstall}
-            className="min-h-[34px] inline-flex items-center justify-center gap-1.5 rounded-lg border border-emerald-400/50 bg-emerald-500/20 px-3 py-1 text-[11px] font-extrabold text-emerald-200 hover:bg-emerald-500 hover:text-zinc-950 transition-colors whitespace-nowrap shrink-0 disabled:opacity-60 touch-manipulation cursor-pointer"
+            className="min-h-[48px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-emerald-400/60 bg-emerald-500 px-3.5 py-2 text-sm font-extrabold text-zinc-950 hover:bg-emerald-400 transition-colors whitespace-nowrap shrink-0 disabled:opacity-60 touch-manipulation cursor-pointer"
           >
-            <Download className="h-3.5 w-3.5 shrink-0 pointer-events-none" />
+            <Download className="h-4 w-4 shrink-0 pointer-events-none" />
             <span>{installingNow ? 'Instalando...' : 'Instalar app'}</span>
           </button>
         </div>
       ) : variant === 'card' ? (
-        <div className="rounded-2xl border border-zinc-800 bg-zinc-950 p-3 text-left shadow-sm">
+        <div className="rounded-2xl border border-zinc-800 bg-zinc-950 p-3.5 text-left shadow-sm">
           <div className="flex items-center justify-between gap-2.5">
             <div className="flex items-center gap-2.5 min-w-0">
-              <KronosLogoMark className="h-9 w-9 rounded-xl border border-zinc-700" />
+              <KronosLogoMark className="h-10 w-10 rounded-xl border border-zinc-700" />
               <div className="min-w-0">
-                <div className="text-xs font-extrabold text-white truncate">
+                <div className="text-sm font-extrabold text-white truncate">
                   Instalar app KRONOS
                 </div>
-                <p className="text-[11px] text-zinc-400 truncate">
+                <p className="text-xs text-zinc-300 truncate">
                   {readyDirectInstall
                     ? '1 toque · Crea un solo ícono auto-actualizable'
                     : isIOS
                     ? 'iPhone: Safari → Agregar a inicio'
-                    : 'Crea 1 ícono funcional en tu pantalla'}
+                    : 'Crea 1 solo ícono funcional en tu pantalla'}
                 </p>
               </div>
             </div>
@@ -209,9 +233,9 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
                 type="button"
                 disabled={installingNow}
                 onClick={triggerInstall}
-                className="min-h-[34px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-500 px-3 py-1.5 text-xs font-extrabold text-zinc-950 hover:bg-emerald-400 transition-colors whitespace-nowrap disabled:opacity-60 touch-manipulation cursor-pointer"
+                className="min-h-[48px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-500 px-4 py-2 text-sm font-extrabold text-zinc-950 hover:bg-emerald-400 transition-colors whitespace-nowrap disabled:opacity-60 touch-manipulation cursor-pointer"
               >
-                <Download className="h-3.5 w-3.5 shrink-0 pointer-events-none" />
+                <Download className="h-4 w-4 shrink-0 pointer-events-none" />
                 <span>{installingNow ? 'Instalando...' : 'Instalar'}</span>
               </button>
               {dismissible && (
@@ -219,7 +243,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
                   type="button"
                   onClick={handleDismiss}
                   aria-label="Ocultar aviso de instalación"
-                  className="min-h-[34px] min-w-[34px] inline-flex items-center justify-center rounded-xl border border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-white hover:bg-zinc-800 touch-manipulation cursor-pointer"
+                  className="min-h-[48px] min-w-[44px] inline-flex items-center justify-center rounded-xl border border-zinc-800 bg-zinc-900 text-zinc-300 hover:text-white hover:bg-zinc-800 touch-manipulation cursor-pointer"
                 >
                   <X className="h-4 w-4 pointer-events-none" />
                 </button>
@@ -234,11 +258,11 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
           onClick={triggerInstall}
           className={`inline-flex items-center justify-center gap-1.5 rounded-xl font-bold transition-all active:scale-[0.98] disabled:opacity-60 touch-manipulation cursor-pointer ${
             fullWidth
-              ? 'w-full min-h-[42px] px-4 py-2 text-xs sm:text-sm bg-emerald-500 text-zinc-950 hover:bg-emerald-400'
-              : 'px-2.5 py-1 text-[11px] sm:text-xs whitespace-nowrap shrink-0 min-h-[32px] sm:min-h-[34px] rounded-lg bg-emerald-500/15 border border-emerald-400/40 text-emerald-200 hover:bg-emerald-500/25'
+              ? 'w-full min-h-[48px] px-4 py-2 text-sm bg-emerald-500 text-zinc-950 hover:bg-emerald-400'
+              : 'px-2.5 py-1.5 text-xs sm:text-sm whitespace-nowrap shrink-0 min-h-[36px] sm:min-h-[40px] rounded-lg bg-emerald-500/20 border border-emerald-400/50 text-emerald-100 hover:bg-emerald-500/30'
           }`}
         >
-          <Download className="h-3.5 w-3.5 shrink-0 pointer-events-none" />
+          <Download className="h-4 w-4 shrink-0 pointer-events-none" />
           {label ? (
             <>
               <span className={compactMobile ? 'hidden sm:inline' : ''}>{label}</span>
@@ -255,16 +279,16 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
 
       {showGuide && (
         <div className="fixed inset-0 z-[70] flex items-center justify-center bg-zinc-950/85 p-4 text-left">
-          <div className="w-full max-w-sm rounded-2xl border border-zinc-200 bg-white p-4 shadow-2xl text-zinc-900 space-y-3.5">
+          <div className="w-full max-w-md rounded-2xl border border-zinc-200 bg-white p-5 shadow-2xl text-zinc-900 space-y-4">
             <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2.5">
-                <KronosLogoMark className="h-11 w-11 rounded-xl border border-zinc-200 shadow-xs" />
+              <div className="flex items-center gap-3">
+                <KronosLogoMark className="h-12 w-12 rounded-xl border border-zinc-200 shadow-xs" />
                 <div>
-                  <h3 className="text-sm font-extrabold text-zinc-900">
+                  <h3 className="text-base font-extrabold text-zinc-950">
                     Instalar App KRONOS
                   </h3>
-                  <p className="text-[11px] text-emerald-700 font-semibold flex items-center gap-1">
-                    <RefreshCw className="h-3 w-3 shrink-0" />
+                  <p className="text-sm text-emerald-800 font-semibold flex items-center gap-1">
+                    <RefreshCw className="h-3.5 w-3.5 shrink-0" />
                     <span>1 solo ícono · Actualización automática</span>
                   </p>
                 </div>
@@ -272,35 +296,44 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
               <button
                 type="button"
                 onClick={() => setShowGuide(false)}
-                className="rounded-lg p-1.5 text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900 touch-manipulation cursor-pointer"
+                className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-xl text-zinc-600 hover:bg-zinc-100 hover:text-zinc-950 touch-manipulation cursor-pointer"
                 aria-label="Cerrar"
               >
-                <X className="h-4 w-4 pointer-events-none" />
+                <X className="h-5 w-5 pointer-events-none" />
               </button>
             </div>
 
-            {needsExternalOpen && publicUrl ? (
-              <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 space-y-2.5">
-                <p className="text-xs text-amber-950 leading-relaxed">
+            {hasPriorInstallHint && !needsExternalOpen && (
+              <div className="rounded-xl border border-sky-300 bg-sky-50 p-3 text-sm text-sky-950 leading-snug">
+                <strong>¿Ya la instalaste antes?</strong> Abre el ícono de{' '}
+                <strong>KRONOS</strong> que ya está en tu pantalla de inicio para no crear un segundo ícono.
+              </div>
+            )}
+
+            {(needsExternalOpen || hasCanonicalMismatch) && publicUrl ? (
+              <div className="rounded-xl border border-amber-300 bg-amber-50 p-3.5 space-y-3">
+                <p className="text-sm text-amber-950 leading-relaxed">
                   {inAppBrowser
                     ? 'Abriste el enlace dentro de WhatsApp / Messenger.'
-                    : 'Estás en una vista previa.'}{' '}
-                  Ábrelo en <strong>Chrome / Safari</strong> para instalar el ícono rápido y sin pantalla blanca:
+                    : onPrivateDev
+                    ? 'Estás en una vista previa privada.'
+                    : 'Para evitar 2 íconos distintos, instala solo desde el enlace oficial.'}{' '}
+                  Ábrelo en <strong>Chrome o Safari</strong> para crear el ícono único:
                 </p>
                 <a
                   href={isAndroid ? chromeIntentUrl : publicUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl bg-zinc-900 px-4 py-2 text-xs font-extrabold text-white hover:bg-zinc-800"
+                  target={isAndroid ? undefined : '_blank'}
+                  rel={isAndroid ? undefined : 'noopener noreferrer'}
+                  className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-zinc-900 px-4 py-2.5 text-sm font-extrabold text-white hover:bg-zinc-800"
                 >
                   <ExternalLink className="h-4 w-4 shrink-0" />
-                  <span>{isAndroid ? 'Abrir en Chrome para Instalar' : 'Abrir en Navegador'}</span>
+                  <span>{isAndroid ? 'Abrir en Chrome para Instalar' : 'Abrir Enlace Oficial'}</span>
                 </a>
               </div>
             ) : isIOS ? (
-              <div className="rounded-xl border border-zinc-200 bg-zinc-50 p-3 text-xs text-zinc-800 space-y-2 leading-relaxed">
-                <div className="font-bold text-zinc-950">Instalar en iPhone / iPad (Safari):</div>
-                <ol className="list-decimal pl-4 space-y-1">
+              <div className="rounded-xl border border-zinc-200 bg-zinc-50 p-3.5 text-sm text-zinc-900 space-y-2 leading-relaxed">
+                <div className="font-extrabold text-zinc-950">Instalar en iPhone / iPad (Safari):</div>
+                <ol className="list-decimal pl-5 space-y-1.5">
                   <li>
                     Toca <strong>Compartir (□↑)</strong> abajo en Safari.
                   </li>
@@ -308,63 +341,62 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
                     Toca <strong>“Agregar a inicio”</strong>.
                   </li>
                   <li>
-                    Se crea 1 solo ícono de <strong>KRONOS</strong> que se actualiza solo.
+                    Se crea <strong>1 solo ícono</strong> de KRONOS que funciona incluso sin señal.
                   </li>
                 </ol>
               </div>
             ) : isMobileDevice ? (
-              <div className="space-y-2.5">
-                <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-950 space-y-1.5">
+              <div className="space-y-3">
+                <div className="rounded-xl border border-emerald-300 bg-emerald-50 p-3.5 text-sm text-emerald-950 space-y-1.5">
                   <div className="font-extrabold flex items-center gap-1.5">
                     <MoreVertical className="h-4 w-4 text-emerald-700 shrink-0" />
-                    <span>Opción 1 (Más rápida, 1 seg.): desde Chrome</span>
+                    <span>Opción 1 (Recomendada · 1 solo ícono):</span>
                   </div>
-                  <p className="text-[11px] text-emerald-900 leading-relaxed">
-                    Toca el menú <strong>⋮</strong> arriba a la derecha →{' '}
+                  <p className="text-sm text-emerald-900 leading-relaxed">
+                    En Chrome toca el menú <strong>⋮</strong> arriba a la derecha →{' '}
                     <strong>“Instalar aplicación”</strong>. Crea el ícono al instante y se actualiza solo.
                   </p>
                 </div>
 
-                <div className="rounded-xl border border-zinc-200 bg-zinc-50 p-3 space-y-2">
-                  <div className="text-[11px] font-extrabold text-zinc-800">
-                    Opción 2: Descarga Directa de Instalador Android (.apk)
+                <div className="rounded-xl border border-zinc-200 bg-zinc-50 p-3.5 space-y-2.5">
+                  <div className="text-sm font-extrabold text-zinc-900">
+                    Opción 2: Instalador Android directo (.apk)
                   </div>
                   <a
                     href={directApkHref}
                     download="KRONOS-Android.apk"
                     onClick={() => setApkDownloadStarted(true)}
-                    className="flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl bg-zinc-900 px-3 py-2 text-xs font-extrabold text-white hover:bg-zinc-800 transition-colors"
+                    className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-zinc-900 px-4 py-2.5 text-sm font-extrabold text-white hover:bg-zinc-800 transition-colors"
                   >
                     <Smartphone className="h-4 w-4 shrink-0" />
                     <span>
                       {apkDownloadStarted
                         ? 'Volver a descargar KRONOS-Android.apk'
-                        : 'Descargar APK Directo (.apk)'}
+                        : 'Descargar APK (.apk)'}
                     </span>
                   </a>
                   {apkDownloadStarted ? (
-                    <div className="rounded-lg border border-emerald-300 bg-emerald-50 p-2 text-[11px] text-emerald-950 leading-snug">
-                      <strong>Descarga directa en curso:</strong> cuando termine, toca{' '}
-                      <strong>“Abrir”</strong> en la notificación de Chrome y luego{' '}
-                      <strong>“Instalar”</strong> (Android pide confirmar por seguridad).
+                    <div className="rounded-lg border border-emerald-300 bg-emerald-50 p-2.5 text-sm text-emerald-950 leading-snug">
+                      <strong>Descarga en curso:</strong> al terminar, toca <strong>“Abrir”</strong> y luego{' '}
+                      <strong>“Instalar”</strong>.
                     </div>
                   ) : (
-                    <p className="text-[10px] text-zinc-500 leading-snug">
-                      Descarga directa sin bloqueo en memoria. Si ya instalaste la Opción 1, no necesitas descargar el APK.
+                    <p className="text-xs text-zinc-600 leading-snug">
+                      Si ya instalaste la Opción 1 desde Chrome, no descargues el APK para no duplicar el ícono.
                     </p>
                   )}
                 </div>
               </div>
             ) : (
-              <div className="space-y-2.5">
-                <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-950">
-                  <strong>En Chrome o Edge (PC):</strong> haz clic en el botón de{' '}
-                  <strong>Instalar</strong> en la barra de direcciones (arriba a la derecha) para crear el ícono auto-actualizable.
+              <div className="space-y-3">
+                <div className="rounded-xl border border-emerald-300 bg-emerald-50 p-3.5 text-sm text-emerald-950 leading-relaxed">
+                  <strong>En Chrome o Edge (PC):</strong> haz clic en el ícono de{' '}
+                  <strong>Instalar</strong> en la barra de direcciones (arriba a la derecha) para crear 1 acceso directo auto-actualizable.
                 </div>
                 <a
                   href={directExeHref}
                   download="KRONOS-Windows-Setup.exe"
-                  className="flex min-h-[40px] w-full items-center justify-center gap-2 rounded-xl bg-zinc-900 px-4 py-2 text-xs font-extrabold text-white hover:bg-zinc-800 transition-colors"
+                  className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-zinc-900 px-4 py-2.5 text-sm font-extrabold text-white hover:bg-zinc-800 transition-colors"
                 >
                   <Monitor className="h-4 w-4 shrink-0" />
                   <span>O descargar Windows (.exe)</span>
@@ -376,17 +408,17 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
               <button
                 type="button"
                 onClick={handleShareWebLink}
-                className="flex min-h-[36px] w-full items-center justify-center gap-1.5 rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-1 text-[11px] font-semibold text-zinc-700 hover:bg-zinc-100 hover:text-zinc-950 transition-colors cursor-pointer"
+                className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl border border-zinc-300 bg-zinc-50 px-4 py-2 text-sm font-bold text-zinc-800 hover:bg-zinc-100 hover:text-zinc-950 transition-colors cursor-pointer"
               >
                 {copiedUrl ? (
                   <>
-                    <Check className="h-3.5 w-3.5 text-emerald-600" />
-                    <span className="text-emerald-700">Enlace copiado</span>
+                    <Check className="h-4 w-4 text-emerald-600" />
+                    <span className="text-emerald-700">Enlace oficial copiado</span>
                   </>
                 ) : (
                   <>
-                    <Share2 className="h-3.5 w-3.5 text-zinc-500" />
-                    <span>Copiar o compartir enlace</span>
+                    <Share2 className="h-4 w-4 text-zinc-600" />
+                    <span>Copiar o compartir enlace oficial</span>
                   </>
                 )}
               </button>

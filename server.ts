@@ -873,14 +873,27 @@ async function startServer() {
     next();
   });
 
-  // Play Store TWA Digital Asset Links
-  app.get('/.well-known/assetlinks.json', (_req, res) => {
-    const pkg = String(process.env.ANDROID_TWA_PACKAGE || 'com.kronos.flotas').trim();
+  const resolveAndroidTwaConfig = () => {
+    const rawPkg = String(process.env.ANDROID_TWA_PACKAGE || '').trim();
+    const pkg = /^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z0-9_]+)+$/.test(rawPkg)
+      ? rawPkg
+      : 'com.kronos.flotas';
     const rawFps = String(process.env.ANDROID_TWA_SHA256_FINGERPRINTS || '').trim();
     const fingerprints = rawFps
-      ? rawFps.split(',').map((s) => s.trim()).filter(Boolean)
+      ? rawFps
+          .split(',')
+          .map((s) => s.trim().toUpperCase())
+          .filter((s) => /^[0-9A-F]{2}(:[0-9A-F]{2}){31}$/.test(s))
       : [];
+    return {pkg, fingerprints};
+  };
+
+  // Play Store TWA Digital Asset Links
+  app.get('/.well-known/assetlinks.json', (_req, res) => {
+    const {pkg, fingerprints} = resolveAndroidTwaConfig();
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
     res.json([
       {
         relation: ['delegate_permission/common.handle_all_urls'],
@@ -1074,6 +1087,8 @@ async function startServer() {
       geminiConfigured: Boolean(
         process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY !== 'MY_GEMINI_API_KEY'
       ),
+      twaConfigured: resolveAndroidTwaConfig().fingerprints.length > 0,
+      twaPackage: resolveAndroidTwaConfig().pkg,
       cachedCount: Object.keys(cache).length,
       cachedRucCount: Object.keys(rucCache).length,
       sharedAppUrl,
@@ -2416,12 +2431,14 @@ async function startServer() {
     <div class="meta">KRONOS Control de Flotas y Personal · Contacto: acunaalachep@gmail.com</div>
     ${
       isPrivacy
-        ? `<h2>1. Datos Recopilados</h2>
-    <p>KRONOS recopila exclusivamente los datos necesarios para el control operativo del transporte de personal: correo y nombre de cuenta Google (Firebase Auth), DNI y nombres de trabajadores consultados o registrados por la empresa, datos de unidades (placa, ruta, conductor, RUC), firmas de conformidad de garita y transcripción local de DNI cuando el usuario activa el dictado por voz.</p>
-    <h2>2. Aislamiento Multi-Empresa</h2>
-    <p>Cada empresa compradora visualiza únicamente su propia flota, sus conductores y sus reportes (WhatsApp, PDF y Excel). Cada conductor accede exclusivamente al bus asignado mediante su clave. KRONOS no vende ni comercializa datos personales con terceros.</p>
-    <h2>3. Solicitud de Eliminación</h2>
-    <p>Para solicitar acceso, rectificación o eliminación definitiva de registros, escriba a acunaalachep@gmail.com.</p>`
+        ? `<h2>1. Marco Legal (Ley N° 29733 — Perú) y Datos Recopilados</h2>
+    <p>KRONOS cumple con la <strong>Ley N° 29733 (Ley de Protección de Datos Personales del Perú)</strong> y recopila exclusivamente los datos mínimos para el control operativo del transporte de personal: correo y nombre de cuenta (Firebase Auth), DNI (8 dígitos) y nombres de trabajadores consultados o registrados, datos de flota (placa, ruta, conductor, RUC), firmas de garita y transcripción local de DNI cuando el usuario activa el dictado por voz.</p>
+    <h2>2. Minimización por Huella SHA-256 y Auditoría Inmutable</h2>
+    <p>KRONOS <strong>no almacena fotos del DNI ni el texto bruto del código PDF417/QR</strong>. Al escanear, calcula en el dispositivo una huella criptográfica SHA-256 irreversible y registra una bitácora inmutable de creación, edición o eliminación con usuario y hora para respaldo de la empresa.</p>
+    <h2>3. Aislamiento Multi-Empresa</h2>
+    <p>Cada empresa visualiza únicamente su propia flota, sus conductores y sus reportes (WhatsApp, PDF y Excel). Cada conductor accede exclusivamente al bus asignado. KRONOS no vende ni comercializa datos personales con terceros.</p>
+    <h2>4. Derechos ARCO (Acceso, Rectificación, Cancelación y Oposición)</h2>
+    <p>Para ejercer sus derechos ARCO o solicitar la eliminación definitiva de registros conforme a la Ley N° 29733, escriba a <a href="mailto:acunaalachep@gmail.com">acunaalachep@gmail.com</a>.</p>`
         : `<h2>1. Uso Autorizado</h2>
     <p>KRONOS es una plataforma privada para empresas de transporte y conductores autorizados mediante códigos de acceso emitidos por el Creador o el Dueño de flota. Se prohíbe el uso automatizado o la extracción masiva de consultas RENIEC fuera de la operación diaria.</p>
     <h2>2. Licencias y Renovación</h2>
@@ -3149,6 +3166,23 @@ async function startServer() {
     const distDir = process.env.KRONOS_DIST_DIR || process.env.KRONO_DIST_DIR || process.env.GABY_DIST_DIR
       ? path.resolve(String(process.env.KRONOS_DIST_DIR || process.env.KRONO_DIST_DIR || process.env.GABY_DIST_DIR))
       : path.resolve(__dirname, 'dist');
+    app.get('/version.json', (_req, res) => {
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+      res.setHeader('Pragma', 'no-cache');
+      res.setHeader('Expires', '0');
+      const versionPath = path.join(distDir, 'version.json');
+      if (fs.existsSync(versionPath)) {
+        res.sendFile(versionPath);
+        return;
+      }
+      res.json({
+        app: 'KRONOS',
+        version: '1.0.0',
+        buildId: 'prod',
+        apkDownloadUrl: '/download/KRONOS-Android.apk',
+      });
+    });
     app.use(
       express.static(distDir, {
         setHeaders: (res, filePath) => {

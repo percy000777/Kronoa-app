@@ -25,23 +25,21 @@ export function usePWAInstall() {
       null
     );
   });
+  const [isStandalone, setIsStandalone] = useState(() => {
+    if (typeof window === 'undefined') return false;
+    return isStandaloneDisplayMode(isNativeCapacitorApp());
+  });
   const [isInstalled, setIsInstalled] = useState(() => {
     if (typeof window === 'undefined') return false;
-    const native = isNativeCapacitorApp();
-    if (isStandaloneDisplayMode(native)) return true;
-    const hasPrompt = Boolean(
-      (window as unknown as {__kronosInstallPrompt?: BeforeInstallPromptEvent}).__kronosInstallPrompt
-    );
-    if (hasPrompt) return false;
+    return isStandaloneDisplayMode(isNativeCapacitorApp());
+  });
+  const [hasPriorInstallHint, setHasPriorInstallHint] = useState(() => {
+    if (typeof window === 'undefined') return false;
     try {
       return localStorage.getItem('kronos_pwa_installed') === '1';
     } catch {
       return false;
     }
-  });
-  const [isStandalone, setIsStandalone] = useState(() => {
-    if (typeof window === 'undefined') return false;
-    return isStandaloneDisplayMode(isNativeCapacitorApp());
   });
   const [isNativeApp, setIsNativeApp] = useState(false);
   const [isIOS, setIsIOS] = useState(false);
@@ -56,6 +54,7 @@ export function usePWAInstall() {
     setIsNativeApp(native);
 
     const markInstalledPersisted = () => {
+      setHasPriorInstallHint(true);
       try {
         localStorage.setItem('kronos_pwa_installed', '1');
       } catch {
@@ -64,6 +63,7 @@ export function usePWAInstall() {
     };
 
     const clearInstalledPersisted = () => {
+      setHasPriorInstallHint(false);
       try {
         localStorage.removeItem('kronos_pwa_installed');
       } catch {
@@ -71,12 +71,13 @@ export function usePWAInstall() {
       }
     };
 
-    const checkStandalone = () => {
+    const updateInstalledState = () => {
       const standalone = isStandaloneDisplayMode(native);
       setIsStandalone(standalone);
       if (standalone) {
         markInstalledPersisted();
-        return true;
+        setIsInstalled(true);
+        return;
       }
       const hasPrompt = Boolean(
         (window as unknown as {__kronosInstallPrompt?: BeforeInstallPromptEvent})
@@ -84,16 +85,9 @@ export function usePWAInstall() {
       );
       if (hasPrompt) {
         clearInstalledPersisted();
-        return false;
-      }
-      try {
-        return localStorage.getItem('kronos_pwa_installed') === '1';
-      } catch {
-        return false;
+        setIsInstalled(false);
       }
     };
-
-    const updateInstalledState = () => setIsInstalled(checkStandalone());
     updateInstalledState();
 
     const navWithApps = window.navigator as Navigator & {
@@ -103,10 +97,7 @@ export function usePWAInstall() {
       void navWithApps
         .getInstalledRelatedApps()
         .then((apps) => {
-          if (Array.isArray(apps) && apps.length === 0) {
-            clearInstalledPersisted();
-            setIsInstalled(false);
-          } else if (Array.isArray(apps) && apps.length > 0) {
+          if (Array.isArray(apps) && apps.length > 0) {
             markInstalledPersisted();
             setIsInstalled(true);
           }
@@ -214,12 +205,9 @@ export function usePWAInstall() {
       await promptObj.prompt();
       const {outcome} = await promptObj.userChoice;
       if (outcome === 'accepted') {
-        try {
-          localStorage.setItem('kronos_pwa_installed', '1');
-        } catch {
-          // ignore
-        }
+        markInstalledStateSafe();
         setIsInstalled(true);
+        setHasPriorInstallHint(true);
         setDeferredPrompt(null);
         win.__kronosInstallPrompt = undefined;
         return true;
@@ -229,6 +217,14 @@ export function usePWAInstall() {
       return false;
     } finally {
       win.__kronosInstalling = false;
+    }
+  };
+
+  const markInstalledStateSafe = () => {
+    try {
+      localStorage.setItem('kronos_pwa_installed', '1');
+    } catch {
+      // ignore
     }
   };
 
@@ -248,6 +244,7 @@ export function usePWAInstall() {
             .__kronosInstallPrompt)
     ),
     isInstalled,
+    hasPriorInstallHint,
     isStandalone,
     isNativeApp,
     isIOS,

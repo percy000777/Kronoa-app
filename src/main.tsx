@@ -2,7 +2,11 @@ import {createRoot} from 'react-dom/client';
 import {registerSW} from 'virtual:pwa-register';
 import App from './App.tsx';
 import {ErrorBoundary} from './components/ErrorBoundary.tsx';
-import {registerSwHandle, startAutoUpdateEngine} from './services/appUpdater.ts';
+import {
+  applyPendingPwaUpdate,
+  registerSwHandle,
+  startAutoUpdateEngine,
+} from './services/appUpdater.ts';
 import './index.css';
 
 if (typeof window !== 'undefined') {
@@ -24,7 +28,7 @@ if (typeof window !== 'undefined') {
           }
         },
         onNeedRefresh() {
-          void updateSW(true);
+          void applyPendingPwaUpdate('sw-refresh');
         },
         onOfflineReady() {
           (window as unknown as {__kronosSwReady?: boolean}).__kronosSwReady = true;

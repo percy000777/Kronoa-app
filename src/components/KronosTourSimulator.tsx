@@ -16,9 +16,14 @@ import {
   Smartphone,
 } from 'lucide-react';
 
+import {X} from 'lucide-react';
+
 interface KronosTourSimulatorProps {
   isCreator: boolean;
   adminEmail: string;
+  onboardingMode?: boolean;
+  userRoleKind?: 'chofer' | 'empresa' | 'creator';
+  onFinishTour?: () => void;
 }
 
 interface StageDef {
@@ -30,6 +35,54 @@ interface StageDef {
   bullets: string[];
   sheetHighlight?: string;
 }
+
+const ONBOARDING_STEPS_DRIVER = [
+  {
+    id: 1,
+    title: 'Escanea DNI al subir o bajar',
+    summary:
+      'Apunta la cámara al código de barras del DNI o escribe los 8 dígitos. También funciona sin señal de internet.',
+    tip: 'El botón grande verde o rojo marca si el pasajero sube o baja.',
+  },
+  {
+    id: 2,
+    title: 'Revisa el Control del día',
+    summary:
+      'Mira cuántas personas subieron, bajaron o tienen alguna observación en tu viaje actual.',
+    tip: 'Todo se guarda en tu celular y se envía a la nube cuando vuelve la señal.',
+  },
+  {
+    id: 3,
+    title: 'Firma y envía la Hoja de Garita',
+    summary:
+      'Al llegar a garita, firma con tu dedo, genera el PDF o Excel y envíalo por WhatsApp en un toque.',
+    tip: 'Tus hojas quedan guardadas 6 meses como respaldo.',
+  },
+];
+
+const ONBOARDING_STEPS_EMPRESA = [
+  {
+    id: 1,
+    title: 'Registra tus buses y claves de chofer',
+    summary:
+      'En tu panel Empresa crea cada bus y genera una clave DR para que cada chofer entre directo a su unidad.',
+    tip: 'Cada chofer solo ve su bus y no puede ver otros buses.',
+  },
+  {
+    id: 2,
+    title: 'Mira los viajes en tiempo real',
+    summary:
+      'En Control revisas los pasajeros escaneados por cada placa y las alertas al instante.',
+    tip: 'Filtra por fecha, turno o placa cuando quieras.',
+  },
+  {
+    id: 3,
+    title: 'Descarga PDF, Excel y reportes',
+    summary:
+      'Desde Garita obtienes las hojas firmadas, el Excel formal de la jornada y el envío directo por WhatsApp.',
+    tip: 'Tu plan y tus comprobantes están siempre en Ajustes.',
+  },
+];
 
 const STAGES: StageDef[] = [
   {
@@ -47,8 +100,8 @@ const STAGES: StageDef[] = [
   },
   {
     id: 2,
-    tag: 'Etapa 2 · Activación y Nube',
     title: 'Dueño activa y administra su Flota en Vivo',
+    tag: 'Etapa 2 · Activación y Nube',
     actor: 'Edición Empresa',
     summary:
       'El Dueño entra con su Gmail y confirma su código KRXXXXXX. Administra toda su flota directo desde KRONOS en tiempo real con aislamiento total y respaldos históricos en la nube del Creador.',
@@ -105,13 +158,16 @@ const STAGES: StageDef[] = [
 export const KronosTourSimulator: React.FC<KronosTourSimulatorProps> = ({
   isCreator,
   adminEmail,
+  onboardingMode = false,
+  userRoleKind = 'chofer',
+  onFinishTour,
 }) => {
   const [stepIndex, setStepIndex] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [sheetPreviewTab, setSheetPreviewTab] = useState<'resumen' | 'control' | 'garita'>('resumen');
 
   useEffect(() => {
-    if (!playing) return;
+    if (!playing || onboardingMode) return;
     const timer = setInterval(() => {
       setStepIndex((prev) => {
         if (prev >= STAGES.length - 1) {
@@ -122,13 +178,101 @@ export const KronosTourSimulator: React.FC<KronosTourSimulatorProps> = ({
       });
     }, 4800);
     return () => clearInterval(timer);
-  }, [playing]);
+  }, [playing, onboardingMode]);
 
   useEffect(() => {
     if (stepIndex === 1) setSheetPreviewTab('resumen');
     if (stepIndex === 3) setSheetPreviewTab('control');
     if (stepIndex === 4) setSheetPreviewTab('garita');
   }, [stepIndex]);
+
+  if (onboardingMode) {
+    const steps =
+      userRoleKind === 'empresa' ? ONBOARDING_STEPS_EMPRESA : ONBOARDING_STEPS_DRIVER;
+    const currentOnboarding = steps[Math.min(stepIndex, steps.length - 1)];
+    const isLast = stepIndex >= steps.length - 1;
+
+    return (
+      <div className="w-full max-w-md rounded-3xl border border-zinc-800 bg-zinc-950 p-5 sm:p-6 text-white shadow-2xl space-y-5">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-sm font-extrabold text-amber-400">
+            Guía rápida · Paso {currentOnboarding.id} de {steps.length}
+          </span>
+          <button
+            type="button"
+            onClick={onFinishTour}
+            className="min-h-[44px] inline-flex items-center gap-1.5 rounded-xl border border-zinc-700 bg-zinc-900 px-3.5 text-sm font-bold text-zinc-200 hover:bg-zinc-800"
+          >
+            <X className="h-4 w-4" />
+            <span>Saltar tour</span>
+          </button>
+        </div>
+
+        <div className="grid grid-cols-3 gap-2">
+          {steps.map((s, idx) => (
+            <div
+              key={s.id}
+              className={`h-2 rounded-full transition-colors ${
+                idx <= stepIndex ? 'bg-emerald-400' : 'bg-zinc-800'
+              }`}
+            />
+          ))}
+        </div>
+
+        <div className="rounded-2xl border border-zinc-800 bg-zinc-900 p-4 sm:p-5 space-y-3">
+          <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-amber-400 text-zinc-950">
+            {stepIndex === 0 ? (
+              userRoleKind === 'empresa' ? (
+                <Building2 className="h-6 w-6" />
+              ) : (
+                <QrCode className="h-6 w-6" />
+              )
+            ) : stepIndex === 1 ? (
+              <Bus className="h-6 w-6" />
+            ) : (
+              <FileText className="h-6 w-6" />
+            )}
+          </div>
+          <h3 className="text-lg font-extrabold text-white leading-snug">
+            {currentOnboarding.title}
+          </h3>
+          <p className="text-sm leading-relaxed text-zinc-200">
+            {currentOnboarding.summary}
+          </p>
+          <div className="rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-3.5 py-2.5 text-sm text-emerald-100">
+            {currentOnboarding.tip}
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2.5">
+          {stepIndex > 0 && (
+            <button
+              type="button"
+              onClick={() => setStepIndex((i) => Math.max(0, i - 1))}
+              className="min-h-[48px] inline-flex items-center justify-center gap-1 rounded-2xl border border-zinc-700 bg-zinc-900 px-4 text-sm font-bold text-white hover:bg-zinc-800"
+            >
+              <ChevronLeft className="h-4 w-4" />
+              <span>Atrás</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              if (isLast) {
+                onFinishTour?.();
+              } else {
+                setStepIndex((i) => Math.min(steps.length - 1, i + 1));
+              }
+            }}
+            className="min-h-[50px] flex-1 inline-flex items-center justify-center gap-2 rounded-2xl bg-emerald-500 px-5 text-base font-extrabold text-zinc-950 hover:bg-emerald-400"
+          >
+            <span>{isLast ? 'Empezar a usar KRONOS' : 'Siguiente'}</span>
+            {!isLast && <ChevronRight className="h-5 w-5" />}
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   const current = STAGES[stepIndex];
   const progressPct = Math.round(((stepIndex + 1) / STAGES.length) * 100);

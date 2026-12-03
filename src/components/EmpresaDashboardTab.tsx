@@ -3,22 +3,12 @@ import type {User} from 'firebase/auth';
 import {
   AlertTriangle,
   Building2,
-  Bus,
-  Check,
-  CheckCircle2,
-  ChevronDown,
-  Copy,
   CreditCard,
-  Edit3,
-  KeyRound,
   Lock,
-  MessageCircle,
-  Plus,
   ShieldCheck,
+  SlidersHorizontal,
   Sparkles,
   Stamp,
-  Trash2,
-  UserPlus,
   Users,
 } from 'lucide-react';
 import {
@@ -26,8 +16,6 @@ import {
   computePackageBillingSummary,
   computePlanQuotaStatus,
   createDriverInvite,
-  deleteDriverInvite,
-  removeAccessGrant,
   schedulePlanDowngradeOrBusReduction,
   syncBusToFirestore,
   upsertAccessGrant,
@@ -48,7 +36,9 @@ import type {
   PlanQuotaStatus,
   PricingPackage,
 } from '../types';
-import {getPublicShareUrl, getRoleShareUrl} from '../utils/appUrls';
+import {getPublicShareUrl} from '../utils/appUrls';
+import {EmpresaDriversSection} from './EmpresaDriversSection';
+import {EmpresaDowngradeModal, EmpresaFleetSection} from './EmpresaFleetSection';
 import {GaritaArchiveSection} from './GaritaArchiveSection';
 import {PaymentHistoryList, PaymentReportModal} from './PaymentReportModal';
 import {ProviderContactCard} from './ProviderContactCard';
@@ -136,6 +126,7 @@ export const EmpresaDashboardTab: React.FC<EmpresaDashboardTabProps> = ({
   const [savingDriver, setSavingDriver] = useState(false);
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
   const [showPlanContact, setShowPlanContact] = useState(false);
+  const [showMoreOptions, setShowMoreOptions] = useState(false);
   const [panelView, setPanelView] = useState<'main' | 'vault'>('main');
 
   // Acordeones desplegables persistentes en sessionStorage
@@ -282,7 +273,6 @@ export const EmpresaDashboardTab: React.FC<EmpresaDashboardTabProps> = ({
   );
 
   const baseAppUrl = getPublicShareUrl(sharedAppUrl, platformSettings.publicAppUrl);
-  const driverShareUrl = getRoleShareUrl(baseAppUrl, 'chofer');
 
   const openReportPayment = (
     extraBuses = quotaStatus.extraBuses,
@@ -496,7 +486,9 @@ export const EmpresaDashboardTab: React.FC<EmpresaDashboardTabProps> = ({
   };
 
   const handleCopyInvite = async (invite: DriverInvite) => {
-    const text = `Hola ${invite.driverName}, te damos acceso a KRONOS (${companyName}).\nBus: ${invite.busPlate}\n1) Abre: ${driverShareUrl}\n2) Ingresa con tu cuenta e introduce tu clave de Conductor: ${invite.inviteCode}`;
+    const {getRoleShareUrl} = await import('../utils/appUrls');
+    const directUrl = getRoleShareUrl(baseAppUrl, 'chofer', invite.inviteCode);
+    const text = `Hola ${invite.driverName}, te damos acceso a KRONOS (${companyName}).\nBus: ${invite.busPlate}\n1) Abre este enlace (ya incluye tu clave ${invite.inviteCode}): ${directUrl}\n2) Entra con Google o tu correo.`;
     try {
       await navigator.clipboard.writeText(text);
       setCopiedCode(invite.inviteCode);
@@ -504,16 +496,6 @@ export const EmpresaDashboardTab: React.FC<EmpresaDashboardTabProps> = ({
     } catch {
       // ignore
     }
-  };
-
-  const buildWhatsappHref = (invite: DriverInvite) => {
-    const phoneDigits = (invite.driverPhone || '').replace(/\D/g, '');
-    const waPhone =
-      phoneDigits.length === 9 && phoneDigits.startsWith('9') ? `51${phoneDigits}` : phoneDigits;
-    const msg = encodeURIComponent(
-      `Hola ${invite.driverName}, aquí tienes tu acceso a KRONOS (${companyName}) para el bus ${invite.busPlate}:\n1. Entra aquí: ${driverShareUrl}\n2. Regístrate como Conductor e ingresa la clave: *${invite.inviteCode}*`
-    );
-    return waPhone ? `https://wa.me/${waPhone}?text=${msg}` : `https://wa.me/?text=${msg}`;
   };
 
   return (
@@ -663,37 +645,37 @@ export const EmpresaDashboardTab: React.FC<EmpresaDashboardTabProps> = ({
                   {companyName}
                 </h1>
                 {companyRuc && (
-                  <span className="rounded bg-zinc-800 px-2 py-0.5 font-mono text-[11px] font-bold text-zinc-300">
+                  <span className="rounded bg-zinc-800 px-2 py-0.5 font-mono text-xs font-bold text-zinc-300">
                     RUC {companyRuc}
                   </span>
                 )}
               </div>
-              <p className="text-xs text-zinc-400">
-                {quotaStatus.packageName} · Vence: <strong className="text-zinc-200">{endsDateStr}</strong>
+              <p className="text-sm text-zinc-300">
+                {quotaStatus.packageName} · Vence: <strong className="text-white">{endsDateStr}</strong>
               </p>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
             <button
               type="button"
               onClick={() => openReportPayment(quotaStatus.extraBuses)}
-              className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 px-3.5 py-2 text-xs font-black text-zinc-950 whitespace-nowrap cursor-pointer"
+              className="min-h-[48px] flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 px-4 py-2 text-sm font-black text-zinc-950 whitespace-nowrap cursor-pointer"
             >
-              <CreditCard className="h-4 w-4" />
+              <CreditCard className="h-4 w-4 shrink-0" />
               <span>Ya pagué / Reportar pago</span>
             </button>
             <button
               type="button"
-              onClick={() => setShowPlanContact((v) => !v)}
-              className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl border border-amber-400/50 bg-amber-400/15 px-3.5 py-2 text-xs font-extrabold text-amber-300 hover:bg-amber-400/25 whitespace-nowrap"
+              onClick={() => setShowMoreOptions((v) => !v)}
+              className={`min-h-[48px] inline-flex items-center justify-center gap-1.5 rounded-xl border px-3.5 py-2 text-sm font-bold whitespace-nowrap ${
+                showMoreOptions
+                  ? 'border-amber-400 bg-amber-400/20 text-amber-200'
+                  : 'border-zinc-700 bg-zinc-900 text-zinc-200 hover:bg-zinc-800'
+              }`}
             >
-              <ShieldCheck className="h-4 w-4" />
-              <span>
-                {effectiveLicenseStatus.inTrial
-                  ? `Prueba: ${effectiveLicenseStatus.daysRemaining}d · Soporte`
-                  : `Plan: ${effectiveLicenseStatus.daysRemaining}d`}
-              </span>
+              <SlidersHorizontal className="h-4 w-4 shrink-0" />
+              <span>{showMoreOptions ? 'Menos opciones' : 'Más opciones'}</span>
             </button>
           </div>
         </div>
@@ -704,80 +686,94 @@ export const EmpresaDashboardTab: React.FC<EmpresaDashboardTabProps> = ({
             <div className="font-mono text-xl font-extrabold tabular-nums text-white">
               {quotaStatus.activeBuses} / {quotaStatus.allowedBuses}
             </div>
-            <div className="text-[11px] font-semibold text-zinc-400">Buses Registrados</div>
+            <div className="text-xs font-semibold text-zinc-300">Buses Registrados</div>
           </div>
           <div className="rounded-xl border border-zinc-800 bg-zinc-900/90 p-3">
             <div className="font-mono text-xl font-extrabold tabular-nums text-emerald-400">
               {quotaStatus.activeUsers} / {quotaStatus.allowedUsers}
             </div>
-            <div className="text-[11px] font-semibold text-zinc-400">Usuarios (Dueño + Buses)</div>
+            <div className="text-xs font-semibold text-zinc-300">Usuarios (Dueño + Buses)</div>
           </div>
           <div className="rounded-xl border border-zinc-800 bg-zinc-900/90 p-3">
             <div className="font-mono text-xl font-extrabold tabular-nums text-amber-300">
               {todayScans}
             </div>
-            <div className="text-[11px] font-semibold text-zinc-400">Escaneos Hoy</div>
+            <div className="text-xs font-semibold text-zinc-300">Escaneos Hoy</div>
           </div>
           <div className="rounded-xl border border-zinc-800 bg-zinc-900/90 p-3">
             <div className="font-mono text-xl font-extrabold tabular-nums text-sky-300">
               {sealedCount}
             </div>
-            <div className="text-[11px] font-semibold text-zinc-400">Garitas Selladas</div>
+            <div className="text-xs font-semibold text-zinc-300">Garitas Selladas</div>
           </div>
         </div>
 
-        {/* Resumen de Plan y Acciones Rápidas */}
-        <div className="rounded-xl border border-zinc-800 bg-zinc-900/80 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
-          <div className="min-w-0">
-            <span className="text-zinc-400">Plan actual: </span>
-            <span className="font-bold text-white">{quotaStatus.packageName}</span>
-            <span className="text-zinc-400">
-              {' '}· Cupo:{' '}
-              <strong className="font-mono text-white">
-                {quotaStatus.allowedUsers} usuarios ({quotaStatus.allowedBuses} buses + 1 dueño)
-              </strong>
-              {quotaStatus.inTrial
-                ? ' · Prueba 7 días (máx. 3 buses)'
-                : ` · S/ ${billingSummary.totalMonthlyPen.toFixed(2)}/mes`}
-            </span>
-          </div>
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={() => openReportPayment(quotaStatus.extraBuses + 1, 'buses_extra')}
-              className="rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-bold text-emerald-300 hover:bg-emerald-500/25"
-            >
-              + Agregar unidades
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setDowngradeTargetPkgId(currentCompanyPackage?.id || empresaPackages[0]?.id || '');
-                setDowngradeBusReduction(0);
-                setDowngradeModalOpen(true);
-              }}
-              className="rounded-lg border border-zinc-700 bg-zinc-800 px-2.5 py-1 text-[11px] font-bold text-zinc-200 hover:bg-zinc-700"
-            >
-              Reducir buses / Cambiar a plan menor
-            </button>
-            {onOpenPackagesSettings && (
+        {/* Opciones secundarias de plan y soporte bajo "Más opciones" */}
+        {showMoreOptions && (
+          <div className="rounded-xl border border-zinc-800 bg-zinc-900/80 p-3.5 space-y-3 text-sm">
+            <div className="min-w-0">
+              <span className="text-zinc-400">Plan actual: </span>
+              <span className="font-bold text-white">{quotaStatus.packageName}</span>
+              <span className="text-zinc-300">
+                {' '}· Cupo:{' '}
+                <strong className="font-mono text-white">
+                  {quotaStatus.allowedUsers} usuarios ({quotaStatus.allowedBuses} buses + 1 dueño)
+                </strong>
+                {quotaStatus.inTrial
+                  ? ' · Prueba 7 días (máx. 3 buses)'
+                  : ` · S/ ${billingSummary.totalMonthlyPen.toFixed(2)}/mes`}
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
-                onClick={onOpenPackagesSettings}
-                className="rounded-lg border border-zinc-700 bg-zinc-800 px-2.5 py-1 text-[11px] font-bold text-zinc-100 hover:bg-zinc-700"
+                onClick={() => openReportPayment(quotaStatus.extraBuses + 1, 'buses_extra')}
+                className="min-h-[44px] rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-3.5 py-2 text-xs font-bold text-emerald-300 hover:bg-emerald-500/25"
               >
-                Tarifario y Ajustes
+                + Agregar unidades
               </button>
-            )}
+              <button
+                type="button"
+                onClick={() => {
+                  setDowngradeTargetPkgId(currentCompanyPackage?.id || empresaPackages[0]?.id || '');
+                  setDowngradeBusReduction(0);
+                  setDowngradeModalOpen(true);
+                }}
+                className="min-h-[44px] rounded-xl border border-zinc-700 bg-zinc-800 px-3.5 py-2 text-xs font-bold text-zinc-200 hover:bg-zinc-700"
+              >
+                Reducir buses / Cambiar a plan menor
+              </button>
+              {onOpenPackagesSettings && (
+                <button
+                  type="button"
+                  onClick={onOpenPackagesSettings}
+                  className="min-h-[44px] rounded-xl border border-zinc-700 bg-zinc-800 px-3.5 py-2 text-xs font-bold text-zinc-100 hover:bg-zinc-700"
+                >
+                  Tarifario y Ajustes
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setShowPlanContact((v) => !v)}
+                className="min-h-[44px] inline-flex items-center gap-1.5 rounded-xl border border-amber-400/50 bg-amber-400/15 px-3.5 py-2 text-xs font-extrabold text-amber-300 hover:bg-amber-400/25"
+              >
+                <ShieldCheck className="h-4 w-4" />
+                <span>
+                  {effectiveLicenseStatus.inTrial
+                    ? `Prueba: ${effectiveLicenseStatus.daysRemaining}d · Soporte`
+                    : `Plan: ${effectiveLicenseStatus.daysRemaining}d · Soporte`}
+                </span>
+              </button>
+            </div>
           </div>
-        </div>
+        )}
 
         {/* Selector exclusivo de Empresa: Gestión vs Repositorio PDF y Excel Sellados */}
         <div className="grid grid-cols-2 gap-2 rounded-xl border border-zinc-800 bg-zinc-900 p-1">
           <button
             type="button"
             onClick={() => setPanelView('main')}
-            className={`min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-extrabold transition-colors ${
+            className={`min-h-[48px] inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-sm font-extrabold transition-colors ${
               panelView === 'main'
                 ? 'bg-emerald-500 text-zinc-950 shadow-sm'
                 : 'text-zinc-300 hover:bg-zinc-800 hover:text-white'
@@ -789,7 +785,7 @@ export const EmpresaDashboardTab: React.FC<EmpresaDashboardTabProps> = ({
           <button
             type="button"
             onClick={() => setPanelView('vault')}
-            className={`min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-extrabold transition-colors ${
+            className={`min-h-[48px] inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-sm font-extrabold transition-colors ${
               panelView === 'vault'
                 ? 'bg-amber-400 text-zinc-950 shadow-sm'
                 : 'text-zinc-300 hover:bg-zinc-800 hover:text-white'
@@ -837,462 +833,52 @@ export const EmpresaDashboardTab: React.FC<EmpresaDashboardTabProps> = ({
         />
       ) : (
         <>
-          {/* SECCIÓN ACORDEÓN 1: Registrar Conductores de la Empresa */}
-          <div className="kronos-surface rounded-2xl border border-zinc-300 overflow-hidden">
-            <button
-              type="button"
-              onClick={toggleDriversAccordion}
-              aria-expanded={driversAccordionOpen}
-              className="w-full p-4 sm:p-5 flex items-center justify-between gap-3 text-left hover:bg-zinc-50/80 transition-colors cursor-pointer"
-            >
-              <div className="flex items-center gap-2.5 min-w-0">
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-zinc-900 text-emerald-400">
-                  <UserPlus className="h-5 w-5" />
-                </div>
-                <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <h2 className="text-sm sm:text-base font-extrabold text-zinc-950">
-                      Registrar conductores
-                    </h2>
-                    <span
-                      className={`px-2 py-0.5 rounded-md text-[11px] font-extrabold tabular-nums ${
-                        quotaStatus.activeUsers >= quotaStatus.allowedUsers
-                          ? 'bg-amber-100 text-amber-900'
-                          : 'bg-emerald-100 text-emerald-900'
-                      }`}
-                    >
-                      Conductores: {activeDriverSeats} de {Math.max(0, quotaStatus.allowedUsers - 1)} · Usuarios: {quotaStatus.activeUsers} de {quotaStatus.allowedUsers}
-                    </span>
-                  </div>
-                  <p className="text-xs text-zinc-600 truncate">
-                    Asigna conductores a tus buses (1 cuenta dueño + {quotaStatus.allowedBuses}{' '}
-                    buses permitidos).
-                  </p>
-                </div>
-              </div>
-              <ChevronDown
-                className={`h-5 w-5 text-zinc-600 shrink-0 transition-transform duration-300 ${
-                  driversAccordionOpen ? 'rotate-180' : ''
-                }`}
-              />
-            </button>
+          <EmpresaDriversSection
+            user={user}
+            effectiveCompany={effectiveCompany}
+            companyName={companyName}
+            buses={buses}
+            driverInvites={driverInvites}
+            companyConductoresGrants={companyConductoresGrants}
+            accessGrants={accessGrants}
+            activeDriverSeats={activeDriverSeats}
+            quotaStatus={quotaStatus}
+            isOnline={isOnline}
+            baseAppUrl={baseAppUrl}
+            open={driversAccordionOpen}
+            onToggleOpen={toggleDriversAccordion}
+            driverName={driverName}
+            driverEmail={driverEmail}
+            driverDni={driverDni}
+            driverLicenseNo={driverLicenseNo}
+            driverPhone={driverPhone}
+            selectedBusId={selectedBusId}
+            savingDriver={savingDriver}
+            copiedCode={copiedCode}
+            onChangeDriverName={setDriverName}
+            onChangeDriverEmail={setDriverEmail}
+            onChangeDriverDni={setDriverDni}
+            onChangeDriverLicenseNo={setDriverLicenseNo}
+            onChangeDriverPhone={setDriverPhone}
+            onChangeSelectedBusId={setSelectedBusId}
+            onSubmitDriver={handleRegisterConductor}
+            onCopyInvite={(inv) => void handleCopyInvite(inv)}
+            onOpenReportPayment={openReportPayment}
+            onOpenPackagesSettings={onOpenPackagesSettings}
+          />
 
-            <div
-              className={`grid transition-[grid-template-rows,opacity] duration-300 ease-out ${
-                driversAccordionOpen ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0'
-              }`}
-            >
-              <div className="overflow-hidden">
-                <div className="px-4 sm:px-5 pb-5 pt-1 space-y-4 border-t border-zinc-200">
-                  {(!quotaStatus.active || !quotaStatus.canAddUser) && (
-                    <div className="rounded-xl border border-amber-300 bg-amber-50 p-3.5 flex flex-wrap items-center justify-between gap-3 text-xs text-amber-950">
-                      <div className="flex items-start gap-2">
-                        <Lock className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
-                        <div>
-                          <p className="font-extrabold">
-                            {!quotaStatus.active
-                              ? 'Prueba o plan vencido: registro de conductores bloqueado.'
-                              : `Has alcanzado el límite de usuarios (${quotaStatus.activeUsers} de ${quotaStatus.allowedUsers}).`}
-                          </p>
-                          <p className="text-[11px] text-amber-800 mt-0.5">
-                            Agrega más unidades o mejora tu plan para habilitar cupos adicionales sin perder tus datos.
-                          </p>
-                        </div>
-                      </div>
-                      <div className="flex flex-wrap gap-2">
-                        <button
-                          type="button"
-                          onClick={() => openReportPayment(quotaStatus.extraBuses + 1)}
-                          className="rounded-lg bg-emerald-600 hover:bg-emerald-700 px-3 py-1.5 text-[11px] font-extrabold text-white"
-                        >
-                          Agregar más unidades
-                        </button>
-                        {onOpenPackagesSettings && (
-                          <button
-                            type="button"
-                            onClick={onOpenPackagesSettings}
-                            className="rounded-lg border border-amber-400 bg-white hover:bg-amber-100 px-3 py-1.5 text-[11px] font-extrabold text-amber-950"
-                          >
-                            Mejorar plan
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  )}
-
-                  <form
-                    onSubmit={handleRegisterConductor}
-                    className="grid grid-cols-1 sm:grid-cols-12 gap-3 pt-2"
-                  >
-                    <label className="sm:col-span-4 block">
-                      <span className="text-xs font-bold text-zinc-700">Nombre del Conductor *</span>
-                      <input
-                        type="text"
-                        required
-                        value={driverName}
-                        onChange={(e) => setDriverName(e.target.value)}
-                        placeholder="Ej. Juan Pérez Quispe"
-                        className="mt-1 min-h-[40px] w-full rounded-xl border border-zinc-300 bg-white px-3 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none"
-                      />
-                    </label>
-
-                    <label className="sm:col-span-4 block">
-                      <span className="text-xs font-bold text-zinc-700">
-                        Correo de Acceso (Opcional)
-                      </span>
-                      <input
-                        type="email"
-                        value={driverEmail}
-                        onChange={(e) => setDriverEmail(e.target.value)}
-                        placeholder="conductor@gmail.com"
-                        className="mt-1 min-h-[40px] w-full rounded-xl border border-zinc-300 bg-white px-3 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none"
-                      />
-                    </label>
-
-                    <label className="sm:col-span-4 block">
-                      <span className="text-xs font-bold text-zinc-700">Bus Asignado *</span>
-                      <select
-                        value={selectedBusId}
-                        onChange={(e) => setSelectedBusId(e.target.value)}
-                        className="mt-1 min-h-[40px] w-full rounded-xl border border-zinc-300 bg-white px-3 text-xs font-bold text-zinc-900 focus:border-zinc-900 focus:outline-none"
-                      >
-                        {buses.map((b) => (
-                          <option key={b.id} value={b.id}>
-                            {b.plate} · {b.route}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-
-                    <label className="sm:col-span-3 block">
-                      <span className="text-xs font-bold text-zinc-700">DNI (Opcional)</span>
-                      <input
-                        type="text"
-                        inputMode="numeric"
-                        maxLength={8}
-                        value={driverDni}
-                        onChange={(e) => setDriverDni(e.target.value.replace(/\D/g, '').slice(0, 8))}
-                        placeholder="45678912"
-                        className="mt-1 min-h-[40px] w-full rounded-xl border border-zinc-300 bg-white px-3 font-mono text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none"
-                      />
-                    </label>
-
-                    <label className="sm:col-span-3 block">
-                      <span className="text-xs font-bold text-zinc-700">N° Brevete / Lic.</span>
-                      <input
-                        type="text"
-                        maxLength={24}
-                        value={driverLicenseNo}
-                        onChange={(e) => setDriverLicenseNo(e.target.value)}
-                        placeholder="Q45678912"
-                        className="mt-1 min-h-[40px] w-full rounded-xl border border-zinc-300 bg-white px-3 font-mono text-xs uppercase text-zinc-900 focus:border-zinc-900 focus:outline-none"
-                      />
-                    </label>
-
-                    <label className="sm:col-span-3 block">
-                      <span className="text-xs font-bold text-zinc-700">Celular / WhatsApp</span>
-                      <input
-                        type="tel"
-                        maxLength={18}
-                        value={driverPhone}
-                        onChange={(e) => setDriverPhone(e.target.value)}
-                        placeholder="987654321"
-                        className="mt-1 min-h-[40px] w-full rounded-xl border border-zinc-300 bg-white px-3 font-mono text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none"
-                      />
-                    </label>
-
-                    <div className="sm:col-span-3 flex items-end">
-                      <button
-                        type="submit"
-                        disabled={savingDriver || !quotaStatus.canAddUser}
-                        className="min-h-[40px] w-full inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-extrabold text-white hover:bg-emerald-700 disabled:opacity-50"
-                      >
-                        <UserPlus className="h-4 w-4" />
-                        <span>{savingDriver ? 'Registrando...' : 'Registrar Conductor'}</span>
-                      </button>
-                    </div>
-                  </form>
-
-                  {/* Lista de Conductores / Claves registradas */}
-                  <div className="space-y-2 pt-2 border-t border-zinc-200">
-                    <div className="flex items-center justify-between text-xs font-bold text-zinc-700">
-                      <span className="inline-flex items-center gap-1.5">
-                        <Users className="h-4 w-4 text-zinc-500" />
-                        <span>Conductores y Claves Activas ({driverInvites.length})</span>
-                      </span>
-                    </div>
-
-                    {driverInvites.length === 0 && companyConductoresGrants.length === 0 ? (
-                      <p className="rounded-xl border border-dashed border-zinc-300 bg-zinc-50 px-4 py-4 text-center text-xs text-zinc-500">
-                        Aún no has registrado conductores desde este formulario. Completa los datos arriba para crear el primero.
-                      </p>
-                    ) : (
-                      <div className="divide-y divide-zinc-200 rounded-xl border border-zinc-200 bg-white overflow-hidden">
-                        {driverInvites.map((inv) => (
-                          <div
-                            key={inv.inviteCode}
-                            className="p-3 flex flex-wrap items-center justify-between gap-2.5"
-                          >
-                            <div className="min-w-0 flex-1 space-y-0.5">
-                              <div className="flex flex-wrap items-center gap-2">
-                                <span className="text-xs sm:text-sm font-extrabold text-zinc-950">
-                                  {inv.driverName}
-                                </span>
-                                <span className="font-mono rounded bg-zinc-900 px-2 py-0.5 text-[11px] font-bold text-white">
-                                  {inv.busPlate}
-                                </span>
-                                <span className="inline-flex items-center gap-1 font-mono rounded bg-amber-100 px-2 py-0.5 text-[11px] font-extrabold text-amber-950">
-                                  <KeyRound className="h-3 w-3" />
-                                  <span>{inv.inviteCode}</span>
-                                </span>
-                                <span
-                                  className={`rounded px-1.5 py-0.5 text-[10px] font-extrabold ${
-                                    inv.status === 'CLAIMED'
-                                      ? 'bg-emerald-100 text-emerald-800'
-                                      : 'bg-zinc-100 text-zinc-700'
-                                  }`}
-                                >
-                                  {inv.status === 'CLAIMED' ? 'VINCULADO' : 'PENDIENTE'}
-                                </span>
-                              </div>
-                              <div className="text-[11px] text-zinc-600 flex flex-wrap gap-x-3">
-                                {inv.claimedByEmail || inv.expectedEmail ? (
-                                  <span className="font-mono">
-                                    Correo: {inv.claimedByEmail || inv.expectedEmail}
-                                  </span>
-                                ) : null}
-                                {inv.driverDni && <span className="font-mono">DNI: {inv.driverDni}</span>}
-                                {inv.driverLicense && (
-                                  <span className="font-mono">Lic: {inv.driverLicense}</span>
-                                )}
-                                {inv.driverPhone && (
-                                  <span className="font-mono">Tel: {inv.driverPhone}</span>
-                                )}
-                              </div>
-                            </div>
-
-                            <div className="flex items-center gap-1.5 shrink-0">
-                              <button
-                                type="button"
-                                onClick={() => void handleCopyInvite(inv)}
-                                className="min-h-[34px] inline-flex items-center gap-1 rounded-lg border border-zinc-300 bg-white px-2.5 text-[11px] font-bold text-zinc-800 hover:bg-zinc-100"
-                              >
-                                {copiedCode === inv.inviteCode ? (
-                                  <Check className="h-3.5 w-3.5 text-emerald-600" />
-                                ) : (
-                                  <Copy className="h-3.5 w-3.5" />
-                                )}
-                                <span>{copiedCode === inv.inviteCode ? 'Copiado' : 'Copiar'}</span>
-                              </button>
-                              <a
-                                href={buildWhatsappHref(inv)}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="min-h-[34px] inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 text-[11px] font-bold text-white hover:bg-emerald-700"
-                              >
-                                <MessageCircle className="h-3.5 w-3.5" />
-                                <span>WhatsApp</span>
-                              </a>
-                              {isOnline && (
-                                <button
-                                  type="button"
-                                  onClick={() => void deleteDriverInvite(inv.inviteCode)}
-                                  className="min-h-[34px] inline-flex items-center justify-center rounded-lg border border-red-200 bg-red-50 px-2 text-red-700 hover:bg-red-100"
-                                  title="Eliminar invitación"
-                                >
-                                  <Trash2 className="h-3.5 w-3.5" />
-                                </button>
-                              )}
-                            </div>
-                          </div>
-                        ))}
-
-                        {companyConductoresGrants
-                          .filter(
-                            (g) =>
-                              !driverInvites.some(
-                                (i) =>
-                                  (i.claimedByEmail || '').toLowerCase() === g.email.toLowerCase() ||
-                                  (i.expectedEmail || '').toLowerCase() === g.email.toLowerCase()
-                              )
-                          )
-                          .map((grant) => (
-                            <div
-                              key={grant.id}
-                              className="p-3 flex flex-wrap items-center justify-between gap-2.5"
-                            >
-                              <div className="min-w-0">
-                                <div className="text-xs font-extrabold text-zinc-950">
-                                  {grant.displayName}
-                                </div>
-                                <div className="font-mono text-[11px] text-zinc-600">{grant.email}</div>
-                              </div>
-                              {isOnline && (
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    void removeAccessGrant(
-                                      user.uid,
-                                      grant.id,
-                                      buses,
-                                      accessGrants,
-                                      undefined,
-                                      effectiveCompany
-                                    )
-                                  }
-                                  className="min-h-[34px] inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2.5 text-[11px] font-bold text-red-700 hover:bg-red-100"
-                                >
-                                  <Trash2 className="h-3.5 w-3.5" />
-                                  <span>Revocar</span>
-                                </button>
-                              )}
-                            </div>
-                          ))}
-                      </div>
-                    )}
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          {/* SECCIÓN ACORDEÓN 2: Unidades de Flota */}
-          <div className="kronos-surface rounded-2xl border border-zinc-300 overflow-hidden">
-            <div className="p-4 sm:p-5 flex flex-wrap items-center justify-between gap-2">
-              <button
-                type="button"
-                onClick={toggleBusesAccordion}
-                aria-expanded={busesAccordionOpen}
-                className="flex items-center gap-2.5 min-w-0 flex-1 text-left cursor-pointer"
-              >
-                <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-amber-400 text-zinc-950 shrink-0">
-                  <Bus className="h-4 w-4" />
-                </div>
-                <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <h2 className="text-sm sm:text-base font-extrabold text-zinc-950">
-                      Unidades de flota
-                    </h2>
-                    <span
-                      className={`px-2 py-0.5 rounded-md text-[11px] font-extrabold tabular-nums ${
-                        quotaStatus.activeBuses >= quotaStatus.allowedBuses
-                          ? 'bg-amber-100 text-amber-900'
-                          : 'bg-emerald-100 text-emerald-900'
-                      }`}
-                    >
-                      Buses: {quotaStatus.activeBuses} de {quotaStatus.allowedBuses}
-                    </span>
-                  </div>
-                  <p className="text-xs text-zinc-600 truncate">
-                    Selecciona o edita cualquier unidad de tu empresa.
-                  </p>
-                </div>
-                <ChevronDown
-                  className={`h-5 w-5 text-zinc-600 shrink-0 ml-1 transition-transform duration-300 ${
-                    busesAccordionOpen ? 'rotate-180' : ''
-                  }`}
-                />
-              </button>
-
-              <button
-                type="button"
-                onClick={handleOpenAddBusGuarded}
-                className={`min-h-[38px] inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-extrabold whitespace-nowrap ${
-                  quotaStatus.canAddBus
-                    ? 'bg-zinc-900 text-white hover:bg-zinc-800'
-                    : 'bg-amber-100 border border-amber-300 text-amber-950 hover:bg-amber-200'
-                }`}
-              >
-                <Plus className="h-4 w-4" />
-                <span>{quotaStatus.canAddBus ? 'Agregar Bus' : 'Agregar más unidades'}</span>
-              </button>
-            </div>
-
-            <div
-              className={`grid transition-[grid-template-rows,opacity] duration-300 ease-out ${
-                busesAccordionOpen ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0'
-              }`}
-            >
-              <div className="overflow-hidden">
-                <div className="px-4 sm:px-5 pb-4 pt-2 space-y-3 border-t border-zinc-200">
-                  {(!quotaStatus.active || !quotaStatus.canAddBus) && (
-                    <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-950">
-                      <span className="font-bold">
-                        {!quotaStatus.active
-                          ? 'Plan vencido: no puedes registrar nuevas unidades hasta renovar.'
-                          : `Cupo completo (${quotaStatus.activeBuses} de ${quotaStatus.allowedBuses} buses).`}
-                      </span>
-                      <div className="flex flex-wrap gap-2">
-                        <button
-                          type="button"
-                          onClick={() => openReportPayment(quotaStatus.extraBuses + 1)}
-                          className="rounded-lg bg-emerald-600 hover:bg-emerald-700 px-3 py-1.5 text-[11px] font-extrabold text-white"
-                        >
-                          Agregar más unidades
-                        </button>
-                        {onOpenPackagesSettings && (
-                          <button
-                            type="button"
-                            onClick={onOpenPackagesSettings}
-                            className="rounded-lg border border-amber-400 bg-white px-3 py-1.5 text-[11px] font-extrabold text-amber-950"
-                          >
-                            Mejorar plan
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  )}
-
-                  <div className="divide-y divide-zinc-200 rounded-xl border border-zinc-200 bg-white overflow-hidden">
-                    {buses.map((bus) => {
-                      const isSelected = bus.id === activeBus.id;
-                      return (
-                        <div
-                          key={bus.id}
-                          className={`p-3 flex flex-wrap items-center justify-between gap-2.5 ${
-                            isSelected ? 'bg-amber-50/70' : ''
-                          }`}
-                        >
-                          <button
-                            type="button"
-                            onClick={() => onSelectBus(bus.id)}
-                            className="min-w-0 flex-1 text-left space-y-0.5"
-                          >
-                            <div className="flex flex-wrap items-center gap-2">
-                              <span className="font-mono rounded bg-zinc-900 px-2 py-0.5 text-xs font-extrabold text-white">
-                                {bus.plate}
-                              </span>
-                              <span className="text-xs sm:text-sm font-extrabold text-zinc-950 truncate">
-                                {bus.route}
-                              </span>
-                              {isSelected && (
-                                <span className="inline-flex items-center gap-1 rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-extrabold text-emerald-800">
-                                  <CheckCircle2 className="h-3 w-3" />
-                                  <span>Activo</span>
-                                </span>
-                              )}
-                            </div>
-                            <div className="text-[11px] text-zinc-600 truncate">
-                              Conductor: {bus.driverName}
-                              {bus.driverEmail ? ` · ${bus.driverEmail}` : ''} · Turno {bus.shift}
-                            </div>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => onOpenEditBus(bus)}
-                            className="min-h-[36px] inline-flex items-center gap-1.5 rounded-xl border border-zinc-300 bg-white px-3 py-1.5 text-xs font-bold text-zinc-800 hover:bg-zinc-100"
-                          >
-                            <Edit3 className="h-3.5 w-3.5" />
-                            <span>Editar</span>
-                          </button>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
+          <EmpresaFleetSection
+            buses={buses}
+            activeBus={activeBus}
+            quotaStatus={quotaStatus}
+            open={busesAccordionOpen}
+            onToggleOpen={toggleBusesAccordion}
+            onSelectBus={onSelectBus}
+            onOpenEditBus={onOpenEditBus}
+            onOpenAddBusGuarded={handleOpenAddBusGuarded}
+            onOpenReportPayment={openReportPayment}
+            onOpenPackagesSettings={onOpenPackagesSettings}
+          />
 
           {/* Reportes de Garita Firmados y Sellados (Últimos 6 Meses) */}
           <GaritaArchiveSection
@@ -1332,74 +918,18 @@ export const EmpresaDashboardTab: React.FC<EmpresaDashboardTabProps> = ({
         onNotify={(text, tone) => onNotify?.(text, tone)}
       />
 
-      {downgradeModalOpen && (
-        <div className="fixed inset-0 z-50 bg-zinc-950/75 backdrop-blur-xs flex items-center justify-center p-4">
-          <form
-            onSubmit={handleConfirmDowngrade}
-            className="w-full max-w-md rounded-2xl border border-zinc-200 bg-white shadow-2xl overflow-hidden"
-          >
-            <div className="px-5 py-4 bg-zinc-900 text-white">
-              <h3 className="text-sm font-black">Reducir buses / Cambiar a plan menor</h3>
-              <p className="text-[11px] text-zinc-300 mt-0.5">
-                Se aplicará en tu próxima renovación (sin reembolso ni pérdida de registros).
-              </p>
-            </div>
-            <div className="p-5 space-y-3 text-xs">
-              <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-amber-950">
-                <p className="font-bold">Cómo funciona el cambio:</p>
-                <ul className="list-disc pl-4 mt-1 space-y-0.5 text-[11px]">
-                  <li>No hay devolución ni reembolso por días ya pagados del ciclo actual.</li>
-                  <li>No se borran tus buses ni los registros de garita o asistencias.</li>
-                  <li>
-                    Si en la próxima renovación tienes más buses que el nuevo límite, se bloqueará crear nuevos buses hasta ajustar o ampliar.
-                  </li>
-                </ul>
-              </div>
-              <label className="block">
-                <span className="font-bold text-zinc-700">Plan deseado para próxima renovación</span>
-                <select
-                  value={downgradeTargetPkgId}
-                  onChange={(e) => setDowngradeTargetPkgId(e.target.value)}
-                  className="mt-1 min-h-[40px] w-full rounded-xl border border-zinc-300 bg-white px-3 text-xs font-bold text-zinc-900"
-                >
-                  {empresaPackages.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name} · {p.includedBuses} buses (S/ {p.pricePen.toFixed(2)}/mes)
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="block">
-                <span className="font-bold text-zinc-700">Reducir buses adicionales (opcional)</span>
-                <input
-                  type="number"
-                  min={0}
-                  max={50}
-                  value={downgradeBusReduction}
-                  onChange={(e) => setDowngradeBusReduction(Math.max(0, Number(e.target.value) || 0))}
-                  className="mt-1 min-h-[40px] w-full rounded-xl border border-zinc-300 px-3 font-mono text-xs font-bold"
-                />
-              </label>
-              <div className="flex justify-end gap-2 pt-2 border-t border-zinc-100">
-                <button
-                  type="button"
-                  onClick={() => setDowngradeModalOpen(false)}
-                  className="min-h-[38px] rounded-xl border border-zinc-300 px-4 text-xs font-bold text-zinc-700"
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="submit"
-                  disabled={savingDowngrade || !isOnline}
-                  className="min-h-[38px] rounded-xl bg-zinc-900 px-4 text-xs font-extrabold text-white hover:bg-zinc-800 disabled:opacity-50"
-                >
-                  {savingDowngrade ? 'Guardando...' : 'Programar para renovación'}
-                </button>
-              </div>
-            </div>
-          </form>
-        </div>
-      )}
+      <EmpresaDowngradeModal
+        open={downgradeModalOpen}
+        empresaPackages={empresaPackages}
+        targetPkgId={downgradeTargetPkgId}
+        busReduction={downgradeBusReduction}
+        saving={savingDowngrade}
+        isOnline={isOnline}
+        onChangeTargetPkgId={setDowngradeTargetPkgId}
+        onChangeBusReduction={setDowngradeBusReduction}
+        onClose={() => setDowngradeModalOpen(false)}
+        onSubmit={handleConfirmDowngrade}
+      />
     </div>
   );
 };

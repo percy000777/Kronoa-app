@@ -1034,6 +1034,29 @@
           "type": "string",
           "maxLength": 80
         },
+        "scanSource": {
+          "type": "string",
+          "enum": ["camera_pdf417", "bluetooth_hid", "manual_dni", "voice_dni", "manual_control"]
+        },
+        "payloadHash": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "correctionCount": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 500
+        },
+        "lastCorrectedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "lastCorrectedByEmail": {
+          "type": "string",
+          "maxLength": 120
+        },
         "allowedEmails": {
           "type": "array",
           "description": "Authorized emails (includes Creator, Company Owner, and bus driver) for real-time visibility."
@@ -1439,6 +1462,59 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "quien", "accion", "objetivo", "detalle", "fecha", "createdAt"]
+    },
+    "ScanAuditEvent": {
+      "title": "ScanAuditEvent",
+      "description": "Immutable per-scan creation, status correction, edit, and deletion audit event (Ley N° 29733: stores only SHA-256 payload hash, never raw barcode text).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "recordId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "dni": { "type": "string", "minLength": 8, "maxLength": 12 },
+        "busId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "plate": { "type": "string", "maxLength": 20 },
+        "date": { "type": "string", "minLength": 10, "maxLength": 10 },
+        "action": { "type": "string", "enum": ["CREATED", "STATUS_CHANGED", "EDITED", "DELETED"] },
+        "actorUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "actorEmail": { "type": "string", "minLength": 5, "maxLength": 120 },
+        "actorRole": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "deviceId": { "type": "string", "maxLength": 80 },
+        "scanSource": {
+          "type": "string",
+          "enum": ["camera_pdf417", "bluetooth_hid", "manual_dni", "voice_dni", "manual_control"]
+        },
+        "payloadHash": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "previousStatus": { "type": "string", "maxLength": 32 },
+        "nextStatus": { "type": "string", "maxLength": 32 },
+        "previousName": { "type": "string", "maxLength": 140 },
+        "nextName": { "type": "string", "maxLength": 140 },
+        "previousMode": { "type": "string", "enum": ["ingreso_manana", "salida_bus", "permiso", "abandono"] },
+        "nextMode": { "type": "string", "enum": ["ingreso_manana", "salida_bus", "permiso", "abandono"] },
+        "reason": { "type": "string", "maxLength": 240 },
+        "companyId": { "type": "string", "maxLength": 128 },
+        "companyOwnerEmail": { "type": "string", "maxLength": 120 },
+        "allowedEmails": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "recordId",
+        "dni",
+        "busId",
+        "plate",
+        "date",
+        "action",
+        "actorUid",
+        "actorEmail",
+        "actorRole",
+        "allowedEmails",
+        "createdAt"
+      ]
     }
   },
   "firestore": {
@@ -1531,6 +1607,12 @@
         "$ref": "#/entities/DailyRecordDoc"
       },
       "description": "Real-time passenger scan records synced live from drivers to Company Owner and Creator."
+    },
+    "/daily_records/{recordId}/audit_events/{eventId}": {
+      "schema": {
+        "$ref": "#/entities/ScanAuditEvent"
+      },
+      "description": "Immutable per-scan creation, correction, and deletion audit trail (Ley N° 29733 compliant)."
     },
     "/garita_signatures/{sigId}": {
       "schema": {

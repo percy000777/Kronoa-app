@@ -46,7 +46,10 @@ import type {
   PlanQuotaStatus,
   PlatformSettingsConfig,
   PricingPackage,
+  ScanAuditAction,
+  ScanAuditEvent,
   ScanMode,
+  ScanSource,
   UserRole,
   WorkerStatus,
 } from '../types';
@@ -3047,11 +3050,95 @@ export function buildRecordAllowedEmails(
   return [...emails].slice(0, 50);
 }
 
+const VALID_SCAN_SOURCES: ScanSource[] = [
+  'camera_pdf417',
+  'bluetooth_hid',
+  'manual_dni',
+  'voice_dni',
+  'manual_control',
+];
+
+export interface DailyRecordAuditContext {
+  action: ScanAuditAction;
+  actorEmail?: string;
+  actorRole: string;
+  previousStatus?: string;
+  nextStatus?: string;
+  previousName?: string;
+  nextName?: string;
+  previousMode?: ScanMode;
+  nextMode?: ScanMode;
+  reason?: string;
+  eventId?: string;
+}
+
+function buildScanAuditPayload(params: {
+  eventId: string;
+  recordId: string;
+  dni: string;
+  busId: string;
+  plate: string;
+  date: string;
+  action: ScanAuditAction;
+  actorUid: string;
+  actorEmail: string;
+  actorRole: string;
+  allowedEmails: string[];
+  deviceId?: string;
+  scanSource?: ScanSource;
+  payloadHash?: string;
+  previousStatus?: string;
+  nextStatus?: string;
+  previousName?: string;
+  nextName?: string;
+  previousMode?: ScanMode;
+  nextMode?: ScanMode;
+  reason?: string;
+  companyId?: string;
+  companyOwnerEmail?: string;
+}): Record<string, unknown> {
+  const payload: Record<string, unknown> = {
+    id: sanitizeId(params.eventId),
+    recordId: sanitizeId(params.recordId),
+    dni: clampStr(params.dni, 12, '00000000'),
+    busId: clampStr(params.busId || 'bus_principal', 128, 'bus_principal'),
+    plate: clampStr(params.plate || 'BUS-01', 20, 'BUS-01'),
+    date: /^\d{4}-\d{2}-\d{2}$/.test(params.date)
+      ? params.date
+      : new Date().toISOString().slice(0, 10),
+    action: params.action,
+    actorUid: sanitizeId(params.actorUid),
+    actorEmail: clampStr(params.actorEmail.toLowerCase(), 120, OWNER_ADMIN_EMAIL),
+    actorRole: clampStr(params.actorRole || 'chofer', 40, 'chofer'),
+    allowedEmails: params.allowedEmails.slice(0, 50),
+    createdAt: serverTimestamp(),
+  };
+  if (params.deviceId) payload.deviceId = clampStr(params.deviceId, 80);
+  if (params.scanSource && VALID_SCAN_SOURCES.includes(params.scanSource)) {
+    payload.scanSource = params.scanSource;
+  }
+  if (params.payloadHash && /^[a-f0-9]{64}$/.test(params.payloadHash)) {
+    payload.payloadHash = params.payloadHash;
+  }
+  if (params.previousStatus) payload.previousStatus = clampStr(params.previousStatus, 32);
+  if (params.nextStatus) payload.nextStatus = clampStr(params.nextStatus, 32);
+  if (params.previousName) payload.previousName = clampStr(params.previousName, 140);
+  if (params.nextName) payload.nextName = clampStr(params.nextName, 140);
+  if (params.previousMode) payload.previousMode = params.previousMode;
+  if (params.nextMode) payload.nextMode = params.nextMode;
+  if (params.reason) payload.reason = clampStr(params.reason, 240);
+  if (params.companyId) payload.companyId = clampStr(params.companyId, 128);
+  if (params.companyOwnerEmail) {
+    payload.companyOwnerEmail = clampStr(params.companyOwnerEmail.toLowerCase(), 120);
+  }
+  return payload;
+}
+
 export async function pushDailyRecordToFirestore(
   record: DailyRecord,
   actorUid: string,
   allowedEmails: string[],
-  options?: {createOnly?: boolean}
+  options?: {createOnly?: boolean; audit?: DailyRecordAuditContext}
 ): Promise<void> {
   const recordId = sanitizeId(record.id);
   const path = `daily_records/${recordId}`;
@@ -3065,6 +3152,22 @@ export async function pushDailyRecordToFirestore(
   const safeDni = clampStr(record.dni, 12, '00000000').padStart(8, '0').slice(0, 12);
   const tripNumber = Math.max(1, Math.min(20, Math.round(Number(record.tripNumber || 1))));
   const cleanTripLabel = record.tripLabel ? clampStr(record.tripLabel, 60) : '';
+  const validHash =
+    record.payloadHash && /^[a-f0-9]{64}$/.test(record.payloadHash)
+      ? record.payloadHash
+      : undefined;
+  const validScanSource =
+    record.scanSource && VALID_SCAN_SOURCES.includes(record.scanSource)
+      ? record.scanSource
+      : undefined;
+  const callerEmail = (
+    options?.audit?.actorEmail ||
+    auth.currentUser?.email ||
+    record.driverEmail ||
+    OWNER_ADMIN_EMAIL
+  )
+    .trim()
+    .toLowerCase();
 
   try {
     const existingSnap = await getDoc(docRef);
@@ -3084,11 +3187,33 @@ export async function pushDailyRecordToFirestore(
     if (record.deviceId) {
       optFields.deviceId = clampStr(record.deviceId, 80);
     }
+    if (validScanSource) {
+      optFields.scanSource = validScanSource;
+    }
+    if (validHash) {
+      optFields.payloadHash = validHash;
+    }
+
+    const batch = writeBatch(db);
+    const auditEventId = sanitizeId(
+      options?.audit?.eventId ||
+        `aud_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`
+    );
+    const auditDocRef = doc(db, 'daily_records', recordId, 'audit_events', auditEventId);
 
     if (existingSnap.exists()) {
       if (options?.createOnly) {
         return;
       }
+      const prev = existingSnap.data() as Record<string, unknown>;
+      const prevCount = typeof prev.correctionCount === 'number' ? Number(prev.correctionCount) : 0;
+      const detectedEdit =
+        String(prev.workerStatus || '') !== record.workerStatus ||
+        String(prev.fullName || '') !== clampStr(record.fullName, 140, 'SIN NOMBRE') ||
+        String(prev.mode || '') !== record.mode ||
+        String(prev.supervisorNote || '') !== String(optFields.supervisorNote || '');
+      const shouldWriteAudit = Boolean(options?.audit || detectedEdit);
+
       const updatePayload: Record<string, unknown> = {
         mode: record.mode,
         fullName: clampStr(record.fullName, 140, 'SIN NOMBRE'),
@@ -3103,9 +3228,66 @@ export async function pushDailyRecordToFirestore(
       if (optFields.supervisorNote !== undefined) updatePayload.supervisorNote = optFields.supervisorNote;
       if (optFields.pendingLookup !== undefined) updatePayload.pendingLookup = optFields.pendingLookup;
       if (optFields.deviceId) updatePayload.deviceId = optFields.deviceId;
-      await updateDoc(docRef, updatePayload);
+      if (!prev.payloadHash && validHash) updatePayload.payloadHash = validHash;
+      if (!prev.scanSource && validScanSource) updatePayload.scanSource = validScanSource;
+
+      if (shouldWriteAudit) {
+        const nextCount = Math.min(
+          500,
+          Math.max(
+            prevCount + 1,
+            typeof record.correctionCount === 'number' ? record.correctionCount : prevCount + 1
+          )
+        );
+        updatePayload.correctionCount = nextCount;
+        updatePayload.lastCorrectedAt = serverTimestamp();
+        updatePayload.lastCorrectedByEmail = clampStr(callerEmail, 120);
+      }
+
+      batch.update(docRef, updatePayload);
+
+      if (shouldWriteAudit) {
+        const action: ScanAuditAction =
+          options?.audit?.action ||
+          (String(prev.workerStatus || '') !== record.workerStatus &&
+          String(prev.fullName || '') === clampStr(record.fullName, 140, 'SIN NOMBRE')
+            ? 'STATUS_CHANGED'
+            : 'EDITED');
+        batch.set(
+          auditDocRef,
+          buildScanAuditPayload({
+            eventId: auditEventId,
+            recordId,
+            dni: safeDni,
+            busId: record.busId || String(prev.busId || 'bus_principal'),
+            plate: record.plate || String(prev.plate || 'BUS-01'),
+            date: safeDate,
+            action,
+            actorUid,
+            actorEmail: callerEmail,
+            actorRole: options?.audit?.actorRole || 'usuario',
+            allowedEmails: safeEmails,
+            deviceId: record.deviceId,
+            scanSource: validScanSource || (prev.scanSource as ScanSource | undefined),
+            payloadHash: validHash || (prev.payloadHash ? String(prev.payloadHash) : undefined),
+            previousStatus: options?.audit?.previousStatus || String(prev.workerStatus || ''),
+            nextStatus: options?.audit?.nextStatus || record.workerStatus,
+            previousName: options?.audit?.previousName || String(prev.fullName || ''),
+            nextName: options?.audit?.nextName || clampStr(record.fullName, 140, 'SIN NOMBRE'),
+            previousMode: options?.audit?.previousMode || (prev.mode as ScanMode | undefined),
+            nextMode: options?.audit?.nextMode || record.mode,
+            reason: options?.audit?.reason || optFields.supervisorNote?.toString(),
+            companyId: record.companyId || (prev.companyId ? String(prev.companyId) : undefined),
+            companyOwnerEmail:
+              record.companyOwnerEmail ||
+              (prev.companyOwnerEmail ? String(prev.companyOwnerEmail) : undefined),
+          })
+        );
+      }
+
+      await batch.commit();
     } else {
-      await setDoc(docRef, {
+      batch.set(docRef, {
         ...optFields,
         busId: clampStr(record.busId || 'bus_principal', 128, 'bus_principal'),
         date: safeDate,
@@ -3120,25 +3302,189 @@ export async function pushDailyRecordToFirestore(
         company: clampStr(record.company || 'Empresa Cliente', 120),
         syncedToSheets: Boolean(record.syncedToSheets),
         tokenSpent: Boolean(record.tokenSpent),
+        correctionCount: Math.max(0, Math.min(500, Math.round(Number(record.correctionCount || 0)))),
         allowedEmails: safeEmails,
         createdByUid: sanitizeId(actorUid),
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
+      batch.set(
+        auditDocRef,
+        buildScanAuditPayload({
+          eventId: auditEventId,
+          recordId,
+          dni: safeDni,
+          busId: record.busId || 'bus_principal',
+          plate: record.plate || 'BUS-01',
+          date: safeDate,
+          action: options?.audit?.action || 'CREATED',
+          actorUid,
+          actorEmail: callerEmail,
+          actorRole: options?.audit?.actorRole || 'chofer',
+          allowedEmails: safeEmails,
+          deviceId: record.deviceId,
+          scanSource: validScanSource,
+          payloadHash: validHash,
+          nextStatus: record.workerStatus,
+          nextName: clampStr(record.fullName, 140, 'SIN NOMBRE'),
+          nextMode: record.mode,
+          reason: options?.audit?.reason || record.supervisorNote,
+          companyId: record.companyId,
+          companyOwnerEmail: record.companyOwnerEmail,
+        })
+      );
+      await batch.commit();
     }
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
 }
 
-export async function deleteDailyRecordFromFirestore(recordId: string): Promise<void> {
+export async function deleteDailyRecordFromFirestore(
+  recordId: string,
+  auditCtx?: {
+    actorUid: string;
+    actorEmail: string;
+    actorRole: string;
+    recordSnapshot?: DailyRecord;
+    reason?: string;
+    eventId?: string;
+  }
+): Promise<void> {
   const safeId = sanitizeId(recordId);
   const path = `daily_records/${safeId}`;
   try {
-    await deleteDoc(doc(db, 'daily_records', safeId));
+    const docRef = doc(db, 'daily_records', safeId);
+    const existingSnap = await getDoc(docRef);
+    if (!existingSnap.exists()) return;
+
+    if (auditCtx) {
+      const prev = existingSnap.data() as Record<string, unknown>;
+      const prevAllowed = Array.isArray(prev.allowedEmails)
+        ? prev.allowedEmails.map((x) => String(x).toLowerCase())
+        : [];
+      const safeEmails = Array.from(
+        new Set([OWNER_ADMIN_EMAIL, auditCtx.actorEmail.toLowerCase(), ...prevAllowed])
+      )
+        .filter((e) => e.includes('@'))
+        .slice(0, 50);
+      const eventId = sanitizeId(
+        auditCtx.eventId ||
+          `aud_del_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`
+      );
+      const batch = writeBatch(db);
+      batch.set(
+        doc(db, 'daily_records', safeId, 'audit_events', eventId),
+        buildScanAuditPayload({
+          eventId,
+          recordId: safeId,
+          dni: auditCtx.recordSnapshot?.dni || String(prev.dni || '00000000'),
+          busId: auditCtx.recordSnapshot?.busId || String(prev.busId || 'bus_principal'),
+          plate: auditCtx.recordSnapshot?.plate || String(prev.plate || 'BUS-01'),
+          date:
+            auditCtx.recordSnapshot?.date ||
+            String(prev.date || new Date().toISOString().slice(0, 10)),
+          action: 'DELETED',
+          actorUid: auditCtx.actorUid,
+          actorEmail: auditCtx.actorEmail,
+          actorRole: auditCtx.actorRole,
+          allowedEmails: safeEmails,
+          deviceId:
+            auditCtx.recordSnapshot?.deviceId ||
+            (prev.deviceId ? String(prev.deviceId) : undefined),
+          scanSource:
+            auditCtx.recordSnapshot?.scanSource ||
+            (prev.scanSource as ScanSource | undefined),
+          payloadHash:
+            auditCtx.recordSnapshot?.payloadHash ||
+            (prev.payloadHash ? String(prev.payloadHash) : undefined),
+          previousStatus:
+            auditCtx.recordSnapshot?.workerStatus || String(prev.workerStatus || ''),
+          previousName: auditCtx.recordSnapshot?.fullName || String(prev.fullName || ''),
+          previousMode:
+            auditCtx.recordSnapshot?.mode || (prev.mode as ScanMode | undefined),
+          reason: auditCtx.reason || 'Eliminado por usuario autorizado',
+          companyId:
+            auditCtx.recordSnapshot?.companyId ||
+            (prev.companyId ? String(prev.companyId) : undefined),
+          companyOwnerEmail:
+            auditCtx.recordSnapshot?.companyOwnerEmail ||
+            (prev.companyOwnerEmail ? String(prev.companyOwnerEmail) : undefined),
+        })
+      );
+      batch.delete(docRef);
+      await batch.commit();
+      return;
+    }
+
+    await deleteDoc(docRef);
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
+}
+
+export async function fetchScanAuditEventsForRecordIds(
+  recordIds: string[]
+): Promise<ScanAuditEvent[]> {
+  const uniqueIds = Array.from(new Set(recordIds.map((id) => sanitizeId(id)).filter(Boolean))).slice(
+    0,
+    120
+  );
+  if (uniqueIds.length === 0) return [];
+
+  const results: ScanAuditEvent[] = [];
+  const chunkSize = 10;
+  for (let i = 0; i < uniqueIds.length; i += chunkSize) {
+    const chunk = uniqueIds.slice(i, i + chunkSize);
+    const settled = await Promise.all(
+      chunk.map(async (rid) => {
+        try {
+          const snap = await getDocs(collection(db, 'daily_records', rid, 'audit_events'));
+          return snap.docs.map((docSnap) => {
+            const d = docSnap.data() as Record<string, unknown>;
+            return {
+              id: String(d.id || docSnap.id),
+              recordId: String(d.recordId || rid),
+              dni: String(d.dni || ''),
+              busId: String(d.busId || 'bus_principal'),
+              plate: String(d.plate || ''),
+              date: String(d.date || ''),
+              action: (d.action as ScanAuditAction) || 'CREATED',
+              actorUid: d.actorUid ? String(d.actorUid) : undefined,
+              actorEmail: d.actorEmail ? String(d.actorEmail).toLowerCase() : undefined,
+              actorRole: String(d.actorRole || 'usuario'),
+              deviceId: d.deviceId ? String(d.deviceId) : undefined,
+              scanSource: d.scanSource ? (String(d.scanSource) as ScanSource) : undefined,
+              payloadHash: d.payloadHash ? String(d.payloadHash) : undefined,
+              previousStatus: d.previousStatus ? String(d.previousStatus) : undefined,
+              nextStatus: d.nextStatus ? String(d.nextStatus) : undefined,
+              previousName: d.previousName ? String(d.previousName) : undefined,
+              nextName: d.nextName ? String(d.nextName) : undefined,
+              previousMode: d.previousMode ? (String(d.previousMode) as ScanMode) : undefined,
+              nextMode: d.nextMode ? (String(d.nextMode) as ScanMode) : undefined,
+              reason: d.reason ? String(d.reason) : undefined,
+              companyId: d.companyId ? String(d.companyId) : undefined,
+              companyOwnerEmail: d.companyOwnerEmail
+                ? String(d.companyOwnerEmail).toLowerCase()
+                : undefined,
+              allowedEmails: Array.isArray(d.allowedEmails)
+                ? d.allowedEmails.map((x) => String(x).toLowerCase())
+                : undefined,
+              createdAtMs: tsToMs(d.createdAt),
+              syncedToCloud: true,
+            } satisfies ScanAuditEvent;
+          });
+        } catch {
+          return [] as ScanAuditEvent[];
+        }
+      })
+    );
+    for (const group of settled) {
+      results.push(...group);
+    }
+  }
+
+  return results.sort((a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0));
 }
 
 export function subscribeDailyRecords(
@@ -3187,6 +3533,14 @@ export function subscribeDailyRecords(
               ? String(data.fullName || '').startsWith('PENDIENTE DE DATOS')
               : Boolean(data.pendingLookup),
           deviceId: data.deviceId ? String(data.deviceId) : undefined,
+          scanSource: data.scanSource ? (String(data.scanSource) as ScanSource) : undefined,
+          payloadHash: data.payloadHash ? String(data.payloadHash) : undefined,
+          correctionCount:
+            typeof data.correctionCount === 'number' ? Number(data.correctionCount) : 0,
+          lastCorrectedAtMs: tsToMs(data.lastCorrectedAt) || undefined,
+          lastCorrectedByEmail: data.lastCorrectedByEmail
+            ? String(data.lastCorrectedByEmail).toLowerCase()
+            : undefined,
           updatedAtMs: tsToMs(data.updatedAt) || tsToMs(data.createdAt) || undefined,
         };
       });

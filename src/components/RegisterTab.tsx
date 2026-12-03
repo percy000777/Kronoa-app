@@ -13,7 +13,7 @@ import {
   FileText,
   MessageCircle,
   Plus,
-  Search,
+  RefreshCw,
   ShieldAlert,
   ShieldCheck,
   SlidersHorizontal,
@@ -32,6 +32,7 @@ import type {
   PendingConfirmation,
   RosterMember,
   ScanMode,
+  ScanSource,
   ScannerPreferenceMode,
   SheetConfig,
   UserRole,
@@ -47,11 +48,17 @@ import {getCachedDniLocal, getOrCreateDeviceIdSync} from '../services/offlineDb'
 import {triggerDuplicateFeedback, triggerScanFeedback, unlockAudioContext} from '../services/sound';
 import {extractSpokenDni} from '../services/voiceInput';
 import {formatShortDmy, getLocalYmd} from '../utils/operationalDate';
+import {computeScanPayloadHash} from '../utils/scanCrypto';
 import {BarcodeScanner} from './BarcodeScanner';
 import {BluetoothHidCapture} from './BluetoothHidCapture';
 import {KronosLogoMark} from './KronosLogoMark';
+import {OtherRegisterModes} from './OtherRegisterModes';
+import {
+  ScanResultFeedback,
+  type ScanFlashState,
+  type UndoScanState,
+} from './ScanResultFeedback';
 import {ThunderAlertOverlay, type ThunderAlertData} from './ThunderAlertOverlay';
-import {VoiceMicButton} from './VoiceMicButton';
 
 interface RegisterTabProps {
   role: UserRole;
@@ -95,6 +102,11 @@ interface RegisterTabProps {
   onRequestConfirm?: (conf: PendingConfirmation) => void;
   onNotify?: (msg: string, tone?: 'ok' | 'err' | 'info') => void;
   onOpenGarita: () => void;
+  onOpenPrivacyPolicy?: () => void;
+  pendingSyncCount?: number;
+  syncedCount?: number;
+  isSyncing?: boolean;
+  onSyncNow?: () => void | Promise<void>;
 }
 
 interface ScanBannerState {
@@ -162,14 +174,23 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
   onRequestConfirm,
   onNotify,
   onOpenGarita,
+  onOpenPrivacyPolicy,
+  pendingSyncCount,
+  syncedCount,
+  isSyncing = false,
+  onSyncNow,
 }) => {
   const [mode, setMode] = useState<'ingreso_manana' | 'salida_bus'>('ingreso_manana');
   const [statusOverride, setStatusOverride] = useState<ManualStatusOverride>('AUTO');
   const [showScanOptions, setShowScanOptions] = useState(false);
+  const [showOtherModes, setShowOtherModes] = useState(false);
   const [dniInput, setDniInput] = useState('');
   const [voiceStatusMsg, setVoiceStatusMsg] = useState<string | null>(null);
   const [isLookingUp, setIsLookingUp] = useState(false);
   const [banner, setBanner] = useState<ScanBannerState | null>(null);
+  const [scanFlash, setScanFlash] = useState<ScanFlashState | null>(null);
+  const [undoScan, setUndoScan] = useState<UndoScanState | null>(null);
+  const [undoingRecord, setUndoingRecord] = useState(false);
   const [thunderAlert, setThunderAlert] = useState<ThunderAlertData | null>(null);
   const [quotaInfo, setQuotaInfo] = useState<ApisPeruQuotaInfo | null>(null);
   const [scannerMode, setScannerMode] = useState<ScannerPreferenceMode>(() => {
@@ -191,6 +212,24 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
       return true;
     }
   });
+  const [ley29733Ack, setLey29733Ack] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return true;
+    try {
+      return window.localStorage.getItem('kronos_ley29733_ack_v1') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const lastManualCryptoRef = useRef<{scanSource: ScanSource; payloadHash: string} | null>(null);
+
+  const acknowledgeLey29733 = () => {
+    setLey29733Ack(true);
+    try {
+      window.localStorage.setItem('kronos_ley29733_ack_v1', '1');
+    } catch {
+      // ignore storage errors
+    }
+  };
 
   useEffect(() => {
     const syncMode = () => {
@@ -332,6 +371,18 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
     effectiveMode: 'ingreso_manana' | 'salida_bus'
   ) => {
     triggerDuplicateFeedback();
+    const subMsg = `${
+      effectiveMode === 'ingreso_manana' ? 'Subida' : 'Bajada'
+    } ya registrada a las ${existing.time} (Viaje ${activeTripNumber}). Sin duplicado.`;
+    setScanFlash({
+      id: Date.now(),
+      status: 'DUPLICATE',
+      mode: effectiveMode,
+      dni: existing.dni,
+      fullName: existing.fullName,
+      message: 'Ya registrado en este viaje',
+      subMessage: subMsg,
+    });
     setBanner({
       isDuplicate: true,
       status: existing.workerStatus === 'NUEVO' ? 'NUEVO' : 'LABORANDO',
@@ -339,9 +390,7 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
       dni: existing.dni,
       fullName: existing.fullName,
       message: 'YA REGISTRADO EN ESTE VIAJE · SIN DUPLICADO',
-      subMessage: `${
-        effectiveMode === 'ingreso_manana' ? 'Subida / Ingreso' : 'Salida Bus'
-      } ya registrado a las ${existing.time} (Viaje ${activeTripNumber}). No se duplicó el pase.`,
+      subMessage: subMsg,
       tokenInfo: 'Duplicado evitado (0 tokens)',
       time: existing.time,
     });
@@ -351,6 +400,20 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
     inputRef.current?.focus();
   };
 
+  const handleUndoScan = async (recordId: string) => {
+    if (!onDeleteRecord || undoingRecord) return;
+    setUndoingRecord(true);
+    try {
+      await onDeleteRecord(recordId);
+      setUndoScan(null);
+      setBanner((prev) => (prev?.recordId === recordId ? null : prev));
+      setThunderAlert(null);
+      onNotify?.('Último escaneo deshecho correctamente.', 'info');
+    } finally {
+      setUndoingRecord(false);
+    }
+  };
+
   const commitScan = async (
     dni: string,
     fullName: string,
@@ -358,7 +421,7 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
     tokenSpent: boolean,
     explicitRosterStatus?: 'NUEVO' | 'LABORANDO',
     overrides?: {mode?: 'ingreso_manana' | 'salida_bus'; status?: ManualStatusOverride; note?: string},
-    extraMeta?: {pendingLookup?: boolean}
+    extraMeta?: {pendingLookup?: boolean; scanSource?: ScanSource; payloadHash?: string}
   ) => {
     const effectiveMode = overrides?.mode ?? mode;
     const existingDuplicate = busRecordsToday.find(
@@ -570,6 +633,7 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
       typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
         ? crypto.randomUUID()
         : `${todayStr}_${timeStr}_${dni}_${Math.random().toString(36).slice(2, 6)}`;
+    const resolvedPayloadHash = extraMeta?.payloadHash || (await computeScanPayloadHash(dni));
     const record: DailyRecord = {
       id: recordId,
       busId: activeBus.id,
@@ -590,6 +654,9 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
       tokenSpent,
       pendingLookup: extraMeta?.pendingLookup ? true : undefined,
       deviceId: getOrCreateDeviceIdSync(),
+      scanSource: extraMeta?.scanSource || 'manual_dni',
+      payloadHash: resolvedPayloadHash,
+      correctionCount: 0,
       updatedAtMs: Date.now(),
     };
 
@@ -604,6 +671,25 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
         plate: activeBus.plate,
         company: activeBus.clientCompany,
         time: timeStr,
+      });
+    } else {
+      setScanFlash({
+        id: Date.now(),
+        status: workerStatus,
+        mode: effectiveMode,
+        dni,
+        fullName,
+        message,
+        subMessage,
+      });
+    }
+    if (onDeleteRecord) {
+      setUndoScan({
+        recordId,
+        dni,
+        fullName,
+        status: workerStatus,
+        createdAtMs: Date.now(),
       });
     }
     setBanner({
@@ -628,16 +714,34 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
 
   const handleScanOrSubmit = async (
     rawValue: string,
-    overrides?: {mode?: 'ingreso_manana' | 'salida_bus'; status?: ManualStatusOverride; note?: string; fullName?: string}
+    overrides?: {
+      mode?: 'ingreso_manana' | 'salida_bus';
+      status?: ManualStatusOverride;
+      note?: string;
+      fullName?: string;
+      scanSource?: ScanSource;
+    }
   ) => {
     unlockAudioContext();
     const effectiveMode = overrides?.mode ?? mode;
+    const scanSource: ScanSource = overrides?.scanSource || 'manual_dni';
+    const payloadHash = await computeScanPayloadHash(rawValue);
     const dni = extractDniFromRawScan(rawValue);
     if (!dni) {
+      const safePreview = rawValue.replace(/\D/g, '').slice(0, 8) || '---';
+      setScanFlash({
+        id: Date.now(),
+        status: 'NO_PERTENECE',
+        mode: effectiveMode,
+        dni: '--------',
+        fullName: 'Código no reconocido',
+        message: 'No se detectó un DNI válido de 8 dígitos',
+        subMessage: 'Verifica el código de barras o digita los 8 números.',
+      });
       setBanner({
         status: 'NO_PERTENECE',
         mode: effectiveMode,
-        dni: rawValue.slice(0, 12) || '---',
+        dni: safePreview,
         fullName: 'CÓDIGO INVÁLIDO',
         message: 'No se detectó un DNI válido de 8 dígitos',
         subMessage: 'Verifica el código de barras/QR o digita los 8 números del DNI.',
@@ -646,6 +750,8 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
       });
       return;
     }
+
+    lastManualCryptoRef.current = {scanSource, payloadHash};
 
     // Evitar duplicados en este bus + viaje + modo (y bloquear doble envío concurrente)
     const duplicateInTrip = busRecordsToday.find(
@@ -689,7 +795,8 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
             cachedLocal ? 'local_cache' : 'not_found',
             false,
             undefined,
-            overrides
+            overrides,
+            {scanSource, payloadHash}
           );
           return;
         }
@@ -701,7 +808,15 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
       }
 
       if (lookup.found && lookup.fullName) {
-        await commitScan(dni, lookup.fullName, lookup.source, lookup.tokenSpent, undefined, overrides);
+        await commitScan(
+          dni,
+          lookup.fullName,
+          lookup.source,
+          lookup.tokenSpent,
+          undefined,
+          overrides,
+          {scanSource, payloadHash}
+        );
         return;
       }
 
@@ -724,7 +839,8 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
           'manual',
           false,
           overrides.status === 'LABORANDO' ? 'LABORANDO' : 'NUEVO',
-          overrides
+          overrides,
+          {scanSource, payloadHash}
         );
         return;
       }
@@ -736,7 +852,8 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
           'not_found',
           false,
           undefined,
-          overrides
+          overrides,
+          {scanSource, payloadHash}
         );
         return;
       }
@@ -749,7 +866,7 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
         false,
         undefined,
         overrides,
-        {pendingLookup: true}
+        {pendingLookup: true, scanSource, payloadHash}
       );
       onNotify?.(
         'Escaneo guardado en cola; datos se completarán al volver la conexión',
@@ -766,7 +883,7 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
     if (dni) {
       setVoiceStatusMsg(`DNI por voz: ${dni}`);
       setDniInput(dni);
-      await handleScanOrSubmit(dni);
+      await handleScanOrSubmit(dni, {scanSource: 'voice_dni'});
     } else {
       setVoiceStatusMsg(`No se detectaron 8 dígitos. Di los 8 números del DNI (escuchado: "${transcript}").`);
     }
@@ -791,7 +908,12 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
       isOnline
     );
 
-    await commitScan(manualPrompt.dni, cleanName, 'manual', false, manualStatus);
+    const cryptoMeta = lastManualCryptoRef.current;
+    const fallbackHash = cryptoMeta?.payloadHash || (await computeScanPayloadHash(manualPrompt.dni));
+    await commitScan(manualPrompt.dni, cleanName, 'manual', false, manualStatus, undefined, {
+      scanSource: cryptoMeta?.scanSource || 'manual_dni',
+      payloadHash: fallbackHash,
+    });
   };
 
   const handleQuickBannerToggle = async (nextStatus: 'NUEVO' | 'LABORANDO') => {
@@ -836,6 +958,7 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
       status: directManualStatus,
       fullName: cleanName,
       note: directManualNote.trim() || 'Agregado manualmente',
+      scanSource: 'manual_dni',
     });
     setDirectManualDni('');
     setDirectManualName('');
@@ -1067,74 +1190,118 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
         </div>
       </div>
 
-      {/* Selector Intuitivo de Modo Operativo con Iconos + Ajuste Manual Plegable */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 min-w-0">
-        <div className="grid grid-cols-2 sm:flex sm:flex-wrap gap-1.5 w-full sm:flex-1 rounded-2xl border border-slate-200/90 bg-white/90 p-1.5 shadow-2xs min-w-0">
-          {availableModes.map((m) => {
-            const active = mode === m;
-            const info = MODE_LABELS[m];
-            const modeIcon =
-              m === 'ingreso_manana' ? (
-                <UserCheck className="h-3.5 w-3.5 shrink-0" />
-              ) : (
-                <Bus className="h-3.5 w-3.5 shrink-0" />
+      {/* Barra fija superior del escáner: Subida / Bajada grande + estado de sincronización */}
+      <div className="sticky top-[58px] z-20 rounded-2xl border border-zinc-300/90 bg-white/95 p-2 shadow-md backdrop-blur-md space-y-2">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 min-w-0">
+          <div className="grid grid-cols-2 gap-2 w-full sm:flex-1 min-w-0">
+            {availableModes.map((m) => {
+              const active = mode === m;
+              const info = MODE_LABELS[m];
+              const modeIcon =
+                m === 'ingreso_manana' ? (
+                  <UserCheck className="h-5 w-5 shrink-0" />
+                ) : (
+                  <Bus className="h-5 w-5 shrink-0" />
+                );
+              return (
+                <button
+                  key={m}
+                  type="button"
+                  onClick={() => {
+                    unlockAudioContext();
+                    setMode(m);
+                  }}
+                  title={info.desc}
+                  className={`min-h-[50px] inline-flex items-center justify-center gap-2 rounded-xl px-3 py-2 text-sm sm:text-base font-extrabold transition-all active:scale-[0.98] min-w-0 ${
+                    active
+                      ? m === 'salida_bus'
+                        ? 'bg-red-600 text-white shadow-sm'
+                        : 'bg-emerald-600 text-white shadow-sm'
+                      : 'border border-zinc-200 bg-zinc-50 text-zinc-700 hover:bg-zinc-100 hover:text-zinc-950'
+                  }`}
+                >
+                  {modeIcon}
+                  <span className="truncate">
+                    {m === 'ingreso_manana' ? 'Subida' : 'Bajada'}
+                  </span>
+                </button>
               );
-            return (
-              <button
-                key={m}
-                type="button"
-                onClick={() => {
-                  unlockAudioContext();
-                  setMode(m);
-                }}
-                title={info.desc}
-                className={`min-h-[40px] sm:flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl px-2 sm:px-3 py-1.5 text-[11px] sm:text-xs font-bold transition-all active:scale-[0.98] min-w-0 ${
-                  active
-                    ? m === 'salida_bus'
-                      ? 'bg-red-600 text-white shadow-xs'
-                      : 'bg-emerald-600 text-white shadow-xs'
-                    : 'text-slate-600 hover:bg-slate-100 hover:text-slate-950'
-                }`}
-              >
-                {modeIcon}
-                <span className="truncate">
-                  {isDriverView
-                    ? m === 'ingreso_manana'
-                      ? 'Ingreso (Subida)'
-                      : 'Salida (Retorno)'
-                    : info.label}
-                </span>
-              </button>
-            );
-          })}
+            })}
+          </div>
+
+          {canQuickAdjustStatus && !isDriverView && (
+            <button
+              type="button"
+              onClick={() => setShowScanOptions((prev) => !prev)}
+              className={`min-h-[48px] w-full sm:w-auto inline-flex items-center justify-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs sm:text-sm font-bold transition-colors shrink-0 ${
+                statusOverride !== 'AUTO'
+                  ? statusOverride === 'NUEVO'
+                    ? 'border-amber-400 bg-amber-100 text-amber-950'
+                    : 'border-emerald-400 bg-emerald-100 text-emerald-950'
+                  : 'border-zinc-300/80 bg-white text-zinc-800 hover:bg-zinc-100'
+              }`}
+              title="Más opciones de clasificación manual"
+            >
+              <SlidersHorizontal className="h-4 w-4" />
+              <span>
+                {statusOverride === 'AUTO'
+                  ? 'Más opciones'
+                  : statusOverride === 'NUEVO'
+                  ? 'Forzar: Nuevo'
+                  : 'Forzar: Trabajando'}
+              </span>
+              <ChevronDown
+                className={`h-4 w-4 transition-transform ${showScanOptions ? 'rotate-180' : ''}`}
+              />
+            </button>
+          )}
         </div>
 
-        {canQuickAdjustStatus && !isDriverView && (
-          <button
-            type="button"
-            onClick={() => setShowScanOptions((prev) => !prev)}
-            className={`min-h-[42px] w-full sm:w-auto inline-flex items-center justify-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition-colors shrink-0 ${
-              statusOverride !== 'AUTO'
-                ? statusOverride === 'NUEVO'
-                  ? 'border-amber-400 bg-amber-100 text-amber-950'
-                  : 'border-emerald-400 bg-emerald-100 text-emerald-950'
-                : 'border-zinc-300/80 bg-white/95 text-zinc-700 hover:bg-zinc-100'
-            }`}
-            title="Opciones de clasificación manual al escanear"
-          >
-            <SlidersHorizontal className="h-3.5 w-3.5" />
-            <span>
-              {statusOverride === 'AUTO'
-                ? 'Modo: Auto'
-                : statusOverride === 'NUEVO'
-                ? 'Forzar: Nuevo'
-                : 'Forzar: Trabajando'}
-            </span>
-            <ChevronDown
-              className={`h-3.5 w-3.5 transition-transform ${showScanOptions ? 'rotate-180' : ''}`}
-            />
-          </button>
-        )}
+        {/* Barra en vivo: Sincronizados vs Pendientes + Botón Sincronizar ahora */}
+        {(() => {
+          const computedPending =
+            pendingSyncCount ?? todayRecords.filter((r) => !r.syncedToCloud).length;
+          const computedSynced =
+            syncedCount ?? Math.max(0, todayRecords.length - computedPending);
+          const hasPending = computedPending > 0;
+          return (
+            <div
+              className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs sm:text-sm font-bold ${
+                !isOnline || hasPending
+                  ? 'border-amber-300 bg-amber-50 text-amber-950'
+                  : 'border-emerald-200 bg-emerald-50/90 text-emerald-950'
+              }`}
+            >
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 tabular-nums">
+                <span>
+                  {hasPending
+                    ? `${computedPending} pendiente${computedPending > 1 ? 's' : ''} por subir`
+                    : isOnline
+                    ? 'Todo al día en la nube'
+                    : 'Modo sin señal (guardado en celular)'}
+                </span>
+                <span className="text-xs font-semibold opacity-80">
+                  · {computedSynced} guardado{computedSynced === 1 ? '' : 's'}
+                </span>
+              </div>
+              {onSyncNow && (
+                <button
+                  type="button"
+                  onClick={() => void onSyncNow()}
+                  disabled={isSyncing}
+                  className={`min-h-[44px] inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs sm:text-sm font-extrabold transition-colors shrink-0 ${
+                    hasPending
+                      ? 'bg-amber-500 text-zinc-950 hover:bg-amber-400 shadow-xs'
+                      : 'border border-zinc-300 bg-white text-zinc-900 hover:bg-zinc-100'
+                  } disabled:opacity-60`}
+                >
+                  <RefreshCw className={`h-4 w-4 ${isSyncing ? 'animate-spin' : ''}`} />
+                  <span>{isSyncing ? 'Subiendo...' : 'Sincronizar ahora'}</span>
+                </button>
+              )}
+            </div>
+          );
+        })()}
       </div>
 
       {/* Opciones avanzadas plegadas por defecto para mantener limpia la pantalla */}
@@ -1381,12 +1548,51 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
         </form>
       )}
 
+      {/* Aviso breve de Privacidad (Ley N° 29733) en el primer uso del escáner */}
+      {!ley29733Ack && (
+        <div
+          role="region"
+          aria-label="Aviso de privacidad Ley 29733"
+          className="rounded-2xl border-2 border-emerald-400 bg-emerald-50 p-4 shadow-sm space-y-2.5 text-slate-900"
+        >
+          <div className="flex items-start gap-2.5">
+            <ShieldCheck className="h-5 w-5 text-emerald-700 shrink-0 mt-0.5" />
+            <div className="space-y-1">
+              <h3 className="text-sm font-extrabold text-slate-950">
+                Protección de datos de pasajeros (Ley N° 29733)
+              </h3>
+              <p className="text-sm leading-relaxed text-slate-800">
+                Al escanear el DNI, KRONOS solo guarda el número de DNI, nombre, hora de abordaje y una huella segura SHA-256. No almacenamos fotos del documento ni el texto bruto del código de barras.
+              </p>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 pt-0.5">
+            <button
+              type="button"
+              onClick={acknowledgeLey29733}
+              className="min-h-[48px] rounded-xl bg-emerald-700 px-4 py-2 text-sm font-extrabold text-white hover:bg-emerald-800 transition-colors"
+            >
+              Entendido, continuar
+            </button>
+            {onOpenPrivacyPolicy && (
+              <button
+                type="button"
+                onClick={onOpenPrivacyPolicy}
+                className="min-h-[48px] rounded-xl border border-emerald-700/40 bg-white px-4 py-2 text-sm font-bold text-emerald-900 hover:bg-emerald-100/70 transition-colors"
+              >
+                Ver Política (Ley 29733)
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Barra de Escáner Bluetooth HID + Cuota APISPERU */}
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200/90 bg-white/95 px-3.5 py-2.5 shadow-2xs">
         <BluetoothHidCapture
           enabled={!manualPrompt && !editingRecent && !showDirectManualForm}
           onScan={(raw) => {
-            void handleScanOrSubmit(raw);
+            void handleScanOrSubmit(raw, {scanSource: 'bluetooth_hid'});
           }}
           label="Escáner listo"
           compact
@@ -1419,7 +1625,7 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
         </div>
       </div>
 
-      {/* Área principal en 2 columnas en Desktop: Escáner + Entrada Rápida */}
+      {/* Área principal en 2 columnas en Desktop: Escáner + Otras formas + Resumen */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
         <div className="lg:col-span-7">
           {scannerMode === 'bluetooth' && !showCameraInBtMode ? (
@@ -1427,179 +1633,63 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
               <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-emerald-50 text-emerald-700 border border-emerald-200">
                 <ShieldCheck className="h-6 w-6" />
               </div>
-              <h3 className="text-sm font-extrabold text-slate-900">
+              <h3 className="text-base font-extrabold text-slate-900">
                 Modo Escáner Bluetooth 2D Activo
               </h3>
-              <p className="max-w-sm text-xs text-slate-600">
+              <p className="max-w-sm text-sm text-slate-600">
                 Apunta tu lector Bluetooth al código del DNI. Los escaneos entran automáticamente sin abrir el teclado virtual.
               </p>
               <button
                 type="button"
                 onClick={() => setShowCameraInBtMode(true)}
-                className="min-h-[38px] inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-slate-50 px-3.5 py-1.5 text-xs font-bold text-slate-800 hover:bg-slate-100"
+                className="min-h-[48px] inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-slate-50 px-4 py-2 text-sm font-bold text-slate-800 hover:bg-slate-100"
               >
-                <Camera className="h-3.5 w-3.5" />
+                <Camera className="h-4 w-4" />
                 <span>Abrir cámara de apoyo</span>
               </button>
             </div>
           ) : (
             <BarcodeScanner
-              onDniDetected={(dni) => handleScanOrSubmit(dni)}
+              onDniDetected={(dni) => handleScanOrSubmit(dni, {scanSource: 'camera_pdf417'})}
+              onOpenOtherModes={() => {
+                setShowOtherModes(true);
+                setTimeout(() => inputRef.current?.focus(), 100);
+              }}
               disabled={isLookingUp}
             />
           )}
         </div>
 
         <div className="lg:col-span-5 flex flex-col gap-3.5">
-          <form
-            onSubmit={(e) => {
+          <OtherRegisterModes
+            open={showOtherModes}
+            onToggleOpen={() => setShowOtherModes((v) => !v)}
+            isDriverView={isDriverView}
+            dniInput={dniInput}
+            onDniInputChange={setDniInput}
+            onSubmitDni={(e) => {
               e.preventDefault();
-              if (dniInput.trim()) handleScanOrSubmit(dniInput);
+              if (dniInput.trim()) void handleScanOrSubmit(dniInput, {scanSource: 'manual_dni'});
             }}
-            className="rounded-2xl border border-zinc-300/80 bg-white/95 p-3.5 sm:p-4 shadow-xs space-y-2.5"
-          >
-            <div className="flex items-start justify-between gap-2">
-              <div>
-                <h3 className="text-sm font-bold text-zinc-900">
-                  {isDriverView ? 'Digitar o dictar DNI' : 'Ingreso de DNI (Manual, USB o Voz)'}
-                </h3>
-                <p className="text-[11px] text-zinc-500">
-                  {isDriverView
-                    ? 'Escribe los 8 números del DNI o usa el micrófono'
-                    : 'Digita 8 dígitos, usa lector USB o dicta el DNI por micrófono'}
-                </p>
-              </div>
-              <VoiceMicButton
-                compact
-                label="DNI Voz"
-                listeningLabel="Oído..."
-                title="Dictar 8 dígitos del DNI por voz"
-                onResult={handleVoiceDniCommand}
-                onError={(msg) => setVoiceStatusMsg(msg)}
-              />
-            </div>
-
-            {voiceStatusMsg && (
-              <p className="rounded-lg border border-zinc-200 bg-zinc-100 px-2.5 py-1 text-[11px] font-medium text-zinc-700">
-                {voiceStatusMsg}
-              </p>
-            )}
-
-            <div className="flex gap-2 min-w-0">
-              <div className="relative flex-1 min-w-0">
-                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-400" />
-                <input
-                  ref={inputRef}
-                  type="text"
-                  inputMode="numeric"
-                  maxLength={24}
-                  value={dniInput}
-                  onChange={(e) => setDniInput(e.target.value)}
-                  placeholder="Ej. 71234567"
-                  className="min-h-[46px] w-full min-w-0 rounded-xl border border-zinc-300 bg-zinc-50/70 pl-9 pr-3 font-mono text-base font-semibold tracking-wider text-zinc-900 focus:border-zinc-900 focus:bg-white focus:outline-none"
-                />
-              </div>
-              <button
-                type="submit"
-                disabled={isLookingUp || !dniInput.trim()}
-                className="min-h-[46px] rounded-xl bg-zinc-900 px-3.5 sm:px-5 text-sm font-bold text-white hover:bg-zinc-800 disabled:opacity-45 transition-colors whitespace-nowrap shrink-0 shadow-xs"
-              >
-                {isLookingUp ? 'Validando...' : 'Validar'}
-              </button>
-            </div>
-
-            {/* Leyenda compacta en 1 línea (sin botón de cesado) */}
-            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-zinc-100">
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] font-semibold text-zinc-600">
-                <span className="inline-flex items-center gap-1">
-                  <span className="h-2 w-2 rounded-full bg-emerald-600" /> Trabajando
-                </span>
-                <span className="inline-flex items-center gap-1">
-                  <span className="h-2 w-2 rounded-full bg-amber-400" /> Nuevo (1.ª vez o +5 días)
-                </span>
-                <span className="inline-flex items-center gap-1">
-                  <span className="h-2 w-2 rounded-full bg-red-600" /> Ajeno (Alerta Roja)
-                </span>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowDirectManualForm((v) => !v)}
-                className="inline-flex items-center gap-1 rounded-lg border border-emerald-600/30 bg-emerald-50 px-2.5 py-1 text-[11px] font-extrabold text-emerald-800 hover:bg-emerald-100"
-              >
-                <UserPlus className="h-3.5 w-3.5" />
-                <span>{showDirectManualForm ? 'Cerrar Manual' : 'Agregar Manual'}</span>
-              </button>
-            </div>
-          </form>
-
-          {showDirectManualForm && (
-            <form
-              onSubmit={handleDirectManualSubmit}
-              className="rounded-2xl border-2 border-emerald-500 bg-emerald-50/80 p-3.5 space-y-2.5 shadow-xs"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <h4 className="text-xs font-extrabold text-slate-900">
-                  Agregar Pasajero Manual al Bus ({activeBus.plate} · Viaje {activeTripNumber})
-                </h4>
-                <button
-                  type="button"
-                  onClick={() => setShowDirectManualForm(false)}
-                  className="rounded p-1 text-slate-500 hover:bg-white hover:text-slate-900"
-                  aria-label="Cerrar"
-                >
-                  <X className="h-4 w-4" />
-                </button>
-              </div>
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                <input
-                  type="text"
-                  inputMode="numeric"
-                  maxLength={8}
-                  required
-                  value={directManualDni}
-                  onChange={(e) => {
-                    void handleDirectManualDniChange(e.target.value);
-                  }}
-                  placeholder="DNI 8 dígitos"
-                  className="min-h-[40px] w-full rounded-xl border border-slate-300 bg-white px-3 font-mono text-sm text-slate-900 focus:border-emerald-600 focus:outline-none"
-                />
-                <select
-                  value={directManualStatus}
-                  onChange={(e) =>
-                    setDirectManualStatus(e.target.value as 'NUEVO' | 'LABORANDO')
-                  }
-                  className="min-h-[40px] w-full rounded-xl border border-slate-300 bg-white px-2.5 text-xs font-bold text-slate-900 focus:border-emerald-600 focus:outline-none"
-                >
-                  <option value="LABORANDO">Trabajando (Verde)</option>
-                  <option value="NUEVO">Nuevo (Amarillo)</option>
-                </select>
-              </div>
-              <input
-                type="text"
-                required
-                value={directManualName}
-                onChange={(e) => setDirectManualName(e.target.value)}
-                placeholder="Apellidos y Nombres Completos"
-                className="min-h-[40px] w-full rounded-xl border border-slate-300 bg-white px-3 text-sm uppercase text-slate-900 focus:border-emerald-600 focus:outline-none"
-              />
-              <input
-                type="text"
-                maxLength={100}
-                value={directManualNote}
-                onChange={(e) => setDirectManualNote(e.target.value)}
-                placeholder="Nota / Paradero (opcional)"
-                className="min-h-[38px] w-full rounded-xl border border-slate-300 bg-white px-3 text-xs text-slate-900 focus:border-emerald-600 focus:outline-none"
-              />
-              <button
-                type="submit"
-                disabled={isLookingUp}
-                className="min-h-[42px] w-full inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-extrabold text-white hover:bg-emerald-700 disabled:opacity-50"
-              >
-                <Check className="h-4 w-4" />
-                <span>Guardar y Subir al Bus</span>
-              </button>
-            </form>
-          )}
+            inputRef={inputRef}
+            isLookingUp={isLookingUp}
+            voiceStatusMsg={voiceStatusMsg}
+            onVoiceResult={handleVoiceDniCommand}
+            onVoiceError={(msg) => setVoiceStatusMsg(msg)}
+            showDirectManualForm={showDirectManualForm}
+            onToggleDirectManualForm={() => setShowDirectManualForm((v) => !v)}
+            directManualDni={directManualDni}
+            directManualName={directManualName}
+            directManualStatus={directManualStatus}
+            directManualNote={directManualNote}
+            activeBusPlate={activeBus.plate}
+            activeTripNumber={activeTripNumber}
+            onDirectManualDniChange={handleDirectManualDniChange}
+            onDirectManualNameChange={setDirectManualName}
+            onDirectManualStatusChange={setDirectManualStatus}
+            onDirectManualNoteChange={setDirectManualNote}
+            onDirectManualSubmit={handleDirectManualSubmit}
+          />
 
           {/* Resumen compacto del día por Bus y Viaje */}
           <div className="rounded-2xl border border-zinc-300/80 bg-white/95 p-3.5 shadow-xs space-y-2.5">
@@ -1920,6 +2010,16 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
           </form>
         </div>
       )}
+
+      {/* Pantalla completa 1.5s al escanear + barra de Deshacer por 5s */}
+      <ScanResultFeedback
+        flash={scanFlash}
+        undo={undoScan}
+        undoLoading={undoingRecord}
+        onDismissFlash={() => setScanFlash(null)}
+        onUndoScan={handleUndoScan}
+        onDismissUndo={() => setUndoScan(null)}
+      />
 
       {/* Trueno Rojo en Toda la Pantalla para Pasajero No Correspondiente / Cesado */}
       <ThunderAlertOverlay

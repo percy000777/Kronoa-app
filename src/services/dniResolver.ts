@@ -19,17 +19,105 @@ import {
   setMeta,
 } from './offlineDb';
 
-export function extractDniFromRawScan(raw: string): string | null {
+function looksLikeCalendarYyyymmdd(digits: string): boolean {
+  return /^(19\d\d|20\d\d)(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])$/.test(digits);
+}
+
+export function extractDniWithConfidence(raw: string): {
+  dni: string | null;
+  highConfidence: boolean;
+} {
   const cleaned = raw.trim();
+  if (!cleaned) return {dni: null, highConfidence: false};
+
+  // 1. Entrada exacta de 8 dígitos (teclado o lector USB/Bluetooth limpio)
   if (/^\d{8}$/.test(cleaned)) {
-    return cleaned;
+    return {dni: cleaned, highConfidence: true};
   }
-  // Soporta códigos de barras PDF417 / QR del DNI peruano que contienen el número de 8 dígitos
-  const match = cleaned.match(/(?:^|\D)(\d{8})(?:\D|$)/);
-  if (match && match[1]) {
-    return match[1];
+
+  // 2. QR / JSON / URL con etiqueta explícita de DNI
+  const labeledMatch = cleaned.match(
+    /(?:["']?(?:dni|nro_?doc|num_?doc|documento)["']?\s*[:=]\s*["']?)(\d{8})(?:["'\s,&}]|$)/i
+  );
+  if (labeledMatch && labeledMatch[1]) {
+    return {dni: labeledMatch[1], highConfidence: true};
   }
-  return null;
+
+  // 3. MRZ de DNIe peruano (líneas con < e identificador IDPER)
+  if (cleaned.includes('IDPER') || cleaned.includes('<<')) {
+    const mrzLines = cleaned
+      .split(/[\r\n]+/)
+      .map((l) => l.trim())
+      .filter(Boolean);
+    for (const line of mrzLines) {
+      const idPerMatch = line.match(/^IDPER(\d{8})/);
+      if (idPerMatch && idPerMatch[1]) {
+        return {dni: idPerMatch[1], highConfidence: true};
+      }
+      const tailDni = line.match(/PER(\d{8})</);
+      if (tailDni && tailDni[1]) {
+        return {dni: tailDni[1], highConfidence: true};
+      }
+    }
+  }
+
+  // 4. Código PDF417 / estructurado del DNI peruano (delimitado por |, saltos, tabs o ^)
+  if (/[|\r\n\t^;]/.test(cleaned)) {
+    const tokens = cleaned
+      .split(/[|\r\n\t^;]+/)
+      .map((t) => t.trim())
+      .filter(Boolean);
+
+    const exactEightTokens: Array<{dni: string; index: number; isDateLike: boolean}> = [];
+    let firstAlphaNameIdx = -1;
+
+    tokens.forEach((tok, idx) => {
+      if (firstAlphaNameIdx === -1 && /^[A-ZÁÉÍÓÚÑ\s]{3,}$/i.test(tok)) {
+        firstAlphaNameIdx = idx;
+      }
+      if (/^\d{8}$/.test(tok)) {
+        exactEightTokens.push({
+          dni: tok,
+          index: idx,
+          isDateLike: looksLikeCalendarYyyymmdd(tok),
+        });
+      }
+    });
+
+    if (exactEightTokens.length > 0) {
+      // En PDF417 RENIEC el DNI aparece antes de los nombres o no coincide con fechas YYYYMMDD posteriores
+      const beforeNames =
+        firstAlphaNameIdx > 0
+          ? exactEightTokens.find((c) => c.index < firstAlphaNameIdx)
+          : undefined;
+      if (beforeNames) {
+        return {dni: beforeNames.dni, highConfidence: true};
+      }
+      const nonDateToken = exactEightTokens.find((c) => !c.isDateLike);
+      if (nonDateToken) {
+        return {dni: nonDateToken.dni, highConfidence: true};
+      }
+      return {dni: exactEightTokens[0].dni, highConfidence: exactEightTokens.length === 1};
+    }
+  }
+
+  // 5. Fallback general sobre lecturas sucias/parciales (requiere doble confirmación en cámara)
+  const allMatches: string[] = [];
+  const globalRe = /(?:^|\D)(\d{8})(?=\D|$)/g;
+  let m: RegExpExecArray | null;
+  while ((m = globalRe.exec(cleaned)) !== null) {
+    if (m[1]) allMatches.push(m[1]);
+  }
+  if (allMatches.length > 0) {
+    const nonDate = allMatches.find((d) => !looksLikeCalendarYyyymmdd(d));
+    return {dni: nonDate || allMatches[0], highConfidence: false};
+  }
+
+  return {dni: null, highConfidence: false};
+}
+
+export function extractDniFromRawScan(raw: string): string | null {
+  return extractDniWithConfidence(raw).dni;
 }
 
 export interface DniLookupResult {

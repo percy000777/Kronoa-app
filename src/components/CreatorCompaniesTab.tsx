@@ -2,7 +2,6 @@ import React, {useEffect, useMemo, useState} from 'react';
 import {
   AlertTriangle,
   Ban,
-  BarChart3,
   BellRing,
   Bot,
   Building2,
@@ -12,13 +11,9 @@ import {
   ChevronDown,
   ChevronUp,
   Clock,
-  Cpu,
   CreditCard,
-  Download,
   Eye,
   History,
-  KeyRound,
-  MessageCircle,
   PhoneCall,
   RefreshCw,
   Save,
@@ -29,23 +24,15 @@ import {
   SlidersHorizontal,
   Stamp,
   Trash2,
-  TrendingUp,
   Users,
   Webhook,
-  Wifi,
-  X,
   XCircle,
+  MessageCircle,
 } from 'lucide-react';
-import {
-  calcularNuevoVencimiento,
-  getBillingDaysForCycle,
-  roundMoney,
-} from '../services/billingMath';
+import {roundMoney} from '../services/billingMath';
 import {
   fetchApisPeruAdminTelemetry,
   fetchDevicesSyncStatus,
-  postApisPeruAdminAction,
-  triggerForceDeviceResync,
 } from '../services/dniResolver';
 import {
   DEFAULT_PRICING_PACKAGES,
@@ -77,6 +64,9 @@ import type {
 } from '../types';
 import {apiUrl} from '../utils/appUrls';
 import {CompanyLicensesPanel} from './CompanyLicensesPanel';
+import {CreatorApisPeruCenter} from './CreatorApisPeruCenter';
+import {CreatorFinanceDrawer} from './CreatorFinanceDrawer';
+import {CreatorPaymentReviewModal} from './CreatorPaymentReviewModal';
 import {GaritaArchiveSection} from './GaritaArchiveSection';
 
 interface CreatorCompaniesTabProps {
@@ -149,6 +139,7 @@ export const CreatorCompaniesTab: React.FC<CreatorCompaniesTabProps> = ({
   const [directoryTab, setDirectoryTab] = useState<'drivers' | 'companies'>('drivers');
   const [showHistoryArchive, setShowHistoryArchive] = useState(false);
   const [showAdvanced, setShowAdvanced] = useState(false);
+  const [showMoreSystemOptions, setShowMoreSystemOptions] = useState(false);
 
   // Acordeones persistentes en sessionStorage
   const [showFinancePanel, setShowFinancePanel] = useState<boolean>(() => {
@@ -1171,19 +1162,19 @@ export const CreatorCompaniesTab: React.FC<CreatorCompaniesTabProps> = ({
           <button
             type="button"
             onClick={() => setShowPaymentsPanel(true)}
-            className="w-full min-h-[46px] flex items-center justify-between gap-3 rounded-xl border-2 border-emerald-400 bg-emerald-500/20 px-4 py-2.5 text-left text-emerald-100 hover:bg-emerald-500/30 transition-colors"
+            className="w-full min-h-[52px] flex items-center justify-between gap-3 rounded-xl border-2 border-emerald-400 bg-emerald-500/20 px-4 py-3 text-left text-emerald-100 hover:bg-emerald-500/30 transition-colors"
           >
             <span className="inline-flex items-center gap-2.5 min-w-0">
               <span className="inline-flex rounded-full h-2.5 w-2.5 bg-emerald-400 shrink-0" />
               <CreditCard className="h-4 w-4 text-emerald-300 shrink-0" />
-              <span className="text-xs sm:text-sm font-extrabold truncate">
+              <span className="text-sm font-extrabold truncate">
                 {pendingPayments.length}{' '}
                 {pendingPayments.length === 1
                   ? 'pago pendiente de aprobación o revisión'
                   : 'pagos pendientes de aprobación o revisión'}
               </span>
             </span>
-            <span className="inline-flex items-center gap-1 rounded-lg bg-emerald-400 px-2.5 py-1 text-[11px] font-extrabold text-zinc-950 shrink-0">
+            <span className="inline-flex items-center gap-1 rounded-lg bg-emerald-400 px-3 py-1.5 text-xs font-extrabold text-zinc-950 shrink-0">
               Revisar Ahora
             </span>
           </button>
@@ -1452,7 +1443,7 @@ export const CreatorCompaniesTab: React.FC<CreatorCompaniesTabProps> = ({
                               type="button"
                               disabled={isBusy || !isOnline}
                               onClick={() => handleApprovePayment(pago)}
-                              className="min-h-[38px] inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-extrabold text-white hover:bg-emerald-700 disabled:opacity-50"
+                              className="min-h-[48px] inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-sm font-extrabold text-white hover:bg-emerald-700 disabled:opacity-50"
                             >
                               <CheckCircle2 className="h-4 w-4" />
                               <span>{isBusy ? 'Activando...' : 'Revisar y aprobar plan'}</span>
@@ -1464,7 +1455,7 @@ export const CreatorCompaniesTab: React.FC<CreatorCompaniesTabProps> = ({
                                 setRejectingPagoId(isRejecting ? null : pago.id);
                                 setRejectReasonInput('');
                               }}
-                              className="min-h-[38px] inline-flex items-center gap-1.5 rounded-xl border border-red-300 bg-red-50 px-3.5 py-2 text-xs font-extrabold text-red-800 hover:bg-red-100 disabled:opacity-50"
+                              className="min-h-[48px] inline-flex items-center gap-1.5 rounded-xl border border-red-300 bg-red-50 px-4 py-2 text-sm font-extrabold text-red-800 hover:bg-red-100 disabled:opacity-50"
                             >
                               <XCircle className="h-4 w-4" />
                               <span>Rechazar</span>
@@ -1716,726 +1707,86 @@ export const CreatorCompaniesTab: React.FC<CreatorCompaniesTabProps> = ({
         )}
       </div>
 
-      {/* Ventana Desplegable 4: Finanzas y Rentabilidad */}
-      <div className="kronos-surface rounded-2xl border border-zinc-300 overflow-hidden bg-white">
+      {/* Botón Más opciones para Finanzas, APISPERU, Anti-Abuso, Históricos y Auditoría */}
+      <div className="flex justify-end">
         <button
           type="button"
-          onClick={() => setShowFinancePanel((v) => !v)}
-          className="w-full px-4 py-3.5 flex items-center justify-between gap-2 text-left hover:bg-zinc-50 transition-colors"
-        >
-          <span className="inline-flex items-center gap-2.5 min-w-0">
-            <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-emerald-100 text-emerald-800 shrink-0">
-              <TrendingUp className="h-4 w-4" />
-            </span>
-            <span className="min-w-0">
-              <span className="block text-xs sm:text-sm font-extrabold text-zinc-950 truncate">
-                Finanzas y Rentabilidad
-              </span>
-              <span className="block text-[11px] text-zinc-500">
-                Ingresos del mes S/ {financeMetrics.netRevenueMonth.toFixed(2)} · Utilidad neta S/{' '}
-                {financeMetrics.netProfit.toFixed(2)} · Proyección próximo mes S/{' '}
-                {financeMetrics.projectedNextMonth.toFixed(2)}
-              </span>
-            </span>
-          </span>
-          <span className="inline-flex items-center gap-2 shrink-0">
-            <span
-              className={`rounded-full px-2.5 py-0.5 font-mono text-[11px] font-extrabold tabular-nums ${
-                financeMetrics.netProfit >= 0
-                  ? 'bg-emerald-100 text-emerald-900'
-                  : 'bg-red-100 text-red-900'
-              }`}
-            >
-              S/ {financeMetrics.netProfit.toFixed(2)}
-            </span>
-            {showFinancePanel ? (
-              <ChevronUp className="h-4 w-4 text-zinc-500" />
-            ) : (
-              <ChevronDown className="h-4 w-4 text-zinc-500" />
-            )}
-          </span>
-        </button>
-
-        <div
-          className={`grid transition-all duration-300 ease-out ${
-            showFinancePanel ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0'
+          onClick={() => setShowMoreSystemOptions((v) => !v)}
+          className={`min-h-[48px] inline-flex items-center gap-2 rounded-xl border px-4 py-2 text-sm font-extrabold transition-colors ${
+            showMoreSystemOptions
+              ? 'border-zinc-900 bg-zinc-900 text-white'
+              : 'border-zinc-300 bg-white text-zinc-800 hover:bg-zinc-50'
           }`}
         >
-          <div className="overflow-hidden">
-            <div className="border-t border-zinc-200 p-4 space-y-4 bg-zinc-50/70">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-xs font-extrabold text-zinc-800 inline-flex items-center gap-1.5">
-                  <BarChart3 className="h-4 w-4 text-emerald-700" />
-                  <span>Resumen del Mes Actual</span>
-                </span>
-                <button
-                  type="button"
-                  onClick={handleExportFinanceCsv}
-                  className="min-h-[36px] inline-flex items-center gap-1.5 rounded-xl bg-zinc-900 px-3 text-xs font-bold text-white hover:bg-zinc-800"
-                >
-                  <Download className="h-3.5 w-3.5" />
-                  <span>Exportar CSV financiero mensual</span>
-                </button>
-              </div>
-
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
-                <div className="rounded-xl border border-zinc-200 bg-white p-3">
-                  <div className="text-[10px] font-bold uppercase text-zinc-500">Ingresos Netos Mes</div>
-                  <div className="mt-0.5 font-mono text-base font-extrabold tabular-nums text-emerald-700">
-                    S/ {financeMetrics.netRevenueMonth.toFixed(2)}
-                  </div>
-                  <div className="text-[11px] text-zinc-500">
-                    Bruto S/ {financeMetrics.grossMonth.toFixed(2)} (-S/{' '}
-                    {financeMetrics.commissionMonth.toFixed(2)} com.)
-                  </div>
-                </div>
-                <div className="rounded-xl border border-zinc-200 bg-white p-3">
-                  <div className="text-[10px] font-bold uppercase text-zinc-500">Costos Totales Mes</div>
-                  <div className="mt-0.5 font-mono text-base font-extrabold tabular-nums text-zinc-950">
-                    S/ {financeMetrics.totalCosts.toFixed(2)}
-                  </div>
-                  <div className="text-[11px] text-zinc-500">
-                    Fijos S/ {financeMetrics.fixedCosts.toFixed(2)} + Var. S/{' '}
-                    {financeMetrics.variableCosts.toFixed(2)}
-                  </div>
-                </div>
-                <div className="rounded-xl border border-zinc-200 bg-white p-3">
-                  <div className="text-[10px] font-bold uppercase text-zinc-500">Utilidad Neta y Margen</div>
-                  <div
-                    className={`mt-0.5 font-mono text-base font-extrabold tabular-nums ${
-                      financeMetrics.netProfit >= 0 ? 'text-emerald-700' : 'text-red-700'
-                    }`}
-                  >
-                    S/ {financeMetrics.netProfit.toFixed(2)} ({financeMetrics.marginPct.toFixed(1)}%)
-                  </div>
-                  <div className="text-[11px] text-zinc-500">
-                    Próx. mes est.: S/ {financeMetrics.projectedNextMonth.toFixed(2)}
-                  </div>
-                </div>
-                <div className="rounded-xl border border-zinc-200 bg-white p-3">
-                  <div className="text-[10px] font-bold uppercase text-zinc-500">Equilibrio y Conversión</div>
-                  <div className="mt-0.5 font-mono text-base font-extrabold tabular-nums text-zinc-950">
-                    {financeMetrics.breakEvenCompanies} emp. · {financeMetrics.trialConversionPct.toFixed(0)}%
-                  </div>
-                  <div className="text-[11px] text-zinc-500">
-                    {financeMetrics.paidAccountsCount} de {financeMetrics.totalAccounts} cuentas activas
-                  </div>
-                </div>
-              </div>
-
-              {/* Alertas de capa gratuita 70% / 90% */}
-              {(financeMetrics.firestoreReadPct >= 70 ||
-                (apisperuTelemetry && apisperuTelemetry.percentUsed >= 70)) && (
-                <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-950 space-y-1">
-                  <div className="font-extrabold inline-flex items-center gap-1.5">
-                    <AlertTriangle className="h-4 w-4 text-amber-700" />
-                    <span>Alertas de capacidad de capa gratuita</span>
-                  </div>
-                  {financeMetrics.firestoreReadPct >= 70 && (
-                    <p>
-                      Firebase Firestore: uso diario estimado al{' '}
-                      <strong className="font-mono">{financeMetrics.firestoreReadPct.toFixed(1)}%</strong> (~
-                      {financeMetrics.estimatedDailyReads} lecturas/día).
-                    </p>
-                  )}
-                  {apisperuTelemetry && apisperuTelemetry.percentUsed >= 70 && (
-                    <p>
-                      APISPERU mensual al{' '}
-                      <strong className="font-mono">{apisperuTelemetry.percentUsed}%</strong> (
-                      {apisperuTelemetry.monthUsed} de {apisperuTelemetry.monthLimit} consultas).
-                    </p>
-                  )}
-                </div>
-              )}
-
-              {/* Rentabilidad por Plan */}
-              {financeMetrics.planBreakdown.length > 0 && (
-                <div className="rounded-xl border border-zinc-200 bg-white p-3 space-y-2">
-                  <div className="text-xs font-extrabold text-zinc-900">
-                    Ingresos Recurrentes por Plan
-                  </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 text-xs">
-                    {financeMetrics.planBreakdown.map((item) => (
-                      <div
-                        key={item.name}
-                        className="rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-2 flex items-center justify-between gap-2"
-                      >
-                        <div>
-                          <div className="font-bold text-zinc-900">{item.name}</div>
-                          <div className="text-[11px] text-zinc-500">{item.clients} cliente(s)</div>
-                        </div>
-                        <div className="font-mono font-extrabold text-emerald-700">
-                          S/ {item.monthlyRevenue.toFixed(2)}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {/* Formulario editable de Costos y Tipo de Cambio */}
-              <form
-                onSubmit={handleSaveFinanceSettings}
-                className="rounded-xl border border-zinc-200 bg-white p-3.5 space-y-3"
-              >
-                <div className="text-xs font-extrabold text-zinc-950">
-                  Costos Fijos, Variables, Comisiones y Tipo de Cambio (Editables)
-                </div>
-                <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2 text-xs">
-                  <label className="block">
-                    <span className="text-[10px] font-bold text-zinc-600">Servidor (S/)</span>
-                    <input
-                      type="number"
-                      step="0.5"
-                      min="0"
-                      value={finServerPen}
-                      onChange={(e) => setFinServerPen(e.target.value)}
-                      className="mt-1 min-h-[36px] w-full rounded-lg border border-zinc-300 px-2 font-mono font-bold text-zinc-950"
-                    />
-                  </label>
-                  <label className="block">
-                    <span className="text-[10px] font-bold text-zinc-600">Firebase (S/)</span>
-                    <input
-                      type="number"
-                      step="0.5"
-                      min="0"
-                      value={finFirebasePen}
-                      onChange={(e) => setFinFirebasePen(e.target.value)}
-                      className="mt-1 min-h-[36px] w-full rounded-lg border border-zinc-300 px-2 font-mono font-bold text-zinc-950"
-                    />
-                  </label>
-                  <label className="block">
-                    <span className="text-[10px] font-bold text-zinc-600">APISPERU (S/)</span>
-                    <input
-                      type="number"
-                      step="0.5"
-                      min="0"
-                      value={finApisPeruPen}
-                      onChange={(e) => setFinApisPeruPen(e.target.value)}
-                      className="mt-1 min-h-[36px] w-full rounded-lg border border-zinc-300 px-2 font-mono font-bold text-zinc-950"
-                    />
-                  </label>
-                  <label className="block">
-                    <span className="text-[10px] font-bold text-zinc-600">Dominio (S/)</span>
-                    <input
-                      type="number"
-                      step="0.5"
-                      min="0"
-                      value={finDomainPen}
-                      onChange={(e) => setFinDomainPen(e.target.value)}
-                      className="mt-1 min-h-[36px] w-full rounded-lg border border-zinc-300 px-2 font-mono font-bold text-zinc-950"
-                    />
-                  </label>
-                  <label className="block">
-                    <span className="text-[10px] font-bold text-zinc-600">Otros (S/)</span>
-                    <input
-                      type="number"
-                      step="0.5"
-                      min="0"
-                      value={finOtherPen}
-                      onChange={(e) => setFinOtherPen(e.target.value)}
-                      className="mt-1 min-h-[36px] w-full rounded-lg border border-zinc-300 px-2 font-mono font-bold text-zinc-950"
-                    />
-                  </label>
-                  <label className="block">
-                    <span className="text-[10px] font-bold text-zinc-600">Var / Bus (S/)</span>
-                    <input
-                      type="number"
-                      step="0.1"
-                      min="0"
-                      value={finVarBusPen}
-                      onChange={(e) => setFinVarBusPen(e.target.value)}
-                      className="mt-1 min-h-[36px] w-full rounded-lg border border-zinc-300 px-2 font-mono font-bold text-zinc-950"
-                    />
-                  </label>
-                  <label className="block">
-                    <span className="text-[10px] font-bold text-zinc-600">Comisión (%)</span>
-                    <input
-                      type="number"
-                      step="0.1"
-                      min="0"
-                      max="50"
-                      value={finCommPct}
-                      onChange={(e) => setFinCommPct(e.target.value)}
-                      className="mt-1 min-h-[36px] w-full rounded-lg border border-zinc-300 px-2 font-mono font-bold text-zinc-950"
-                    />
-                  </label>
-                  <label className="block">
-                    <span className="text-[10px] font-bold text-zinc-600">T.C. USD/PEN</span>
-                    <input
-                      type="number"
-                      step="0.01"
-                      min="0.5"
-                      value={finExRate}
-                      onChange={(e) => setFinExRate(e.target.value)}
-                      className="mt-1 min-h-[36px] w-full rounded-lg border border-zinc-300 px-2 font-mono font-bold text-zinc-950"
-                    />
-                  </label>
-                </div>
-                <div className="flex justify-end">
-                  <button
-                    type="submit"
-                    disabled={savingFinanceCfg || !isOnline}
-                    className="min-h-[36px] inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 text-xs font-extrabold text-white hover:bg-emerald-700 disabled:opacity-50"
-                  >
-                    <Save className="h-3.5 w-3.5" />
-                    <span>{savingFinanceCfg ? 'Guardando...' : 'Guardar Costos'}</span>
-                  </button>
-                </div>
-              </form>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Ventana Desplegable 5: Centro de Control APISPERU, Caché y Sincronización */}
-      <div className="kronos-surface rounded-2xl border border-zinc-300 overflow-hidden bg-white">
-        <button
-          type="button"
-          onClick={() => setShowApisPeruPanel((v) => !v)}
-          className="w-full px-4 py-3.5 flex items-center justify-between gap-2 text-left hover:bg-zinc-50 transition-colors"
-        >
-          <span className="inline-flex items-center gap-2.5 min-w-0">
-            <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-zinc-900 text-emerald-400 shrink-0">
-              <Cpu className="h-4 w-4" />
-            </span>
-            <span className="min-w-0">
-              <span className="block text-xs sm:text-sm font-extrabold text-zinc-950 truncate">
-                APISPERU, Caché Global y Dispositivos Offline
-              </span>
-              <span className="block text-[11px] text-zinc-500">
-                {apisperuTelemetry
-                  ? `Créditos: ${apisperuTelemetry.monthUsed} de ${apisperuTelemetry.monthLimit} (${apisperuTelemetry.percentUsed}%) · Ahorro caché: ${apisperuTelemetry.cacheHitsSaved}`
-                  : 'Token servidor, cuotas de consulta y monitoreo de sincronización'}
-              </span>
-            </span>
-          </span>
-          <span className="inline-flex items-center gap-2 shrink-0">
-            {apisperuTelemetry && (
-              <span
-                className={`rounded-full px-2.5 py-0.5 font-mono text-[11px] font-extrabold tabular-nums ${
-                  apisperuTelemetry.percentUsed >= 90
-                    ? 'bg-red-100 text-red-800'
-                    : apisperuTelemetry.percentUsed >= 70
-                    ? 'bg-amber-200 text-amber-950'
-                    : 'bg-emerald-100 text-emerald-900'
-                }`}
-              >
-                {apisperuTelemetry.monthUsed}/{apisperuTelemetry.monthLimit}
-              </span>
-            )}
-            {showApisPeruPanel ? (
-              <ChevronUp className="h-4 w-4 text-zinc-500" />
-            ) : (
-              <ChevronDown className="h-4 w-4 text-zinc-500" />
-            )}
+          <SlidersHorizontal className="h-4 w-4" />
+          <span>
+            {showMoreSystemOptions
+              ? 'Ocultar Finanzas, APISPERU y Sistema'
+              : 'Más opciones (Finanzas, APISPERU y Sistema)'}
           </span>
         </button>
-
-        <div
-          className={`grid transition-all duration-300 ease-out ${
-            showApisPeruPanel ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0'
-          }`}
-        >
-          <div className="overflow-hidden">
-            <div className="border-t border-zinc-200 p-4 space-y-4 bg-zinc-50/70">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="text-xs font-bold text-zinc-700">
-                  Token actual:{' '}
-                  <span className="font-mono text-zinc-950">
-                    {apisperuTelemetry?.tokenMask || 'Sin configurar'}
-                  </span>{' '}
-                  ({apisperuTelemetry?.tokenSource || 'none'})
-                </div>
-                <button
-                  type="button"
-                  disabled={loadingApisAdmin || !isOnline}
-                  onClick={() => void loadApisAndSyncData()}
-                  className="min-h-[34px] inline-flex items-center gap-1.5 rounded-lg border border-zinc-300 bg-white px-3 text-xs font-bold text-zinc-800 hover:bg-zinc-100 disabled:opacity-50"
-                >
-                  <RefreshCw className={`h-3.5 w-3.5 ${loadingApisAdmin ? 'animate-spin' : ''}`} />
-                  <span>Actualizar telemetría</span>
-                </button>
-              </div>
-
-              {apisperuTelemetry && (
-                <>
-                  {/* Barra de créditos mensuales */}
-                  <div className="rounded-xl border border-zinc-200 bg-white p-3 space-y-2">
-                    <div className="flex items-center justify-between text-xs font-bold">
-                      <span>
-                        Créditos usados este mes: {apisperuTelemetry.monthUsed} de{' '}
-                        {apisperuTelemetry.monthLimit}
-                      </span>
-                      <span className="font-mono">{apisperuTelemetry.percentUsed}%</span>
-                    </div>
-                    <div className="h-2.5 w-full rounded-full bg-zinc-200 overflow-hidden">
-                      <div
-                        className={`h-full transition-all ${
-                          apisperuTelemetry.percentUsed >= 90
-                            ? 'bg-red-600'
-                            : apisperuTelemetry.percentUsed >= 70
-                            ? 'bg-amber-500'
-                            : 'bg-emerald-600'
-                        }`}
-                        style={{width: `${Math.min(100, apisperuTelemetry.percentUsed)}%`}}
-                      />
-                    </div>
-                    <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 pt-1 text-center text-xs">
-                      <div className="rounded-lg bg-zinc-50 p-2">
-                        <div className="font-mono font-extrabold text-zinc-950">
-                          {apisperuTelemetry.todayUsed}
-                        </div>
-                        <div className="text-[10px] text-zinc-500">Hoy</div>
-                      </div>
-                      <div className="rounded-lg bg-zinc-50 p-2">
-                        <div className="font-mono font-extrabold text-zinc-950">
-                          {apisperuTelemetry.weekUsed}
-                        </div>
-                        <div className="text-[10px] text-zinc-500">Semana</div>
-                      </div>
-                      <div className="rounded-lg bg-zinc-50 p-2">
-                        <div className="font-mono font-extrabold text-emerald-700">
-                          {apisperuTelemetry.cacheHitsSaved}
-                        </div>
-                        <div className="text-[10px] text-zinc-500">Ahorradas caché</div>
-                      </div>
-                      <div className="rounded-lg bg-zinc-50 p-2">
-                        <div className="font-mono font-extrabold text-zinc-950">
-                          {apisperuTelemetry.cachedDniCount}
-                        </div>
-                        <div className="text-[10px] text-zinc-500">DNIs en caché</div>
-                      </div>
-                      <div className="rounded-lg bg-zinc-50 p-2">
-                        <div className="font-mono font-extrabold text-zinc-950">
-                          {apisperuTelemetry.cachedRucCount}
-                        </div>
-                        <div className="text-[10px] text-zinc-500">RUCs en caché</div>
-                      </div>
-                    </div>
-                  </div>
-                </>
-              )}
-
-              {/* Actualizar Token + Límites */}
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
-                <div className="rounded-xl border border-zinc-200 bg-white p-3.5 space-y-2.5 text-xs">
-                  <div className="font-extrabold text-zinc-950 inline-flex items-center gap-1.5">
-                    <KeyRound className="h-4 w-4 text-emerald-700" />
-                    <span>Token APISPERU Único del Servidor</span>
-                  </div>
-                  <div className="flex flex-wrap gap-2">
-                    <input
-                      type="password"
-                      value={newApisToken}
-                      onChange={(e) => setNewApisToken(e.target.value)}
-                      placeholder="Pega nuevo token APISPERU..."
-                      className="min-h-[38px] flex-1 rounded-xl border border-zinc-300 px-3 font-mono text-xs"
-                    />
-                    <button
-                      type="button"
-                      disabled={savingApisAdmin || !newApisToken.trim() || !isOnline}
-                      onClick={async () => {
-                        setSavingApisAdmin(true);
-                        try {
-                          const res = await postApisPeruAdminAction({
-                            action: 'update_token',
-                            token: newApisToken.trim(),
-                          });
-                          if (res.ok && res.telemetry) {
-                            setApisPeruTelemetry(res.telemetry);
-                            setNewApisToken('');
-                            onNotify?.('Token APISPERU guardado en servidor.', 'ok');
-                          } else {
-                            onNotify?.(res.error || 'No se pudo guardar token.', 'err');
-                          }
-                        } finally {
-                          setSavingApisAdmin(false);
-                        }
-                      }}
-                      className="min-h-[38px] rounded-xl bg-zinc-900 px-3 font-bold text-white disabled:opacity-50"
-                    >
-                      Guardar token
-                    </button>
-                    {apisperuTelemetry?.hasCustomToken && (
-                      <button
-                        type="button"
-                        disabled={savingApisAdmin || !isOnline}
-                        onClick={async () => {
-                          setSavingApisAdmin(true);
-                          try {
-                            const res = await postApisPeruAdminAction({action: 'clear_token'});
-                            if (res.ok && res.telemetry) {
-                              setApisPeruTelemetry(res.telemetry);
-                              onNotify?.('Token personalizado removido.', 'info');
-                            }
-                          } finally {
-                            setSavingApisAdmin(false);
-                          }
-                        }}
-                        className="min-h-[38px] rounded-xl border border-red-200 bg-red-50 px-3 font-bold text-red-700"
-                      >
-                        Quitar
-                      </button>
-                    )}
-                  </div>
-
-                  {/* Prueba rápida de RUC */}
-                  <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-zinc-100">
-                    <input
-                      type="text"
-                      inputMode="numeric"
-                      maxLength={11}
-                      value={testRucInput}
-                      onChange={(e) => setTestRucInput(e.target.value.replace(/\D/g, ''))}
-                      placeholder="Probar RUC 11 dígitos"
-                      className="min-h-[36px] flex-1 rounded-lg border border-zinc-300 px-3 font-mono text-xs"
-                    />
-                    <button
-                      type="button"
-                      disabled={testingRuc || testRucInput.length !== 11 || !isOnline}
-                      onClick={async () => {
-                        setTestingRuc(true);
-                        setTestRucMsg(null);
-                        try {
-                          const idToken = await auth.currentUser?.getIdToken().catch(() => '');
-                          const headers: Record<string, string> = {};
-                          if (idToken) headers.Authorization = `Bearer ${idToken}`;
-                          const r = await fetch(apiUrl(`/api/ruc/${testRucInput}?refresh=1`), {
-                            headers,
-                          });
-                          const d = (await r.json()) as {
-                            found?: boolean;
-                            error?: string;
-                            record?: {razonSocial?: string};
-                          };
-                          if (r.ok && d.found && d.record?.razonSocial) {
-                            setTestRucMsg({ok: true, text: `RUC OK: ${d.record.razonSocial}`});
-                          } else {
-                            setTestRucMsg({ok: false, text: d.error || 'No encontrado.'});
-                          }
-                        } catch {
-                          setTestRucMsg({ok: false, text: 'Error consultando servidor.'});
-                        } finally {
-                          setTestingRuc(false);
-                        }
-                      }}
-                      className="min-h-[36px] rounded-lg border border-zinc-300 bg-zinc-50 px-3 font-bold text-zinc-800 disabled:opacity-50"
-                    >
-                      {testingRuc ? '...' : 'Probar RUC'}
-                    </button>
-                  </div>
-                  {testRucMsg && (
-                    <p
-                      className={`text-[11px] font-semibold ${
-                        testRucMsg.ok ? 'text-emerald-700' : 'text-red-600'
-                      }`}
-                    >
-                      {testRucMsg.text}
-                    </p>
-                  )}
-                </div>
-
-                <div className="rounded-xl border border-zinc-200 bg-white p-3.5 space-y-2.5 text-xs">
-                  <div className="font-extrabold text-zinc-950">
-                    Cuotas y Protección Anti-Abuso
-                  </div>
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                    <label className="block">
-                      <span className="text-[10px] font-bold text-zinc-600">Tope Mes</span>
-                      <input
-                        type="number"
-                        min="1"
-                        value={editMonthlyLimit}
-                        onChange={(e) => setEditMonthlyLimit(e.target.value)}
-                        className="mt-1 min-h-[36px] w-full rounded-lg border border-zinc-300 px-2 font-mono font-bold"
-                      />
-                    </label>
-                    <label className="block">
-                      <span className="text-[10px] font-bold text-zinc-600">Prueba/Usr</span>
-                      <input
-                        type="number"
-                        min="1"
-                        value={editTrialUserLimit}
-                        onChange={(e) => setEditTrialUserLimit(e.target.value)}
-                        className="mt-1 min-h-[36px] w-full rounded-lg border border-zinc-300 px-2 font-mono font-bold"
-                      />
-                    </label>
-                    <label className="block">
-                      <span className="text-[10px] font-bold text-zinc-600">Pago/Usr</span>
-                      <input
-                        type="number"
-                        min="1"
-                        value={editPaidUserLimit}
-                        onChange={(e) => setEditPaidUserLimit(e.target.value)}
-                        className="mt-1 min-h-[36px] w-full rounded-lg border border-zinc-300 px-2 font-mono font-bold"
-                      />
-                    </label>
-                    <label className="block">
-                      <span className="text-[10px] font-bold text-zinc-600">Por Minuto</span>
-                      <input
-                        type="number"
-                        min="1"
-                        value={editPerMinLimit}
-                        onChange={(e) => setEditPerMinLimit(e.target.value)}
-                        className="mt-1 min-h-[36px] w-full rounded-lg border border-zinc-300 px-2 font-mono font-bold"
-                      />
-                    </label>
-                  </div>
-                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                    <button
-                      type="button"
-                      disabled={savingApisAdmin || !isOnline}
-                      onClick={async () => {
-                        setSavingApisAdmin(true);
-                        try {
-                          const res = await postApisPeruAdminAction({action: 'reset_counter'});
-                          if (res.ok && res.telemetry) {
-                            setApisPeruTelemetry(res.telemetry);
-                            onNotify?.('Contador mensual APISPERU reiniciado.', 'info');
-                          }
-                        } finally {
-                          setSavingApisAdmin(false);
-                        }
-                      }}
-                      className="min-h-[36px] rounded-xl border border-amber-300 bg-amber-50 px-3 font-bold text-amber-950"
-                    >
-                      Resetear contador mensual
-                    </button>
-                    <button
-                      type="button"
-                      disabled={savingApisAdmin || !isOnline}
-                      onClick={async () => {
-                        setSavingApisAdmin(true);
-                        try {
-                          const res = await postApisPeruAdminAction({
-                            action: 'update_limits',
-                            monthlyLimit: Math.max(1, Number(editMonthlyLimit) || 1000),
-                            trialUserLimit: Math.max(1, Number(editTrialUserLimit) || 50),
-                            paidUserLimit: Math.max(1, Number(editPaidUserLimit) || 500),
-                            perMinuteUserLimit: Math.max(1, Number(editPerMinLimit) || 15),
-                          });
-                          if (res.ok && res.telemetry) {
-                            setApisPeruTelemetry(res.telemetry);
-                            onNotify?.('Límites APISPERU actualizados.', 'ok');
-                          }
-                        } finally {
-                          setSavingApisAdmin(false);
-                        }
-                      }}
-                      className="min-h-[36px] rounded-xl bg-emerald-600 px-3.5 font-extrabold text-white"
-                    >
-                      Guardar límites
-                    </button>
-                  </div>
-                </div>
-              </div>
-
-              {/* Últimas 20 consultas reales */}
-              {apisperuTelemetry && apisperuTelemetry.recentRealLookups.length > 0 && (
-                <div className="rounded-xl border border-zinc-200 bg-white p-3 space-y-2 text-xs">
-                  <div className="font-extrabold text-zinc-900">
-                    Últimas Consultas Reales APISPERU ({apisperuTelemetry.recentRealLookups.length})
-                  </div>
-                  <div className="max-h-48 overflow-y-auto divide-y divide-zinc-100">
-                    {apisperuTelemetry.recentRealLookups.slice(0, 20).map((q) => (
-                      <div key={q.id} className="py-1.5 flex flex-wrap items-center justify-between gap-2">
-                        <div>
-                          <span className="font-mono font-bold text-zinc-950">
-                            {q.type} {q.value}
-                          </span>{' '}
-                          <span className="text-zinc-700">· {q.resultName}</span>
-                        </div>
-                        <span className="text-[11px] font-mono text-zinc-500">
-                          {q.userEmail} · {new Date(q.at).toLocaleTimeString('es-PE')}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {/* Dispositivos activos y pendientes */}
-              <div className="rounded-xl border border-zinc-200 bg-white p-3.5 space-y-2.5 text-xs">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="font-extrabold text-zinc-950 inline-flex items-center gap-1.5">
-                    <Wifi className="h-4 w-4 text-emerald-700" />
-                    <span>Dispositivos Conectados y Cola Offline ({devicesSync.length})</span>
-                  </span>
-                  <button
-                    type="button"
-                    disabled={forcingSyncId !== null || !isOnline}
-                    onClick={async () => {
-                      setForcingSyncId('ALL');
-                      try {
-                        const ok = await triggerForceDeviceResync();
-                        onNotify?.(
-                          ok
-                            ? 'Resincronización general solicitada a todos los dispositivos.'
-                            : 'No se pudo solicitar resincronización.',
-                          ok ? 'ok' : 'err'
-                        );
-                        await loadApisAndSyncData();
-                      } finally {
-                        setForcingSyncId(null);
-                      }
-                    }}
-                    className="min-h-[34px] rounded-lg bg-zinc-900 px-3 text-[11px] font-bold text-white disabled:opacity-50"
-                  >
-                    {forcingSyncId === 'ALL' ? 'Enviando...' : 'Forzar resincronización'}
-                  </button>
-                </div>
-
-                {devicesSync.length === 0 ? (
-                  <p className="text-zinc-500">No hay dispositivos reportados recientemente.</p>
-                ) : (
-                  <div className="divide-y divide-zinc-100">
-                    {devicesSync.map((dev) => (
-                      <div
-                        key={dev.deviceId}
-                        className="py-2 flex flex-wrap items-center justify-between gap-2"
-                      >
-                        <div>
-                          <div className="font-bold text-zinc-950">
-                            {dev.displayName || dev.userEmail}{' '}
-                            {dev.plate ? `(${dev.plate})` : ''}
-                          </div>
-                          <div className="text-[11px] text-zinc-500 font-mono">
-                            {dev.deviceId} · {dev.role} ·{' '}
-                            {dev.isOnline ? 'En línea' : 'Sin conexión'} · Pend:{' '}
-                            {dev.pendingSyncCount} sync / {dev.pendingLookupCount} datos
-                          </div>
-                        </div>
-                        <button
-                          type="button"
-                          disabled={forcingSyncId !== null || !isOnline}
-                          onClick={async () => {
-                            setForcingSyncId(dev.deviceId);
-                            try {
-                              const ok = await triggerForceDeviceResync(dev.deviceId);
-                              onNotify?.(
-                                ok
-                                  ? `Resincronización enviada a ${dev.displayName || dev.userEmail}.`
-                                  : 'Error enviando solicitud.',
-                                ok ? 'ok' : 'err'
-                              );
-                            } finally {
-                              setForcingSyncId(null);
-                            }
-                          }}
-                          className="min-h-[32px] rounded-lg border border-zinc-300 bg-zinc-50 px-2.5 text-[11px] font-bold text-zinc-800 hover:bg-zinc-100"
-                        >
-                          {forcingSyncId === dev.deviceId ? '...' : 'Forzar sync'}
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            </div>
-          </div>
-        </div>
       </div>
+
+      {showMoreSystemOptions && (
+        <div className="space-y-4">
+          <CreatorFinanceDrawer
+            open={showFinancePanel}
+            onToggle={() => setShowFinancePanel((v) => !v)}
+            financeMetrics={financeMetrics}
+            apisperuTelemetry={apisperuTelemetry}
+            isOnline={isOnline}
+            finServerPen={finServerPen}
+            finFirebasePen={finFirebasePen}
+            finApisPeruPen={finApisPeruPen}
+            finDomainPen={finDomainPen}
+            finOtherPen={finOtherPen}
+            finVarBusPen={finVarBusPen}
+            finCommPct={finCommPct}
+            finExRate={finExRate}
+            savingFinanceCfg={savingFinanceCfg}
+            onChangeFinServerPen={setFinServerPen}
+            onChangeFinFirebasePen={setFinFirebasePen}
+            onChangeFinApisPeruPen={setFinApisPeruPen}
+            onChangeFinDomainPen={setFinDomainPen}
+            onChangeFinOtherPen={setFinOtherPen}
+            onChangeFinVarBusPen={setFinVarBusPen}
+            onChangeFinCommPct={setFinCommPct}
+            onChangeFinExRate={setFinExRate}
+            onSaveFinanceSettings={handleSaveFinanceSettings}
+            onExportFinanceCsv={handleExportFinanceCsv}
+          />
+
+          <CreatorApisPeruCenter
+            open={showApisPeruPanel}
+            onToggle={() => setShowApisPeruPanel((v) => !v)}
+            apisperuTelemetry={apisperuTelemetry}
+            onSetTelemetry={setApisPeruTelemetry}
+            devicesSync={devicesSync}
+            loadingApisAdmin={loadingApisAdmin}
+            isOnline={isOnline}
+            newApisToken={newApisToken}
+            onChangeNewApisToken={setNewApisToken}
+            editMonthlyLimit={editMonthlyLimit}
+            onChangeEditMonthlyLimit={setEditMonthlyLimit}
+            editTrialUserLimit={editTrialUserLimit}
+            onChangeEditTrialUserLimit={setEditTrialUserLimit}
+            editPaidUserLimit={editPaidUserLimit}
+            onChangeEditPaidUserLimit={setEditPaidUserLimit}
+            editPerMinLimit={editPerMinLimit}
+            onChangeEditPerMinLimit={setEditPerMinLimit}
+            savingApisAdmin={savingApisAdmin}
+            onSetSavingApisAdmin={setSavingApisAdmin}
+            testRucInput={testRucInput}
+            onChangeTestRucInput={setTestRucInput}
+            testingRuc={testingRuc}
+            onSetTestingRuc={setTestingRuc}
+            testRucMsg={testRucMsg}
+            onSetTestRucMsg={setTestRucMsg}
+            forcingSyncId={forcingSyncId}
+            onSetForcingSyncId={setForcingSyncId}
+            onReload={loadApisAndSyncData}
+            onNotify={onNotify}
+          />
 
       {/* Ventana Desplegable 6: Alertas de Pruebas Duplicadas (Anti-Abuso) */}
       <div className="kronos-surface rounded-2xl border border-zinc-300 overflow-hidden bg-white">
@@ -2681,183 +2032,21 @@ export const CreatorCompaniesTab: React.FC<CreatorCompaniesTabProps> = ({
         )}
       </div>
 
-      {/* Modal de Desglose Pre-Aprobación de Pago */}
-      {pendingApprovalPago && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          className="fixed inset-0 z-50 bg-zinc-950/70 backdrop-blur-xs flex items-center justify-center p-4"
-        >
-          <div className="w-full max-w-lg rounded-2xl border border-zinc-200 bg-white shadow-2xl overflow-hidden">
-            <div className="bg-zinc-950 px-5 py-4 text-white flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2.5">
-                <CheckCircle2 className="h-5 w-5 text-emerald-400 shrink-0" />
-                <div>
-                  <h3 className="text-sm font-extrabold">Confirmar Aprobación y Activación</h3>
-                  <p className="text-[11px] text-zinc-400">
-                    Verifica montos, cupos y fechas calculadas antes de activar
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setPendingApprovalPago(null)}
-                className="p-1.5 rounded-lg text-zinc-400 hover:bg-zinc-800 hover:text-white"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            {(() => {
-              const p = pendingApprovalPago;
-              const comp = companies.find(
-                (c) =>
-                  c.id === p.empresa_id ||
-                  (c.ownerEmail || '').toLowerCase() === p.usuario_email.toLowerCase()
-              );
-              const drv = driverLicenses.find(
-                (d) => d.uid === p.usuario_id || d.email.toLowerCase() === p.usuario_email.toLowerCase()
-              );
-              const curEnds = Math.max(
-                comp?.subscriptionEndsAtMs || 0,
-                comp?.trialEndsAtMs || 0,
-                drv?.subscriptionEndsAtMs || 0,
-                drv?.trialEndsAtMs || 0
-              );
-              const daysToAdd = getBillingDaysForCycle(
-                p.ciclo || 'mensual',
-                platformSettings.billingPeriodDays || 30
-              );
-              const dates = calcularNuevoVencimiento({
-                currentEndsAtMs: curEnds,
-                operationType: p.tipo_operacion || 'renovacion',
-                daysToAdd,
-              });
-              const comm =
-                typeof p.comision === 'number'
-                  ? p.comision
-                  : p.metodo_pago === 'Pasarela'
-                  ? roundMoney(p.monto * ((platformSettings.financeCommissionPct ?? 3.5) / 100))
-                  : 0;
-              const net = roundMoney(p.monto_neto ?? p.monto - comm);
-              const prevBuses =
-                p.tipo === 'chofer' ? 1 : (comp?.includedBuses || 3) + (comp?.extraBusesPurchased || 0);
-              const nextBuses =
-                p.tipo === 'chofer' ? 1 : p.buses_plan + p.buses_adicionales;
-              const nextUsers = p.tipo === 'chofer' ? 1 : nextBuses + 1;
-
-              return (
-                <div className="p-5 space-y-4 text-xs">
-                  <div className="rounded-xl border border-zinc-200 bg-zinc-50 p-3.5 space-y-1.5">
-                    <div className="flex justify-between gap-2">
-                      <span className="text-zinc-600">Cliente:</span>
-                      <span className="font-extrabold text-zinc-950">
-                        {p.usuario_nombre} ({p.usuario_email})
-                      </span>
-                    </div>
-                    <div className="flex justify-between gap-2">
-                      <span className="text-zinc-600">Operación y Ciclo:</span>
-                      <span className="font-bold text-zinc-900 uppercase">
-                        {(p.tipo_operacion || 'renovacion').replace('_', ' ')} ·{' '}
-                        {p.ciclo || 'mensual'}
-                      </span>
-                    </div>
-                    <div className="flex justify-between gap-2">
-                      <span className="text-zinc-600">Plan solicitado:</span>
-                      <span className="font-bold text-zinc-900">{p.plan_solicitado_nombre}</span>
-                    </div>
-                    <div className="flex justify-between gap-2">
-                      <span className="text-zinc-600">Código operación:</span>
-                      <span className="font-mono font-bold text-zinc-900">
-                        {p.metodo_pago} · {p.codigo_operacion}
-                      </span>
-                    </div>
-                    <div className="flex justify-between gap-2">
-                      <span className="text-zinc-600">Buses / Usuarios:</span>
-                      <span className="font-mono font-bold text-zinc-900">
-                        {prevBuses}b → {nextBuses}b ({nextUsers} usuarios)
-                      </span>
-                    </div>
-                    <div className="flex justify-between gap-2">
-                      <span className="text-zinc-600">Nuevo período:</span>
-                      <span className="font-mono font-bold text-emerald-700">
-                        {new Date(dates.inicioMs).toLocaleDateString('es-PE')} →{' '}
-                        {new Date(dates.finMs).toLocaleDateString('es-PE')}
-                      </span>
-                    </div>
-                    <div className="pt-2 border-t border-zinc-200 flex justify-between gap-2 text-sm">
-                      <span className="font-bold text-zinc-800">
-                        Bruto S/ {p.monto.toFixed(2)} (Com. S/ {comm.toFixed(2)})
-                      </span>
-                      <span className="font-mono font-extrabold text-emerald-700">
-                        Neto: S/ {net.toFixed(2)}
-                      </span>
-                    </div>
-                  </div>
-
-                  <div className="flex flex-wrap items-center justify-end gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setPendingApprovalPago(null)}
-                      className="min-h-[40px] rounded-xl border border-zinc-300 bg-white px-4 text-xs font-bold text-zinc-800 hover:bg-zinc-100"
-                    >
-                      Cancelar
-                    </button>
-                    <button
-                      type="button"
-                      disabled={busyPaymentId === p.id || !isOnline}
-                      onClick={() => void handleExecuteApprovePayment(p)}
-                      className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 text-xs font-extrabold text-white hover:bg-emerald-700 disabled:opacity-50"
-                    >
-                      <CheckCircle2 className="h-4 w-4" />
-                      <span>
-                        {busyPaymentId === p.id ? 'Activando...' : 'Confirmar y Activar Plan'}
-                      </span>
-                    </button>
-                  </div>
-                </div>
-              );
-            })()}
-          </div>
         </div>
       )}
 
-      {/* Visor inline de comprobante */}
-      {previewComprobante && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          className="fixed inset-0 z-50 bg-zinc-950/70 backdrop-blur-xs flex items-center justify-center p-4"
-        >
-          <div className="w-full max-w-lg rounded-2xl border border-zinc-200 bg-white shadow-2xl overflow-hidden">
-            <div className="px-4 py-3 border-b border-zinc-200 flex items-center justify-between gap-2 bg-zinc-50">
-              <span className="text-xs font-extrabold text-zinc-900 truncate">
-                {previewComprobante.title}
-              </span>
-              <button
-                type="button"
-                onClick={() => setPreviewComprobante(null)}
-                className="p-1.5 rounded-lg text-zinc-500 hover:bg-zinc-200 hover:text-zinc-900"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <div className="p-4 max-h-[75vh] overflow-y-auto">
-              {previewComprobante.value.startsWith('data:image/') ? (
-                <img
-                  src={previewComprobante.value}
-                  alt="Comprobante de pago"
-                  className="w-full rounded-xl border border-zinc-200 object-contain"
-                />
-              ) : (
-                <pre className="whitespace-pre-wrap rounded-xl border border-zinc-200 bg-zinc-50 p-3 text-xs text-zinc-800 font-mono">
-                  {previewComprobante.value}
-                </pre>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
+      <CreatorPaymentReviewModal
+        pendingApprovalPago={pendingApprovalPago}
+        previewComprobante={previewComprobante}
+        companies={companies}
+        driverLicenses={driverLicenses}
+        platformSettings={platformSettings}
+        busyPaymentId={busyPaymentId}
+        isOnline={isOnline}
+        onCloseApproval={() => setPendingApprovalPago(null)}
+        onExecuteApprovePayment={handleExecuteApprovePayment}
+        onClosePreview={() => setPreviewComprobante(null)}
+      />
     </div>
   );
 };

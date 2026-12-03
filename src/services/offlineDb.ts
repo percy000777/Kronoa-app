@@ -6,6 +6,7 @@ import type {
   DailyRecord,
   GaritaSignatures,
   RosterMember,
+  ScanAuditEvent,
   SheetConfig,
   SyncConflictRecord,
   TripConfig,
@@ -13,7 +14,7 @@ import type {
 
 const DB_NAME = 'kronos_db';
 const LEGACY_DB_NAME = 'servis_gaby_db';
-const DB_VERSION = 6;
+const DB_VERSION = 7;
 
 const STORE_DNI_CACHE = 'dni_cache';
 const STORE_RUC_CACHE = 'ruc_cache';
@@ -24,6 +25,7 @@ const STORE_BUSES = 'bus_units';
 const STORE_SIGNATURES = 'garita_signatures';
 const STORE_BILLING = 'billing_rates';
 const STORE_SYNC_CONFLICTS = 'sync_conflicts';
+const STORE_SCAN_AUDIT = 'scan_audit_events';
 
 const ALL_STORES = [
   STORE_DNI_CACHE,
@@ -35,6 +37,7 @@ const ALL_STORES = [
   STORE_SIGNATURES,
   STORE_BILLING,
   STORE_SYNC_CONFLICTS,
+  STORE_SCAN_AUDIT,
 ];
 
 function ensureStores(db: IDBDatabase) {
@@ -65,6 +68,10 @@ function ensureStores(db: IDBDatabase) {
   }
   if (!db.objectStoreNames.contains(STORE_SYNC_CONFLICTS)) {
     db.createObjectStore(STORE_SYNC_CONFLICTS, {keyPath: 'id'});
+  }
+  if (!db.objectStoreNames.contains(STORE_SCAN_AUDIT)) {
+    const auditStore = db.createObjectStore(STORE_SCAN_AUDIT, {keyPath: 'id'});
+    auditStore.createIndex('by_recordId', 'recordId', {unique: false});
   }
 }
 
@@ -288,6 +295,51 @@ export async function deleteDailyRecordLocal(id: string): Promise<void> {
   await txPromise(STORE_DAILY, 'readwrite', (s) => s.delete(id));
 }
 
+// --- SCAN AUDIT EVENTS (Inmutables en IndexedDB + Firestore) ---
+export async function putScanAuditEventLocal(event: ScanAuditEvent): Promise<void> {
+  await txPromise(STORE_SCAN_AUDIT, 'readwrite', (s) => s.put(event));
+}
+
+export async function bulkPutScanAuditEventsLocal(events: ScanAuditEvent[]): Promise<void> {
+  if (events.length === 0) return;
+  const db = await openDb();
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(STORE_SCAN_AUDIT, 'readwrite');
+    const store = tx.objectStore(STORE_SCAN_AUDIT);
+    for (const ev of events) {
+      if (ev && ev.id) store.put(ev);
+    }
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
+export async function getAllScanAuditEventsLocal(): Promise<ScanAuditEvent[]> {
+  const list = await txPromise<ScanAuditEvent[]>(STORE_SCAN_AUDIT, 'readonly', (s) => s.getAll());
+  return list.sort((a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0));
+}
+
+export async function getScanAuditEventsByRecordIdLocal(recordId: string): Promise<ScanAuditEvent[]> {
+  const db = await openDb();
+  const list = await new Promise<ScanAuditEvent[]>((resolve, reject) => {
+    const tx = db.transaction(STORE_SCAN_AUDIT, 'readonly');
+    const store = tx.objectStore(STORE_SCAN_AUDIT);
+    const index = store.index('by_recordId');
+    const req = index.getAll(recordId);
+    req.onsuccess = () => resolve(Array.isArray(req.result) ? req.result : []);
+    req.onerror = () => reject(req.error);
+  });
+  return list.sort((a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0));
+}
+
+export async function markScanAuditSyncedForRecordLocal(recordId: string): Promise<void> {
+  const existing = await getScanAuditEventsByRecordIdLocal(recordId);
+  const pending = existing.filter((ev) => !ev.syncedToCloud).map((ev) => ({...ev, syncedToCloud: true}));
+  if (pending.length > 0) {
+    await bulkPutScanAuditEventsLocal(pending);
+  }
+}
+
 // --- GARITA DIGITAL SIGNATURES (Offline-ready) ---
 export function signatureStoreKey(busId: string, date: string, tripNumber = 1): string {
   const trip = Math.max(1, Math.round(Number(tripNumber) || 1));
@@ -323,7 +375,14 @@ export async function setMeta<T>(key: string, value: T): Promise<void> {
 export async function clearTenantDataLocal(): Promise<void> {
   const db = await openDb();
   await new Promise<void>((resolve, reject) => {
-    const stores = [STORE_BUSES, STORE_DAILY, STORE_ROSTER, STORE_SIGNATURES, STORE_SYNC_CONFLICTS];
+    const stores = [
+      STORE_BUSES,
+      STORE_DAILY,
+      STORE_ROSTER,
+      STORE_SIGNATURES,
+      STORE_SYNC_CONFLICTS,
+      STORE_SCAN_AUDIT,
+    ];
     const tx = db.transaction(stores, 'readwrite');
     for (const name of stores) {
       if (db.objectStoreNames.contains(name)) {
@@ -350,6 +409,7 @@ export async function clearSensitiveDataOnLogout(): Promise<void> {
         STORE_SIGNATURES,
         STORE_BILLING,
         STORE_SYNC_CONFLICTS,
+        STORE_SCAN_AUDIT,
       ];
       const tx = db.transaction(stores, 'readwrite');
       for (const name of stores) {
@@ -557,7 +617,13 @@ export async function importOfflineSnapshot(rawText: string): Promise<{
     }
   }
   if (Array.isArray(parsed.dailyRecords) && parsed.dailyRecords.length > 0) {
-    await bulkPutDailyRecordsLocal(parsed.dailyRecords);
+    const sanitized = parsed.dailyRecords.map((rec) => {
+      const clone = {...rec} as DailyRecord & {rawPayload?: unknown; rawBarcode?: unknown};
+      delete clone.rawPayload;
+      delete clone.rawBarcode;
+      return clone;
+    });
+    await bulkPutDailyRecordsLocal(sanitized);
   }
   if (Array.isArray(parsed.cachedDnis) && parsed.cachedDnis.length > 0) {
     await bulkPutCachedDnisLocal(parsed.cachedDnis);

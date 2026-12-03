@@ -28,6 +28,7 @@ export interface AppUpdateState {
   currentVersion: string;
   currentBuildId: string;
   updatingNow: boolean;
+  hasPwaUpdate: boolean;
   hasNativeUpdate: boolean;
   remoteVersion: string | null;
   remoteBuildId: string | null;
@@ -52,6 +53,7 @@ let currentState: AppUpdateState = {
   currentVersion: CURRENT_APP_VERSION,
   currentBuildId: CURRENT_BUILD_ID,
   updatingNow: false,
+  hasPwaUpdate: false,
   hasNativeUpdate: false,
   remoteVersion: null,
   remoteBuildId: null,
@@ -107,32 +109,43 @@ function isUserBusyInstallingOrTyping(): boolean {
   return activeTag === 'INPUT' || activeTag === 'TEXTAREA' || activeTag === 'SELECT';
 }
 
-function canSafelyReloadForBuild(targetKey: string): boolean {
+function canSafelyReloadForBuild(targetKey: string, manualTrigger = false): boolean {
   if (typeof window === 'undefined' || !navigator.onLine) return false;
-  if (isUserBusyInstallingOrTyping()) return false;
+  if (!manualTrigger && isUserBusyInstallingOrTyping()) return false;
   try {
     const lastBuild = sessionStorage.getItem('kronos_last_reloaded_build');
     const lastAt = Number(sessionStorage.getItem('kronos_last_reload_ts') || '0');
-    if (lastBuild === targetKey && Date.now() - lastAt < 30000) {
-      return false;
-    }
-    if (Date.now() - lastAt < 10000) {
-      return false;
+    if (!manualTrigger) {
+      if (lastBuild === targetKey && Date.now() - lastAt < 30000) {
+        return false;
+      }
+      if (Date.now() - lastAt < 10000) {
+        return false;
+      }
     }
     sessionStorage.setItem('kronos_last_reloaded_build', targetKey);
     sessionStorage.setItem('kronos_last_reload_ts', String(Date.now()));
     return true;
   } catch {
-    return false;
+    return manualTrigger;
   }
 }
 
-export async function applyPendingPwaUpdate(remoteBuildKey?: string): Promise<void> {
+export async function applyPendingPwaUpdate(
+  remoteBuildKey?: string,
+  options?: {manual?: boolean}
+): Promise<void> {
   if (typeof window === 'undefined' || isNativeCapacitorApp()) return;
   const reloadKey = remoteBuildKey || `sw-${Date.now()}`;
-  if (!canSafelyReloadForBuild(reloadKey)) return;
+  const isManual = Boolean(options?.manual);
+  if (!canSafelyReloadForBuild(reloadKey, isManual)) {
+    if (navigator.onLine) {
+      updateState({hasPwaUpdate: true});
+    }
+    return;
+  }
 
-  updateState({updatingNow: true});
+  updateState({updatingNow: true, hasPwaUpdate: false});
   try {
     if (swRegistration?.waiting) {
       swRegistration.waiting.postMessage({type: 'SKIP_WAITING'});

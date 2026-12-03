@@ -456,6 +456,11 @@ service cloud.firestore {
           'tokenSpent',
           'pendingLookup',
           'deviceId',
+          'scanSource',
+          'payloadHash',
+          'correctionCount',
+          'lastCorrectedAt',
+          'lastCorrectedByEmail',
           'allowedEmails',
           'createdByUid',
           'createdAt',
@@ -482,11 +487,84 @@ service cloud.firestore {
         data.tokenSpent is bool &&
         optBool(data, 'pendingLookup') &&
         optStr(data, 'deviceId', 80) &&
+        (!('scanSource' in data) || data.scanSource in ['camera_pdf417', 'bluetooth_hid', 'manual_dni', 'voice_dni', 'manual_control']) &&
+        (!('payloadHash' in data) || (data.payloadHash is string && data.payloadHash.size() == 64 && data.payloadHash.matches('^[a-f0-9]{64}$'))) &&
+        optInt(data, 'correctionCount', 0, 500) &&
+        optTimestamp(data, 'lastCorrectedAt') &&
+        optStr(data, 'lastCorrectedByEmail', 120) &&
         data.allowedEmails is list && data.allowedEmails.size() <= 50 &&
         (data.allowedEmails.size() == 0 || data.allowedEmails[0] is string) &&
         data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128 &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
+    }
+
+    function isValidScanAuditEvent(data, recordId) {
+      return data.keys().hasAll([
+          'id',
+          'recordId',
+          'dni',
+          'busId',
+          'plate',
+          'date',
+          'action',
+          'actorUid',
+          'actorEmail',
+          'actorRole',
+          'allowedEmails',
+          'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id',
+          'recordId',
+          'dni',
+          'busId',
+          'plate',
+          'date',
+          'action',
+          'actorUid',
+          'actorEmail',
+          'actorRole',
+          'deviceId',
+          'scanSource',
+          'payloadHash',
+          'previousStatus',
+          'nextStatus',
+          'previousName',
+          'nextName',
+          'previousMode',
+          'nextMode',
+          'reason',
+          'companyId',
+          'companyOwnerEmail',
+          'allowedEmails',
+          'createdAt'
+        ]) &&
+        data.id is string && data.id.size() >= 1 && data.id.size() <= 128 &&
+        data.recordId == recordId &&
+        data.dni is string && data.dni.size() >= 8 && data.dni.size() <= 12 &&
+        data.busId is string && data.busId.size() >= 1 && data.busId.size() <= 128 &&
+        data.plate is string && data.plate.size() <= 20 &&
+        data.date is string && data.date.size() == 10 &&
+        data.action in ['CREATED', 'STATUS_CHANGED', 'EDITED', 'DELETED'] &&
+        data.actorUid is string && data.actorUid.size() >= 1 && data.actorUid.size() <= 128 &&
+        data.actorEmail is string && data.actorEmail.size() >= 5 && data.actorEmail.size() <= 120 &&
+        data.actorRole is string && data.actorRole.size() >= 1 && data.actorRole.size() <= 40 &&
+        optStr(data, 'deviceId', 80) &&
+        (!('scanSource' in data) || data.scanSource in ['camera_pdf417', 'bluetooth_hid', 'manual_dni', 'voice_dni', 'manual_control']) &&
+        (!('payloadHash' in data) || (data.payloadHash is string && data.payloadHash.size() == 64 && data.payloadHash.matches('^[a-f0-9]{64}$'))) &&
+        optStr(data, 'previousStatus', 32) &&
+        optStr(data, 'nextStatus', 32) &&
+        optStr(data, 'previousName', 140) &&
+        optStr(data, 'nextName', 140) &&
+        (!('previousMode' in data) || data.previousMode in ['ingreso_manana', 'salida_bus', 'permiso', 'abandono']) &&
+        (!('nextMode' in data) || data.nextMode in ['ingreso_manana', 'salida_bus', 'permiso', 'abandono']) &&
+        optStr(data, 'reason', 240) &&
+        optStr(data, 'companyId', 128) &&
+        optStr(data, 'companyOwnerEmail', 120) &&
+        data.allowedEmails is list && data.allowedEmails.size() <= 50 &&
+        (data.allowedEmails.size() == 0 || data.allowedEmails[0] is string) &&
+        data.createdAt is timestamp;
     }
 
     function isValidGaritaSignature(data) {
@@ -1146,11 +1224,49 @@ service cloud.firestore {
           'tokenSpent',
           'pendingLookup',
           'deviceId',
+          'scanSource',
+          'payloadHash',
+          'correctionCount',
+          'lastCorrectedAt',
+          'lastCorrectedByEmail',
           'allowedEmails',
           'updatedAt'
-        ]);
+        ]) &&
+        (!('payloadHash' in existing()) || !('payloadHash' in incoming()) || incoming().payloadHash == existing().payloadHash) &&
+        (!('correctionCount' in incoming()) || !('correctionCount' in existing()) || incoming().correctionCount >= existing().correctionCount) &&
+        (!('lastCorrectedAt' in incoming()) || incoming().lastCorrectedAt == request.time || (('lastCorrectedAt' in existing()) && incoming().lastCorrectedAt == existing().lastCorrectedAt));
       allow delete: if isValidId(recordId) && hasActiveDriverLicense() &&
         (isAdmin() || existing().createdByUid == request.auth.uid || isSameCallerEmail(existing().companyOwnerEmail));
+
+      // Auditoría inmutable por escaneo (Ley N° 29733: solo SHA-256 y trazabilidad de cambios)
+      match /audit_events/{eventId} {
+        allow get: if isValidId(recordId) && isValidId(eventId) && hasActiveDriverLicense() &&
+          (isAdmin() ||
+            resource == null ||
+            existing().actorUid == request.auth.uid ||
+            isSameCallerEmail(existing().companyOwnerEmail) ||
+            isCallerInEmailList(existing().allowedEmails));
+        allow list: if isValidId(recordId) && hasActiveDriverLicense() &&
+          (isCreatorListAllowed() ||
+            resource.data.actorUid == request.auth.uid ||
+            resource.data.companyOwnerEmail == request.auth.token.email ||
+            resource.data.companyOwnerEmail == request.auth.token.email.lower() ||
+            request.auth.token.email in resource.data.allowedEmails ||
+            request.auth.token.email.lower() in resource.data.allowedEmails);
+        allow create: if isValidId(recordId) && isValidId(eventId) && hasActiveDriverLicense() &&
+          isValidScanAuditEvent(incoming(), recordId) &&
+          incoming().id == eventId &&
+          incoming().actorUid == request.auth.uid &&
+          isSameCallerEmail(incoming().actorEmail) &&
+          incoming().createdAt == request.time &&
+          (isCreatorSuperAdmin() || 'acunaalachep@gmail.com' in incoming().allowedEmails) &&
+          (isAdmin() || isCallerInEmailList(incoming().allowedEmails)) &&
+          (incoming().action == 'DELETED'
+            ? (exists(/databases/$(database)/documents/daily_records/$(recordId)) &&
+               !existsAfter(/databases/$(database)/documents/daily_records/$(recordId)))
+            : existsAfter(/databases/$(database)/documents/daily_records/$(recordId)));
+        allow update, delete: if false;
+      }
     }
 
     // Firmas digitales de Garita, sellos y reportes históricos (6+ meses)

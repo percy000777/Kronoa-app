@@ -21,6 +21,9 @@ export const DIRTY_DOZEN_CASES = [
   {name: 'Driver claiming /driver_invites for multiple buses or mutating companyId/spreadsheetId', expected: 'PERMISSION_DENIED'},
   {name: 'Driver attempting to update buses/{busId} or existing daily_records/{recordId}', expected: 'PERMISSION_DENIED'},
   {name: 'User self-approving /access_requests/{uid} or reading another user request', expected: 'PERMISSION_DENIED'},
+  {name: 'Updating or deleting immutable /daily_records/{recordId}/audit_events/{eventId}', expected: 'PERMISSION_DENIED'},
+  {name: 'Injecting rawPayload or malformed non-SHA256 payloadHash into daily_records or audit_events', expected: 'PERMISSION_DENIED'},
+  {name: 'Creating DELETED audit_events entry without atomically deleting parent daily_records doc', expected: 'PERMISSION_DENIED'},
 ] as const;
 
 export const CUSTOM_CLAIM_EMULATOR_CASES = [

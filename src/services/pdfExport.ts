@@ -1,7 +1,8 @@
 import {jsPDF} from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import type ExcelJSType from 'exceljs';
-import type {DailyRecord, GaritaSignatures, TripConfig} from '../types';
+import type {DailyRecord, GaritaSignatures, ScanAuditEvent, TripConfig} from '../types';
+import {scanSourceLabel} from '../utils/scanCrypto';
 import {buildGaritaRows, type GaritaPassengerRow} from './garitaRows';
 
 export {buildGaritaRows, type GaritaPassengerRow};
@@ -1091,7 +1092,7 @@ export async function exportHistoryToExcel(
   scopeLabel: string,
   fromDate: string,
   toDate: string,
-  options?: {returnBlob?: boolean}
+  options?: {returnBlob?: boolean; auditEvents?: ScanAuditEvent[]}
 ): Promise<Blob | void> {
   const ExcelJS = await loadExcelJs();
   const wb = new ExcelJS.Workbook();
@@ -1131,9 +1132,12 @@ export async function exportHistoryToExcel(
     {width: 22},
     {width: 26},
     {width: 15},
+    {width: 18},
+    {width: 26},
+    {width: 13},
   ];
 
-  const colCount = 13;
+  const colCount = 16;
 
   // Banda 1: Encabezado Corporativo
   ws.mergeCells(1, 1, 1, colCount);
@@ -1148,7 +1152,7 @@ export async function exportHistoryToExcel(
   ws.mergeCells(2, 1, 2, colCount);
   ws.getCell(2, 1).value = `Ámbito: ${scopeLabel}   |   Período: ${fromDate} al ${toDate}   |   Registros: ${
     records.length
-  }   |   Generado: ${formatLocalDateTime(new Date().toISOString())}`;
+  }   |   Ley N° 29733 (SHA-256)   |   Generado: ${formatLocalDateTime(new Date().toISOString())}`;
   ws.getRow(2).height = 20;
   styleRange(ws, 2, 1, 2, colCount, (cell) => {
     cell.font = {name: 'Calibri', size: 9.5, color: {argb: 'FFE2E8F0'}};
@@ -1175,6 +1179,9 @@ export async function exportHistoryToExcel(
     'Conductor',
     'Observación',
     'Sincronización',
+    'Origen Escaneo',
+    'Huella SHA-256',
+    'Correcciones',
   ];
 
   const headerRowIdx = 4;
@@ -1184,9 +1191,9 @@ export async function exportHistoryToExcel(
     cell.font = {name: 'Calibri', size: 10, bold: true, color: {argb: 'FFFFFFFF'}};
     cell.fill = {type: 'pattern', pattern: 'solid', fgColor: {argb: 'FF1E293B'}};
     cell.alignment = {
-      horizontal: idx <= 3 || idx === 5 || idx === 7 || idx === 12 ? 'center' : 'left',
+      horizontal: idx <= 3 || idx === 5 || idx === 7 || idx === 12 || idx === 15 ? 'center' : 'left',
       vertical: 'middle',
-      indent: idx <= 3 || idx === 5 || idx === 7 || idx === 12 ? 0 : 1,
+      indent: idx <= 3 || idx === 5 || idx === 7 || idx === 12 || idx === 15 ? 0 : 1,
     };
   });
   ws.getRow(headerRowIdx).height = 24;
@@ -1203,6 +1210,7 @@ export async function exportHistoryToExcel(
       const statusTxt = rec.workerStatus === 'LABORANDO' ? 'TRABAJANDO' : rec.workerStatus;
       const tripTxt = `Viaje ${rec.tripNumber ?? 1}${rec.tripLabel ? ` (${rec.tripLabel})` : ''}`;
       const syncTxt = rec.syncedToCloud ? 'SINCRONIZADO' : 'LOCAL';
+      const corrCount = rec.correctionCount ?? 0;
 
       const vals = [
         rec.date,
@@ -1218,6 +1226,9 @@ export async function exportHistoryToExcel(
         rec.driverName,
         rec.supervisorNote || '',
         syncTxt,
+        scanSourceLabel(rec.scanSource),
+        rec.payloadHash || '—',
+        corrCount,
       ];
 
       vals.forEach((v, colIdx) => {
@@ -1225,26 +1236,37 @@ export async function exportHistoryToExcel(
         cell.value = v;
         cell.fill = {type: 'pattern', pattern: 'solid', fgColor: {argb: bg}};
         cell.font = {
-          name: 'Calibri',
-          size: 9.5,
-          bold: colIdx === 3 || colIdx === 7,
-          color: {argb: 'FF0F172A'},
+          name: colIdx === 14 ? 'Consolas' : 'Calibri',
+          size: colIdx === 14 ? 8 : 9.5,
+          bold: colIdx === 3 || colIdx === 7 || (colIdx === 15 && corrCount > 0),
+          color: {argb: colIdx === 15 && corrCount > 0 ? 'FFB45309' : 'FF0F172A'},
         };
         cell.alignment = {
           horizontal:
-            colIdx === 0 || colIdx === 1 || colIdx === 3 || colIdx === 5 || colIdx === 7 || colIdx === 12
+            colIdx === 0 ||
+            colIdx === 1 ||
+            colIdx === 3 ||
+            colIdx === 5 ||
+            colIdx === 7 ||
+            colIdx === 12 ||
+            colIdx === 15
               ? 'center'
               : 'left',
           vertical: 'middle',
-          wrapText: colIdx === 4 || colIdx === 11,
+          wrapText: colIdx === 4 || colIdx === 11 || colIdx === 14,
           indent:
-            colIdx === 0 || colIdx === 1 || colIdx === 3 || colIdx === 5 || colIdx === 7 || colIdx === 12
+            colIdx === 0 ||
+            colIdx === 1 ||
+            colIdx === 3 ||
+            colIdx === 5 ||
+            colIdx === 7 ||
+            colIdx === 12 ||
+            colIdx === 15
               ? 0
               : 1,
         };
       });
 
-      // Resaltado semántico formal en Estado Personal y Sincronización
       const statusCell = ws.getCell(r, 6);
       if (statusTxt === 'TRABAJANDO') {
         statusCell.fill = {type: 'pattern', pattern: 'solid', fgColor: {argb: 'FFDCFCE7'}};
@@ -1265,7 +1287,7 @@ export async function exportHistoryToExcel(
         color: {argb: rec.syncedToCloud ? 'FF065F46' : 'FFB45309'},
       };
 
-      ws.getRow(r).height = 20;
+      ws.getRow(r).height = 22;
     });
   } else {
     r += 1;
@@ -1278,7 +1300,6 @@ export async function exportHistoryToExcel(
     });
   }
 
-  // Fila de Resumen Final
   r += 1;
   ws.mergeCells(r, 1, r, colCount - 2);
   ws.mergeCells(r, colCount - 1, r, colCount);
@@ -1297,6 +1318,163 @@ export async function exportHistoryToExcel(
   });
 
   applyBoxBorders(ws, headerRowIdx, 1, r, colCount, 'FFCBD5E1', 'FF0F172A', 'thin');
+
+  // Hoja 2: Auditoria_Escaneos (inmutable, Ley 29733 sin payload bruto)
+  const auditEvents = [...(options?.auditEvents || [])].sort(
+    (a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0)
+  );
+  const wsAudit = wb.addWorksheet('Auditoria_Escaneos', {
+    views: [{state: 'frozen', ySplit: 4, showGridLines: true}],
+    pageSetup: {
+      paperSize: 9,
+      orientation: 'landscape',
+      fitToPage: true,
+      fitToWidth: 1,
+      fitToHeight: 0,
+    },
+  });
+
+  wsAudit.columns = [
+    {width: 19},
+    {width: 17},
+    {width: 12},
+    {width: 12},
+    {width: 12},
+    {width: 18},
+    {width: 26},
+    {width: 26},
+    {width: 22},
+    {width: 24},
+    {width: 24},
+    {width: 26},
+  ];
+
+  const auditCols = 12;
+  wsAudit.mergeCells(1, 1, 1, auditCols);
+  wsAudit.getCell(1, 1).value =
+    'KRONOS — AUDITORÍA INMUTABLE DE ESCANEOS Y CORRECCIONES (LEY N° 29733 · SIN TEXTO BRUTO)';
+  wsAudit.getRow(1).height = 28;
+  styleRange(wsAudit, 1, 1, 1, auditCols, (cell) => {
+    cell.font = {name: 'Calibri', size: 12, bold: true, color: {argb: 'FFFFFFFF'}};
+    cell.fill = {type: 'pattern', pattern: 'solid', fgColor: {argb: 'FF0F172A'}};
+    cell.alignment = {horizontal: 'left', vertical: 'middle', indent: 1};
+  });
+
+  wsAudit.mergeCells(2, 1, 2, auditCols);
+  wsAudit.getCell(2, 1).value = `Ámbito: ${scopeLabel}   |   Período: ${fromDate} al ${toDate}   |   Eventos auditados: ${auditEvents.length}`;
+  wsAudit.getRow(2).height = 20;
+  styleRange(wsAudit, 2, 1, 2, auditCols, (cell) => {
+    cell.font = {name: 'Calibri', size: 9.5, color: {argb: 'FFE2E8F0'}};
+    cell.fill = {type: 'pattern', pattern: 'solid', fgColor: {argb: 'FF1E293B'}};
+    cell.alignment = {horizontal: 'left', vertical: 'middle', indent: 1};
+  });
+  wsAudit.getRow(3).height = 8;
+
+  const auditHeaders = [
+    'Fecha / Hora Evento',
+    'Acción',
+    'DNI',
+    'Fecha Viaje',
+    'Placa',
+    'Origen Escaneo',
+    'Huella SHA-256',
+    'Usuario / Rol',
+    'Estado (Antes → Después)',
+    'Nombre (Antes → Después)',
+    'ID Registro',
+    'Motivo / Nota',
+  ];
+  auditHeaders.forEach((lbl, idx) => {
+    const cell = wsAudit.getCell(4, idx + 1);
+    cell.value = lbl;
+    cell.font = {name: 'Calibri', size: 10, bold: true, color: {argb: 'FFFFFFFF'}};
+    cell.fill = {type: 'pattern', pattern: 'solid', fgColor: {argb: 'FF1E293B'}};
+    cell.alignment = {
+      horizontal: idx <= 4 ? 'center' : 'left',
+      vertical: 'middle',
+      indent: idx <= 4 ? 0 : 1,
+    };
+  });
+  wsAudit.getRow(4).height = 24;
+  wsAudit.autoFilter = {
+    from: {row: 4, column: 1},
+    to: {row: 4, column: auditCols},
+  };
+
+  const actionEs = (a: ScanAuditEvent['action']) =>
+    a === 'CREATED'
+      ? 'CREADO'
+      : a === 'STATUS_CHANGED'
+      ? 'ESTADO CAMBIADO'
+      : a === 'EDITED'
+      ? 'EDITADO'
+      : 'ELIMINADO';
+
+  let ar = 4;
+  if (auditEvents.length > 0) {
+    auditEvents.forEach((ev, idx) => {
+      ar += 1;
+      const bg = idx % 2 === 0 ? 'FFFFFFFF' : 'FFF8FAFC';
+      const eventIso = ev.createdAtMs ? new Date(ev.createdAtMs).toISOString() : '';
+      const statusTransition = ev.previousStatus
+        ? `${ev.previousStatus} → ${ev.nextStatus || '—'}`
+        : ev.nextStatus || '—';
+      const nameTransition =
+        ev.previousName && ev.nextName && ev.previousName !== ev.nextName
+          ? `${ev.previousName} → ${ev.nextName}`
+          : ev.nextName || ev.previousName || '—';
+      const rowVals = [
+        eventIso ? formatLocalDateTime(eventIso) : ev.date,
+        actionEs(ev.action),
+        ev.dni,
+        ev.date,
+        ev.plate,
+        scanSourceLabel(ev.scanSource),
+        ev.payloadHash || '—',
+        `${ev.actorEmail || 'local'} (${ev.actorRole || 'usuario'})`,
+        statusTransition,
+        nameTransition,
+        ev.recordId,
+        ev.reason || '—',
+      ];
+      rowVals.forEach((v, cIdx) => {
+        const cell = wsAudit.getCell(ar, cIdx + 1);
+        cell.value = v;
+        cell.fill = {type: 'pattern', pattern: 'solid', fgColor: {argb: bg}};
+        cell.font = {
+          name: cIdx === 6 || cIdx === 10 ? 'Consolas' : 'Calibri',
+          size: cIdx === 6 || cIdx === 10 ? 8 : 9.5,
+          bold: cIdx === 1,
+          color: {
+            argb:
+              cIdx === 1 && ev.action === 'DELETED'
+                ? 'FF991B1B'
+                : cIdx === 1 && (ev.action === 'EDITED' || ev.action === 'STATUS_CHANGED')
+                ? 'FFB45309'
+                : 'FF0F172A',
+          },
+        };
+        cell.alignment = {
+          horizontal: cIdx <= 4 ? 'center' : 'left',
+          vertical: 'middle',
+          wrapText: cIdx >= 6,
+          indent: cIdx <= 4 ? 0 : 1,
+        };
+      });
+      wsAudit.getRow(ar).height = 22;
+    });
+  } else {
+    ar += 1;
+    wsAudit.mergeCells(ar, 1, ar, auditCols);
+    wsAudit.getCell(ar, 1).value =
+      'Sin eventos de auditoría locales o en la nube registrados para este rango.';
+    wsAudit.getRow(ar).height = 24;
+    styleRange(wsAudit, ar, 1, ar, auditCols, (cell) => {
+      cell.font = {name: 'Calibri', size: 10, italic: true, color: {argb: 'FF64748B'}};
+      cell.alignment = {horizontal: 'center', vertical: 'middle'};
+    });
+  }
+  applyBoxBorders(wsAudit, 4, 1, ar, auditCols, 'FFCBD5E1', 'FF0F172A', 'thin');
 
   return triggerExcelJsDownload(
     wb,

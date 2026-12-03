@@ -318,6 +318,43 @@ export interface RosterMember {
   notes?: string;
 }
 
+export type ScanSource =
+  | 'camera_pdf417'
+  | 'bluetooth_hid'
+  | 'manual_dni'
+  | 'voice_dni'
+  | 'manual_control';
+
+export type ScanAuditAction = 'CREATED' | 'STATUS_CHANGED' | 'EDITED' | 'DELETED';
+
+export interface ScanAuditEvent {
+  id: string;
+  recordId: string;
+  dni: string;
+  busId: string;
+  plate: string;
+  date: string;
+  action: ScanAuditAction;
+  actorUid?: string;
+  actorEmail?: string;
+  actorRole: string;
+  deviceId?: string;
+  scanSource?: ScanSource;
+  payloadHash?: string;
+  previousStatus?: string;
+  nextStatus?: string;
+  previousName?: string;
+  nextName?: string;
+  previousMode?: ScanMode;
+  nextMode?: ScanMode;
+  reason?: string;
+  companyId?: string;
+  companyOwnerEmail?: string;
+  allowedEmails?: string[];
+  createdAtMs: number;
+  syncedToCloud?: boolean;
+}
+
 export interface DailyRecord {
   id: string;
   companyId?: string;
@@ -342,6 +379,11 @@ export interface DailyRecord {
   tokenSpent: boolean;
   pendingLookup?: boolean;
   deviceId?: string;
+  scanSource?: ScanSource;
+  payloadHash?: string;
+  correctionCount?: number;
+  lastCorrectedAtMs?: number;
+  lastCorrectedByEmail?: string;
   updatedAtMs?: number;
 }
 

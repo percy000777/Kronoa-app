@@ -13,6 +13,7 @@
 7. Creator-issued `/activation_invites/{inviteCode}` documents cannot be listed by non-creators, contain no phone PII, and can only transition once from `PENDING` to `CLAIMED` atomically with confirming the matching `/companies/{companyId}` record for the authenticated email.
 8. Owner-issued `/driver_invites/{inviteCode}` documents scope a driver to strictly one bus (`allowedBusIds: [busId]`, `role: 'chofer'`, zero WhatsApp/Roster/ManageBuses permissions), and drivers only have read access to their assigned bus info (`buses`) and existing records (`daily_records`)—they can create new boarding scans but cannot edit bus details, edit records, or see other buses or companies.
 9. Verified users may create and update only their own `PENDING` `/access_requests/{uid}` doc (`displayName`, `companyName`, `phone`, `notes`), and can never self-approve (`status: 'APPROVED'`) or grant themselves days—only a verified Super Admin (`isCreatorSuperAdmin()`) may approve, reject, or delete access requests.
+10. Every `/daily_records/{recordId}/audit_events/{eventId}` document is strictly append-only (`allow update, delete: if false`), rejects plaintext barcode fields via strict `hasOnly`, validates optional `payloadHash` as 64-char lowercase hex SHA-256 (`^[a-f0-9]{64}$`), verifies caller identity (`actorUid == request.auth.uid`, `createdAt == request.time`), and enforces batch atomicity with `/daily_records/{recordId}` (`existsAfter` for `CREATED`/`EDITED`/`STATUS_CHANGED`, and `exists && !existsAfter` for `DELETED`).
 
 ## 2. Dirty Dozen Adversarial Payloads (Must Return PERMISSION_DENIED)
 1. **Unauthenticated read on `/companies` or `/daily_records`**: `request.auth == null` attempts `getDoc` or `getDocs`.
@@ -30,6 +31,7 @@
 13. **Oversized resource / array DoW**: Payload pushes 51 emails into `allowedEmails` or `memberEmails`, or injects >250 char strings into bounded fields.
 14. **Activation / Driver invite enumeration or hijacking**: Non-creator attempts `list` on `/activation_invites`, non-owner attempts to list `/driver_invites` of another company, or a third party attempts to claim an invite with a mismatched `expectedEmail` or escalate bus access.
 15. **Self-approval or reading other users' `/access_requests`**: User creates or updates `/access_requests/{uid}` with `status: 'APPROVED'` or lists/reads another user's request.
+16. **Mutating/deleting scan audit history or injecting raw barcode payload**: Caller attempts `update`/`delete` on `/daily_records/{recordId}/audit_events/{eventId}`, writes `rawPayload` field, supplies invalid non-64-hex `payloadHash`, or writes a `DELETED` event without atomically deleting the parent document.
 
 ## 3. Cómo probar `firestore.rules` con Firebase Emulator
 1. **Validación estática de reglas (ESLint)**:

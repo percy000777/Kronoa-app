@@ -93,6 +93,12 @@ export const BluetoothHidCapture: React.FC<BluetoothHidCaptureProps> = ({
     [clearBuffer]
   );
 
+  useEffect(() => {
+    if (!lastTriggerAt) return;
+    const timer = window.setTimeout(() => setLastTriggerAt(0), 2500);
+    return () => window.clearTimeout(timer);
+  }, [lastTriggerAt]);
+
   const focusHiddenInputSafely = useCallback(() => {
     if (!isActive || !hiddenInputRef.current) return;
     const active = document.activeElement;
@@ -136,20 +142,20 @@ export const BluetoothHidCapture: React.FC<BluetoothHidCaptureProps> = ({
         const candidate =
           bufferRef.current.trim() ||
           (isHiddenTarget ? hiddenInputRef.current?.value.trim() || '' : '');
-        if (candidate.length >= 6 && (isHiddenTarget || gapMs < 120)) {
+        if (candidate.length >= 6 && (isHiddenTarget || gapMs < 160)) {
           e.preventDefault();
           e.stopPropagation();
           submitScannedValue(candidate);
-        } else if (gapMs > 180) {
+        } else if (gapMs > 240) {
           clearBuffer();
         }
         return;
       }
 
       if (e.key.length === 1) {
-        // Ráfaga rápida HID (< 50 ms entre pulsaciones) o dentro del input oculto con inputMode="none"
-        if (isHiddenTarget || gapMs < 50 || bufferRef.current.length === 0) {
-          if (!isHiddenTarget && gapMs > 180) {
+        // Ráfaga rápida HID (< 85 ms entre pulsaciones en Android/BLE) o dentro del input oculto con inputMode="none"
+        if (isHiddenTarget || gapMs < 85 || bufferRef.current.length === 0) {
+          if (!isHiddenTarget && gapMs > 240) {
             bufferRef.current = '';
           }
           bufferRef.current += e.key;
@@ -159,7 +165,7 @@ export const BluetoothHidCapture: React.FC<BluetoothHidCaptureProps> = ({
           idleTimerRef.current = window.setTimeout(() => {
             bufferRef.current = '';
             if (hiddenInputRef.current) hiddenInputRef.current.value = '';
-          }, 180);
+          }, 240);
         }
       }
     };
@@ -226,10 +232,10 @@ export const BluetoothHidCapture: React.FC<BluetoothHidCaptureProps> = ({
             }
           }}
           className={`inline-flex items-center gap-1.5 rounded-xl border font-bold transition-colors whitespace-nowrap ${
-            compact ? 'min-h-[34px] px-2.5 py-1 text-[11px]' : 'min-h-[38px] px-3 py-1.5 text-xs'
+            compact ? 'min-h-[40px] px-3 py-1.5 text-xs' : 'min-h-[44px] px-3.5 py-2 text-sm'
           } ${
             mode === 'camera'
-              ? 'border-slate-300 bg-slate-100 text-slate-600'
+              ? 'border-slate-300 bg-slate-100 text-slate-700'
               : recentlyScanned
               ? 'border-emerald-600 bg-emerald-600 text-white'
               : isActive
@@ -243,7 +249,7 @@ export const BluetoothHidCapture: React.FC<BluetoothHidCaptureProps> = ({
           }
         >
           <span
-            className={`h-2 w-2 rounded-full shrink-0 ${
+            className={`h-2.5 w-2.5 rounded-full shrink-0 ${
               mode === 'camera'
                 ? 'bg-slate-400'
                 : isActive
@@ -251,10 +257,12 @@ export const BluetoothHidCapture: React.FC<BluetoothHidCaptureProps> = ({
                 : 'bg-amber-500'
             }`}
           />
-          <Bluetooth className="h-3.5 w-3.5 shrink-0" />
+          <Bluetooth className="h-4 w-4 shrink-0" />
           <span>
             {mode === 'camera'
               ? 'Bluetooth: Pausado'
+              : recentlyScanned
+              ? 'DNI capturado'
               : isActive
               ? label
               : 'Escáner en pausa'}
@@ -264,36 +272,36 @@ export const BluetoothHidCapture: React.FC<BluetoothHidCaptureProps> = ({
         <button
           type="button"
           onClick={() => setShowGuide((v) => !v)}
-          className="inline-flex min-h-[34px] min-w-[34px] items-center justify-center rounded-xl border border-slate-200 bg-white px-2 text-slate-600 hover:bg-slate-50 hover:text-slate-900"
+          className="inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-xl border border-slate-300 bg-white px-2 text-slate-700 hover:bg-slate-50 hover:text-slate-950"
           title="Guía de escáner Bluetooth 2D"
           aria-label="Guía de escáner Bluetooth 2D"
         >
-          <HelpCircle className="h-3.5 w-3.5" />
+          <HelpCircle className="h-4 w-4" />
         </button>
       </div>
 
       {showGuide && (
-        <div className="z-30 mt-1 w-72 sm:w-80 rounded-2xl border border-slate-200 bg-white p-3.5 text-[11px] text-slate-700 shadow-lg space-y-2">
-          <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-1.5">
-            <span className="font-extrabold text-slate-900">
-              Guía Escáner Bluetooth 2D (HID)
+        <div className="z-30 mt-1 w-72 sm:w-80 rounded-2xl border border-slate-200 bg-white p-4 text-sm text-slate-800 shadow-lg space-y-2.5">
+          <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-2">
+            <span className="font-extrabold text-slate-950">
+              Guía Escáner Bluetooth 2D
             </span>
             <button
               type="button"
               onClick={() => setShowGuide(false)}
-              className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-800"
+              className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-900"
               aria-label="Cerrar guía"
             >
-              <X className="h-3.5 w-3.5" />
+              <X className="h-4 w-4" />
             </button>
           </div>
-          <ol className="list-decimal pl-4 space-y-1 text-slate-600">
-            <li>Empareja tu pistola 2D por Bluetooth en modo teclado (HID).</li>
-            <li>Asegura que el lector envíe sufijo <strong>Enter / CR</strong> tras cada lectura.</li>
-            <li>Apunta al PDF417/QR del DNI: KRONOS captura el DNI sin abrir teclado táctil.</li>
+          <ol className="list-decimal pl-5 space-y-1.5 text-slate-700 leading-snug">
+            <li>Conecta tu pistola 2D por Bluetooth en modo teclado (HID).</li>
+            <li>Activa el salto automático <strong>Enter / CR</strong> en el lector.</li>
+            <li>Apunta al código de barras del DNI: el pasajero entra al instante sin abrir teclado.</li>
           </ol>
-          <p className="text-[10px] text-slate-500">
-            Puedes elegir Automático, Solo Cámara o Escáner Bluetooth para este dispositivo en Ajustes.
+          <p className="text-xs text-slate-600 leading-snug">
+            Puedes elegir Automático, Solo Cámara o Escáner Bluetooth para este celular en Ajustes.
           </p>
         </div>
       )}

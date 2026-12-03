@@ -1,26 +1,43 @@
-import React, {useEffect, useId, useRef, useState} from 'react';
+import React, {useCallback, useEffect, useId, useRef, useState} from 'react';
 import {Html5Qrcode, Html5QrcodeSupportedFormats} from 'html5-qrcode';
 import {Camera, CameraOff, Flashlight, FlashlightOff, RefreshCw} from 'lucide-react';
-import {extractDniFromRawScan} from '../services/dniResolver';
+import {extractDniWithConfidence} from '../services/dniResolver';
 import {unlockAudioContext} from '../services/sound';
+import {CameraPermissionGuide} from './CameraPermissionGuide';
 
 interface BarcodeScannerProps {
   onDniDetected: (dni: string, rawText: string) => void;
+  onOpenOtherModes?: () => void;
   disabled?: boolean;
 }
 
 type TorchTrackCapabilities = MediaTrackCapabilities & {torch?: boolean};
+type PermissionViewState = 'ready' | 'pre_prompt' | 'denied' | 'unavailable';
 
-export const BarcodeScanner: React.FC<BarcodeScannerProps> = ({onDniDetected, disabled}) => {
+const CAMERA_CONSENT_KEY = 'kronos_camera_consented_v1';
+
+export const BarcodeScanner: React.FC<BarcodeScannerProps> = ({
+  onDniDetected,
+  onOpenOtherModes,
+  disabled,
+}) => {
   const scannerId = useId().replace(/:/g, '_');
   const containerId = `kronos_scanner_${scannerId}`;
   const scannerRef = useRef<Html5Qrcode | null>(null);
   const lastScanRef = useRef<{dni: string; time: number}>({dni: '', time: 0});
+  const confirmBufferRef = useRef<{dni: string; time: number; count: number}>({
+    dni: '',
+    time: 0,
+    count: 0,
+  });
   const onDetectedRef = useRef(onDniDetected);
   onDetectedRef.current = onDniDetected;
+  const startingRef = useRef(false);
+  const autoStartAttemptedRef = useRef(false);
 
   const [isActive, setIsActive] = useState(false);
   const [starting, setStarting] = useState(false);
+  const [permissionView, setPermissionView] = useState<PermissionViewState>('pre_prompt');
   const [torchSupported, setTorchSupported] = useState(false);
   const [torchOn, setTorchOn] = useState(false);
   const [togglingTorch, setTogglingTorch] = useState(false);
@@ -30,15 +47,15 @@ export const BarcodeScanner: React.FC<BarcodeScannerProps> = ({onDniDetected, di
     label: string;
   } | null>(null);
 
-  const getActiveVideoTrack = (): MediaStreamTrack | null => {
+  const getActiveVideoTrack = useCallback((): MediaStreamTrack | null => {
     const container = document.getElementById(containerId);
     const video = container?.querySelector('video') as HTMLVideoElement | null;
     const stream = video?.srcObject as MediaStream | null;
     const tracks = stream?.getVideoTracks() || [];
     return tracks[0] || null;
-  };
+  }, [containerId]);
 
-  const detectTorchSupport = (): boolean => {
+  const detectTorchSupport = useCallback((): boolean => {
     const instance = scannerRef.current;
     try {
       if (instance && instance.isScanning) {
@@ -61,37 +78,40 @@ export const BarcodeScanner: React.FC<BarcodeScannerProps> = ({onDniDetected, di
       // ignore
     }
     return false;
-  };
+  }, [getActiveVideoTrack]);
 
-  const applyTorchState = async (nextState: boolean): Promise<boolean> => {
-    const instance = scannerRef.current;
-    try {
-      if (instance && instance.isScanning) {
-        const torchFeature = instance.getRunningTrackCameraCapabilities()?.torchFeature?.();
-        if (torchFeature?.isSupported()) {
-          await torchFeature.apply(nextState);
+  const applyTorchState = useCallback(
+    async (nextState: boolean): Promise<boolean> => {
+      const instance = scannerRef.current;
+      try {
+        if (instance && instance.isScanning) {
+          const torchFeature = instance.getRunningTrackCameraCapabilities()?.torchFeature?.();
+          if (torchFeature?.isSupported()) {
+            await torchFeature.apply(nextState);
+            setTorchOn(nextState);
+            return true;
+          }
+        }
+      } catch {
+        // try direct MediaStreamTrack fallback below
+      }
+
+      try {
+        const track = getActiveVideoTrack();
+        if (track) {
+          await track.applyConstraints({
+            advanced: [{torch: nextState} as MediaTrackConstraintSet],
+          });
           setTorchOn(nextState);
           return true;
         }
+      } catch {
+        // hardware does not expose torch
       }
-    } catch {
-      // try direct MediaStreamTrack fallback below
-    }
-
-    try {
-      const track = getActiveVideoTrack();
-      if (track) {
-        await track.applyConstraints({
-          advanced: [{torch: nextState} as MediaTrackConstraintSet],
-        });
-        setTorchOn(nextState);
-        return true;
-      }
-    } catch {
-      // hardware does not expose torch
-    }
-    return false;
-  };
+      return false;
+    },
+    [getActiveVideoTrack]
+  );
 
   const handleToggleTorch = async () => {
     if (!isActive || togglingTorch) return;
@@ -104,7 +124,7 @@ export const BarcodeScanner: React.FC<BarcodeScannerProps> = ({onDniDetected, di
       if (!ok) {
         setTorchSupported(false);
         setErrorMsg(
-          'Esta cámara o navegador no permite controlar la linterna. En Android usa Google Chrome para habilitar el flash.'
+          'Este celular no permite encender la linterna desde el navegador. Usa Google Chrome en Android.'
         );
       } else {
         setTorchSupported(true);
@@ -114,7 +134,7 @@ export const BarcodeScanner: React.FC<BarcodeScannerProps> = ({onDniDetected, di
     }
   };
 
-  const stopScanner = async () => {
+  const stopScanner = useCallback(async () => {
     if (torchOn) {
       await applyTorchState(false).catch(() => {});
     }
@@ -134,11 +154,12 @@ export const BarcodeScanner: React.FC<BarcodeScannerProps> = ({onDniDetected, di
     setTorchSupported(false);
     setIsActive(false);
     setLastScanDisplay(null);
-  };
+  }, [torchOn, applyTorchState]);
 
-  const startScanner = async () => {
-    if (starting || disabled) return;
+  const startScanner = useCallback(async () => {
+    if (startingRef.current || disabled) return;
     unlockAudioContext();
+    startingRef.current = true;
     setErrorMsg(null);
     setLastScanDisplay(null);
     setStarting(true);
@@ -147,11 +168,14 @@ export const BarcodeScanner: React.FC<BarcodeScannerProps> = ({onDniDetected, di
       await stopScanner();
       const instance = new Html5Qrcode(containerId, {
         verbose: false,
+        experimentalFeatures: {
+          useBarCodeDetectorIfSupported: true,
+        },
         formatsToSupport: [
-          Html5QrcodeSupportedFormats.CODE_128,
-          Html5QrcodeSupportedFormats.CODE_39,
           Html5QrcodeSupportedFormats.PDF_417,
           Html5QrcodeSupportedFormats.QR_CODE,
+          Html5QrcodeSupportedFormats.CODE_128,
+          Html5QrcodeSupportedFormats.CODE_39,
           Html5QrcodeSupportedFormats.EAN_13,
           Html5QrcodeSupportedFormats.ITF,
         ],
@@ -161,22 +185,43 @@ export const BarcodeScanner: React.FC<BarcodeScannerProps> = ({onDniDetected, di
       await instance.start(
         {facingMode: 'environment'},
         {
-          fps: 12,
-          qrbox: {width: 260, height: 150},
+          fps: 15,
+          qrbox: (viewfinderWidth, viewfinderHeight) => ({
+            width: Math.max(200, Math.min(Math.round(viewfinderWidth * 0.88), 340)),
+            height: Math.max(110, Math.min(Math.round(viewfinderHeight * 0.56), 175)),
+          }),
           aspectRatio: 1.5,
         },
         (decodedText) => {
-          const dni = extractDniFromRawScan(decodedText);
+          const {dni, highConfidence} = extractDniWithConfidence(decodedText);
           if (!dni) {
             setLastScanDisplay({recognized: false, label: 'Código no reconocido'});
             return;
           }
-          setLastScanDisplay({recognized: true, label: `DNI ${dni}`});
+
           const now = Date.now();
           if (lastScanRef.current.dni === dni && now - lastScanRef.current.time < 2600) {
             return;
           }
+
+          // Doble confirmación en lecturas heurísticas de baja confianza para evitar errores por reflejo
+          if (!highConfidence) {
+            const prev = confirmBufferRef.current;
+            if (prev.dni === dni && now - prev.time < 1200) {
+              confirmBufferRef.current = {dni, time: now, count: prev.count + 1};
+            } else {
+              confirmBufferRef.current = {dni, time: now, count: 1};
+              setLastScanDisplay({recognized: true, label: 'Confirmando lectura...'});
+              return;
+            }
+            if (confirmBufferRef.current.count < 2) {
+              return;
+            }
+          }
+
+          confirmBufferRef.current = {dni: '', time: 0, count: 0};
           lastScanRef.current = {dni, time: now};
+          setLastScanDisplay({recognized: true, label: `DNI ${dni}`});
           onDetectedRef.current(dni, decodedText);
         },
         () => {
@@ -184,6 +229,12 @@ export const BarcodeScanner: React.FC<BarcodeScannerProps> = ({onDniDetected, di
         }
       );
 
+      try {
+        window.localStorage.setItem(CAMERA_CONSENT_KEY, '1');
+      } catch {
+        // ignore storage errors
+      }
+      setPermissionView('ready');
       setIsActive(true);
       setTorchOn(false);
       setTorchSupported(detectTorchSupport());
@@ -193,21 +244,71 @@ export const BarcodeScanner: React.FC<BarcodeScannerProps> = ({onDniDetected, di
         }
       }, 350);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'No se pudo iniciar la cámara.';
+      const msg = err instanceof Error ? err.message : '';
+      const isPermissionDenied =
+        msg.includes('NotAllowedError') ||
+        msg.includes('Permission') ||
+        msg.toLowerCase().includes('denied');
+
+      setPermissionView(isPermissionDenied ? 'denied' : 'unavailable');
       setErrorMsg(
-        msg.includes('NotAllowedError') || msg.includes('Permission')
-          ? 'Permiso de cámara denegado. Actívalo en tu navegador o usa el ingreso manual / lector USB abajo.'
-          : 'Cámara no disponible en este dispositivo. Puedes usar el teclado numérico o lector USB.'
+        isPermissionDenied
+          ? 'Permiso de cámara bloqueado. Sigue los pasos de la guía o digita el DNI.'
+          : 'No pudimos abrir la cámara. Puedes digitar el DNI o usar lector Bluetooth.'
       );
       setIsActive(false);
     } finally {
+      startingRef.current = false;
       setStarting(false);
     }
-  };
+  }, [containerId, detectTorchSupport, disabled, stopScanner]);
 
   useEffect(() => {
+    if (disabled || autoStartAttemptedRef.current) return;
+    autoStartAttemptedRef.current = true;
+
+    let cancelled = false;
+    const initCameraState = async () => {
+      let alreadyConsented = false;
+      try {
+        alreadyConsented = window.localStorage.getItem(CAMERA_CONSENT_KEY) === '1';
+      } catch {
+        alreadyConsented = false;
+      }
+
+      if (typeof navigator !== 'undefined' && navigator.permissions?.query) {
+        try {
+          const perm = await navigator.permissions.query({
+            name: 'camera' as PermissionName,
+          });
+          if (cancelled) return;
+          if (perm.state === 'granted') {
+            setPermissionView('ready');
+            void startScanner();
+            return;
+          }
+          if (perm.state === 'denied') {
+            setPermissionView('denied');
+            return;
+          }
+        } catch {
+          // Safari / navegadores sin Permissions API para cámara
+        }
+      }
+
+      if (alreadyConsented) {
+        setPermissionView('ready');
+        void startScanner();
+      } else {
+        setPermissionView('pre_prompt');
+      }
+    };
+
+    void initCameraState();
+
     return () => {
-      stopScanner();
+      cancelled = true;
+      void stopScanner();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -216,9 +317,9 @@ export const BarcodeScanner: React.FC<BarcodeScannerProps> = ({onDniDetected, di
     <div className="rounded-2xl border border-zinc-300/80 bg-white/95 p-3.5 sm:p-4 shadow-xs min-w-0 overflow-hidden">
       <div className="flex flex-wrap items-center justify-between gap-2.5 mb-2.5">
         <div className="min-w-0">
-          <h3 className="text-sm font-bold text-zinc-900">Escáner DNI (Cámara)</h3>
-          <p className="text-[11px] text-zinc-500">
-            Código de barras posterior o QR del DNIe
+          <h3 className="text-base font-extrabold text-zinc-900">Escáner DNI (Cámara)</h3>
+          <p className="text-xs sm:text-sm text-zinc-600">
+            Apunta al código de barras atrás del DNI o al QR del DNIe
           </p>
         </div>
 
@@ -233,10 +334,10 @@ export const BarcodeScanner: React.FC<BarcodeScannerProps> = ({onDniDetected, di
                   ? 'Encender o apagar linterna de la cámara'
                   : 'Intentar encender linterna de la cámara'
               }
-              className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold transition-colors whitespace-nowrap shrink-0 ${
+              className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-xl px-3.5 py-2 text-sm font-bold transition-colors whitespace-nowrap shrink-0 ${
                 torchOn
                   ? 'bg-amber-400 text-zinc-950 hover:bg-amber-300 shadow-xs'
-                  : 'border border-zinc-300 bg-zinc-50 text-zinc-800 hover:bg-zinc-100'
+                  : 'border border-zinc-300 bg-zinc-50 text-zinc-900 hover:bg-zinc-100'
               }`}
             >
               {torchOn ? (
@@ -255,11 +356,11 @@ export const BarcodeScanner: React.FC<BarcodeScannerProps> = ({onDniDetected, di
 
           <button
             type="button"
-            onClick={isActive ? stopScanner : startScanner}
+            onClick={isActive ? () => void stopScanner() : () => void startScanner()}
             disabled={starting || disabled}
-            className={`inline-flex min-h-[38px] items-center gap-2 rounded-xl px-3.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+            className={`inline-flex min-h-[44px] items-center gap-2 rounded-xl px-4 py-2 text-sm font-bold transition-colors whitespace-nowrap shrink-0 ${
               isActive
-                ? 'border border-zinc-300 bg-zinc-100 text-zinc-800 hover:bg-zinc-200'
+                ? 'border border-zinc-300 bg-zinc-100 text-zinc-900 hover:bg-zinc-200'
                 : 'bg-zinc-900 text-white hover:bg-zinc-800 shadow-xs'
             }`}
           >
@@ -271,48 +372,56 @@ export const BarcodeScanner: React.FC<BarcodeScannerProps> = ({onDniDetected, di
             ) : isActive ? (
               <>
                 <CameraOff className="h-4 w-4" />
-                <span>Detener</span>
+                <span>Pausar</span>
               </>
             ) : (
               <>
                 <Camera className="h-4 w-4" />
-                <span>Activar Cámara</span>
+                <span>Abrir Cámara</span>
               </>
             )}
           </button>
         </div>
       </div>
 
-      <div className="overflow-hidden rounded-xl bg-gradient-to-b from-zinc-900 to-zinc-950 border border-zinc-800 min-h-[195px] flex items-center justify-center">
+      <div className="relative overflow-hidden rounded-xl bg-gradient-to-b from-zinc-900 to-zinc-950 border border-zinc-800 min-h-[225px] flex items-center justify-center">
         <div id={containerId} className={isActive || starting ? 'w-full' : 'hidden'} />
-        {!isActive && !starting && (
-          <div className="flex flex-col items-center justify-center p-5 text-center text-zinc-300">
-            <div className="relative flex h-14 w-24 items-center justify-center mb-2.5">
-              <span className="absolute left-0 top-0 h-3 w-3 border-l-2 border-t-2 border-zinc-500 rounded-tl-xs" />
-              <span className="absolute right-0 top-0 h-3 w-3 border-r-2 border-t-2 border-zinc-500 rounded-tr-xs" />
-              <span className="absolute left-0 bottom-0 h-3 w-3 border-l-2 border-b-2 border-zinc-500 rounded-bl-xs" />
-              <span className="absolute right-0 bottom-0 h-3 w-3 border-r-2 border-b-2 border-zinc-500 rounded-br-xs" />
-              <Camera className="h-7 w-7 text-zinc-400" />
+
+        {/* Guía visual ancha para código PDF417 del DNI peruano */}
+        {isActive && (
+          <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center p-4">
+            <div className="relative h-28 w-[86%] max-w-[330px] rounded-xl border-2 border-emerald-400/75 shadow-[0_0_0_9999px_rgba(9,9,11,0.34)]">
+              <span className="absolute -left-0.5 -top-0.5 h-5 w-5 rounded-tl-xl border-l-4 border-t-4 border-emerald-300" />
+              <span className="absolute -right-0.5 -top-0.5 h-5 w-5 rounded-tr-xl border-r-4 border-t-4 border-emerald-300" />
+              <span className="absolute -left-0.5 -bottom-0.5 h-5 w-5 rounded-bl-xl border-l-4 border-b-4 border-emerald-300" />
+              <span className="absolute -right-0.5 -bottom-0.5 h-5 w-5 rounded-br-xl border-r-4 border-b-4 border-emerald-300" />
+              <div className="absolute inset-x-3 top-1/2 h-0.5 -translate-y-1/2 bg-emerald-400/80 shadow-[0_0_8px_rgba(52,211,153,0.9)]" />
             </div>
-            <p className="text-xs font-semibold text-zinc-100">
-              Listo para escanear DNI
-            </p>
-            <p className="mt-0.5 max-w-[240px] text-[11px] text-zinc-400">
-              Usa la cámara o pasa el lector USB / teclado numérico abajo
-            </p>
+            <span className="mt-2.5 rounded-lg bg-zinc-950/85 px-3 py-1 text-xs font-bold text-white shadow">
+              Alinea el código de barras dentro del recuadro
+            </span>
           </div>
+        )}
+
+        {!isActive && !starting && (
+          <CameraPermissionGuide
+            mode={permissionView === 'ready' ? 'pre_prompt' : permissionView}
+            starting={starting}
+            onStartCamera={() => void startScanner()}
+            onUseOtherMode={onOpenOtherModes}
+          />
         )}
       </div>
 
       {errorMsg && (
-        <div className="mt-2.5 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-800">
+        <div className="mt-2.5 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-sm font-semibold text-amber-950">
           {errorMsg}
         </div>
       )}
 
       {lastScanDisplay && isActive && (
         <p
-          className={`mt-2 truncate font-mono text-xs font-semibold ${
+          className={`mt-2.5 truncate font-mono text-sm font-bold ${
             lastScanDisplay.recognized ? 'text-emerald-700' : 'text-amber-700'
           }`}
         >

@@ -12,27 +12,30 @@ import {
   Edit3,
   FileText,
   KeyRound,
-  Lock,
   LogOut,
-  Mail,
   QrCode,
   RefreshCw,
   Settings,
   ShieldCheck,
   Sparkles,
-  UserCheck,
   WifiOff,
 } from 'lucide-react';
+import {AuthGateScreen, type AuthSignupPayload} from './components/AuthGateScreen';
 import {BusModal} from './components/BusModal';
 import {ConfirmationModal} from './components/ConfirmationModal';
 import {KronosLogoMark} from './components/KronosLogoMark';
 import {LegalModal, type LegalTab} from './components/LegalModal';
+import {
+  NewAccountRoleModal,
+  type NewGoogleSetupResult,
+} from './components/NewAccountRoleModal';
 import {PWAInstallButton} from './components/PWAInstallButton';
 import {SupportBotDrawer} from './components/SupportBotDrawer';
 import {useOnlineStatus} from './hooks/useOnlineStatus';
 import {usePWAInstall} from './hooks/usePWAInstall';
 import {
   CURRENT_APP_VERSION,
+  applyPendingPwaUpdate,
   getAppUpdateState,
   resolveDirectApkUrl,
   subscribeAppUpdates,
@@ -89,6 +92,9 @@ const GaritaTab = lazyWithRetry(() =>
 const EmpresaDashboardTab = lazyWithRetry(() =>
   import('./components/EmpresaDashboardTab').then((m) => ({default: m.EmpresaDashboardTab}))
 );
+const KronosTourSimulator = lazyWithRetry(() =>
+  import('./components/KronosTourSimulator').then((m) => ({default: m.KronosTourSimulator}))
+);
 import {
   DEFAULT_PLATFORM_SETTINGS,
   DEFAULT_PRICING_PACKAGES,
@@ -100,6 +106,7 @@ import {
   computeDriverLicenseStatus,
   computePackageBillingSummary,
   computePlanQuotaStatus,
+  confirmCompanyPurchase,
   createDriverInvite,
   deleteBusFromFirestore,
   deleteDailyRecordFromFirestore,
@@ -162,10 +169,12 @@ import {
   getOrCreateDeviceIdSync,
   importOfflineSnapshot,
   logSyncConflictLocal,
+  markScanAuditSyncedForRecordLocal,
   putBusLocal,
   putDailyRecordLocal,
   putGaritaSignaturesLocal,
   putRosterMemberLocal,
+  putScanAuditEventLocal,
   setCachedPlanSnapshotLocal,
   setMeta,
 } from './services/offlineDb';
@@ -193,6 +202,8 @@ import type {
   PlanQuotaStatus,
   PricingPackage,
   RosterMember,
+  ScanAuditAction,
+  ScanAuditEvent,
   SheetConfig,
   TripConfig,
   UserRole,
@@ -288,27 +299,28 @@ export default function App() {
   const [cachedDniCount, setCachedDniCount] = useState(0);
   const [loadingLocal, setLoadingLocal] = useState(true);
 
+  const initialInviteCode = useMemo(() => {
+    if (typeof window === 'undefined') return '';
+    const params = new URLSearchParams(window.location.search);
+    const raw = params.get('invite') || params.get('codigo') || '';
+    return raw.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
+  }, []);
+
   const [user, setUser] = useState<User | null>(null);
   const [authInitialized, setAuthInitialized] = useState(false);
   const [signingInGate, setSigningInGate] = useState(false);
   const [authGateError, setAuthGateError] = useState<string | null>(null);
-  const [authEmail, setAuthEmail] = useState('');
-  const [authPassword, setAuthPassword] = useState('');
-  const [authDisplayName, setAuthDisplayName] = useState('');
-  const [authBusName, setAuthBusName] = useState('');
-  const [authBusPlate, setAuthBusPlate] = useState('');
-  const [authAccountType, setAuthAccountType] = useState<AccountType>(() => {
+  const [authAccountType] = useState<AccountType>(() => {
     if (typeof window !== 'undefined') {
       const modo = new URLSearchParams(window.location.search).get('modo');
       if (modo === 'empresa') return 'empresa';
     }
+    if (initialInviteCode.startsWith('KR')) return 'empresa';
     return 'conductor';
   });
-  const [authCompanyName, setAuthCompanyName] = useState('');
-  const [authCompanyRuc, setAuthCompanyRuc] = useState('');
-  const [authOwnerPhone, setAuthOwnerPhone] = useState('');
-  const [authDriverInviteCode, setAuthDriverInviteCode] = useState('');
-  const [isRegisterMode, setIsRegisterMode] = useState(false);
+  const [needsGoogleRoleSetup, setNeedsGoogleRoleSetup] = useState(false);
+  const [savingGoogleRoleSetup, setSavingGoogleRoleSetup] = useState(false);
+  const [showOnboardingTour, setShowOnboardingTour] = useState(false);
   const [hasAdminClaim, setHasAdminClaim] = useState(false);
   const [isDelegatedAdmin, setIsDelegatedAdmin] = useState(false);
 
@@ -1031,6 +1043,7 @@ export default function App() {
             await pushDailyRecordToFirestore(enriched, user.uid, allowedEmails, {
               createOnly: false,
             });
+            await markScanAuditSyncedForRecordLocal(rec.id).catch(() => {});
             const synced = {...enriched, syncedToCloud: true};
             workingMap.set(rec.id, synced);
             pushedBatch.push(synced);
@@ -1249,12 +1262,31 @@ export default function App() {
 
       (async () => {
         const existingLic = await refreshMyDriverLicenseFromServer(user.uid).catch(() => null);
+
+        // Si es cuenta nueva por Google sin rol/código preseleccionado y con internet,
+        // pedimos elegir en 2 tarjetas grandes (Chofer / Bus propio o Empresa).
+        if (
+          !existingLic &&
+          isOnline &&
+          !pending?.accountType &&
+          !pending?.driverInviteCode
+        ) {
+          setNeedsGoogleRoleSetup(true);
+          if (!cancelled) setDriverLicenseLoaded(true);
+          return;
+        }
+
+        const effectivePendingInvite = pending?.driverInviteCode?.trim().toUpperCase() || '';
+        const inviteIsCompany = effectivePendingInvite.startsWith('KR');
+
         let trialBlockedDuplicate = false;
         let idTokenForTrial = '';
         const trialIdentifierPayload = {
           ruc: pending?.ruc || undefined,
           phone: pending?.ownerPhone || user.phoneNumber || undefined,
-          accountType: pending?.accountType || existingLic?.accountType || 'conductor',
+          accountType:
+            pending?.accountType ||
+            (inviteIsCompany ? 'empresa' : existingLic?.accountType || 'conductor'),
         };
 
         if (
@@ -1299,15 +1331,41 @@ export default function App() {
           busName: pendingBusName,
           displayName: pending?.driverName,
           phone: pending?.ownerPhone,
-          accountType: pending?.accountType,
+          accountType: inviteIsCompany ? 'empresa' : pending?.accountType,
           companyName: pending?.companyName,
           ruc: pending?.ruc,
           trialBlockedDuplicate,
         });
         if (cancelled) return;
         trialBootstrapped = true;
-        const resolvedAccountType = pending?.accountType || lic?.accountType || 'conductor';
-        if (resolvedAccountType === 'empresa') {
+        const resolvedAccountType = inviteIsCompany
+          ? 'empresa'
+          : pending?.accountType || lic?.accountType || 'conductor';
+
+        if (effectivePendingInvite && inviteIsCompany) {
+          try {
+            const linkedCompany = await confirmCompanyPurchase({
+              user,
+              enteredEmail: emailLower,
+              activationCode: effectivePendingInvite,
+            });
+            await updateMyDriverProfile(user.uid, {
+              accountType: 'empresa',
+              companyId: linkedCompany.companyId,
+              companyName: linkedCompany.companyName,
+            }).catch(() => {});
+            if (!cancelled) {
+              showToast(`Empresa "${linkedCompany.companyName}" activada`, 'ok');
+            }
+          } catch (err) {
+            if (!cancelled) {
+              showToast(
+                err instanceof Error ? err.message : 'No se pudo activar el código de empresa.',
+                'err'
+              );
+            }
+          }
+        } else if (resolvedAccountType === 'empresa') {
           const comp = await ensureSelfCompanyForOwner(user, {
             companyName:
               pending?.companyName ||
@@ -1325,11 +1383,11 @@ export default function App() {
               prev.some((c) => c.id === comp.id) ? prev : [comp, ...prev]
             );
           }
-        } else if (pending?.driverInviteCode) {
+        } else if (effectivePendingInvite) {
           try {
             const linked = await claimDriverKey({
               user,
-              inviteCode: pending.driverInviteCode,
+              inviteCode: effectivePendingInvite,
             });
             if (!cancelled) {
               showToast(
@@ -1758,6 +1816,7 @@ export default function App() {
           await pushDailyRecordToFirestore(enriched, user.uid, allowedEmails, {
             createOnly: false,
           });
+          await markScanAuditSyncedForRecordLocal(rec.id).catch(() => {});
           pushedIds.add(rec.id);
         }
         if (pushedIds.size > 0) {
@@ -1817,19 +1876,23 @@ export default function App() {
     await setMeta('sheet_config', next);
   };
 
-  const handleGoogleSignIn = async () => {
+  const handleGoogleSignIn = async (opts?: {
+    accountType?: AccountType;
+    inviteCode?: string;
+  }) => {
     setSigningInGate(true);
     setAuthGateError(null);
-    pendingSignupBusRef.current = {
-      accountType: authAccountType,
-      companyName: authCompanyName.trim() || undefined,
-      ruc: authCompanyRuc.trim() || undefined,
-      ownerPhone: authOwnerPhone.trim() || undefined,
-      driverName: authDisplayName.trim() || undefined,
-      busName: authBusName.trim() || undefined,
-      plate: authBusPlate.trim().toUpperCase() || undefined,
-      driverInviteCode: authDriverInviteCode.trim().toUpperCase() || undefined,
-    };
+    pendingSignupBusRef.current = opts?.inviteCode
+      ? {
+          accountType: opts.inviteCode.startsWith('KR')
+            ? 'empresa'
+            : opts.accountType || 'conductor',
+          driverInviteCode: opts.inviteCode.trim().toUpperCase(),
+        }
+      : typeof window !== 'undefined' &&
+        new URLSearchParams(window.location.search).get('modo') === 'empresa'
+      ? {accountType: 'empresa'}
+      : null;
     try {
       const res = await googleSignIn();
       setUser(res.user);
@@ -1839,7 +1902,7 @@ export default function App() {
       const msg =
         err instanceof Error
           ? err.message
-          : 'No se pudo iniciar sesión con Google. Verifica ventanas emergentes o conexión.';
+          : 'No se pudo iniciar sesión con Google. Revisa ventanas emergentes o conexión.';
       setAuthGateError(msg);
       showToast(msg, 'err');
     } finally {
@@ -1847,69 +1910,98 @@ export default function App() {
     }
   };
 
-  const handleEmailAuth = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!authEmail.trim() || !authPassword.trim()) {
-      setAuthGateError('Ingresa tu correo y una contraseña (mínimo 6 caracteres).');
-      return;
-    }
-    if (isRegisterMode && authAccountType === 'empresa' && !authCompanyName.trim()) {
-      setAuthGateError('Ingresa el nombre de tu Empresa.');
-      return;
-    }
+  const handleEmailAuthSubmit = async (
+    payload: AuthSignupPayload
+  ): Promise<{code?: string} | void> => {
     setSigningInGate(true);
     setAuthGateError(null);
     try {
-      const cleanName = authDisplayName.trim();
-      const cleanBus = authBusName.trim();
-      const cleanPlate = authBusPlate.trim().toUpperCase();
-      const cleanCompany = authCompanyName.trim();
-      const cleanRuc = authCompanyRuc.replace(/\D/g, '').trim();
-      const cleanPhone = authOwnerPhone.trim();
-      const cleanInvite = authDriverInviteCode.trim().toUpperCase();
-      if (isRegisterMode || cleanInvite || authAccountType === 'empresa') {
+      const cleanName = (payload.displayName || '').trim();
+      const cleanPlate = (payload.plate || '').trim().toUpperCase();
+      const cleanCompany = (payload.companyName || '').trim();
+      const cleanInvite = (payload.inviteCode || '').trim().toUpperCase();
+      if (payload.isRegister || cleanInvite || payload.accountType === 'empresa') {
         pendingSignupBusRef.current = {
-          accountType: authAccountType,
+          accountType: cleanInvite.startsWith('KR') ? 'empresa' : payload.accountType,
           driverName: cleanName || undefined,
-          busName: cleanBus || undefined,
           plate: cleanPlate || undefined,
           companyName: cleanCompany || undefined,
-          ruc: cleanRuc || undefined,
-          ownerPhone: cleanPhone || undefined,
           driverInviteCode: cleanInvite || undefined,
         };
+      } else {
+        pendingSignupBusRef.current = null;
       }
       const res = await emailSignIn(
-        authEmail,
-        authPassword,
-        isRegisterMode,
-        isRegisterMode ? cleanName : undefined
+        payload.email,
+        payload.password,
+        payload.isRegister,
+        payload.isRegister ? cleanName : undefined
       );
       setUser(res.user);
-      setAuthPassword('');
-      setAuthDisplayName('');
-      setAuthBusName('');
-      setAuthBusPlate('');
-      setAuthCompanyName('');
-      setAuthCompanyRuc('');
-      setAuthOwnerPhone('');
-      setAuthDriverInviteCode('');
       showToast(
-        isRegisterMode
-          ? authAccountType === 'empresa'
-            ? 'Cuenta de Empresa creada con éxito (7 días gratis)'
-            : 'Cuenta de Conductor creada con éxito (7 días gratis)'
+        payload.isRegister
+          ? payload.accountType === 'empresa'
+            ? 'Cuenta de Empresa creada (7 días gratis)'
+            : 'Cuenta de Conductor creada (7 días gratis)'
           : 'Sesión iniciada correctamente',
         'ok'
       );
     } catch (err) {
       pendingSignupBusRef.current = null;
+      const code = (err as {code?: string})?.code;
       const msg =
         err instanceof Error ? err.message : 'No se pudo iniciar sesión con correo y contraseña.';
       setAuthGateError(msg);
-      showToast(msg, 'err');
+      if (code !== 'auth/email-already-in-use') {
+        showToast(msg, 'err');
+      }
+      return {code};
     } finally {
       setSigningInGate(false);
+    }
+  };
+
+  const handleCompleteNewGoogleSetup = async (result: NewGoogleSetupResult) => {
+    if (!user || !user.email) return;
+    setSavingGoogleRoleSetup(true);
+    const emailLower = user.email.trim().toLowerCase();
+    try {
+      pendingSignupBusRef.current = {
+        accountType: result.accountType,
+        driverName: result.displayName,
+        plate: result.plate,
+        companyName: result.companyName,
+      };
+      const lic = await ensureDriverTrialOnLogin(user, platformSettings.trialDays || 7, {
+        displayName: result.displayName,
+        busName: result.companyName || result.plate,
+        accountType: result.accountType,
+        companyName: result.companyName,
+      });
+      if (result.accountType === 'empresa') {
+        const comp = await ensureSelfCompanyForOwner(user, {
+          companyName:
+            result.companyName || `Flota ${result.displayName || emailLower.split('@')[0]}`,
+          ownerName: result.displayName,
+          trialDays: platformSettings.trialDays || 7,
+        });
+        if (comp) {
+          setCompanies((prev) =>
+            prev.some((c) => c.id === comp.id) ? prev : [comp, ...prev]
+          );
+        }
+      }
+      if (lic) setMyDriverLicense(lic);
+      setNeedsGoogleRoleSetup(false);
+      setDriverLicenseLoaded(true);
+      showToast('¡Cuenta lista! Tienes 7 días gratis.', 'ok');
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : 'No pudimos guardar tu configuración.',
+        'err'
+      );
+    } finally {
+      setSavingGoogleRoleSetup(false);
     }
   };
 
@@ -1918,6 +2010,8 @@ export default function App() {
     await clearSensitiveDataOnLogout().catch(() => {});
     setOfflinePlanSnapshot(null);
     setUser(null);
+    setNeedsGoogleRoleSetup(false);
+    setShowOnboardingTour(false);
     setIsDelegatedAdmin(false);
     setDriverLicenses([]);
     setMyDriverLicense(null);
@@ -1932,19 +2026,10 @@ export default function App() {
     setCachedDniCount(0);
     setBuses([createDefaultBusUnit()]);
     setActiveBusId('bus_principal');
+    setActiveTab('registro');
     setSheetConfig(DEFAULT_SHEET_CONFIG);
     setUnlockedPinLevel('none');
     setAuthGateError(null);
-    setAuthEmail('');
-    setAuthPassword('');
-    setAuthDisplayName('');
-    setAuthBusName('');
-    setAuthBusPlate('');
-    setAuthCompanyName('');
-    setAuthCompanyRuc('');
-    setAuthOwnerPhone('');
-    setAuthDriverInviteCode('');
-    setIsRegisterMode(false);
     setCloudBusesLoaded(false);
     creatorDefaultTabRef.current = false;
     empresaDefaultTabRef.current = false;
@@ -2345,6 +2430,7 @@ export default function App() {
             await pushDailyRecordToFirestore(enriched, user.uid, allowedEmails, {
               createOnly: false,
             });
+            await markScanAuditSyncedForRecordLocal(rec.id).catch(() => {});
             pushedIds.add(rec.id);
           }
           if (pushedIds.size > 0) {
@@ -2797,35 +2883,79 @@ export default function App() {
     showToast('Conexión de automatización y webhooks actualizada correctamente.', 'ok');
   };
 
+  const makeAuditEventId = (prefix: string) =>
+    `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+
+  const currentAuditRole = isCreator ? 'creador' : isEmpresaOwner ? 'empresa' : 'chofer';
+
   const handleRecordAdded = async (record: DailyRecord, newRosterMember?: RosterMember) => {
     const targetBus = resolveBusForRecord(record, buses) || activeBus;
     const actorEmail = (user?.email || '').toLowerCase();
+    const auditEventId = makeAuditEventId('aud_crt');
     let finalRecord: DailyRecord = {
       ...record,
       companyId: record.companyId || targetBus.companyId || ownedCompany?.id,
       companyOwnerEmail:
         record.companyOwnerEmail || targetBus.companyOwnerEmail || ownedCompany?.ownerEmail,
       driverEmail: record.driverEmail || targetBus.driverEmail || actorEmail || undefined,
+      correctionCount: record.correctionCount ?? 0,
     };
+
+    const allowedEmails = buildRecordAllowedEmails(
+      finalRecord,
+      targetBus,
+      accessGrants,
+      actorEmail,
+      undefined,
+      targetBus.companyOwnerEmail || ownedCompany?.ownerEmail
+    );
 
     if (user && isOnline && !isLicenseBlocked) {
       try {
-        const allowedEmails = buildRecordAllowedEmails(
-          finalRecord,
-          targetBus,
-          accessGrants,
-          actorEmail,
-          undefined,
-          targetBus.companyOwnerEmail || ownedCompany?.ownerEmail
-        );
         await pushDailyRecordToFirestore(finalRecord, user.uid, allowedEmails, {
           createOnly: false,
+          audit: {
+            eventId: auditEventId,
+            action: 'CREATED',
+            actorEmail,
+            actorRole: currentAuditRole,
+            nextStatus: finalRecord.workerStatus,
+            nextName: finalRecord.fullName,
+            nextMode: finalRecord.mode,
+            reason: finalRecord.supervisorNote || undefined,
+          },
         });
         finalRecord = {...finalRecord, syncedToCloud: true};
       } catch {
         // Queda en cola para sincronizar apenas vuelva señal
       }
     }
+
+    const localAudit: ScanAuditEvent = {
+      id: auditEventId,
+      recordId: finalRecord.id,
+      dni: finalRecord.dni,
+      busId: finalRecord.busId || targetBus.id,
+      plate: finalRecord.plate,
+      date: finalRecord.date,
+      action: 'CREATED',
+      actorUid: user?.uid,
+      actorEmail: actorEmail || 'local',
+      actorRole: currentAuditRole,
+      deviceId: finalRecord.deviceId,
+      scanSource: finalRecord.scanSource,
+      payloadHash: finalRecord.payloadHash,
+      nextStatus: finalRecord.workerStatus,
+      nextName: finalRecord.fullName,
+      nextMode: finalRecord.mode,
+      reason: finalRecord.supervisorNote || undefined,
+      companyId: finalRecord.companyId,
+      companyOwnerEmail: finalRecord.companyOwnerEmail,
+      allowedEmails,
+      createdAtMs: Date.now(),
+      syncedToCloud: Boolean(finalRecord.syncedToCloud),
+    };
+    await putScanAuditEventLocal(localAudit).catch(() => {});
 
     await putDailyRecordLocal(finalRecord);
     const nextRecords = [finalRecord, ...records];
@@ -2880,24 +3010,74 @@ export default function App() {
     }
     const targetRecord = records.find((r) => r.id === recordId);
     if (targetRecord) {
+      const actorEmail = (user?.email || '').toLowerCase();
+      const nowMs = Date.now();
+      const auditEventId = makeAuditEventId('aud_sts');
+      const nextCount = (targetRecord.correctionCount || 0) + 1;
       const updatedRecord: DailyRecord = {
         ...targetRecord,
         workerStatus: nextStatus,
-        updatedAtMs: Date.now(),
+        correctionCount: nextCount,
+        lastCorrectedAtMs: nowMs,
+        lastCorrectedByEmail: actorEmail || 'pin_admin',
+        updatedAtMs: nowMs,
         syncedToCloud: false,
       };
       await putDailyRecordLocal(updatedRecord);
       setRecords((prev) => prev.map((r) => (r.id === recordId ? updatedRecord : r)));
+
+      const localAudit: ScanAuditEvent = {
+        id: auditEventId,
+        recordId: updatedRecord.id,
+        dni: updatedRecord.dni,
+        busId: updatedRecord.busId || activeBus.id,
+        plate: updatedRecord.plate,
+        date: updatedRecord.date,
+        action: 'STATUS_CHANGED',
+        actorUid: user?.uid,
+        actorEmail: actorEmail || 'pin_admin',
+        actorRole: currentAuditRole,
+        deviceId: updatedRecord.deviceId,
+        scanSource: updatedRecord.scanSource,
+        payloadHash: updatedRecord.payloadHash,
+        previousStatus: targetRecord.workerStatus,
+        nextStatus,
+        reason: 'Cambio rápido de estado',
+        companyId: updatedRecord.companyId,
+        companyOwnerEmail: updatedRecord.companyOwnerEmail,
+        createdAtMs: nowMs,
+        syncedToCloud: false,
+      };
+      await putScanAuditEventLocal(localAudit).catch(() => {});
+
       if (user && isOnline && !isLicenseBlocked) {
         const targetBus = resolveBusForRecord(updatedRecord, buses) || activeBus;
-        const actorEmail = (user.email || '').toLowerCase();
         const allowed = buildRecordAllowedEmails(
           updatedRecord,
           targetBus,
-          [],
-          actorEmail
+          accessGrants,
+          actorEmail,
+          undefined,
+          targetBus.companyOwnerEmail || ownedCompany?.ownerEmail
         );
-        pushDailyRecordToFirestore(updatedRecord, user.uid, allowed).catch(() => {});
+        pushDailyRecordToFirestore(updatedRecord, user.uid, allowed, {
+          audit: {
+            eventId: auditEventId,
+            action: 'STATUS_CHANGED',
+            actorEmail,
+            actorRole: currentAuditRole,
+            previousStatus: targetRecord.workerStatus,
+            nextStatus,
+            reason: 'Cambio rápido de estado',
+          },
+        })
+          .then(async () => {
+            await putScanAuditEventLocal({...localAudit, syncedToCloud: true}).catch(() => {});
+            const synced = {...updatedRecord, syncedToCloud: true};
+            await putDailyRecordLocal(synced).catch(() => {});
+            setRecords((prev) => prev.map((r) => (r.id === recordId ? synced : r)));
+          })
+          .catch(() => {});
       }
     }
 
@@ -2949,6 +3129,9 @@ export default function App() {
     const cleanName =
       updates.fullName.replace(/\s+/g, ' ').trim().toUpperCase() || targetRecord.fullName;
     const cleanNote = (updates.supervisorNote ?? '').trim();
+    const actorEmail = (user?.email || '').toLowerCase();
+    const nowMs = Date.now();
+    const auditEventId = makeAuditEventId('aud_edt');
 
     const updatedRecord: DailyRecord = {
       ...targetRecord,
@@ -2956,11 +3139,49 @@ export default function App() {
       workerStatus: updates.workerStatus,
       mode: updates.mode,
       supervisorNote: cleanNote,
-      updatedAtMs: Date.now(),
+      correctionCount: (targetRecord.correctionCount || 0) + 1,
+      lastCorrectedAtMs: nowMs,
+      lastCorrectedByEmail: actorEmail || 'pin_admin',
+      updatedAtMs: nowMs,
       syncedToCloud: false,
     };
     await putDailyRecordLocal(updatedRecord);
     setRecords((prev) => prev.map((r) => (r.id === recordId ? updatedRecord : r)));
+
+    const action: ScanAuditAction =
+      targetRecord.fullName === cleanName &&
+      targetRecord.mode === updates.mode &&
+      targetRecord.workerStatus !== updates.workerStatus
+        ? 'STATUS_CHANGED'
+        : 'EDITED';
+
+    const localAudit: ScanAuditEvent = {
+      id: auditEventId,
+      recordId: updatedRecord.id,
+      dni: updatedRecord.dni,
+      busId: updatedRecord.busId || activeBus.id,
+      plate: updatedRecord.plate,
+      date: updatedRecord.date,
+      action,
+      actorUid: user?.uid,
+      actorEmail: actorEmail || 'pin_admin',
+      actorRole: currentAuditRole,
+      deviceId: updatedRecord.deviceId,
+      scanSource: updatedRecord.scanSource,
+      payloadHash: updatedRecord.payloadHash,
+      previousStatus: targetRecord.workerStatus,
+      nextStatus: updates.workerStatus,
+      previousName: targetRecord.fullName,
+      nextName: cleanName,
+      previousMode: targetRecord.mode,
+      nextMode: updates.mode,
+      reason: cleanNote || 'Corrección desde Control',
+      companyId: updatedRecord.companyId,
+      companyOwnerEmail: updatedRecord.companyOwnerEmail,
+      createdAtMs: nowMs,
+      syncedToCloud: false,
+    };
+    await putScanAuditEventLocal(localAudit).catch(() => {});
 
     await saveDniEverywhere(
       {
@@ -3003,9 +3224,30 @@ export default function App() {
     if (user && isOnline && !isLicenseBlocked) {
       try {
         const targetBus = resolveBusForRecord(updatedRecord, buses) || activeBus;
-        const actorEmail = (user.email || '').toLowerCase();
-        const allowed = buildRecordAllowedEmails(updatedRecord, targetBus, [], actorEmail);
-        await pushDailyRecordToFirestore(updatedRecord, user.uid, allowed);
+        const allowed = buildRecordAllowedEmails(
+          updatedRecord,
+          targetBus,
+          accessGrants,
+          actorEmail,
+          undefined,
+          targetBus.companyOwnerEmail || ownedCompany?.ownerEmail
+        );
+        await pushDailyRecordToFirestore(updatedRecord, user.uid, allowed, {
+          audit: {
+            eventId: auditEventId,
+            action,
+            actorEmail,
+            actorRole: currentAuditRole,
+            previousStatus: targetRecord.workerStatus,
+            nextStatus: updates.workerStatus,
+            previousName: targetRecord.fullName,
+            nextName: cleanName,
+            previousMode: targetRecord.mode,
+            nextMode: updates.mode,
+            reason: cleanNote || 'Corrección desde Control',
+          },
+        });
+        await putScanAuditEventLocal({...localAudit, syncedToCloud: true}).catch(() => {});
         const syncedRecord: DailyRecord = {...updatedRecord, syncedToCloud: true};
         await putDailyRecordLocal(syncedRecord);
         setRecords((prev) => prev.map((r) => (r.id === recordId ? syncedRecord : r)));
@@ -3022,12 +3264,57 @@ export default function App() {
       showToast('Inicia sesión para eliminar registros.', 'err');
       return;
     }
+    const targetRecord = records.find((r) => r.id === id);
+    const actorEmail = (user?.email || '').toLowerCase();
+    const auditEventId = makeAuditEventId('aud_del');
+    let localDeleteAudit: ScanAuditEvent | null = null;
+    if (targetRecord) {
+      localDeleteAudit = {
+        id: auditEventId,
+        recordId: targetRecord.id,
+        dni: targetRecord.dni,
+        busId: targetRecord.busId || activeBus.id,
+        plate: targetRecord.plate,
+        date: targetRecord.date,
+        action: 'DELETED',
+        actorUid: user?.uid,
+        actorEmail: actorEmail || 'pin_admin',
+        actorRole: currentAuditRole,
+        deviceId: targetRecord.deviceId,
+        scanSource: targetRecord.scanSource,
+        payloadHash: targetRecord.payloadHash,
+        previousStatus: targetRecord.workerStatus,
+        previousName: targetRecord.fullName,
+        previousMode: targetRecord.mode,
+        reason: 'Eliminado por usuario autorizado',
+        companyId: targetRecord.companyId,
+        companyOwnerEmail: targetRecord.companyOwnerEmail,
+        createdAtMs: Date.now(),
+        syncedToCloud: false,
+      };
+      await putScanAuditEventLocal(localDeleteAudit).catch(() => {});
+    }
+
     await deleteDailyRecordLocal(id);
     setRecords((prev) => prev.filter((r) => r.id !== id));
     if (user && isOnline) {
-      deleteDailyRecordFromFirestore(id).catch(() => {});
+      deleteDailyRecordFromFirestore(id, {
+        actorUid: user.uid,
+        actorEmail: actorEmail || OWNER_ADMIN_EMAIL,
+        actorRole: currentAuditRole,
+        recordSnapshot: targetRecord,
+        eventId: auditEventId,
+      })
+        .then(async () => {
+          if (localDeleteAudit) {
+            await putScanAuditEventLocal({...localDeleteAudit, syncedToCloud: true}).catch(
+              () => {}
+            );
+          }
+        })
+        .catch(() => {});
     }
-    showToast('Registro eliminado de la lista local', 'info');
+    showToast('Registro eliminado de la lista local (auditoría guardada)', 'info');
   };
 
   const handleSaveRosterMember = async (member: RosterMember) => {
@@ -3270,7 +3557,39 @@ export default function App() {
   // Puerta de acceso KRONOS: abierta para Conductores, Empresas (7 días gratis) y Creador
   const isUnauthenticated = authInitialized && !user;
   const isWaitingAuth = !authInitialized;
-  const isBlocked = isUnauthenticated || isWaitingAuth || isLicenseBlocked;
+  const isBlocked =
+    isUnauthenticated || isWaitingAuth || needsGoogleRoleSetup || isLicenseBlocked;
+
+  // Si una cuenta existente de Google ya tenía Empresa o Permiso asignado, omitir selección inicial
+  useEffect(() => {
+    if (!needsGoogleRoleSetup || !user) return;
+    if (isCreator || ownedCompany || myGrant || myDriverLicense) {
+      setNeedsGoogleRoleSetup(false);
+    }
+  }, [needsGoogleRoleSetup, user, isCreator, ownedCompany, myGrant, myDriverLicense]);
+
+  // Tour rápido de 3 pasos en la primera entrada (saltable y persistido por cuenta)
+  useEffect(() => {
+    if (!user || isBlocked || isCreator || !driverLicenseLoaded) return;
+    try {
+      const doneKey = `kronos_onboarding_tour_done_${user.uid}`;
+      if (localStorage.getItem(doneKey) !== '1') {
+        setShowOnboardingTour(true);
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, [user, isBlocked, isCreator, driverLicenseLoaded]);
+
+  const handleDismissOnboardingTour = () => {
+    setShowOnboardingTour(false);
+    if (!user) return;
+    try {
+      localStorage.setItem(`kronos_onboarding_tour_done_${user.uid}`, '1');
+    } catch {
+      // ignore
+    }
+  };
 
   return (
     <div className="min-h-screen w-full max-w-full overflow-x-clip kronos-canvas text-zinc-900 pb-28 md:pb-10">
@@ -3448,31 +3767,52 @@ export default function App() {
           </div>
         )}
 
+        {appUpdateState.hasPwaUpdate && !appUpdateState.updatingNow && (
+          <div className="no-print flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-emerald-400/60 bg-zinc-950 px-4 py-3 text-sm text-white shadow-md">
+            <div className="min-w-0">
+              <div className="font-extrabold text-emerald-300">
+                Nueva versión de KRONOS lista
+              </div>
+              <div className="text-sm text-zinc-300">
+                Toca para aplicar la actualización sin perder tus datos guardados.
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => void applyPendingPwaUpdate(appUpdateState.remoteBuildId || undefined, {manual: true})}
+              className="min-h-[48px] inline-flex items-center gap-2 rounded-xl bg-emerald-500 px-4 py-2 text-sm font-extrabold text-zinc-950 hover:bg-emerald-400 transition-colors shrink-0"
+            >
+              <RefreshCw className="h-4 w-4 shrink-0" />
+              <span>Actualizar ahora</span>
+            </button>
+          </div>
+        )}
+
         {appUpdateState.hasNativeUpdate && (
-          <div className="no-print flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-emerald-500/45 bg-zinc-950/95 px-3.5 py-2.5 text-xs text-white shadow-md">
+          <div className="no-print flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-emerald-500/45 bg-zinc-950/95 px-4 py-3 text-sm text-white shadow-md">
             <div className="min-w-0">
               <div className="font-extrabold text-emerald-300">
                 Nueva actualización KRONOS disponible
               </div>
-              <div className="text-[11px] text-zinc-400 truncate">
-                Descarga la última versión para mantener el ícono y tus funciones al día.
+              <div className="text-sm text-zinc-300 truncate">
+                Descarga la última versión para mantener el único ícono y tus funciones al día.
               </div>
             </div>
             <a
               href={resolveDirectApkUrl(apkDownloadUrl || appUpdateState.apkDownloadUrl)}
               download="KRONOS-Android.apk"
-              className="min-h-[36px] inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-3.5 py-1.5 text-xs font-extrabold text-zinc-950 hover:bg-emerald-400 transition-colors shrink-0"
+              className="min-h-[48px] inline-flex items-center gap-2 rounded-xl bg-emerald-500 px-4 py-2 text-sm font-extrabold text-zinc-950 hover:bg-emerald-400 transition-colors shrink-0"
             >
-              <RefreshCw className="h-3.5 w-3.5 shrink-0" />
+              <RefreshCw className="h-4 w-4 shrink-0" />
               <span>Actualizar App</span>
             </a>
           </div>
         )}
         {!isOnline && (
-          <div className="no-print flex items-center justify-between gap-2 rounded-xl border border-amber-400/60 bg-amber-400 px-3.5 py-2 text-xs font-bold text-slate-950 shadow-sm">
+          <div className="no-print flex items-center justify-between gap-2 rounded-xl border border-amber-500 bg-amber-400 px-4 py-2.5 text-sm font-bold text-slate-950 shadow-sm">
             <div className="flex items-center gap-2 min-w-0">
               <WifiOff className="h-4 w-4 shrink-0" />
-              <span className="truncate">Modo Offline — Guardando registros en caché local</span>
+              <span>Sin señal de internet — Guardando registros en tu celular; subirán solos al volver la señal.</span>
             </div>
           </div>
         )}
@@ -3489,337 +3829,28 @@ export default function App() {
               </p>
             </div>
           ) : isUnauthenticated ? (
-            <div className="mx-auto max-w-md rounded-3xl border border-amber-500/45 bg-gradient-to-b from-[#1a150b] to-zinc-950 p-6 sm:p-7 text-center text-white shadow-2xl space-y-5 mt-6">
-              <KronosLogoMark className="mx-auto h-24 w-24 rounded-2xl border border-amber-500/60 shadow-lg" />
-              <div>
-                <div className="inline-flex items-center rounded-md border border-emerald-400/50 bg-emerald-400/15 px-2.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-emerald-300 mb-2">
-                  7 Días Gratis al Ingresar
-                </div>
-                <h1 className="font-display text-2xl font-extrabold tracking-tight text-white">
-                  KRONOS · Control de Flotas
-                </h1>
-                <p className="mt-1.5 text-xs leading-relaxed text-zinc-300">
-                  Elige tu tipo de cuenta para ingresar o registrarte con 7 días de prueba gratis.
-                </p>
-              </div>
-
-              {/* Selector Dual de Registro / Ingreso: Conductor vs Empresa */}
-              <div className="text-left space-y-1.5">
-                <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-400 text-center">
-                  ¿Cómo deseas ingresar?
-                </div>
-                <div className="grid grid-cols-2 gap-2 rounded-2xl border border-zinc-800 bg-zinc-900/90 p-1.5">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAuthAccountType('conductor');
-                      setAuthGateError(null);
-                    }}
-                    className={`min-h-[50px] flex flex-col items-center justify-center gap-0.5 rounded-xl px-2 py-2 text-xs font-extrabold transition-all ${
-                      authAccountType === 'conductor'
-                        ? 'bg-amber-400 text-zinc-950 shadow-sm'
-                        : 'text-zinc-300 hover:bg-zinc-800 hover:text-white'
-                    }`}
-                  >
-                    <span className="inline-flex items-center gap-1.5">
-                      <UserCheck className="h-4 w-4 shrink-0" />
-                      <span>Conductor</span>
-                    </span>
-                    <span
-                      className={`text-[10px] font-semibold ${
-                        authAccountType === 'conductor' ? 'text-zinc-800' : 'text-zinc-400'
-                      }`}
-                    >
-                      Escanear, Control y Garita
-                    </span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAuthAccountType('empresa');
-                      setAuthGateError(null);
-                    }}
-                    className={`min-h-[50px] flex flex-col items-center justify-center gap-0.5 rounded-xl px-2 py-2 text-xs font-extrabold transition-all ${
-                      authAccountType === 'empresa'
-                        ? 'bg-emerald-500 text-zinc-950 shadow-sm'
-                        : 'text-zinc-300 hover:bg-zinc-800 hover:text-white'
-                    }`}
-                  >
-                    <span className="inline-flex items-center gap-1.5">
-                      <Building2 className="h-4 w-4 shrink-0" />
-                      <span>Empresa</span>
-                    </span>
-                    <span
-                      className={`text-[10px] font-semibold ${
-                        authAccountType === 'empresa' ? 'text-zinc-800' : 'text-zinc-400'
-                      }`}
-                    >
-                      Conductores y Reportes 6m
-                    </span>
-                  </button>
-                </div>
-              </div>
-
-              {!isStandalone && !isNativeApp && (
-                <PWAInstallButton
-                  variant="discreet"
-                  alwaysShowInBrowser
-                  apkDownloadUrl={apkDownloadUrl}
-                  sharedAppUrl={sharedAppUrl}
-                  customPublicUrl={effectiveCustomDomain}
-                />
-              )}
-
-              {isInAppBrowser && (
-                <div className="rounded-xl border border-amber-400/50 bg-amber-500/15 px-3.5 py-2.5 text-left text-xs text-amber-200">
-                  <strong>Abre en Chrome o Safari:</strong> toca el menú <strong>⋮</strong> o{' '}
-                  <strong>Compartir</strong> y selecciona <strong>Abrir en navegador</strong> para iniciar
-                  sesión correctamente.
-                </div>
-              )}
-
-              {authGateError && (
-                <div className="rounded-xl border border-red-400/50 bg-red-500/15 px-3.5 py-2.5 text-xs text-red-200">
-                  {authGateError}
-                </div>
-              )}
-
-              <button
-                type="button"
-                disabled={signingInGate || !isOnline}
-                onClick={() => {
-                  void handleGoogleSignIn();
-                }}
-                className={`min-h-[48px] w-full inline-flex items-center justify-center gap-2.5 rounded-xl px-5 py-3 text-sm font-extrabold text-zinc-950 shadow-lg disabled:opacity-50 transition-all active:scale-[0.98] ${
-                  authAccountType === 'empresa'
-                    ? 'bg-emerald-400 hover:bg-emerald-300'
-                    : 'bg-amber-400 hover:bg-amber-300'
-                }`}
-              >
-                <ShieldCheck className="h-5 w-5" />
-                <span>
-                  {signingInGate
-                    ? 'Conectando...'
-                    : authAccountType === 'empresa'
-                    ? 'Ingresar con Gmail (Empresa)'
-                    : 'Ingresar con Gmail (Conductor)'}
-                </span>
-              </button>
-
-              <div className="relative flex py-1 items-center">
-                <div className="flex-grow border-t border-zinc-700" />
-                <span className="flex-shrink mx-3 text-[11px] font-bold uppercase text-zinc-400">
-                  o con correo y contraseña
-                </span>
-                <div className="flex-grow border-t border-zinc-700" />
-              </div>
-
-              <div className="grid grid-cols-2 rounded-xl border border-zinc-800 bg-zinc-900 p-1">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setIsRegisterMode(false);
-                    setAuthGateError(null);
-                  }}
-                  className={`min-h-[38px] rounded-lg text-xs font-extrabold transition-colors ${
-                    !isRegisterMode
-                      ? 'bg-amber-400 text-zinc-950 shadow-xs'
-                      : 'text-zinc-400 hover:text-white'
-                  }`}
-                >
-                  Ya Tengo Cuenta
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setIsRegisterMode(true);
-                    setAuthGateError(null);
-                  }}
-                  className={`min-h-[38px] rounded-lg text-xs font-extrabold transition-colors ${
-                    isRegisterMode
-                      ? 'bg-emerald-500 text-zinc-950 shadow-xs'
-                      : 'text-zinc-400 hover:text-white'
-                  }`}
-                >
-                  Registrarme (7d Gratis)
-                </button>
-              </div>
-
-              <form onSubmit={handleEmailAuth} className="space-y-3 text-left">
-                {isRegisterMode && (
-                  <>
-                    <div>
-                      <label className="block text-[11px] font-bold text-zinc-300 mb-1">
-                        {authAccountType === 'empresa'
-                          ? 'Nombre del Responsable / Administrador *'
-                          : 'Nombre Completo del Conductor *'}
-                      </label>
-                      <input
-                        type="text"
-                        required
-                        value={authDisplayName}
-                        onChange={(e) => setAuthDisplayName(e.target.value)}
-                        placeholder={
-                          authAccountType === 'empresa' ? 'Ej. Carlos Mendoza' : 'Ej. Juan Pérez'
-                        }
-                        className="w-full min-h-[42px] rounded-xl border border-zinc-700 bg-zinc-900 px-3.5 py-2 text-sm text-white placeholder-zinc-500 focus:border-emerald-400 focus:outline-none"
-                      />
-                    </div>
-
-                    {authAccountType === 'empresa' ? (
-                      <>
-                        <div>
-                          <label className="block text-[11px] font-bold text-zinc-300 mb-1">
-                            Nombre de tu Empresa / Flota *
-                          </label>
-                          <input
-                            type="text"
-                            required
-                            value={authCompanyName}
-                            onChange={(e) => setAuthCompanyName(e.target.value)}
-                            placeholder="Ej. Transportes del Sur S.A.C."
-                            className="w-full min-h-[42px] rounded-xl border border-zinc-700 bg-zinc-900 px-3.5 py-2 text-sm text-white placeholder-zinc-500 focus:border-emerald-400 focus:outline-none"
-                          />
-                        </div>
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                          <div>
-                            <label className="block text-[11px] font-bold text-zinc-300 mb-1">
-                              RUC Empresa (Opcional)
-                            </label>
-                            <input
-                              type="text"
-                              inputMode="numeric"
-                              maxLength={11}
-                              value={authCompanyRuc}
-                              onChange={(e) =>
-                                setAuthCompanyRuc(e.target.value.replace(/\D/g, '').slice(0, 11))
-                              }
-                              placeholder="20XXXXXXXXX"
-                              className="w-full min-h-[42px] rounded-xl border border-zinc-700 bg-zinc-900 px-3 py-2 font-mono text-sm text-white placeholder-zinc-500 focus:border-emerald-400 focus:outline-none"
-                            />
-                          </div>
-                          <div>
-                            <label className="block text-[11px] font-bold text-zinc-300 mb-1">
-                              Celular / WhatsApp
-                            </label>
-                            <input
-                              type="tel"
-                              value={authOwnerPhone}
-                              onChange={(e) => setAuthOwnerPhone(e.target.value)}
-                              placeholder="987654321"
-                              className="w-full min-h-[42px] rounded-xl border border-zinc-700 bg-zinc-900 px-3 py-2 font-mono text-sm text-white placeholder-zinc-500 focus:border-emerald-400 focus:outline-none"
-                            />
-                          </div>
-                        </div>
-                      </>
-                    ) : (
-                      <>
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                          <div>
-                            <label className="block text-[11px] font-bold text-zinc-300 mb-1">
-                              Nombre de tu Bus / Empresa
-                            </label>
-                            <input
-                              type="text"
-                              value={authBusName}
-                              onChange={(e) => setAuthBusName(e.target.value)}
-                              placeholder="Ej. Bus Turismo 01"
-                              className="w-full min-h-[42px] rounded-xl border border-zinc-700 bg-zinc-900 px-3 py-2 text-sm text-white placeholder-zinc-500 focus:border-emerald-400 focus:outline-none"
-                            />
-                          </div>
-                          <div>
-                            <label className="block text-[11px] font-bold text-zinc-300 mb-1">
-                              Placa del Bus
-                            </label>
-                            <input
-                              type="text"
-                              value={authBusPlate}
-                              onChange={(e) => setAuthBusPlate(e.target.value.toUpperCase())}
-                              placeholder="Ej. ABC-123"
-                              className="w-full min-h-[42px] rounded-xl border border-zinc-700 bg-zinc-900 px-3 py-2 font-mono text-sm uppercase text-white placeholder-zinc-500 focus:border-emerald-400 focus:outline-none"
-                            />
-                          </div>
-                        </div>
-                        <div>
-                          <label className="block text-[11px] font-bold text-zinc-300 mb-1">
-                            Clave de Empresa (Opcional si te registró una Empresa)
-                          </label>
-                          <div className="relative">
-                            <KeyRound className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-zinc-400" />
-                            <input
-                              type="text"
-                              value={authDriverInviteCode}
-                              onChange={(e) =>
-                                setAuthDriverInviteCode(e.target.value.toUpperCase().trim())
-                              }
-                              placeholder="Ej. DRXXXXXX"
-                              className="w-full min-h-[42px] rounded-xl border border-zinc-700 bg-zinc-900 pl-9 pr-3.5 py-2 font-mono text-sm uppercase text-white placeholder-zinc-500 focus:border-amber-400 focus:outline-none"
-                            />
-                          </div>
-                        </div>
-                      </>
-                    )}
-                  </>
-                )}
-                <div>
-                  <label className="block text-[11px] font-bold text-zinc-300 mb-1">
-                    Correo electrónico
-                  </label>
-                  <div className="relative">
-                    <Mail className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-zinc-400" />
-                    <input
-                      type="email"
-                      required
-                      value={authEmail}
-                      onChange={(e) => setAuthEmail(e.target.value)}
-                      placeholder={
-                        authAccountType === 'empresa'
-                          ? 'empresa@gmail.com'
-                          : 'conductor@gmail.com'
-                      }
-                      className="w-full min-h-[44px] rounded-xl border border-zinc-700 bg-zinc-900 pl-9 pr-3.5 py-2 text-sm text-white placeholder-zinc-500 focus:border-amber-400 focus:outline-none"
-                    />
-                  </div>
-                </div>
-                <div>
-                  <label className="block text-[11px] font-bold text-zinc-300 mb-1">
-                    Contraseña (mín. 6 caracteres)
-                  </label>
-                  <div className="relative">
-                    <Lock className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-zinc-400" />
-                    <input
-                      type="password"
-                      required
-                      minLength={6}
-                      value={authPassword}
-                      onChange={(e) => setAuthPassword(e.target.value)}
-                      placeholder="••••••••"
-                      className="w-full min-h-[44px] rounded-xl border border-zinc-700 bg-zinc-900 pl-9 pr-3.5 py-2 text-sm text-white placeholder-zinc-500 focus:border-amber-400 focus:outline-none"
-                    />
-                  </div>
-                </div>
-                <button
-                  type="submit"
-                  disabled={signingInGate || !isOnline}
-                  className="min-h-[46px] w-full rounded-xl bg-emerald-500 px-4 py-2.5 text-sm font-extrabold text-zinc-950 hover:bg-emerald-400 disabled:opacity-50 transition-all"
-                >
-                  {signingInGate
-                    ? 'Procesando...'
-                    : isRegisterMode
-                    ? authAccountType === 'empresa'
-                      ? 'Crear Cuenta de Empresa (7 Días Gratis)'
-                      : 'Crear Mi Usuario Conductor (7 Días Gratis)'
-                    : 'Entrar con Correo y Contraseña'}
-                </button>
-              </form>
-
-              {!isOnline && (
-                <div className="rounded-xl border border-amber-400/50 bg-amber-500/15 px-3.5 py-2 text-left text-[11px] text-amber-200">
-                  <strong>Sin señal de internet:</strong> solo el primer ingreso necesita red.
-                  Luego podrás abrir y escanear incluso sin señal.
-                </div>
-              )}
-            </div>
+            <AuthGateScreen
+              initialInviteCode={initialInviteCode}
+              initialAccountType={authAccountType}
+              isOnline={isOnline}
+              isStandalone={isStandalone}
+              isNativeApp={isNativeApp}
+              isInAppBrowser={isInAppBrowser}
+              signingInGate={signingInGate}
+              authGateError={authGateError}
+              apkDownloadUrl={apkDownloadUrl}
+              sharedAppUrl={sharedAppUrl}
+              effectiveCustomDomain={effectiveCustomDomain}
+              onClearError={() => setAuthGateError(null)}
+              onGoogleLogin={handleGoogleSignIn}
+              onEmailAuthSubmit={handleEmailAuthSubmit}
+            />
+          ) : needsGoogleRoleSetup ? (
+            <NewAccountRoleModal
+              defaultName={user?.displayName || ''}
+              submitting={savingGoogleRoleSetup}
+              onComplete={handleCompleteNewGoogleSetup}
+            />
           ) : isLicenseBlocked ? (
             <Suspense
               fallback={
@@ -4195,6 +4226,11 @@ export default function App() {
                       onOpenGarita={() =>
                         setActiveTab(effectivePermissions.canExportGarita ? 'garita' : 'control')
                       }
+                      onOpenPrivacyPolicy={() => setLegalModalTab('privacidad')}
+                      pendingSyncCount={pendingSyncCount}
+                      syncedCount={Math.max(0, visibleRecords.length - pendingSyncCount)}
+                      isSyncing={isAutoSyncing || manualTransferring}
+                      onSyncNow={handleActivateOnlineTransfer}
                     />
                   )}
 
@@ -4456,22 +4492,22 @@ export default function App() {
           </>
         )}
 
-        {/* Pie legal discreto (Política de Privacidad y Términos) */}
-        <footer className="no-print pt-3 pb-2 text-center text-[11px] text-zinc-300 flex flex-wrap items-center justify-center gap-x-3 gap-y-1">
+        {/* Pie legal discreto (Política de Privacidad Ley N° 29733 y Términos) */}
+        <footer className="no-print pt-3 pb-2 text-center text-xs text-zinc-300 flex flex-wrap items-center justify-center gap-x-3 gap-y-1">
           <span>KRONOS Control de Flotas · v{CURRENT_APP_VERSION}</span>
           <span aria-hidden="true">·</span>
           <button
             type="button"
             onClick={() => setLegalModalTab('privacidad')}
-            className="font-semibold text-zinc-200 hover:text-white underline underline-offset-2"
+            className="min-h-[36px] font-semibold text-zinc-200 hover:text-white underline underline-offset-2"
           >
-            Política de Privacidad
+            Política de Privacidad (Ley N° 29733)
           </button>
           <span aria-hidden="true">·</span>
           <button
             type="button"
             onClick={() => setLegalModalTab('terminos')}
-            className="font-semibold text-zinc-200 hover:text-white underline underline-offset-2"
+            className="min-h-[36px] font-semibold text-zinc-200 hover:text-white underline underline-offset-2"
           >
             Términos y Condiciones
           </button>
@@ -4574,6 +4610,26 @@ export default function App() {
         confirmation={pendingConfirm}
         onClose={() => setPendingConfirm(null)}
       />
+
+      {/* Tour rápido de 3 pasos en el primer ingreso (saltable) */}
+      {showOnboardingTour && !isBlocked && !isCreator && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Guía rápida de KRONOS"
+          className="no-print fixed inset-0 z-[80] flex items-center justify-center bg-zinc-950/80 p-4 backdrop-blur-sm"
+        >
+          <Suspense fallback={null}>
+            <KronosTourSimulator
+              onboardingMode
+              isCreator={false}
+              adminEmail={OWNER_ADMIN_EMAIL}
+              userRoleKind={isEmpresaOwner ? 'empresa' : 'chofer'}
+              onFinishTour={handleDismissOnboardingTour}
+            />
+          </Suspense>
+        </div>
+      )}
 
       {/* Modal de Política de Privacidad y Términos y Condiciones */}
       <LegalModal

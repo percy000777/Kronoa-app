@@ -43,7 +43,8 @@ function kronosVersionManifestPlugin(): Plugin {
   };
 }
 
-export default defineConfig(() => {
+export default defineConfig(({command}) => {
+  const isBuild = command === 'build';
   return {
     define: {
       __KRONOS_APP_VERSION__: JSON.stringify(APP_VERSION),
@@ -55,7 +56,14 @@ export default defineConfig(() => {
       kronosVersionManifestPlugin(),
       VitePWA({
         registerType: 'autoUpdate',
-        includeAssets: [],
+        includeAssets: [
+          'favicon.ico',
+          'apple-touch-icon.png',
+          'icon.svg',
+          'kronos-icon-192.png',
+          'kronos-icon-512.png',
+          'kronos-icon-maskable-512.png',
+        ],
         manifest: {
           id: '/',
           lang: 'es-PE',
@@ -94,25 +102,65 @@ export default defineConfig(() => {
           ],
         },
         workbox: {
-          maximumFileSizeToCacheInBytes: 3 * 1024 * 1024,
+          maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
           skipWaiting: true,
           clientsClaim: true,
           cleanupOutdatedCaches: true,
-          navigateFallback: null,
+          ignoreURLParametersMatching: [/^modo$/, /^invite$/, /^utm_/],
+          navigateFallback: isBuild ? '/index.html' : null,
+          navigateFallbackDenylist: [
+            /^\/api\//,
+            /^\/download\//,
+            /^\/version\.json$/,
+            /^\/\.well-known\//,
+            /^\/privacidad$/,
+            /\.(?:apk|exe|webmanifest)$/i,
+          ],
           runtimeCaching: [
             {
-              urlPattern: /\/(version\.json|api\/.*|download\/.*)|\.(?:apk|exe)$/i,
+              urlPattern: /\/(version\.json|api\/.*|download\/.*|\.well-known\/.*|privacidad)|\.(?:apk|exe)$/i,
               handler: 'NetworkOnly',
+            },
+            {
+              urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
+              handler: 'CacheFirst',
+              options: {
+                cacheName: 'kronos-google-fonts-css',
+                expiration: {
+                  maxEntries: 10,
+                  maxAgeSeconds: 60 * 60 * 24 * 365,
+                },
+                cacheableResponse: {
+                  statuses: [0, 200],
+                },
+              },
+            },
+            {
+              urlPattern: /^https:\/\/fonts\.gstatic\.com\/.*/i,
+              handler: 'CacheFirst',
+              options: {
+                cacheName: 'kronos-google-fonts-files',
+                expiration: {
+                  maxEntries: 20,
+                  maxAgeSeconds: 60 * 60 * 24 * 365,
+                },
+                cacheableResponse: {
+                  statuses: [0, 200],
+                },
+              },
             },
             {
               urlPattern: ({request, url}) =>
                 request.mode === 'navigate' &&
                 !url.pathname.startsWith('/download/') &&
+                !url.pathname.startsWith('/api/') &&
+                !url.pathname.startsWith('/.well-known/') &&
+                url.pathname !== '/privacidad' &&
                 !/\.(?:apk|exe)$/i.test(url.pathname),
               handler: 'NetworkFirst',
               options: {
                 cacheName: 'kronos-pages-v1',
-                networkTimeoutSeconds: 4,
+                networkTimeoutSeconds: 3,
                 cacheableResponse: {
                   statuses: [200],
                 },

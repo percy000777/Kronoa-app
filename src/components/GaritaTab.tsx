@@ -1,21 +1,15 @@
 import React, {useEffect, useMemo, useState} from 'react';
 import {
-  Camera,
-  CheckCircle2,
   ChevronDown,
   ChevronUp,
-  ExternalLink,
   FileDown,
   FileSpreadsheet,
   History,
   Lock,
-  PenTool,
   Printer,
-  RotateCcw,
   Save,
   Search,
   SlidersHorizontal,
-  Trash2,
   Webhook,
 } from 'lucide-react';
 import type {
@@ -32,7 +26,6 @@ import {
   buildGaritaRows,
   exportGaritaToExcel,
   exportGaritaToPdf,
-  formatLocalDateTime,
   formatLocalHhMm,
   getDeviceHhMm,
   getGaritaExcelFilename,
@@ -44,8 +37,9 @@ import {triggerDuplicateFeedback, triggerScanFeedback} from '../services/sound';
 import {formatShortDmy, getLocalYmd} from '../utils/operationalDate';
 import {BluetoothHidCapture} from './BluetoothHidCapture';
 import {GaritaArchiveSection} from './GaritaArchiveSection';
+import {GaritaDeliveryCard} from './GaritaDeliveryCard';
+import {GaritaPrintSheet} from './GaritaPrintSheet';
 import {SignatureModal} from './SignatureModal';
-import {VoiceMicButton} from './VoiceMicButton';
 
 interface GaritaTabProps {
   records: DailyRecord[];
@@ -178,17 +172,6 @@ function triggerFileBlobDownload(blob: Blob, filename: string): void {
   window.setTimeout(() => URL.revokeObjectURL(url), 4000);
 }
 
-const WhatsAppLogoIcon: React.FC<{className?: string}> = ({className = 'h-4 w-4 shrink-0'}) => (
-  <svg
-    viewBox="0 0 24 24"
-    fill="currentColor"
-    className={className}
-    aria-hidden="true"
-  >
-    <path d="M12.031 2c-5.516 0-9.969 4.453-9.969 9.969 0 1.766.469 3.484 1.344 5l-1.406 5.156 5.281-1.375c1.469.797 3.109 1.219 4.75 1.219 5.516 0 9.969-4.453 9.969-9.969S17.547 2 12.031 2zm5.813 14.125c-.25.703-1.438 1.344-2 1.422-.516.078-1.172.109-1.891-.125-.438-.141-1-.328-1.719-.641-3.016-1.297-4.984-4.328-5.141-4.531-.141-.203-1.234-1.641-1.234-3.125s.781-2.219 1.063-2.516c.266-.297.594-.375.797-.375.203 0 .391.016.563.016.188 0 .438-.078.688.516.25.609.859 2.094.938 2.25.078.156.125.344.016.547-.109.203-.156.344-.313.516-.156.188-.328.406-.469.547-.156.156-.328.328-.141.641.188.313.844 1.391 1.813 2.25 1.25 1.109 2.297 1.453 2.609 1.609.313.156.5.125.688-.078.188-.219.797-.922 1.016-1.234.203-.313.422-.266.703-.156.297.109 1.844.875 2.156 1.031.313.156.516.234.594.359.078.125.078.734-.172 1.438z" />
-  </svg>
-);
-
 export const GaritaTab: React.FC<GaritaTabProps> = ({
   records,
   activeBus,
@@ -217,6 +200,7 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
   const [signingParty, setSigningParty] = useState<'driver' | 'garita' | null>(null);
   const [sendingMake, setSendingMake] = useState(false);
   const [showMetaEditor, setShowMetaEditor] = useState(false);
+  const [showMoreOptions, setShowMoreOptions] = useState(false);
   const [viewAllDay, setViewAllDay] = useState(false);
   const [showHistoryContingency, setShowHistoryContingency] = useState(false);
   const [savingMeta, setSavingMeta] = useState(false);
@@ -931,9 +915,9 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
             <button
               type="button"
               onClick={handleExportPdf}
-              className="min-h-[38px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-white/15 bg-white/5 px-2.5 sm:px-3.5 py-1.5 text-[11px] sm:text-xs font-bold text-slate-100 hover:bg-white/15 transition-colors whitespace-nowrap"
+              className="min-h-[48px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-500 px-3 sm:px-4 py-2 text-xs sm:text-sm font-extrabold text-zinc-950 hover:bg-emerald-400 transition-colors whitespace-nowrap shadow-xs"
             >
-              <FileDown className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
+              <FileDown className="h-4 w-4 shrink-0" />
               <span>Exportar PDF</span>
             </button>
 
@@ -942,18 +926,18 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
               onClick={() => {
                 void handleExportExcel();
               }}
-              className="min-h-[38px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-white/15 bg-white/5 px-2.5 sm:px-3.5 py-1.5 text-[11px] sm:text-xs font-bold text-slate-100 hover:bg-white/15 transition-colors whitespace-nowrap"
+              className="min-h-[48px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-white/25 bg-white/10 px-3 sm:px-4 py-2 text-xs sm:text-sm font-bold text-white hover:bg-white/20 transition-colors whitespace-nowrap"
             >
-              <FileSpreadsheet className="h-3.5 w-3.5 text-teal-300 shrink-0" />
+              <FileSpreadsheet className="h-4 w-4 text-teal-300 shrink-0" />
               <span>Hoja Excel</span>
             </button>
 
             <button
               type="button"
               onClick={handlePrint}
-              className="min-h-[38px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-white/15 bg-white/5 px-2.5 sm:px-3.5 py-1.5 text-[11px] sm:text-xs font-bold text-slate-100 hover:bg-white/15 transition-colors whitespace-nowrap"
+              className="min-h-[48px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-white/25 bg-white/10 px-3 sm:px-4 py-2 text-xs sm:text-sm font-bold text-white hover:bg-white/20 transition-colors whitespace-nowrap"
             >
-              <Printer className="h-3.5 w-3.5 text-slate-300 shrink-0" />
+              <Printer className="h-4 w-4 text-slate-200 shrink-0" />
               <span>Imprimir</span>
             </button>
           </div>
@@ -961,14 +945,14 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
 
         {/* Contenido operativo de Garita */}
         <div className="p-3.5 sm:p-5 space-y-3.5">
-          {/* Fila 1: Reporte por viaje + Todo el día */}
+          {/* Fila 1: Selector de viaje + Más opciones */}
           <div className="flex flex-wrap items-center justify-between gap-2.5">
             <div className="flex flex-wrap items-center gap-2">
               <label
                 htmlFor="garita-trip-select"
-                className="text-xs sm:text-sm font-bold text-slate-800 whitespace-nowrap"
+                className="text-sm font-bold text-slate-800 whitespace-nowrap"
               >
-                Reporte por viaje:
+                Viaje:
               </label>
 
               <select
@@ -978,7 +962,7 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
                   setViewAllDay(false);
                   onSelectTrip(Number(e.target.value));
                 }}
-                className="min-h-[38px] rounded-full border border-slate-800 bg-[#161d29] px-3.5 py-1 text-xs font-extrabold text-amber-300 focus:outline-none focus:ring-2 focus:ring-emerald-500 cursor-pointer"
+                className="min-h-[44px] rounded-xl border border-slate-800 bg-[#161d29] px-3.5 py-1.5 text-sm font-extrabold text-amber-300 focus:outline-none focus:ring-2 focus:ring-emerald-500 cursor-pointer"
               >
                 {availableTrips.map((t) => {
                   const lbl = (tripLabels[t] || '').trim();
@@ -992,55 +976,22 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
 
               <button
                 type="button"
-                onClick={() => setViewAllDay((prev) => !prev)}
-                className={`min-h-[38px] inline-flex items-center gap-1 rounded-full border px-3.5 py-1 text-xs font-bold transition-colors ${
-                  viewAllDay
-                    ? 'border-[#0d7a56] bg-[#0d7a56] text-white shadow-xs'
+                onClick={() => setShowMoreOptions((prev) => !prev)}
+                className={`min-h-[44px] inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-1.5 text-sm font-bold transition-colors ${
+                  showMoreOptions || viewAllDay || showHistoryContingency
+                    ? 'border-slate-900 bg-slate-900 text-white'
                     : 'border-slate-300 bg-white text-slate-800 hover:bg-slate-100'
                 }`}
               >
-                <span>Todo el día</span>
-                <ChevronDown
-                  className={`h-3.5 w-3.5 transition-transform ${viewAllDay ? 'rotate-180' : ''}`}
-                />
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setShowHistoryContingency((prev) => !prev)}
-                className={`min-h-[38px] inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1 text-xs font-bold transition-colors ${
-                  showHistoryContingency
-                    ? 'border-slate-900 bg-slate-900 text-white shadow-xs'
-                    : 'border-slate-300 bg-white text-slate-800 hover:bg-slate-100'
-                }`}
-              >
-                <History className="h-3.5 w-3.5 shrink-0" />
-                <span>Históricos</span>
-                {contingencyArchiveCount > 0 && (
-                  <span
-                    className={`rounded-full px-1.5 py-0.5 font-mono text-[10px] font-extrabold leading-none ${
-                      showHistoryContingency
-                        ? 'bg-emerald-400 text-slate-950'
-                        : 'bg-emerald-100 text-emerald-800'
-                    }`}
-                  >
-                    {contingencyArchiveCount}
-                  </span>
+                <SlidersHorizontal className="h-4 w-4 shrink-0" />
+                <span>Más opciones</span>
+                {showMoreOptions ? (
+                  <ChevronUp className="h-4 w-4 shrink-0" />
+                ) : (
+                  <ChevronDown className="h-4 w-4 shrink-0" />
                 )}
               </button>
             </div>
-
-            {!isDriverSimple && onSendGaritaToMake && makeConfigured && (
-              <button
-                type="button"
-                onClick={handleTriggerMake}
-                disabled={sendingMake || !isOnline}
-                className="min-h-[36px] inline-flex items-center gap-1.5 rounded-full border border-blue-200 bg-blue-50 px-3.5 py-1 text-xs font-bold text-blue-900 hover:bg-blue-100 disabled:opacity-50"
-              >
-                <Webhook className="h-3.5 w-3.5 shrink-0" />
-                <span>{sendingMake ? 'Enviando...' : 'Enviar a Make'}</span>
-              </button>
-            )}
 
             <BluetoothHidCapture
               enabled={!signingParty && !showMetaEditor}
@@ -1050,6 +1001,61 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
             />
           </div>
 
+          {showMoreOptions && (
+            <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-slate-200 bg-white p-3">
+              <button
+                type="button"
+                onClick={() => setViewAllDay((prev) => !prev)}
+                className={`min-h-[44px] inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-1.5 text-sm font-bold transition-colors ${
+                  viewAllDay
+                    ? 'border-[#0d7a56] bg-[#0d7a56] text-white shadow-xs'
+                    : 'border-slate-300 bg-slate-50 text-slate-800 hover:bg-slate-100'
+                }`}
+              >
+                <span>Ver todo el día</span>
+                <ChevronDown
+                  className={`h-4 w-4 transition-transform ${viewAllDay ? 'rotate-180' : ''}`}
+                />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setShowHistoryContingency((prev) => !prev)}
+                className={`min-h-[44px] inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-1.5 text-sm font-bold transition-colors ${
+                  showHistoryContingency
+                    ? 'border-slate-900 bg-slate-900 text-white shadow-xs'
+                    : 'border-slate-300 bg-slate-50 text-slate-800 hover:bg-slate-100'
+                }`}
+              >
+                <History className="h-4 w-4 shrink-0" />
+                <span>Históricos de Garita</span>
+                {contingencyArchiveCount > 0 && (
+                  <span
+                    className={`rounded-full px-2 py-0.5 font-mono text-xs font-extrabold leading-none ${
+                      showHistoryContingency
+                        ? 'bg-emerald-400 text-slate-950'
+                        : 'bg-emerald-100 text-emerald-800'
+                    }`}
+                  >
+                    {contingencyArchiveCount}
+                  </span>
+                )}
+              </button>
+
+              {!isDriverSimple && onSendGaritaToMake && makeConfigured && (
+                <button
+                  type="button"
+                  onClick={handleTriggerMake}
+                  disabled={sendingMake || !isOnline}
+                  className="min-h-[44px] inline-flex items-center gap-1.5 rounded-xl border border-blue-200 bg-blue-50 px-3.5 py-1.5 text-sm font-bold text-blue-900 hover:bg-blue-100 disabled:opacity-50"
+                >
+                  <Webhook className="h-4 w-4 shrink-0" />
+                  <span>{sendingMake ? 'Enviando...' : 'Enviar a Make'}</span>
+                </button>
+              )}
+            </div>
+          )}
+
           {showHistoryContingency && (
             <div className="pt-0.5">
               <GaritaArchiveSection
@@ -1057,8 +1063,8 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
                 buses={buses.length > 0 ? buses : [activeBus]}
                 records={records}
                 todayStr={todayStr}
-                title="Históricos de Garita (Contingencia PDF y Excel)"
-                subtitle="PDFs y hojas Excel (.xlsx) guardados como respaldo en caso necesites entregar o reenviar un manifiesto."
+                title="Históricos de Garita (Respaldo PDF y Excel)"
+                subtitle="PDFs y hojas Excel (.xlsx) guardados para reenviar o entregar cuando los necesites."
               />
             </div>
           )}
@@ -1339,574 +1345,52 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
             </div>
           </div>
 
-          {/* Fila 4: Grid de 2 Columnas exacto al diseño */}
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
-            {/* Tarjeta Izquierda: CONFORME / OBSERVADO + Observaciones (con Mic) + Responsable */}
-            <form
-              id="garita-conformity-form"
-              onSubmit={handleSaveReturnSubmit}
-              className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm space-y-3.5"
-            >
-              {/* Toggle Segmentado CONFORME / OBSERVADO */}
-              <div className="grid grid-cols-2 rounded-full border border-slate-200 bg-slate-100 p-1">
-                <button
-                  type="button"
-                  onClick={() => setReturnStatus('CONFORME')}
-                  className={`min-h-[38px] rounded-full px-3 py-1.5 text-xs font-extrabold tracking-wide transition-all ${
-                    returnStatus === 'CONFORME'
-                      ? 'bg-[#0d4d3a] text-white shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  CONFORME
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setReturnStatus('OBSERVADO')}
-                  className={`min-h-[38px] rounded-full px-3 py-1.5 text-xs font-extrabold tracking-wide transition-all ${
-                    returnStatus === 'OBSERVADO'
-                      ? 'bg-amber-500 text-slate-950 shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  OBSERVADO
-                </button>
-              </div>
-
-              {/* Observaciones (bloqueado en modo Conforme, desbloqueado + voz en Observado) */}
-              <div>
-                <label
-                  htmlFor="garita-return-notes"
-                  className="block text-xs font-bold text-slate-800 mb-1.5"
-                >
-                  Observaciones
-                </label>
-                <div
-                  className={`min-h-[42px] flex items-center gap-1.5 rounded-full border pl-3.5 pr-1.5 transition-colors ${
-                    returnStatus === 'CONFORME'
-                      ? 'border-slate-300 bg-slate-200/85 text-slate-500'
-                      : 'border-slate-300 bg-white text-slate-900 focus-within:border-emerald-600'
-                  }`}
-                >
-                  <input
-                    id="garita-return-notes"
-                    type="text"
-                    maxLength={180}
-                    disabled={returnStatus === 'CONFORME'}
-                    value={returnStatus === 'CONFORME' ? '' : returnNotes}
-                    onChange={(e) => setReturnNotes(e.target.value)}
-                    placeholder={
-                      returnStatus === 'CONFORME'
-                        ? 'Bloqueado en modo Conforme'
-                        : 'Escribe o dicta la observación de garita...'
-                    }
-                    className="w-full min-w-0 bg-transparent py-2 text-xs font-medium placeholder:text-slate-500 focus:outline-none disabled:cursor-not-allowed"
-                  />
-                  <VoiceMicButton
-                    compact
-                    label=""
-                    disabled={returnStatus === 'CONFORME'}
-                    title={
-                      returnStatus === 'CONFORME'
-                        ? 'Cambia a OBSERVADO para dictar observaciones por voz'
-                        : 'Dictar observación de garita por voz'
-                    }
-                    onResult={(transcript) => {
-                      setReturnNotes((prev) =>
-                        prev.trim() ? `${prev.trim()} ${transcript}` : transcript
-                      );
-                    }}
-                    onError={(msg) => onNotify?.(msg, 'err')}
-                    className="!bg-transparent !border-0 !shadow-none !text-slate-600 hover:!text-slate-900 !min-h-[32px] !min-w-[32px] !p-1"
-                  />
-                </div>
-              </div>
-
-              {/* Responsable de Garita o Puerta */}
-              <div>
-                <label
-                  htmlFor="garita-responsible-input"
-                  className="block text-xs font-bold text-slate-800 mb-1.5"
-                >
-                  Responsable de Garita o Puerta
-                </label>
-                <input
-                  id="garita-responsible-input"
-                  type="text"
-                  value={returnedByName}
-                  onChange={(e) => setReturnedByName(e.target.value)}
-                  placeholder="Nombre del agente o responsable"
-                  className="min-h-[42px] w-full rounded-full border border-slate-300 bg-white px-4 text-xs sm:text-sm font-medium text-slate-900 placeholder:text-slate-400 focus:border-emerald-600 focus:outline-none"
-                />
-              </div>
-
-              {/* Modalidad compacta */}
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5 text-[11px]">
-                <span className="font-bold text-slate-500">Modalidad:</span>
-                <div className="inline-flex rounded-full border border-slate-200 bg-slate-100 p-0.5 gap-1">
-                  <button
-                    type="button"
-                    onClick={() => setReturnFormat('digital_firmada')}
-                    className={`rounded-full px-2.5 py-1 text-[11px] font-bold transition-colors ${
-                      returnFormat === 'digital_firmada'
-                        ? 'bg-slate-900 text-white'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    Digital Firmada
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setReturnFormat('impresa_devuelta')}
-                    className={`rounded-full px-2.5 py-1 text-[11px] font-bold transition-colors ${
-                      returnFormat === 'impresa_devuelta'
-                        ? 'bg-slate-900 text-white'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    Impresa Devuelta
-                  </button>
-                </div>
-              </div>
-            </form>
-
-            {/* Columna Derecha: Subir Sello + Guardar Conformidad | WhatsApp Dueño / Garita + Enviar */}
-            <div className="space-y-4">
-              {/* Tarjeta Derecha Superior: Subir Sello y Guardar Conformidad */}
-              <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm space-y-3">
-                <label className="min-h-[42px] w-full flex cursor-pointer items-center justify-center gap-2 rounded-full border-2 border-dashed border-slate-300 bg-slate-50/70 px-4 py-2 text-xs sm:text-sm font-bold text-slate-800 hover:bg-slate-100 transition-colors">
-                  <Camera className="h-4 w-4 text-slate-700 shrink-0" />
-                  <span>{returnPhotoDataUrl ? 'Cambiar Sello' : 'Subir Sello'}</span>
-                  <input
-                    type="file"
-                    accept="image/*"
-                    capture="environment"
-                    onChange={handleReturnPhotoChange}
-                    className="hidden"
-                  />
-                </label>
-
-                {returnPhotoDataUrl && (
-                  <div className="flex items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-slate-50/70 px-2.5 py-2">
-                    <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                      <img
-                        src={returnPhotoDataUrl}
-                        alt="Sello de Garita"
-                        className="h-11 w-14 rounded-lg object-cover border border-slate-300 bg-white shrink-0"
-                      />
-                      <span className="truncate font-mono text-xs font-semibold text-slate-700">
-                        {sealFileName || 'sello_garita.jpg'}
-                      </span>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={handleRemoveSealPhoto}
-                      className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-full border border-red-200 bg-white text-red-600 hover:bg-red-50 shrink-0"
-                      title="Quitar sello"
-                      aria-label="Quitar foto del sello"
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </button>
-                  </div>
-                )}
-
-                <button
-                  type="submit"
-                  form="garita-conformity-form"
-                  disabled={savingReturn}
-                  className="min-h-[44px] w-full inline-flex items-center justify-center gap-2 rounded-full bg-[#0d7a56] px-4 py-2.5 text-sm font-extrabold text-white shadow-sm hover:bg-[#0a6345] disabled:opacity-60 transition-colors"
-                >
-                  <CheckCircle2 className="h-4 w-4 shrink-0" />
-                  <span>
-                    {savingReturn
-                      ? 'Guardando...'
-                      : isConformitySaved
-                      ? 'Actualizar Conformidad'
-                      : 'Guardar Conformidad'}
-                  </span>
-                </button>
-
-                {signatures.returnReceipt && (
-                  <div className="flex items-center justify-end pt-0.5 text-[11px]">
-                    <button
-                      type="button"
-                      onClick={() => onSaveReturnReceipt(undefined)}
-                      className="inline-flex items-center gap-1 font-semibold text-slate-500 hover:text-slate-900"
-                    >
-                      <RotateCcw className="h-3 w-3" />
-                      <span>Limpiar</span>
-                    </button>
-                  </div>
-                )}
-              </div>
-
-              {/* Tarjeta Derecha Inferior: WhatsApp Dueño / Garita + Botones separados PDF / Excel */}
-              <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm space-y-3">
-                <div>
-                  <label
-                    htmlFor="garita-wa-phone-input"
-                    className="block text-xs font-bold text-slate-800 mb-1.5"
-                  >
-                    WhatsApp Dueño / Garita
-                  </label>
-                  <input
-                    id="garita-wa-phone-input"
-                    type="tel"
-                    inputMode="tel"
-                    value={waPhone}
-                    onChange={(e) => {
-                      setWaPhone(e.target.value);
-                      onUpdateGaritaPhone(e.target.value);
-                    }}
-                    placeholder="Ej. 900362461"
-                    className="min-h-[42px] w-full rounded-full border border-slate-300 bg-white px-4 font-mono text-xs sm:text-sm font-semibold text-slate-900 placeholder:text-slate-400 focus:border-emerald-600 focus:outline-none"
-                  />
-                </div>
-
-                <div className="grid grid-cols-2 gap-2.5">
-                  <button
-                    type="button"
-                    disabled={sendingWaTarget !== null}
-                    onClick={() => {
-                      void handleSendSingleFileWhatsApp('pdf');
-                    }}
-                    title="Enviar PDF por WhatsApp"
-                    aria-label="Enviar PDF por WhatsApp"
-                    className="min-h-[46px] w-full inline-flex items-center justify-center gap-2 rounded-full bg-[#15803d] px-4 py-2.5 text-sm font-extrabold text-white shadow-sm hover:bg-[#166534] disabled:opacity-60 transition-colors whitespace-nowrap"
-                  >
-                    <WhatsAppLogoIcon className="h-4 w-4 shrink-0" />
-                    <span>{sendingWaTarget === 'pdf' ? 'Enviando...' : 'PDF'}</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    disabled={sendingWaTarget !== null}
-                    onClick={() => {
-                      void handleSendSingleFileWhatsApp('excel');
-                    }}
-                    title="Enviar Excel por WhatsApp"
-                    aria-label="Enviar Excel por WhatsApp"
-                    className="min-h-[46px] w-full inline-flex items-center justify-center gap-2 rounded-full bg-[#134e4a] px-4 py-2.5 text-sm font-extrabold text-white shadow-sm hover:bg-[#0f3f3c] disabled:opacity-60 transition-colors whitespace-nowrap"
-                  >
-                    <WhatsAppLogoIcon className="h-4 w-4 shrink-0" />
-                    <span>{sendingWaTarget === 'excel' ? 'Enviando...' : 'Excel'}</span>
-                  </button>
-                </div>
-
-                {lastWaShare && (
-                  <div className="rounded-xl border border-emerald-200 bg-emerald-50/80 px-3 py-2 text-[11px] text-emerald-950 flex flex-wrap items-center justify-between gap-2">
-                    <span className="min-w-0 truncate font-medium">
-                      <strong>{lastWaShare.label}</strong> descargado ({lastWaShare.filename}). Adjúntalo en el chat.
-                    </span>
-                    <a
-                      href={lastWaShare.waHref}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 rounded-full bg-[#15803d] px-3 py-1 text-[11px] font-extrabold text-white hover:bg-[#166534] shrink-0"
-                    >
-                      <span>Abrir WhatsApp</span>
-                      <ExternalLink className="h-3 w-3 shrink-0" />
-                    </a>
-                  </div>
-                )}
-              </div>
-            </div>
-          </div>
+          <GaritaDeliveryCard
+            returnFormat={returnFormat}
+            onChangeReturnFormat={setReturnFormat}
+            returnStatus={returnStatus}
+            onChangeReturnStatus={setReturnStatus}
+            returnedByName={returnedByName}
+            onChangeReturnedByName={setReturnedByName}
+            returnNotes={returnNotes}
+            onChangeReturnNotes={setReturnNotes}
+            returnPhotoDataUrl={returnPhotoDataUrl}
+            sealFileName={sealFileName}
+            savingReturn={savingReturn}
+            isConformitySaved={isConformitySaved}
+            signatures={signatures}
+            waPhone={waPhone}
+            onChangeWaPhone={(val) => {
+              setWaPhone(val);
+              onUpdateGaritaPhone(val);
+            }}
+            sendingWaTarget={sendingWaTarget}
+            lastWaShare={lastWaShare}
+            onSaveReturnSubmit={handleSaveReturnSubmit}
+            onReturnPhotoChange={handleReturnPhotoChange}
+            onRemoveSealPhoto={handleRemoveSealPhoto}
+            onClearReturnReceipt={() => onSaveReturnReceipt(undefined)}
+            onSendWhatsApp={(kind) => {
+              void handleSendSingleFileWhatsApp(kind);
+            }}
+            onNotify={onNotify}
+          />
         </div>
       </div>
 
       {/* Documento Imprimible Oficial con Firmas Digitales Duales */}
-      <div className="print-only-sheet rounded-2xl border border-slate-300 bg-white p-4 shadow-xs sm:p-6">
-        <div className="border-b-2 border-slate-900 pb-4">
-          <div className="flex flex-wrap items-start justify-between gap-2 sm:gap-4">
-            <div>
-              <p className="text-[11px] font-bold tracking-wider text-slate-500 uppercase">
-                {trip.serviceCompany || 'KRONOS Flotas'}
-                {trip.serviceRuc ? ` · RUC ${trip.serviceRuc}` : ''} — Control para Garita
-              </p>
-              <h1 className="mt-0.5 text-lg font-extrabold text-slate-950 sm:text-xl">
-                {trip.company || 'KRONOS'} — Manifiesto Diario de Pasajeros
-              </h1>
-            </div>
-            <div className="sm:text-right">
-              <div className="font-mono text-xs font-bold text-slate-900 sm:text-sm">
-                {dayLabel ? `${dayLabel.toUpperCase()} ` : ''}
-                {todayStr} · Partida: {trip.garitaManualDepartureTime || 'Pendiente'} · Llegada Garita:{' '}
-                {trip.garitaTime || 'Pendiente'}
-              </div>
-              <div className="text-xs font-semibold text-slate-600">
-                TURNO: {trip.shift} ·{' '}
-                {effectiveTripNumber > 0
-                  ? `VIAJE ${effectiveTripNumber}${activeTripLabel ? ` (${activeTripLabel})` : ''}`
-                  : 'TODO EL DÍA'}{' '}
-                · {garitaRows.length} PASAJEROS
-              </div>
-            </div>
-          </div>
-
-          <div className="mt-3 grid grid-cols-2 gap-2.5 rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs sm:mt-4 sm:gap-3 sm:grid-cols-4">
-            <div>
-              <span className="block text-slate-500 font-medium">Empresa Cliente</span>
-              <strong className="text-slate-900">{trip.company || 'KRONOS'}</strong>
-              {trip.companyRuc && (
-                <span className="block font-mono text-[11px] text-slate-600">
-                  RUC: {trip.companyRuc}
-                </span>
-              )}
-            </div>
-            <div>
-              <span className="block text-slate-500 font-medium">Empresa Transportista</span>
-              <strong className="text-slate-900">{trip.serviceCompany || 'KRONOS Flotas'}</strong>
-              {trip.serviceRuc && (
-                <span className="block font-mono text-[11px] text-slate-600">
-                  RUC: {trip.serviceRuc}
-                </span>
-              )}
-            </div>
-            <div>
-              <span className="block text-slate-500 font-medium">Conductor</span>
-              <strong className="text-slate-900">{trip.driverName || '-'}</strong>
-              {(trip.driverDni || trip.driverLicense) && (
-                <span className="block font-mono text-[11px] text-slate-600">
-                  {[
-                    trip.driverDni ? `DNI ${trip.driverDni}` : '',
-                    trip.driverLicense ? `Lic ${trip.driverLicense}` : '',
-                  ]
-                    .filter(Boolean)
-                    .join(' · ')}
-                </span>
-              )}
-            </div>
-            <div>
-              <span className="block text-slate-500 font-medium">Placa / Unidad</span>
-              <strong className="font-mono text-slate-900">{trip.plate || '-'}</strong>
-              {trip.vehicleType && (
-                <span className="block text-[11px] text-slate-600">{trip.vehicleType}</span>
-              )}
-            </div>
-            <div className="col-span-2 sm:col-span-2">
-              <span className="block text-slate-500 font-medium">Ruta del Servicio</span>
-              <strong className="text-slate-900">{trip.route || '-'}</strong>
-            </div>
-            <div>
-              <span className="block text-slate-500 font-medium">Partida y Llegada a Garita</span>
-              <strong className="font-mono text-slate-900">
-                {dayLabel ? `${dayLabel} ` : ''}
-                {todayStr} · Partida {trip.garitaManualDepartureTime || 'Pendiente'} · Llegada{' '}
-                {trip.garitaTime || 'Pendiente'}
-              </strong>
-            </div>
-            <div>
-              <span className="block text-slate-500 font-medium">Garita / Puerta</span>
-              <strong className="text-slate-900">
-                {trip.garitaCheckpoint || 'Garita Principal'}
-              </strong>
-            </div>
-            {trip.garitaNotes && (
-              <div className="col-span-2 sm:col-span-4 border-t border-slate-200 pt-2">
-                <span className="text-slate-500 font-medium">Observaciones: </span>
-                <span className="text-slate-800">{trip.garitaNotes}</span>
-              </div>
-            )}
-          </div>
-        </div>
-
-        <div className="mt-4 overflow-x-auto">
-          <table className="w-full border-collapse text-left text-xs sm:text-sm">
-            <thead>
-              <tr className="bg-slate-900 text-white text-xs">
-                <th className="border border-slate-900 px-2 py-2 w-10 text-center sm:px-3 sm:py-2.5 sm:w-14">
-                  N°
-                </th>
-                <th className="border border-slate-900 px-2 py-2 w-24 sm:px-3 sm:py-2.5 sm:w-32">
-                  DNI
-                </th>
-                <th className="border border-slate-900 px-2 py-2 sm:px-3 sm:py-2.5">
-                  Nombres Completos
-                </th>
-                <th className="border border-slate-900 px-2 py-2 sm:px-3 sm:py-2.5 sm:w-52">
-                  Ruta
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {garitaRows.length === 0 ? (
-                <tr>
-                  <td
-                    colSpan={4}
-                    className="border border-slate-300 px-4 py-8 text-center text-xs text-slate-500"
-                  >
-                    Aún no hay pasajeros registrados hoy para el bus {activeBus.plate} ({activeBus.clientCompany}).
-                  </td>
-                </tr>
-              ) : (
-                garitaRows.map((row) => (
-                  <tr
-                    key={row.dni}
-                    id={`garita-row-${row.dni}`}
-                    className={
-                      highlightedDni === row.dni
-                        ? 'bg-emerald-100 ring-2 ring-inset ring-emerald-500 transition-colors'
-                        : 'even:bg-slate-50/70'
-                    }
-                  >
-                    <td className="border border-slate-300 px-2 py-2 text-center font-mono text-xs font-bold tabular-nums text-slate-700 sm:px-3">
-                      {row.index}
-                    </td>
-                    <td className="border border-slate-300 px-2 py-2 font-mono text-xs font-bold tabular-nums text-slate-900 sm:px-3">
-                      {row.dni}
-                    </td>
-                    <td className="border border-slate-300 px-2 py-2 font-semibold text-slate-900 sm:px-3">
-                      {row.fullName}
-                    </td>
-                    <td className="border border-slate-300 px-2 py-2 text-xs text-slate-700 sm:px-3">
-                      {row.route}
-                    </td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
-
-        {/* Firmas Digitales de Ambos: Conductor + Responsable de Garita */}
-        <div className="print-keep-together mt-8 grid grid-cols-1 gap-6 pt-4 text-center text-xs text-slate-600 sm:mt-10 sm:grid-cols-2 sm:gap-8">
-          <div className="flex flex-col items-center space-y-2 min-w-0">
-            {signatures.driver?.dataUrl ? (
-              <img
-                src={signatures.driver.dataUrl}
-                alt="Firma digital del conductor"
-                className="h-20 w-full max-w-[208px] object-contain"
-              />
-            ) : (
-              <div className="h-20 w-full max-w-[208px] flex items-center justify-center text-[11px] text-slate-400">
-                Sin firma digital del conductor
-              </div>
-            )}
-            <div className="w-full max-w-[224px] border-t border-slate-500 pt-1.5">
-              <div className="font-bold text-slate-900 break-words">
-                Firma del Conductor ({signatures.driver?.signerName || activeBus.driverName})
-              </div>
-              {signatures.driver && (
-                <div className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700">
-                  <CheckCircle2 className="h-3 w-3 shrink-0" />
-                  <span>
-                    Firmado digitalmente · {formatLocalHhMm(signatures.driver.signedAt)}
-                  </span>
-                </div>
-              )}
-            </div>
-            <button
-              type="button"
-              onClick={() => setSigningParty('driver')}
-              className="no-print min-h-[40px] inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-slate-50 px-3.5 py-1.5 text-xs font-bold text-slate-800 hover:bg-slate-100"
-            >
-              <PenTool className="h-3.5 w-3.5" />
-              <span>{signatures.driver ? 'Volver a Firmar (Conductor)' : 'Firmar como Conductor'}</span>
-            </button>
-          </div>
-
-          <div className="flex flex-col items-center space-y-2 min-w-0">
-            {signatures.garita?.dataUrl ? (
-              <img
-                src={signatures.garita.dataUrl}
-                alt="Firma digital de garita"
-                className="h-20 w-full max-w-[208px] object-contain"
-              />
-            ) : (
-              <div className="h-20 w-full max-w-[208px] flex items-center justify-center text-[11px] text-slate-400">
-                Sin V°B° digital de garita
-              </div>
-            )}
-            <div className="w-full max-w-[224px] border-t border-slate-500 pt-1.5">
-              <div className="font-bold text-slate-900 break-words">
-                V°B° Garita / Vigilancia
-                {signatures.garita?.signerName ? ` (${signatures.garita.signerName})` : ''}
-              </div>
-              {signatures.garita && (
-                <div className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700">
-                  <CheckCircle2 className="h-3 w-3 shrink-0" />
-                  <span>
-                    Firmado digitalmente · {formatLocalHhMm(signatures.garita.signedAt)}
-                  </span>
-                </div>
-              )}
-            </div>
-            <button
-              type="button"
-              onClick={() => setSigningParty('garita')}
-              className="no-print min-h-[40px] inline-flex items-center gap-1.5 rounded-xl border border-blue-700 bg-blue-50 px-3.5 py-1.5 text-xs font-bold text-blue-900 hover:bg-blue-100"
-            >
-              <PenTool className="h-3.5 w-3.5" />
-              <span>{signatures.garita ? 'Volver a Firmar (Garita)' : 'Firmar como Garita'}</span>
-            </button>
-          </div>
-        </div>
-
-        {/* Cargo Imprimible / Digital de Devolución y Conformidad de Garita */}
-        <div
-          className={`print-keep-together mt-6 rounded-xl border p-3.5 text-xs ${
-            signatures.returnReceipt
-              ? signatures.returnReceipt.status === 'CONFORME'
-                ? 'border-emerald-600 bg-emerald-50/70'
-                : 'border-amber-600 bg-amber-50/70'
-              : 'border-dashed border-slate-300 bg-slate-50/60'
-          }`}
-        >
-          {signatures.returnReceipt ? (
-            <div className="flex flex-wrap items-start justify-between gap-3">
-              <div className="space-y-1">
-                <div className="font-extrabold tracking-wide text-slate-950 uppercase">
-                  CONSTANCIA DE DEVOLUCIÓN DE GARITA:{' '}
-                  <span
-                    className={
-                      signatures.returnReceipt.status === 'CONFORME'
-                        ? 'text-emerald-800'
-                        : 'text-amber-800'
-                    }
-                  >
-                    {signatures.returnReceipt.status}
-                  </span>{' '}
-                  ·{' '}
-                  {signatures.returnReceipt.format === 'impresa_devuelta'
-                    ? 'HOJA IMPRESA DEVUELTA'
-                    : 'HOJA DIGITAL FIRMADA'}
-                </div>
-                <p className="text-slate-700">
-                  Responsable Garita:{' '}
-                  <strong>{signatures.returnReceipt.returnedByName}</strong> · Llegada Garita:{' '}
-                  <strong className="font-mono">{trip.garitaTime || 'Sellada'}</strong> · Devuelto el{' '}
-                  <span className="font-mono">
-                    {formatLocalDateTime(signatures.returnReceipt.returnedAt)}
-                  </span>
-                </p>
-                {signatures.returnReceipt.notes && (
-                  <p className="text-slate-700">
-                    Observaciones: <strong>{signatures.returnReceipt.notes}</strong>
-                  </p>
-                )}
-              </div>
-
-              {signatures.returnReceipt.photoDataUrl && (
-                <img
-                  src={signatures.returnReceipt.photoDataUrl}
-                  alt="Constancia física devuelta por Garita"
-                  className="h-20 w-28 rounded-lg border border-slate-300 object-cover bg-white"
-                />
-              )}
-            </div>
-          ) : (
-            <div className="flex flex-wrap items-center justify-between gap-2 text-slate-600">
-              <span className="font-bold text-slate-800">
-                CARGO DE DEVOLUCIÓN GARITA:
-              </span>
-              <span>[ &nbsp; ] Conforme &nbsp;&nbsp; [ &nbsp; ] Observado</span>
-              <span>Modalidad: [ &nbsp; ] Impresa Devuelta &nbsp; [ &nbsp; ] Digital Firmada</span>
-              <span>Hora devolución: ________</span>
-            </div>
-          )}
-        </div>
-      </div>
+      <GaritaPrintSheet
+        trip={trip}
+        activeBus={activeBus}
+        todayStr={todayStr}
+        dayLabel={dayLabel}
+        effectiveTripNumber={effectiveTripNumber}
+        activeTripLabel={activeTripLabel}
+        garitaRows={garitaRows}
+        highlightedDni={highlightedDni}
+        signatures={signatures}
+        onStartSigning={setSigningParty}
+      />
 
       <SignatureModal
         open={signingParty !== null}

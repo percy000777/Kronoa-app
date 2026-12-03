@@ -44,6 +44,10 @@
         window.__kronosInstallPrompt = null;
       });
       window.__kronosRecoverApp = function () {
+        if (!navigator.onLine) {
+          window.location.reload();
+          return;
+        }
         var unregisterPromise =
           'serviceWorker' in navigator
             ? navigator.serviceWorker.getRegistrations().then(function (regs) {
@@ -82,7 +86,7 @@
       window.setTimeout(function () {
         if (window.__kronosBooted) return;
         var btn = document.getElementById('kronos-boot-recover');
-        if (btn) btn.style.display = 'inline-flex';
+        if (btn && navigator.onLine) btn.style.display = 'inline-flex';
         if (navigator.onLine) {
           var k = 'kronos_boot_recover';
           var last = Number(sessionStorage.getItem(k) || '0');

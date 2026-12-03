@@ -13,9 +13,9 @@ services:
       - key: NODE_VERSION
         value: "22"
       - key: KRONOS_SHEET_EDIT_PIN
-        value: "2026"
+        sync: false
       - key: KRONOS_CHOFER_PIN
-        value: "1234"
+        sync: false
       - key: APISPERU_TOKEN
         sync: false
       - key: GEMINI_API_KEY

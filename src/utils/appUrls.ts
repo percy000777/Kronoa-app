@@ -44,17 +44,25 @@ export function getPublicShareUrl(serverSharedUrl?: string, customPublicUrl?: st
 
 export function getRoleShareUrl(
   baseUrl: string,
-  modo: 'empresa' | 'chofer'
+  modo: 'empresa' | 'chofer',
+  inviteCode?: string
 ): string {
   const clean = (baseUrl || '').trim();
-  if (!clean) return `/?modo=${modo}`;
+  const cleanInvite = (inviteCode || '').trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
+  if (!clean) {
+    return cleanInvite ? `/?modo=${modo}&invite=${encodeURIComponent(cleanInvite)}` : `/?modo=${modo}`;
+  }
   try {
     const parsed = new URL(clean);
     parsed.searchParams.set('modo', modo);
+    if (cleanInvite) {
+      parsed.searchParams.set('invite', cleanInvite);
+    }
     return parsed.toString();
   } catch {
     const sep = clean.includes('?') ? '&' : '?';
-    return `${clean}${sep}modo=${modo}`;
+    const invitePart = cleanInvite ? `&invite=${encodeURIComponent(cleanInvite)}` : '';
+    return `${clean}${sep}modo=${modo}${invitePart}`;
   }
 }
 

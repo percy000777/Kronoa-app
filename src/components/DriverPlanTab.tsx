@@ -159,7 +159,7 @@ export const DriverPlanTab: React.FC<DriverPlanTabProps> = ({
               </h1>
             </div>
           </div>
-          <p className="text-xs leading-relaxed text-zinc-300">
+          <p className="text-sm leading-relaxed text-zinc-200">
             Tu cuenta pertenece a una flota empresarial ({activeBus.clientCompany || 'Empresa'}). La
             renovación y facturación la administra el dueño de tu empresa. Comunícate con tu
             administrador para restablecer el acceso.
@@ -169,7 +169,7 @@ export const DriverPlanTab: React.FC<DriverPlanTabProps> = ({
               type="button"
               disabled={refreshing || !isOnline}
               onClick={() => void onRefreshStatus()}
-              className="min-h-[42px] flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-extrabold text-white hover:bg-emerald-700 disabled:opacity-50"
+              className="min-h-[48px] flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-sm font-extrabold text-white hover:bg-emerald-700 disabled:opacity-50"
             >
               <RefreshCw className={`h-4 w-4 ${refreshing ? 'animate-spin' : ''}`} />
               <span>{refreshing ? 'Verificando...' : 'Verificar acceso'}</span>
@@ -177,7 +177,7 @@ export const DriverPlanTab: React.FC<DriverPlanTabProps> = ({
             <button
               type="button"
               onClick={() => void onSignOut()}
-              className="min-h-[42px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-zinc-700 bg-zinc-900 px-4 py-2 text-xs font-bold text-zinc-200 hover:bg-zinc-800"
+              className="min-h-[48px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-zinc-700 bg-zinc-900 px-4 py-2 text-sm font-bold text-zinc-200 hover:bg-zinc-800"
             >
               <LogOut className="h-4 w-4" />
               <span>Cerrar Sesión</span>
@@ -279,7 +279,7 @@ export const DriverPlanTab: React.FC<DriverPlanTabProps> = ({
           <button
             type="button"
             onClick={() => handleOpenPaymentModal()}
-            className="rounded-xl bg-amber-600 hover:bg-amber-700 px-3.5 py-2 text-xs font-extrabold text-white"
+            className="min-h-[48px] rounded-xl bg-amber-600 hover:bg-amber-700 px-4 py-2 text-sm font-extrabold text-white"
           >
             Ya pagué / Reportar pago
           </button>
@@ -320,18 +320,18 @@ export const DriverPlanTab: React.FC<DriverPlanTabProps> = ({
           )}
         </div>
 
-        <p className="text-xs leading-relaxed text-zinc-300">{statusConfig.desc}</p>
+        <p className="text-sm leading-relaxed text-zinc-200">{statusConfig.desc}</p>
 
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-sm">
           <div className="rounded-xl border border-zinc-800 bg-zinc-900/80 px-3.5 py-2.5">
-            <div className="text-[10px] font-bold uppercase text-zinc-400">
+            <div className="text-xs font-bold uppercase text-zinc-400">
               {isEmpresaMode ? 'Empresa' : 'Conductor Independiente'}
             </div>
             <div className="mt-0.5 font-bold text-white truncate">{driverName}</div>
-            <div className="font-mono text-[11px] text-zinc-400 truncate">{driverEmail}</div>
+            <div className="font-mono text-xs text-zinc-300 truncate">{driverEmail}</div>
           </div>
           <div className="rounded-xl border border-zinc-800 bg-zinc-900/80 px-3.5 py-2.5">
-            <div className="text-[10px] font-bold uppercase text-zinc-400">Estado Actual</div>
+            <div className="text-xs font-bold uppercase text-zinc-400">Estado Actual</div>
             <div className="mt-0.5 font-extrabold text-emerald-400">
               {licenseStatus.active
                 ? licenseStatus.inTrial
@@ -339,16 +339,16 @@ export const DriverPlanTab: React.FC<DriverPlanTabProps> = ({
                   : 'Suscripción Activa'
                 : 'Vencida / Suspendida'}
             </div>
-            <div className="text-[11px] text-zinc-400">
+            <div className="text-xs text-zinc-300">
               {isEmpresaMode ? 'Flota empresarial (buses + dueño)' : '1 usuario · 1 bus único'}
             </div>
           </div>
           <div className="rounded-xl border border-zinc-800 bg-zinc-900/80 px-3.5 py-2.5">
-            <div className="text-[10px] font-bold uppercase text-zinc-400">Fecha de Vencimiento</div>
-            <div className="mt-0.5 font-mono text-sm font-extrabold tabular-nums text-white">
+            <div className="text-xs font-bold uppercase text-zinc-400">Fecha de Vencimiento</div>
+            <div className="mt-0.5 font-mono text-base font-extrabold tabular-nums text-white">
               {endsDateStr}
             </div>
-            <div className="text-[11px] text-zinc-400">
+            <div className="text-xs text-zinc-300">
               {licenseStatus.active ? `${licenseStatus.daysRemaining} días restantes` : 'Renovación requerida'}
             </div>
           </div>
@@ -358,7 +358,7 @@ export const DriverPlanTab: React.FC<DriverPlanTabProps> = ({
           <button
             type="button"
             onClick={() => handleOpenPaymentModal()}
-            className="min-h-[42px] flex-1 sm:flex-none inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 px-4 py-2 text-xs font-black text-zinc-950 shadow-sm cursor-pointer"
+            className="min-h-[48px] flex-1 sm:flex-none inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 px-4 py-2 text-sm font-black text-zinc-950 shadow-sm cursor-pointer"
           >
             <CreditCard className="h-4 w-4" />
             <span>Ya pagué / Reportar pago</span>
@@ -367,7 +367,7 @@ export const DriverPlanTab: React.FC<DriverPlanTabProps> = ({
             type="button"
             disabled={refreshing || !isOnline}
             onClick={() => void onRefreshStatus()}
-            className="min-h-[42px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-zinc-700 bg-zinc-900 px-4 py-2 text-xs font-extrabold text-white hover:bg-zinc-800 disabled:opacity-50"
+            className="min-h-[48px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-zinc-700 bg-zinc-900 px-4 py-2 text-sm font-extrabold text-white hover:bg-zinc-800 disabled:opacity-50"
           >
             <RefreshCw className={`h-4 w-4 ${refreshing ? 'animate-spin' : ''}`} />
             <span>{refreshing ? 'Verificando...' : 'Verificar activación'}</span>

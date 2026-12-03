@@ -276,7 +276,8 @@ export const AccessControlSection: React.FC<AccessControlSectionProps> = ({
   };
 
   const buildDriverKeyMessage = (inv: DriverInvite) => {
-    return `Hola ${inv.driverName}, aquí tienes tu clave de Conductor para KRONOS:\n• Empresa: ${inv.companyName}\n• Bus Asignado: ${inv.busPlate}\n• Clave de Conductor: ${inv.inviteCode}\n\n1. Abre este enlace para Conductores en Chrome o Safari: ${driverPortalUrl}\n2. Ingresa con tu cuenta.\n3. Selecciona "Conductor" e ingresa tu clave ${inv.inviteCode}.\n(Solo verás y podrás operar el bus ${inv.busPlate}.)`;
+    const directInviteUrl = getRoleShareUrl(publicBaseUrl, 'chofer', inv.inviteCode);
+    return `Hola ${inv.driverName}, aquí tienes tu clave de Conductor para KRONOS:\n• Empresa: ${inv.companyName}\n• Bus Asignado: ${inv.busPlate}\n• Clave: ${inv.inviteCode}\n\n1. Abre este enlace directo (ya lleva tu código listo): ${directInviteUrl}\n2. Toca "Validar código con Google" o usa tu correo.`;
   };
 
   const handleCopyDriverInvite = async (inv: DriverInvite) => {

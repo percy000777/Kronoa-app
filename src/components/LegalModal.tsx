@@ -76,68 +76,75 @@ export const LegalModal: React.FC<LegalModalProps> = ({tab, onChangeTab, onClose
         </div>
 
         {/* Scrollable body */}
-        <div className="p-5 overflow-y-auto text-xs leading-relaxed text-zinc-700 space-y-4">
+        <div className="p-5 overflow-y-auto text-sm leading-relaxed text-zinc-700 space-y-4">
           {tab === 'privacidad' ? (
             <>
               <section className="space-y-1.5">
-                <h3 className="text-sm font-extrabold text-zinc-950">
-                  1. Responsable del Tratamiento y Alcance
+                <h3 className="text-base font-extrabold text-zinc-950">
+                  1. Cumplimiento Ley N° 29733 y Responsable del Tratamiento
                 </h3>
                 <p>
-                  <strong>KRONOS Flotas</strong> es una aplicación web y móvil (PWA) diseñada para el
-                  control de embarque de personal, validación de identidad por DNI y emisión de
-                  manifiestos de garita para empresas de transporte y sus conductores autorizados.
+                  <strong>KRONOS Flotas</strong> trata los datos estrictamente necesarios para el
+                  control de embarque de personal y manifiestos de garita, en cumplimiento de la{' '}
+                  <strong>Ley N° 29733 (Ley de Protección de Datos Personales del Perú)</strong> y
+                  su Reglamento, aplicando el principio de minimización de datos.
                 </p>
               </section>
 
               <section className="space-y-1.5">
-                <h3 className="text-sm font-extrabold text-zinc-950">
-                  2. Datos que Recopilamos
+                <h3 className="text-base font-extrabold text-zinc-950">
+                  2. Datos Recopilados y Minimización por Huella SHA-256
                 </h3>
-                <ul className="list-disc pl-5 space-y-1">
+                <ul className="list-disc pl-5 space-y-1.5">
                   <li>
-                    <strong>Cuenta de acceso:</strong> correo electrónico y nombre de perfil de Google
-                    (Firebase Authentication) para identificar su rol (Creador, Dueño de Empresa o Conductor).
+                    <strong>Cuenta de acceso:</strong> correo electrónico y nombre de perfil
+                    (Firebase Authentication) para identificar su rol (Creador, Empresa o Conductor).
                   </li>
                   <li>
                     <strong>Registro de pasajeros y trabajadores:</strong> número de DNI (8 dígitos),
-                    apellidos y nombres completos obtenidos del padrón interno o consulta única a RENIEC,
-                    estado operativo (Trabajando, Nuevo, Cesado) y hora/bus de embarque.
+                    apellidos y nombres del padrón o consulta única a RENIEC, estado operativo
+                    (Trabajando, Nuevo, Cesado) y hora/bus de embarque.
                   </li>
                   <li>
-                    <strong>Datos de flota y garita:</strong> placa de unidad, ruta, nombre y DNI/licencia
-                    del conductor, RUC/razón social de empresa cliente, firmas digitales manuscritas y
-                    constancia fotográfica opcional de hoja de garita.
+                    <strong>Seguridad al escanear (sin fotos ni texto bruto):</strong> KRONOS{' '}
+                    <strong>no almacena fotografías del DNI ni el texto bruto del código PDF417/QR</strong>.
+                    Solo calcula en el dispositivo una <strong>huella criptográfica SHA-256</strong>{' '}
+                    irreversible para respaldar la autenticidad de la lectura y guarda el canal de
+                    captura (cámara, Bluetooth o ingreso manual).
                   </li>
                   <li>
-                    <strong>Dictado por voz (opcional):</strong> si presiona el micrófono para dictar un
-                    DNI, el navegador transcribe localmente los 8 dígitos sin almacenar grabaciones de audio.
+                    <strong>Auditoría inmutable de correcciones:</strong> cada registro, cambio de
+                    estado, edición o eliminación genera un evento de auditoría inmutable con
+                    fecha/hora y usuario responsable para transparencia de la empresa contratante.
+                  </li>
+                  <li>
+                    <strong>Dictado por voz (opcional):</strong> si usa micrófono para dictar un DNI,
+                    el navegador transcribe localmente los dígitos sin almacenar audio.
                   </li>
                 </ul>
               </section>
 
               <section className="space-y-1.5">
-                <h3 className="text-sm font-extrabold text-zinc-950">
+                <h3 className="text-base font-extrabold text-zinc-950">
                   3. Aislamiento Multi-Empresa y Confidencialidad
                 </h3>
                 <p>
-                  Cada Empresa Compradora accede únicamente a los buses, conductores, registros y reportes
+                  Cada Empresa accede únicamente a los buses, conductores, registros y reportes
                   (WhatsApp, PDF y Excel) de su propia flota. Cada Conductor solo visualiza la unidad
-                  asignada a su clave. El Creador mantiene respaldo técnico centralizado y administración
-                  de copias de seguridad para continuidad del servicio. KRONOS <strong>no vende ni cede
-                  datos personales a terceros</strong>.
+                  asignada. KRONOS <strong>no vende ni cede datos personales a terceros</strong>.
                 </p>
               </section>
 
               <section className="space-y-1.5">
-                <h3 className="text-sm font-extrabold text-zinc-950">
-                  4. Derechos de Acceso, Rectificación y Eliminación
+                <h3 className="text-base font-extrabold text-zinc-950">
+                  4. Derechos ARCO (Acceso, Rectificación, Cancelación y Oposición)
                 </h3>
                 <p>
-                  El titular de la cuenta o representante de empresa puede solicitar la exportación,
-                  corrección o eliminación definitiva de sus registros escribiendo a{' '}
-                  <strong className="text-zinc-950">acunaalachep@gmail.com</strong>. También puede
-                  revisar la versión pública en <code className="font-mono bg-zinc-100 px-1 rounded">/privacidad</code>.
+                  Conforme a la Ley N° 29733, el titular o representante de empresa puede ejercer sus{' '}
+                  <strong>derechos ARCO</strong> (solicitar acceso, rectificación, cancelación o
+                  eliminación definitiva de datos) escribiendo a{' '}
+                  <strong className="text-zinc-950">acunaalachep@gmail.com</strong>. Versión web
+                  pública en <code className="font-mono bg-zinc-100 px-1 rounded">/privacidad</code>.
                 </p>
               </section>
             </>
