@@ -12,14 +12,14 @@ import {
   calcularCambioDePlan,
   calcularCobroBusesAdicionales,
   sugerirMejorPlan,
-} from './src/services/billingMath';
+} from './src/services/billingMath.ts';
 import type {
   BillingCycle,
   PaymentOperationType,
   PlatformSettingsConfig,
   PricingPackage,
-} from './src/types';
-import {consumeRateLimit, extractClientIp} from './server/rateLimiter';
+} from './src/types.ts';
+import {consumeRateLimit, extractClientIp} from './server/rateLimiter.ts';
 
 const __filename =
   typeof import.meta?.url === 'string' ? fileURLToPath(import.meta.url) : __filenameFallback();
@@ -158,16 +158,6 @@ function parseFirestoreTimestampMs(val: unknown): number {
   return Number.isFinite(ms) ? ms : 0;
 }
 
-function isFirestoreCompanyActive(fields: Record<string, any> | undefined): boolean {
-  if (!fields) return false;
-  if (fields.manualSuspended?.booleanValue === true) return false;
-  const trialEnd = parseFirestoreTimestampMs(fields.trialEndsAt);
-  const subEnd = parseFirestoreTimestampMs(fields.subscriptionEndsAt);
-  const effectiveEnd = Math.max(trialEnd, subEnd);
-  if (effectiveEnd <= 0 || Date.now() > effectiveEnd) return false;
-  return true;
-}
-
 async function isAuthorizedKronosUser(
   verified: VerifiedFirebaseUser,
   idToken: string
@@ -200,10 +190,12 @@ async function isAuthorizedKronosUser(
   )}/databases/${encodeURIComponent(firestoreDatabaseId)}/documents`;
 
   const safeUid = sanitizeFirestoreId(verified.uid);
-  const [driverLicDoc, adminDoc, ownerDoc] = await Promise.all([
+  const safeGrantId = sanitizeFirestoreId(`grant_${verified.email}`);
+  const [driverLicDoc, adminDoc, ownerDoc, grantDoc] = await Promise.all([
     fetchFirestoreDocWithToken(baseUrl, `driver_licenses/${encodeURIComponent(safeUid)}`, idToken),
     fetchFirestoreDocWithToken(baseUrl, `admins/${encodeURIComponent(verified.uid)}`, idToken),
     fetchFirestoreDocWithToken(baseUrl, 'owner_designation/primary', idToken),
+    fetchFirestoreDocWithToken(baseUrl, `access_grants/${encodeURIComponent(safeGrantId)}`, idToken),
   ]);
 
   let allowed = false;
@@ -233,55 +225,63 @@ async function isAuthorizedKronosUser(
     allowed = true;
     isCreatorResolved = true;
     isTrial = false;
-  } else if (driverLicDoc.exists) {
-    allowed = isFirestoreCompanyActive(driverLicDoc.fields);
-    isDriver = true;
-    isTrial = isDocInTrial(driverLicDoc.fields);
-    const compId = String(driverLicDoc.fields?.companyId?.stringValue || '').trim();
-    if (compId) {
-      const compDoc = await fetchFirestoreDocWithToken(
-        baseUrl,
-        `companies/${encodeURIComponent(compId)}`,
-        idToken
-      );
-      if (compDoc.exists && isFirestoreCompanyActive(compDoc.fields)) {
-        allowed = true;
-        isTrial = isDocInTrial(compDoc.fields);
-      }
-    }
   } else {
-    try {
-      const qRes = await fetch(`${baseUrl}:runQuery`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${idToken}`,
-        },
-        body: JSON.stringify({
-          structuredQuery: {
-            from: [{collectionId: 'buses'}],
-            where: {
-              fieldFilter: {
-                field: {fieldPath: 'allowedEmails'},
-                op: 'ARRAY_CONTAINS',
-                value: {stringValue: verified.email},
-              },
-            },
-            limit: 1,
+    const hasGrantDoc = grantDoc.exists;
+    const grantActive = hasGrantDoc && grantDoc.fields?.active?.booleanValue === true;
+    const grantDeactivated = hasGrantDoc && grantDoc.fields?.active?.booleanValue === false;
+    const ownSuspended = driverLicDoc.exists && driverLicDoc.fields?.manualSuspended?.booleanValue === true;
+
+    const compId = String(
+      grantDoc.fields?.companyId?.stringValue ||
+        driverLicDoc.fields?.companyId?.stringValue ||
+        ''
+    ).trim();
+    const compDoc = compId
+      ? await fetchFirestoreDocWithToken(baseUrl, `companies/${encodeURIComponent(compId)}`, idToken)
+      : {exists: false, fields: undefined};
+    const companySuspended = compDoc.exists && compDoc.fields?.manualSuspended?.booleanValue === true;
+
+    if (driverLicDoc.exists || grantActive) {
+      isDriver = true;
+      isTrial = compDoc.exists
+        ? isDocInTrial(compDoc.fields)
+        : isDocInTrial(driverLicDoc.fields);
+      // Fase 3: vencimiento de prueba o plan NO bloquea escaneo ni sync; solo suspensión manual o revocación
+      allowed = !ownSuspended && !companySuspended && !grantDeactivated;
+    } else if (!grantDeactivated) {
+      try {
+        const qRes = await fetch(`${baseUrl}:runQuery`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${idToken}`,
           },
-        }),
-        signal: AbortSignal.timeout(6000),
-      });
-      if (qRes.ok) {
-        const rows = (await qRes.json()) as Array<{document?: unknown}>;
-        if (Array.isArray(rows) && rows.some((r) => Boolean(r.document))) {
-          allowed = true;
-          isDriver = true;
-          isTrial = false;
+          body: JSON.stringify({
+            structuredQuery: {
+              from: [{collectionId: 'buses'}],
+              where: {
+                fieldFilter: {
+                  field: {fieldPath: 'allowedEmails'},
+                  op: 'ARRAY_CONTAINS',
+                  value: {stringValue: verified.email},
+                },
+              },
+              limit: 1,
+            },
+          }),
+          signal: AbortSignal.timeout(6000),
+        });
+        if (qRes.ok) {
+          const rows = (await qRes.json()) as Array<{document?: unknown}>;
+          if (Array.isArray(rows) && rows.some((r) => Boolean(r.document))) {
+            allowed = true;
+            isDriver = true;
+            isTrial = false;
+          }
         }
+      } catch {
+        // ignore query failure
       }
-    } catch {
-      // ignore query failure
     }
   }
 
@@ -370,7 +370,7 @@ async function requireAuthorizedKronosUser(
   if (!authz.allowed) {
     res.status(403).json({
       error:
-        'Tu prueba gratis de 7 días terminó o tu cuenta está bloqueada. Renueva tu licencia con el desarrollador.',
+        'Tu cuenta está suspendida o no autorizada. Comunícate con el administrador o dueño de flota.',
     });
     return null;
   }
@@ -788,6 +788,7 @@ function writeIntegrations(store: IntegrationsStore) {
 
 async function startServer() {
   const app = express();
+  app.set('trust proxy', 1);
   app.use(
     compression({
       filter: (req, res) => {
@@ -2097,7 +2098,13 @@ async function startServer() {
   });
 
   // --- MAKE (INTEGROMAT) & BOTS ECOSYSTEM ---
-  app.get('/api/integrations/make', (_req, res) => {
+  app.get('/api/integrations/make', async (req, res) => {
+    const authUser = await requireAuthorizedKronosUser(req, res);
+    if (!authUser) return;
+    if (!authUser.isCreator) {
+      res.status(403).json({ok: false, error: 'Solo el Creador puede ver la configuración de Make.'});
+      return;
+    }
     const store = readIntegrations();
     res.json({
       configured: Boolean(store.makeWebhookUrl),
@@ -2111,7 +2118,13 @@ async function startServer() {
     });
   });
 
-  app.post('/api/integrations/make', (req, res) => {
+  app.post('/api/integrations/make', async (req, res) => {
+    const authUser = await requireAuthorizedKronosUser(req, res);
+    if (!authUser) return;
+    if (!authUser.isCreator) {
+      res.status(403).json({ok: false, error: 'Solo el Creador puede modificar la configuración de Make.'});
+      return;
+    }
     const body = req.body as {
       makeWebhookUrl?: string;
       makeSecret?: string;
@@ -2167,6 +2180,8 @@ async function startServer() {
   });
 
   app.post('/api/integrations/make/dispatch', async (req, res) => {
+    const authUser = await requireAuthorizedKronosUser(req, res);
+    if (!authUser) return;
     const {event, payload, silentIfUnconfigured} = req.body as {
       event?: string;
       payload?: Record<string, unknown>;
@@ -2795,9 +2810,47 @@ async function startServer() {
   });
 
   const httpServer = http.createServer(app);
+  const distDir =
+    process.env.KRONOS_DIST_DIR || process.env.KRONO_DIST_DIR || process.env.GABY_DIST_DIR
+      ? path.resolve(
+          String(
+            process.env.KRONOS_DIST_DIR || process.env.KRONO_DIST_DIR || process.env.GABY_DIST_DIR
+          )
+        )
+      : path.resolve(__dirname, 'dist');
+  const hasBuiltDist = fs.existsSync(path.join(distDir, 'index.html'));
+  const isHostedRenderRuntime =
+    (Boolean(process.env.RENDER) || Boolean(process.env.RENDER_EXTERNAL_URL)) &&
+    !process.env.K_SERVICE;
+  const shouldServeProdDist =
+    process.env.NODE_ENV === 'production' || (isHostedRenderRuntime && hasBuiltDist);
 
   // Vite dev middleware vs static production build
-  if (process.env.NODE_ENV !== 'production') {
+  if (!shouldServeProdDist) {
+    // En modo dev nunca devolver index.html (text/html) para /sw.js, así cualquier PWA vieja se limpia sola
+    app.get('/sw.js', (_req, res) => {
+      res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+      res.send(
+        [
+          "self.addEventListener('install', () => { self.skipWaiting(); });",
+          "self.addEventListener('activate', (event) => {",
+          '  event.waitUntil((async () => {',
+          '    try {',
+          '      const keys = await caches.keys();',
+          '      await Promise.all(keys.map((k) => caches.delete(k)));',
+          '    } catch {}',
+          '    try { await self.registration.unregister(); } catch {}',
+          '    try {',
+          "      const clients = await self.clients.matchAll({ type: 'window' });",
+          '      clients.forEach((client) => { try { client.navigate(client.url); } catch {} });',
+          '    } catch {}',
+          '  })());',
+          '});',
+        ].join('\n')
+      );
+    });
+
     let viteMiddleware: express.RequestHandler | null = null;
     const viteReady = import('vite')
       .then(({createServer: createViteServer}) =>
@@ -2831,9 +2884,6 @@ async function startServer() {
         .catch(next);
     });
   } else {
-    const distDir = process.env.KRONOS_DIST_DIR || process.env.KRONO_DIST_DIR || process.env.GABY_DIST_DIR
-      ? path.resolve(String(process.env.KRONOS_DIST_DIR || process.env.KRONO_DIST_DIR || process.env.GABY_DIST_DIR))
-      : path.resolve(__dirname, 'dist');
     app.get('/version.json', (_req, res) => {
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
       res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');

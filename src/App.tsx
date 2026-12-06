@@ -149,6 +149,7 @@ import {
   upsertAccessGrant,
 } from './services/firebaseDb';
 import {
+  auth,
   emailSignIn,
   googleSignIn,
   initAuth,
@@ -1180,8 +1181,17 @@ export default function App() {
       void runFullReconnectSync(cameOnline);
 
       if (isCreator) {
-        fetch(apiUrl('/api/integrations/make'), {signal: AbortSignal.timeout(4500)})
+        user
+          .getIdToken()
+          .then((tok) => {
+            if (!tok || cancelled) return null;
+            return fetch(apiUrl('/api/integrations/make'), {
+              headers: {Authorization: `Bearer ${tok}`},
+              signal: AbortSignal.timeout(4500),
+            });
+          })
           .then((r) => {
+            if (!r) return null;
             const ctype = (r.headers.get('content-type') || '').toLowerCase();
             return r.ok && ctype.includes('application/json') ? r.json() : null;
           })
@@ -2671,9 +2681,16 @@ export default function App() {
         return {delivered: false, error: 'Sin conexión a internet'};
       }
       try {
+        const tok = await auth.currentUser?.getIdToken().catch(() => '');
+        if (!tok) {
+          return {delivered: false, error: 'Inicia sesión para enviar eventos a Make.'};
+        }
         const res = await fetch(apiUrl('/api/integrations/make/dispatch'), {
           method: 'POST',
-          headers: {'Content-Type': 'application/json'},
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${tok}`,
+          },
           body: JSON.stringify({event, payload, silentIfUnconfigured}),
         });
         const data = (await res.json()) as {
@@ -3029,9 +3046,16 @@ export default function App() {
     autoSendGarita: boolean;
     autoSendBilling?: boolean;
   }) => {
+    const tok = await auth.currentUser?.getIdToken().catch(() => '');
+    if (!tok) {
+      throw new Error('Debes iniciar sesión como Creador para guardar la configuración de Make.');
+    }
     const res = await fetch(apiUrl('/api/integrations/make'), {
       method: 'POST',
-      headers: {'Content-Type': 'application/json'},
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${tok}`,
+      },
       body: JSON.stringify(cfg),
     });
     if (!res.ok) {

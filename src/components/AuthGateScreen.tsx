@@ -290,8 +290,25 @@ export const AuthGateScreen: React.FC<AuthGateScreenProps> = ({
       )}
 
       {activeError && (
-        <div className="rounded-xl border border-red-400/60 bg-red-500/15 px-3.5 py-3 text-left text-sm font-medium text-red-100">
-          {activeError}
+        <div className="rounded-xl border border-red-400/60 bg-red-500/15 px-3.5 py-3 text-left text-sm font-medium text-red-100 space-y-2">
+          <div>{activeError}</div>
+          {(activeError.toLowerCase().includes('caché') ||
+            activeError.toLowerCase().includes('api-key-not-valid')) && (
+            <button
+              type="button"
+              onClick={() => {
+                const win = window as unknown as {__kronosRecoverApp?: () => void};
+                if (typeof win.__kronosRecoverApp === 'function') {
+                  win.__kronosRecoverApp();
+                } else {
+                  window.location.reload();
+                }
+              }}
+              className="min-h-[40px] w-full rounded-xl bg-amber-400 px-3 py-2 text-xs font-extrabold text-zinc-950 hover:bg-amber-300"
+            >
+              Limpiar caché y recargar KRONOS
+            </button>
+          )}
         </div>
       )}
 

@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: kronos-control-flotas
+    name: kronoa-app
     runtime: node
     plan: free
     autoDeploy: true
@@ -19,4 +19,10 @@ services:
       - key: APISPERU_TOKEN
         sync: false
       - key: GEMINI_API_KEY
+        sync: false
+      - key: KRONOS_PUBLIC_URL
+        sync: false
+      - key: KRONOS_MAKE_WEBHOOK_URL
+        sync: false
+      - key: KRONOS_BOT_API_KEY
         sync: false

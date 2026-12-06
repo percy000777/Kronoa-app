@@ -98,19 +98,6 @@
         "autoBillOnBusAdd": {
           "type": "boolean"
         },
-        "autoActivationEnabled": {
-          "type": "boolean"
-        },
-        "automaticGatewayEnabled": {
-          "type": "boolean"
-        },
-        "manualPaymentEnabled": {
-          "type": "boolean"
-        },
-        "gatewayProvider": {
-          "type": "string",
-          "enum": ["yape_directo", "culqi", "niubiz", "kushki"]
-        },
         "minOperationFeePen": {
           "type": "number"
         },
@@ -149,10 +136,6 @@
         },
         "financeExchangeRate": {
           "type": "number"
-        },
-        "automationWebhookUrl": {
-          "type": "string",
-          "maxLength": 240
         },
         "updatedByEmail": {
           "type": "string",

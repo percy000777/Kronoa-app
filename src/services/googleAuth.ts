@@ -29,6 +29,13 @@ export type EmailAccountDetection =
 
 export function formatFirebaseAuthError(error: unknown, fallback?: string): string {
   const code = (error as {code?: string})?.code || '';
+  const rawMessage = error instanceof Error ? error.message : '';
+  if (
+    code.includes('api-key-not-valid') ||
+    rawMessage.toLowerCase().includes('api-key-not-valid')
+  ) {
+    return 'Tu navegador tiene una versión antigua en caché de KRONOS. Toca "Limpiar caché y recargar" para actualizar.';
+  }
   switch (code) {
     case 'auth/invalid-credential':
     case 'auth/wrong-password':
@@ -51,12 +58,12 @@ export function formatFirebaseAuthError(error: unknown, fallback?: string): stri
     case 'auth/cancelled-popup-request':
       return 'Cerraste la ventana de Google antes de terminar. Intenta otra vez.';
     case 'auth/unauthorized-domain':
-      return 'Este enlace aún no está autorizado en Firebase. Abre el enlace oficial de KRONOS.';
+      return 'Este dominio no está autorizado para Google en Firebase. Entra con tu correo o abre el enlace oficial de KRONOS.';
     case 'auth/operation-not-allowed':
       return 'Falta activar este método de acceso en Firebase Console.';
     default:
-      if (error instanceof Error && error.message && !error.message.includes('auth/')) {
-        return error.message;
+      if (rawMessage && !rawMessage.includes('auth/')) {
+        return rawMessage;
       }
       return fallback || 'No pudimos completar el acceso. Revisa tus datos e intenta de nuevo.';
   }

@@ -181,6 +181,12 @@ function clampStr(val: string, maxLen: number, fallback = ''): string {
   return (trimmed || fallback).slice(0, maxLen);
 }
 
+function clampMinStr(val: string, minLen: number, maxLen: number, fallback: string): string {
+  const trimmed = (val || '').trim();
+  const chosen = trimmed.length >= minLen ? trimmed : fallback;
+  return chosen.slice(0, maxLen);
+}
+
 function tsToMs(val: unknown): number {
   if (!val) return 0;
   if (typeof val === 'number') return val;
@@ -1589,9 +1595,10 @@ export async function ensureSelfCompanyForOwner(
   const email = (user.email || '').trim().toLowerCase();
   if (!email || !user.uid || email === OWNER_ADMIN_EMAIL) return null;
 
-  const cleanCompany = clampStr(details.companyName, 120, `Flota ${email.split('@')[0]}`);
-  const cleanOwnerName = clampStr(
+  const cleanCompany = clampMinStr(details.companyName, 2, 120, `Flota ${email.split('@')[0]}`);
+  const cleanOwnerName = clampMinStr(
     details.ownerName || user.displayName || email.split('@')[0],
+    1,
     80,
     'Responsable Empresa'
   );
@@ -2433,6 +2440,12 @@ export async function claimDriverKey(params: {
     );
   }
 
+  await ensureDriverTrialOnLogin(params.user, 7, {
+    accountType: 'conductor',
+    companyId: inv.companyId,
+    companyName: inv.companyName,
+  }).catch(() => null);
+
   const busRef = doc(db, 'buses', sanitizeId(inv.busId));
   const companyRef = doc(db, 'companies', sanitizeId(inv.companyId));
   const grantId = emailToGrantId(userEmail);
@@ -2462,14 +2475,14 @@ export async function claimDriverKey(params: {
     ? existingCompany.memberEmails.map((e) => String(e).toLowerCase())
     : [];
   const nextMembers = Array.from(
-    new Set([inv.companyOwnerEmail, ...currentMembers, userEmail])
+    new Set([inv.companyOwnerEmail, userEmail, ...currentMembers])
   ).slice(0, 50);
 
   const currentBusAllowed = Array.isArray(existingBus.allowedEmails)
     ? existingBus.allowedEmails.map((e) => String(e).toLowerCase())
     : [];
   const nextBusAllowed = Array.from(
-    new Set([OWNER_ADMIN_EMAIL, inv.companyOwnerEmail, ...currentBusAllowed, userEmail])
+    new Set([OWNER_ADMIN_EMAIL, inv.companyOwnerEmail, userEmail, ...currentBusAllowed])
   ).slice(0, 50);
 
   const batch = writeBatch(db);
@@ -2896,13 +2909,13 @@ export async function syncBusToFirestore(
     }
 
     const editablePayload: Record<string, unknown> = {
-      plate: clampStr(normalizedBus.plate.toUpperCase(), 20, 'BUS-01'),
-      driverName: clampStr(normalizedBus.driverName, 80, 'Conductor'),
+      plate: clampMinStr(normalizedBus.plate.toUpperCase(), 2, 20, 'BUS-01'),
+      driverName: clampMinStr(normalizedBus.driverName, 2, 80, 'Conductor'),
       driverDni: clampStr(normalizedBus.driverDni || '', 16),
       driverLicense: clampStr(normalizedBus.driverLicense || '', 30),
       driverEmail: clampStr(normalizedBus.driverEmail || '', 120),
-      route: clampStr(normalizedBus.route, 120, 'Ruta Principal'),
-      clientCompany: clampStr(normalizedBus.clientCompany, 120, 'Empresa Cliente'),
+      route: clampMinStr(normalizedBus.route, 2, 120, 'Ruta Principal'),
+      clientCompany: clampMinStr(normalizedBus.clientCompany, 2, 120, 'Empresa Cliente'),
       companyRuc: clampStr(normalizedBus.companyRuc || '', 20),
       serviceCompany: clampStr(normalizedBus.serviceCompany || '', 120),
       serviceRuc: clampStr(normalizedBus.serviceRuc || '', 20),
@@ -3067,13 +3080,13 @@ export async function syncAllBusesToFirestore(
       if (resolvedCompanyOwner) optionalCompanyFields.companyOwnerEmail = resolvedCompanyOwner;
 
       const editableFields: Record<string, unknown> = {
-        plate: clampStr(normalizedBus.plate.toUpperCase(), 20, 'BUS-01'),
-        driverName: clampStr(normalizedBus.driverName, 80, 'Conductor'),
+        plate: clampMinStr(normalizedBus.plate.toUpperCase(), 2, 20, 'BUS-01'),
+        driverName: clampMinStr(normalizedBus.driverName, 2, 80, 'Conductor'),
         driverDni: clampStr(normalizedBus.driverDni || '', 16),
         driverLicense: clampStr(normalizedBus.driverLicense || '', 30),
         driverEmail: clampStr(normalizedBus.driverEmail || '', 120),
-        route: clampStr(normalizedBus.route, 120, 'Ruta Principal'),
-        clientCompany: clampStr(normalizedBus.clientCompany, 120, 'Empresa Cliente'),
+        route: clampMinStr(normalizedBus.route, 2, 120, 'Ruta Principal'),
+        clientCompany: clampMinStr(normalizedBus.clientCompany, 2, 120, 'Empresa Cliente'),
         companyRuc: clampStr(normalizedBus.companyRuc || '', 20),
         serviceCompany: clampStr(normalizedBus.serviceCompany || '', 120),
         serviceRuc: clampStr(normalizedBus.serviceRuc || '', 20),
@@ -3513,10 +3526,10 @@ export async function pushDailyRecordToFirestore(
         dni: safeDni,
         fullName: clampStr(record.fullName, 140, 'SIN NOMBRE'),
         workerStatus: record.workerStatus,
-        route: clampStr(record.route || 'Ruta Principal', 120),
-        plate: clampStr(record.plate || 'BUS-01', 20),
-        driverName: clampStr(record.driverName || 'Conductor', 80),
-        company: clampStr(record.company || 'Empresa Cliente', 120),
+        route: clampMinStr(record.route || '', 2, 120, 'Ruta Principal'),
+        plate: clampMinStr(record.plate || '', 2, 20, 'BUS-01'),
+        driverName: clampMinStr(record.driverName || '', 2, 80, 'Conductor'),
+        company: clampMinStr(record.company || '', 2, 120, 'Empresa Cliente'),
         syncedToSheets: Boolean(record.syncedToSheets),
         tokenSpent: Boolean(record.tokenSpent),
         correctionCount: Math.max(0, Math.min(500, Math.round(Number(record.correctionCount || 0)))),

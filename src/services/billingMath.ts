@@ -5,7 +5,7 @@ import type {
   PaymentOperationType,
   PlatformSettingsConfig,
   PricingPackage,
-} from '../types';
+} from '../types.ts';
 
 export const BILLING_DAY_MS = 24 * 60 * 60 * 1000;
 
