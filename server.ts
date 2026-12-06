@@ -15,17 +15,10 @@ import {
 } from './src/services/billingMath';
 import type {
   BillingCycle,
-  PaymentGatewayProvider,
   PaymentOperationType,
   PlatformSettingsConfig,
   PricingPackage,
 } from './src/types';
-import {
-  consultarEstado as consultarEstadoPasarela,
-  crearCobro as crearCobroPasarela,
-  getConfiguredGatewaysSummary,
-  procesarWebhook as procesarWebhookPasarela,
-} from './server/paymentGateways';
 import {consumeRateLimit, extractClientIp} from './server/rateLimiter';
 
 const __filename =
@@ -47,8 +40,6 @@ const APISPERU_STATS_FILE = path.join(DATA_DIR, 'apisperu-stats.json');
 const DEVICE_SYNC_FILE = path.join(DATA_DIR, 'device-sync-status.json');
 const SETTINGS_FILE = path.join(DATA_DIR, 'server-settings.json');
 const INTEGRATIONS_FILE = path.join(DATA_DIR, 'integrations.json');
-const PAYMENT_WEBHOOKS_FILE = path.join(DATA_DIR, 'payment-webhooks.json');
-const PAYMENT_GATEWAY_TX_FILE = path.join(DATA_DIR, 'payment-gateway-tx.json');
 const TRIAL_CLAIMS_FILE = path.join(DATA_DIR, 'trial-claims.json');
 
 function getFirebaseConfig(): {apiKey: string; projectId: string; firestoreDatabaseId: string} {
@@ -2724,36 +2715,8 @@ async function startServer() {
   });
 
   // =========================================================================
-  // CÁLCULO AUTORITATIVO DE COBRO Y PASARELAS INTERCAMBIABLES
+  // CÁLCULO AUTORITATIVO DE COBRO MANUAL (YAPE / PLIN / TRANSFERENCIA)
   // =========================================================================
-  interface StoredGatewayTx {
-    transactionId: string;
-    pagoId: string;
-    provider: PaymentGatewayProvider;
-    userEmail: string;
-    amountPen: number;
-    commissionPen: number;
-    netPen: number;
-    status: 'PENDING' | 'PAID' | 'FAILED' | 'REQUIRES_REVIEW';
-    createdAt: string;
-    updatedAt: string;
-  }
-
-  function readGatewayTxMap(): Record<string, StoredGatewayTx> {
-    try {
-      if (!fs.existsSync(PAYMENT_GATEWAY_TX_FILE)) return {};
-      const parsed = JSON.parse(fs.readFileSync(PAYMENT_GATEWAY_TX_FILE, 'utf-8'));
-      return parsed && typeof parsed === 'object' ? parsed : {};
-    } catch {
-      return {};
-    }
-  }
-
-  function writeGatewayTxMap(map: Record<string, StoredGatewayTx>): void {
-    ensureDataDir();
-    fs.writeFileSync(PAYMENT_GATEWAY_TX_FILE, JSON.stringify(map, null, 2), 'utf-8');
-  }
-
   app.post('/api/pagos/calcular', async (req, res) => {
     const user = await requireSignedInFirebaseUser(req, res);
     if (!user) return;
@@ -2827,320 +2790,6 @@ async function startServer() {
     res.json({ok: true, calculation, suggestion});
   });
 
-  app.get('/api/pagos/gateway/providers', async (req, res) => {
-    const user = await requireSignedInFirebaseUser(req, res);
-    if (!user) return;
-    res.json({ok: true, providers: getConfiguredGatewaysSummary()});
-  });
-
-  app.post('/api/pagos/gateway/create', async (req, res) => {
-    const user = await requireSignedInFirebaseUser(req, res);
-    if (!user) return;
-    const body = (req.body || {}) as {
-      provider?: PaymentGatewayProvider;
-      pagoId?: string;
-      operationType?: PaymentOperationType;
-      cycle?: BillingCycle;
-      effectiveEndsAtMs?: number;
-      inTrial?: boolean;
-      addBusesCount?: number;
-      currentTotalBuses?: number;
-      currentExtraBuses?: number;
-      extraBusesCount?: number;
-      targetPkg?: PricingPackage;
-      currentPkg?: PricingPackage | null;
-      settings?: Partial<PlatformSettingsConfig> | null;
-      customerName?: string;
-    };
-
-    const provider: PaymentGatewayProvider =
-      body.provider === 'culqi' || body.provider === 'niubiz' || body.provider === 'kushki'
-        ? body.provider
-        : 'yape_directo';
-    const targetPkg = body.targetPkg;
-    if (!targetPkg || typeof targetPkg.pricePen !== 'number') {
-      res.status(400).json({ok: false, error: 'Datos de plan inválidos.'});
-      return;
-    }
-
-    const op: PaymentOperationType = body.operationType || 'renovacion';
-    const cycle: BillingCycle = body.cycle || 'mensual';
-    const settings = body.settings || {};
-
-    // El servidor SIEMPRE recalcula el monto real para evitar manipulación en el navegador
-    const calc =
-      op === 'buses_extra'
-        ? calcularCobroBusesAdicionales({
-            effectiveEndsAtMs: Number(body.effectiveEndsAtMs || Date.now()),
-            inTrial: Boolean(body.inTrial),
-            addBusesCount: Math.max(1, Number(body.addBusesCount || 1)),
-            currentTotalBuses: Math.max(1, Number(body.currentTotalBuses || targetPkg.includedBuses)),
-            currentExtraBuses: Math.max(0, Number(body.currentExtraBuses || 0)),
-            basePlanPricePen: Number(body.currentPkg?.pricePen ?? targetPkg.pricePen),
-            extraBusFeePen: Number(settings.extraBusFeePen ?? targetPkg.extraBusFeePen ?? 5),
-            minOperationFeePen: Number(settings.minOperationFeePen ?? 2),
-            billingPeriodDays: Number(settings.billingPeriodDays ?? 30),
-            cycle,
-            settings,
-          })
-        : calcularCambioDePlan({
-            currentEndsAtMs: Number(body.effectiveEndsAtMs || Date.now()),
-            inTrial: Boolean(body.inTrial),
-            operationType: op,
-            targetPkg,
-            currentPkg: body.currentPkg || null,
-            extraBusesCount: Math.max(0, Number(body.extraBusesCount || 0)),
-            billingPeriodDays: Number(settings.billingPeriodDays ?? targetPkg.billingDays ?? 30),
-            cycle,
-            settings,
-          });
-
-    const pagoId = String(body.pagoId || `pago_${Date.now().toString(36)}`).slice(0, 128);
-    const commissionPct = Math.max(0, Number(settings.financeCommissionPct ?? 3.5));
-
-    const charge = await crearCobroPasarela({
-      provider,
-      pagoId,
-      amountPen: calc.totalToPayNowPen,
-      commissionPct: provider === 'yape_directo' ? 0 : commissionPct,
-      customerEmail: user.email,
-      customerName: String(body.customerName || user.email).slice(0, 80),
-      description: `KRONOS ${targetPkg.name} (${cycle})`,
-    });
-
-    const txMap = readGatewayTxMap();
-    txMap[charge.transactionId] = {
-      transactionId: charge.transactionId,
-      pagoId,
-      provider,
-      userEmail: user.email,
-      amountPen: charge.amountPen,
-      commissionPen: charge.commissionPen,
-      netPen: charge.netPen,
-      status: charge.status,
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-    };
-    writeGatewayTxMap(txMap);
-
-    res.json({ok: true, charge, calculation: calc});
-  });
-
-  app.get('/api/pagos/gateway/status/:txId', async (req, res) => {
-    const user = await requireSignedInFirebaseUser(req, res);
-    if (!user) return;
-    const txId = String(req.params.txId || '').trim();
-    const txMap = readGatewayTxMap();
-    const stored = txMap[txId];
-    if (!stored) {
-      res.status(404).json({ok: false, error: 'Transacción no encontrada.'});
-      return;
-    }
-    if (!user.isCreator && stored.userEmail !== user.email) {
-      res.status(403).json({ok: false, error: 'No autorizado para consultar esta transacción.'});
-      return;
-    }
-    const statusRes = await consultarEstadoPasarela({
-      provider: stored.provider,
-      transactionId: stored.transactionId,
-      storedStatus: stored.status,
-      storedAmountPen: stored.amountPen,
-    });
-    if (statusRes.status !== stored.status) {
-      stored.status = statusRes.status;
-      stored.updatedAt = new Date().toISOString();
-      writeGatewayTxMap(txMap);
-    }
-    res.json(statusRes);
-  });
-
-  // =========================================================================
-  // CONEXIÓN BOT FUTURO Y PASARELAS: Webhook receptor de pagos
-  // Valida secreto / HMAC, moneda PEN, monto, código duplicado -> pendiente_revision o activarPlan
-  // =========================================================================
-  interface StoredPaymentWebhook {
-    id: string;
-    pagoId: string;
-    provider?: PaymentGatewayProvider;
-    transactionId?: string;
-    codigoOperacion: string;
-    monto: number;
-    metodoPago: string;
-    remitente?: string;
-    estadoWebhook: 'verificado_listo_para_activar' | 'duplicado' | 'monto_invalido' | 'pendiente_revision';
-    autoActivationTriggered: boolean;
-    receivedAt: string;
-  }
-
-  function readPaymentWebhooks(): StoredPaymentWebhook[] {
-    try {
-      if (!fs.existsSync(PAYMENT_WEBHOOKS_FILE)) return [];
-      const raw = fs.readFileSync(PAYMENT_WEBHOOKS_FILE, 'utf-8');
-      const parsed = JSON.parse(raw);
-      return Array.isArray(parsed) ? parsed : [];
-    } catch {
-      return [];
-    }
-  }
-
-  function writePaymentWebhooks(items: StoredPaymentWebhook[]): void {
-    try {
-      fs.mkdirSync(DATA_DIR, {recursive: true});
-      fs.writeFileSync(PAYMENT_WEBHOOKS_FILE, JSON.stringify(items.slice(0, 200), null, 2), 'utf-8');
-    } catch {
-      // ignore disk write error
-    }
-  }
-
-  app.get('/api/webhook-pagos', async (req, res) => {
-    const authUser = await requireAuthorizedKronosUser(req, res);
-    if (!authUser) return;
-    if (!authUser.isCreator) {
-      res.status(403).json({ok: false, error: 'Solo el Desarrollador / Super Admin puede consultar webhooks.'});
-      return;
-    }
-    const items = readPaymentWebhooks();
-    res.json({
-      ok: true,
-      webhookSecretConfigured: Boolean(
-        (process.env.KRONOS_PAYMENTS_WEBHOOK_SECRET || process.env.PAYMENTS_WEBHOOK_SECRET || '').trim()
-      ),
-      endpoint: '/api/webhook-pagos',
-      items,
-    });
-  });
-
-  app.post('/api/webhook-pagos', async (req, res) => {
-    const rawBody = (req as express.Request & {rawBody?: string}).rawBody;
-    const parsed = procesarWebhookPasarela({
-      headers: req.headers,
-      body: (req.body || {}) as Record<string, unknown>,
-      rawBody,
-    });
-
-    if (!parsed.validSignature) {
-      res.status(401).json({
-        ok: false,
-        error: parsed.reason || 'Firma o secreto de webhook inválido (KRONOS_PAYMENTS_WEBHOOK_SECRET).',
-      });
-      return;
-    }
-
-    const body = (req.body || {}) as {
-      expectedAmount?: number | string;
-      metodo_pago?: string;
-      metodoPago?: string;
-    };
-    const expectedAmount =
-      body.expectedAmount !== undefined ? Number(body.expectedAmount) : undefined;
-    const metodoPago = String(
-      body.metodo_pago || body.metodoPago || (parsed.provider === 'yape_directo' ? 'Yape' : 'Pasarela')
-    )
-      .trim()
-      .slice(0, 40);
-
-    if (!parsed.pagoId || !parsed.codigoOperacion || !Number.isFinite(parsed.monto) || parsed.monto <= 0) {
-      res.status(400).json({
-        ok: false,
-        error: 'Payload incompleto: se requiere pagoId, codigo_operacion y monto positivo.',
-      });
-      return;
-    }
-
-    const history = readPaymentWebhooks();
-    const duplicate = history.find(
-      (item) =>
-        item.codigoOperacion.toUpperCase() === parsed.codigoOperacion &&
-        item.estadoWebhook === 'verificado_listo_para_activar'
-    );
-    if (duplicate) {
-      res.status(409).json({
-        ok: false,
-        code: 'DUPLICATE_OPERATION_CODE',
-        error: `El código de operación ${parsed.codigoOperacion} ya fue procesado anteriormente.`,
-        existingWebhookId: duplicate.id,
-      });
-      return;
-    }
-
-    const currencyMismatch = parsed.moneda !== 'PEN';
-    const amountMismatch =
-      expectedAmount !== undefined &&
-      Number.isFinite(expectedAmount) &&
-      Math.abs(parsed.monto - expectedAmount) > 0.05;
-
-    if (currencyMismatch || amountMismatch || !parsed.paid) {
-      const entry: StoredPaymentWebhook = {
-        id: `wh_${Date.now().toString(36)}`,
-        pagoId: parsed.pagoId,
-        provider: parsed.provider,
-        transactionId: parsed.transactionId,
-        codigoOperacion: parsed.codigoOperacion,
-        monto: parsed.monto,
-        metodoPago,
-        remitente: parsed.remitente,
-        estadoWebhook: 'pendiente_revision',
-        autoActivationTriggered: false,
-        receivedAt: new Date().toISOString(),
-      };
-      writePaymentWebhooks([entry, ...history]);
-
-      const txMap = readGatewayTxMap();
-      if (parsed.transactionId && txMap[parsed.transactionId]) {
-        txMap[parsed.transactionId].status = 'REQUIRES_REVIEW';
-        txMap[parsed.transactionId].updatedAt = new Date().toISOString();
-        writeGatewayTxMap(txMap);
-      }
-
-      res.status(422).json({
-        ok: false,
-        code: currencyMismatch ? 'CURRENCY_MISMATCH' : amountMismatch ? 'AMOUNT_MISMATCH' : 'PAYMENT_NOT_PAID',
-        estadoSugerido: 'pendiente_revision',
-        error: currencyMismatch
-          ? `Moneda ${parsed.moneda} no válida; se requiere PEN.`
-          : amountMismatch
-          ? `Monto recibido (S/ ${parsed.monto.toFixed(2)}) difiere del esperado (S/ ${expectedAmount?.toFixed(2)}). Marcado para revisión.`
-          : 'La transacción no figura como pagada.',
-      });
-      return;
-    }
-
-    const entry: StoredPaymentWebhook = {
-      id: `wh_${Date.now().toString(36)}`,
-      pagoId: parsed.pagoId,
-      provider: parsed.provider,
-      transactionId: parsed.transactionId,
-      codigoOperacion: parsed.codigoOperacion,
-      monto: parsed.monto,
-      metodoPago,
-      remitente: parsed.remitente,
-      estadoWebhook: 'verificado_listo_para_activar',
-      autoActivationTriggered: false,
-      receivedAt: new Date().toISOString(),
-    };
-    writePaymentWebhooks([entry, ...history]);
-
-    const txMap = readGatewayTxMap();
-    if (parsed.transactionId && txMap[parsed.transactionId]) {
-      txMap[parsed.transactionId].status = 'PAID';
-      txMap[parsed.transactionId].updatedAt = new Date().toISOString();
-      writeGatewayTxMap(txMap);
-    }
-
-    res.json({
-      ok: true,
-      webhookId: entry.id,
-      pagoId: parsed.pagoId,
-      provider: parsed.provider,
-      transactionId: parsed.transactionId,
-      codigo_operacion: parsed.codigoOperacion,
-      monto: parsed.monto,
-      metodo_pago: metodoPago,
-      readyForActivation: true,
-      nextAction: `activarPlan('${parsed.pagoId}', '${parsed.provider === 'yape_directo' ? 'bot' : 'pasarela'}')`,
-    });
-  });
-
   app.all('/api/*', (_req, res) => {
     res.status(404).json({ok: false, error: 'Ruta API no encontrada'});
   });
@@ -3149,19 +2798,37 @@ async function startServer() {
 
   // Vite dev middleware vs static production build
   if (process.env.NODE_ENV !== 'production') {
-    const {createServer: createViteServer} = await import('vite');
-    const vite = await createViteServer({
-      server: {
-        middlewareMode: true,
-        hmr: false,
-        allowedHosts: true,
-        ws: {
-          server: httpServer,
-        },
-      },
-      appType: 'spa',
+    let viteMiddleware: express.RequestHandler | null = null;
+    const viteReady = import('vite')
+      .then(({createServer: createViteServer}) =>
+        createViteServer({
+          server: {
+            middlewareMode: true,
+            hmr: false,
+            allowedHosts: true,
+          },
+          appType: 'spa',
+        })
+      )
+      .then((vite) => {
+        viteMiddleware = vite.middlewares;
+        return vite;
+      });
+
+    viteReady.catch((err) => {
+      console.error('Failed to initialize Vite dev middleware:', err);
+      process.exit(1);
     });
-    app.use(vite.middlewares);
+
+    app.use((req, res, next) => {
+      if (viteMiddleware) {
+        viteMiddleware(req, res, next);
+        return;
+      }
+      viteReady
+        .then((vite) => vite.middlewares(req, res, next))
+        .catch(next);
+    });
   } else {
     const distDir = process.env.KRONOS_DIST_DIR || process.env.KRONO_DIST_DIR || process.env.GABY_DIST_DIR
       ? path.resolve(String(process.env.KRONOS_DIST_DIR || process.env.KRONO_DIST_DIR || process.env.GABY_DIST_DIR))

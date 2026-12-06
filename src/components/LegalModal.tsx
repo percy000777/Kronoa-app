@@ -42,7 +42,7 @@ export const LegalModal: React.FC<LegalModalProps> = ({tab, onChangeTab, onClose
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg p-1.5 text-zinc-400 hover:bg-zinc-800 hover:text-white"
+            className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-xl text-zinc-300 hover:bg-zinc-800 hover:text-white shrink-0"
             aria-label="Cerrar"
           >
             <X className="h-5 w-5" />
@@ -50,14 +50,14 @@ export const LegalModal: React.FC<LegalModalProps> = ({tab, onChangeTab, onClose
         </div>
 
         {/* Tab switcher */}
-        <div className="flex border-b border-zinc-200 bg-zinc-50 px-5 pt-2.5 gap-2 shrink-0">
+        <div className="flex border-b border-zinc-200 bg-zinc-50 px-5 pt-2 gap-2 shrink-0">
           <button
             type="button"
             onClick={() => onChangeTab('privacidad')}
-            className={`px-3.5 py-2 text-xs font-extrabold border-b-2 transition-colors ${
+            className={`min-h-[44px] px-3.5 py-2 text-xs sm:text-sm font-extrabold border-b-2 transition-colors ${
               tab === 'privacidad'
                 ? 'border-emerald-600 text-emerald-800'
-                : 'border-transparent text-zinc-500 hover:text-zinc-900'
+                : 'border-transparent text-zinc-600 hover:text-zinc-900'
             }`}
           >
             Política de Privacidad
@@ -65,10 +65,10 @@ export const LegalModal: React.FC<LegalModalProps> = ({tab, onChangeTab, onClose
           <button
             type="button"
             onClick={() => onChangeTab('terminos')}
-            className={`px-3.5 py-2 text-xs font-extrabold border-b-2 transition-colors ${
+            className={`min-h-[44px] px-3.5 py-2 text-xs sm:text-sm font-extrabold border-b-2 transition-colors ${
               tab === 'terminos'
                 ? 'border-emerald-600 text-emerald-800'
-                : 'border-transparent text-zinc-500 hover:text-zinc-900'
+                : 'border-transparent text-zinc-600 hover:text-zinc-900'
             }`}
           >
             Términos y Condiciones
@@ -214,7 +214,7 @@ export const LegalModal: React.FC<LegalModalProps> = ({tab, onChangeTab, onClose
           <button
             type="button"
             onClick={onClose}
-            className="min-h-[40px] rounded-xl bg-zinc-900 px-5 py-2 text-xs font-extrabold text-white hover:bg-zinc-800"
+            className="min-h-[48px] rounded-xl bg-zinc-900 px-6 py-2 text-sm font-extrabold text-white hover:bg-zinc-800"
           >
             Entendido
           </button>

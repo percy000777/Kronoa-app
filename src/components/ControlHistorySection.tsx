@@ -160,7 +160,7 @@ export const ControlHistorySection: React.FC<ControlHistorySectionProps> = ({
               key={p.id}
               type="button"
               onClick={() => onApplyPreset(p.id)}
-              className={`min-h-[40px] rounded-xl border px-3.5 py-1.5 text-xs sm:text-sm font-bold transition-colors ${
+              className={`min-h-[44px] rounded-xl border px-3.5 py-1.5 text-xs sm:text-sm font-bold transition-colors ${
                 historyPreset === p.id && !spotlightDate
                   ? 'border-blue-700 bg-blue-700 text-white'
                   : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
@@ -173,7 +173,7 @@ export const ControlHistorySection: React.FC<ControlHistorySectionProps> = ({
             <button
               type="button"
               onClick={onClearSpotlight}
-              className="min-h-[40px] rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-1.5 text-xs sm:text-sm font-bold text-amber-900 hover:bg-amber-100"
+              className="min-h-[44px] rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-1.5 text-xs sm:text-sm font-bold text-amber-900 hover:bg-amber-100"
             >
               Viendo {spotlightDate} · Mostrar todo
             </button>
@@ -394,7 +394,7 @@ export const ControlHistorySection: React.FC<ControlHistorySectionProps> = ({
                                   )
                                 }
                                 aria-label={`Cambiar estado histórico de ${rec.fullName}`}
-                                className={`min-h-[38px] rounded-lg px-2.5 py-1 text-xs font-bold cursor-pointer ${statusBadgeClass(
+                                className={`min-h-[44px] rounded-xl px-2.5 py-1 text-xs font-bold cursor-pointer ${statusBadgeClass(
                                   rec.workerStatus
                                 )}`}
                               >
@@ -417,8 +417,9 @@ export const ControlHistorySection: React.FC<ControlHistorySectionProps> = ({
                                   <button
                                     type="button"
                                     onClick={() => onEditRecord(rec)}
-                                    className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-lg text-slate-600 hover:bg-blue-50 hover:text-blue-700"
+                                    className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-xl text-slate-600 hover:bg-blue-50 hover:text-blue-700"
                                     title="Editar pasajero"
+                                    aria-label={`Editar registro de ${rec.fullName}`}
                                   >
                                     <Edit3 className="h-4 w-4" />
                                   </button>
@@ -434,8 +435,9 @@ export const ControlHistorySection: React.FC<ControlHistorySectionProps> = ({
                                       onConfirm: () => onDeleteRecord(rec.id),
                                     })
                                   }
-                                  className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-lg text-slate-400 hover:bg-red-50 hover:text-red-600"
+                                  className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-xl text-slate-500 hover:bg-red-50 hover:text-red-600"
                                   title="Eliminar registro"
+                                  aria-label={`Eliminar registro de ${rec.fullName}`}
                                 >
                                   <Trash2 className="h-4 w-4" />
                                 </button>

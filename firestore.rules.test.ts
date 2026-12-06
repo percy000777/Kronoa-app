@@ -44,3 +44,19 @@ export const CUSTOM_CLAIM_EMULATOR_CASES = [
     expected: 'PERMISSION_DENIED',
   },
 ] as const;
+
+export const FASE_0_MANUAL_PAYMENT_CASES = [
+  {
+    name: 'Creator writes /platform_settings/yape_plin without gatewayProvider, automaticGatewayEnabled, autoActivationEnabled, manualPaymentEnabled or automationWebhookUrl',
+    expected: 'ALLOW',
+  },
+  {
+    name: 'Creator updates legacy /platform_settings/yape_plin document that still includes optional gatewayProvider',
+    expected: 'ALLOW',
+  },
+  {
+    name: 'Company Owner cannot extend companies/{companyId}.subscriptionEndsAt without valid payment_claims flow',
+    expected: 'PERMISSION_DENIED',
+  },
+] as const;
+

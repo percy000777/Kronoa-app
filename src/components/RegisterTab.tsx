@@ -3,10 +3,7 @@ import {
   AlertOctagon,
   Bus,
   Camera,
-  Check,
-  CheckCircle2,
   ChevronDown,
-  ClipboardCheck,
   Clock,
   Database,
   Edit3,
@@ -14,15 +11,12 @@ import {
   MessageCircle,
   Plus,
   RefreshCw,
-  ShieldAlert,
   ShieldCheck,
   SlidersHorizontal,
-  Trash2,
   UserCheck,
   UserMinus,
   UserPlus,
   Volume2,
-  X,
 } from 'lucide-react';
 import type {
   ApisPeruQuotaInfo,
@@ -53,6 +47,7 @@ import {BarcodeScanner} from './BarcodeScanner';
 import {BluetoothHidCapture} from './BluetoothHidCapture';
 import {KronosLogoMark} from './KronosLogoMark';
 import {OtherRegisterModes} from './OtherRegisterModes';
+import {RegisterRecentScansSection} from './RegisterRecentScansSection';
 import {
   ScanResultFeedback,
   type ScanFlashState,
@@ -421,7 +416,12 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
     tokenSpent: boolean,
     explicitRosterStatus?: 'NUEVO' | 'LABORANDO',
     overrides?: {mode?: 'ingreso_manana' | 'salida_bus'; status?: ManualStatusOverride; note?: string},
-    extraMeta?: {pendingLookup?: boolean; scanSource?: ScanSource; payloadHash?: string}
+    extraMeta?: {
+      pendingLookup?: boolean;
+      pendingReason?: 'offline' | 'quota' | 'no_token' | 'api_error';
+      scanSource?: ScanSource;
+      payloadHash?: string;
+    }
   ) => {
     const effectiveMode = overrides?.mode ?? mode;
     const existingDuplicate = busRecordsToday.find(
@@ -532,12 +532,24 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
           };
         }
         message = extraMeta?.pendingLookup
-          ? 'ESCANEO EN COLA · PENDIENTE DE DATOS'
+          ? extraMeta.pendingReason === 'quota'
+            ? 'ESCANEO GUARDADO · LÍMITE RENIEC ALCANZADO'
+            : extraMeta.pendingReason === 'no_token'
+            ? 'ESCANEO GUARDADO · COMPLETAR NOMBRE'
+            : extraMeta.pendingReason === 'api_error'
+            ? 'ESCANEO GUARDADO · SIN RESPUESTA RENIEC'
+            : 'ESCANEO EN COLA · SIN SEÑAL DE INTERNET'
           : workerStatus === 'NUEVO'
           ? 'PERSONAL NUEVO — PRIMER INGRESO'
           : 'PERSONAL TRABAJANDO REGISTRADO';
         subMessage = extraMeta?.pendingLookup
-          ? 'Embarque guardado sin bloquear; los datos se completarán al volver la conexión.'
+          ? extraMeta.pendingReason === 'quota'
+            ? 'Embarque guardado sin bloquear. Se alcanzó el límite de consultas RENIEC; puedes escribir el nombre editando este registro abajo.'
+            : extraMeta.pendingReason === 'no_token'
+            ? 'Embarque guardado sin bloquear. La consulta automática de DNI no está activa; puedes completar el nombre abajo en Últimos scaneos.'
+            : extraMeta.pendingReason === 'api_error'
+            ? 'Embarque guardado sin bloquear. RENIEC/APISPERU no respondió; se completará luego o puedes editar el nombre abajo.'
+            : 'Sin conexión a internet: embarque guardado en el celular y se completará solo al volver la señal.'
           : 'Guardado en el sistema; no volverá a gastar tokens ApisPeru.';
       } else if (sameDayValid) {
         workerStatus =
@@ -612,7 +624,13 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
 
     const tokenLabel =
       resolvedSource === 'offline_queue'
-        ? 'En cola offline · datos pendientes de completar'
+        ? extraMeta?.pendingReason === 'quota'
+          ? 'Límite de consultas RENIEC alcanzado · editable abajo'
+          : extraMeta?.pendingReason === 'no_token'
+          ? 'Consulta automática inactiva · editable abajo'
+          : extraMeta?.pendingReason === 'api_error'
+          ? 'Sin respuesta RENIEC · pendiente de completar'
+          : 'Sin internet · se completará al volver la señal'
         : role === 'chofer'
         ? tokenSpent
           ? 'Nombre encontrado y guardado para próximos escaneos'
@@ -858,7 +876,15 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
         return;
       }
 
-      // Cola offline / fallo temporal / límite alcanzado: no bloquear el abordaje
+      // Cola offline / límite alcanzado / falta de token / fallo temporal: no bloquear el abordaje
+      const pendingReason: 'offline' | 'quota' | 'no_token' | 'api_error' = !isOnline
+        ? 'offline'
+        : lookup.limitReached
+        ? 'quota'
+        : lookup.needsToken
+        ? 'no_token'
+        : 'api_error';
+
       await commitScan(
         dni,
         `PENDIENTE DE DATOS · ${dni}`,
@@ -866,12 +892,31 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
         false,
         undefined,
         overrides,
-        {pendingLookup: true, scanSource, payloadHash}
+        {pendingLookup: true, pendingReason, scanSource, payloadHash}
       );
-      onNotify?.(
-        'Escaneo guardado en cola; datos se completarán al volver la conexión',
-        'info'
-      );
+
+      if (pendingReason === 'offline') {
+        onNotify?.(
+          'Sin señal de internet: escaneo guardado en el celular y se completará al volver la conexión.',
+          'info'
+        );
+      } else if (pendingReason === 'quota') {
+        onNotify?.(
+          'Límite de consultas RENIEC alcanzado: escaneo guardado sin bloquear. Puedes completar el nombre editando el registro en Últimos scaneos.',
+          'info'
+        );
+      } else if (pendingReason === 'no_token') {
+        onNotify?.(
+          'Consulta automática de DNI no activa: escaneo guardado. Puedes escribir el nombre editando el registro en Últimos scaneos.',
+          'info'
+        );
+      } else {
+        onNotify?.(
+          lookup.error ||
+            'No hubo respuesta de RENIEC/APISPERU: guardado como pendiente para completar al sincronizar o editar.',
+          'info'
+        );
+      }
     } finally {
       inFlightScanKeyRef.current = null;
       setIsLookingUp(false);
@@ -1601,7 +1646,7 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
         <div className="flex flex-wrap items-center gap-2">
           {quotaInfo && (
             <span
-              className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1 font-mono text-[11px] font-bold tabular-nums whitespace-nowrap ${
+              className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border px-3 py-1 font-mono text-xs font-bold tabular-nums whitespace-nowrap ${
                 quotaInfo.globalBlocked || quotaInfo.userBlocked
                   ? 'border-red-300 bg-red-50 text-red-800'
                   : 'border-slate-200 bg-slate-50 text-slate-700'
@@ -1616,9 +1661,9 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
             <button
               type="button"
               onClick={() => setShowCameraInBtMode((v) => !v)}
-              className="min-h-[34px] inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-bold text-slate-700 hover:bg-slate-50"
+              className="min-h-[44px] inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm font-bold text-slate-800 hover:bg-slate-50 transition-colors"
             >
-              <Camera className="h-3.5 w-3.5" />
+              <Camera className="h-4 w-4" />
               <span>{showCameraInBtMode ? 'Ocultar cámara' : 'Usar cámara'}</span>
             </button>
           )}
@@ -1693,7 +1738,7 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
 
           {/* Resumen compacto del día por Bus y Viaje */}
           <div className="rounded-2xl border border-zinc-300/80 bg-white/95 p-3.5 shadow-xs space-y-2.5">
-            <div className="flex items-center justify-between text-[11px] font-bold text-zinc-500">
+            <div className="flex items-center justify-between text-xs font-bold text-zinc-600">
               <span>
                 Resumen Hoy · {activeBus.plate} · Viaje {activeTripNumber}
                 {activeTripLabel ? ` (${activeTripLabel})` : ''}
@@ -1709,28 +1754,28 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
                 <div className="font-mono text-lg font-extrabold tabular-nums text-zinc-900">
                   {stats.totalBoarded}
                 </div>
-                <div className="text-[10px] font-semibold text-zinc-500">En Garita</div>
+                <div className="text-xs font-semibold text-zinc-600">En Garita</div>
               </div>
               <div className="rounded-xl bg-zinc-100/90 p-2 border border-zinc-200/80">
                 <div className="font-mono text-lg font-extrabold tabular-nums text-emerald-700">
                   {stats.laborando}
                 </div>
-                <div className="text-[10px] font-semibold text-zinc-500">Activos</div>
+                <div className="text-xs font-semibold text-zinc-600">Activos</div>
               </div>
               <div className="rounded-xl bg-zinc-100/90 p-2 border border-zinc-200/80">
                 <div className="font-mono text-lg font-extrabold tabular-nums text-amber-700">
                   {stats.nuevo}
                 </div>
-                <div className="text-[10px] font-semibold text-zinc-500">Nuevos</div>
+                <div className="text-xs font-semibold text-zinc-600">Nuevos</div>
               </div>
             </div>
 
             <button
               type="button"
               onClick={onOpenGarita}
-              className="min-h-[40px] w-full inline-flex items-center justify-center gap-2 rounded-xl border border-zinc-300 bg-zinc-50 px-3 py-1.5 text-xs font-bold text-zinc-800 hover:bg-zinc-100 transition-colors"
+              className="min-h-[48px] w-full inline-flex items-center justify-center gap-2 rounded-xl border border-zinc-300 bg-zinc-50 px-3.5 py-2 text-sm font-bold text-zinc-800 hover:bg-zinc-100 transition-colors"
             >
-              <FileText className="h-3.5 w-3.5 text-zinc-700" />
+              <FileText className="h-4 w-4 text-zinc-700" />
               <span>
                 Hoja de Garita Viaje {activeTripNumber} ({stats.totalBoarded}) · PDF / Excel
               </span>
@@ -1739,277 +1784,39 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
         </div>
       </div>
 
-      {/* Últimos scaneos (N) — Acordeón suave persistido */}
-      <div className="rounded-2xl border border-zinc-300/80 bg-white/95 shadow-xs overflow-hidden">
-        <button
-          type="button"
-          onClick={toggleRecentScansAccordion}
-          aria-expanded={recentScansOpen}
-          className="min-h-[48px] w-full flex items-center justify-between gap-2 px-3.5 sm:px-4 py-3 text-left hover:bg-zinc-50/80 transition-colors"
-        >
-          <div className="flex items-center gap-2 min-w-0">
-            <h3 className="text-xs sm:text-sm font-extrabold text-zinc-900 truncate">
-              Últimos scaneos ({recentToday.length})
-            </h3>
-            <span className="text-[11px] font-medium text-zinc-500 truncate hidden sm:inline">
-              · {activeBus.plate} · Viaje {activeTripNumber}
-            </span>
-          </div>
-          <ChevronDown
-            className={`h-4 w-4 text-zinc-500 shrink-0 transition-transform duration-200 ${
-              recentScansOpen ? 'rotate-180' : ''
-            }`}
-          />
-        </button>
-
-        <div
-          className={`grid transition-[grid-template-rows] duration-200 ease-out ${
-            recentScansOpen ? 'grid-rows-[1fr]' : 'grid-rows-[0fr]'
-          }`}
-        >
-          <div className="overflow-hidden">
-            <div className="border-t border-zinc-100 p-3.5 sm:p-4">
-              {recentToday.length === 0 ? (
-                <div className="rounded-xl border border-dashed border-slate-200 py-8 text-center">
-                  <ClipboardCheck className="mx-auto h-7 w-7 text-slate-400" />
-                  <p className="mt-2 text-sm font-semibold text-slate-700">
-                    Aún no hay scaneos
-                  </p>
-                  <p className="mt-0.5 text-xs text-slate-500">
-                    Escanea un DNI con cámara, lector Bluetooth o ingrésalo arriba para comenzar la lista de garita.
-                  </p>
-                </div>
-              ) : (
-                <div className="divide-y divide-slate-100">
-                  {recentToday.map((rec) => {
-                    const colorDot =
-                      rec.workerStatus === 'LABORANDO'
-                        ? 'bg-emerald-600 text-white'
-                        : rec.workerStatus === 'NUEVO'
-                        ? 'bg-amber-400 text-slate-950'
-                        : rec.workerStatus === 'CESADO'
-                        ? 'bg-slate-950 text-white'
-                        : 'bg-red-600 text-white';
-
-                    const statusText =
-                      rec.workerStatus === 'LABORANDO'
-                        ? 'TRABAJANDO'
-                        : rec.workerStatus.replace('_', ' ');
-
-                    return (
-                      <div key={rec.id} className="flex flex-wrap items-center justify-between gap-2.5 py-2.5">
-                        <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                          <div
-                            className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-xs font-bold ${colorDot}`}
-                          >
-                            {rec.workerStatus === 'LABORANDO' ? (
-                              <CheckCircle2 className="h-4 w-4" />
-                            ) : rec.workerStatus === 'NUEVO' ? (
-                              <UserPlus className="h-4 w-4" />
-                            ) : rec.workerStatus === 'CESADO' ? (
-                              <UserMinus className="h-4 w-4" />
-                            ) : (
-                              <ShieldAlert className="h-4 w-4" />
-                            )}
-                          </div>
-                          <div className="min-w-0 flex-1">
-                            <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-                              <p className="truncate text-sm font-semibold text-slate-900">
-                                {rec.fullName}
-                              </p>
-                              {!rec.syncedToCloud && (
-                                <span className="rounded-md border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[10px] font-bold text-amber-800 whitespace-nowrap">
-                                  pendiente
-                                </span>
-                              )}
-                              {rec.pendingLookup && (
-                                <span className="rounded-md border border-blue-300 bg-blue-50 px-1.5 py-0.5 text-[10px] font-bold text-blue-800 whitespace-nowrap">
-                                  pendiente de datos
-                                </span>
-                              )}
-                            </div>
-                            <p className="text-xs text-slate-500 break-words">
-                              <span className="font-mono">{rec.dni}</span>
-                              {' · '}
-                              <span>
-                                {rec.mode === 'salida_bus' ? 'Salida Bus' : 'Ingreso'}
-                              </span>
-                              {' · '}
-                              <span className="font-semibold text-slate-700">{statusText}</span>
-                              {rec.supervisorNote ? ` · ${rec.supervisorNote}` : ''}
-                            </p>
-                          </div>
-                        </div>
-
-                        <div className="flex items-center gap-1.5 shrink-0">
-                          {canQuickAdjustStatus &&
-                            (rec.workerStatus === 'NUEVO' || rec.workerStatus === 'LABORANDO') && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                onQuickChangeStatus(
-                                  rec.id,
-                                  rec.dni,
-                                  rec.workerStatus === 'NUEVO' ? 'LABORANDO' : 'NUEVO'
-                                )
-                              }
-                              className="rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] font-bold text-slate-700 hover:bg-slate-100"
-                              title="Cambiar manualmente entre Nuevo y Trabajando"
-                            >
-                              {rec.workerStatus === 'NUEVO' ? 'Trabajando' : 'Nuevo'}
-                            </button>
-                          )}
-                          {onUpdateRecord && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setEditingRecent(rec);
-                                setEditRecentName(rec.fullName);
-                                setEditRecentStatus(rec.workerStatus === 'NUEVO' ? 'NUEVO' : 'LABORANDO');
-                                setEditRecentMode(rec.mode === 'salida_bus' ? 'salida_bus' : 'ingreso_manana');
-                                setEditRecentNote(rec.supervisorNote || '');
-                              }}
-                              className="inline-flex min-h-[32px] min-w-[32px] items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-blue-50 hover:text-blue-700"
-                              title="Editar pasajero"
-                            >
-                              <Edit3 className="h-3.5 w-3.5" />
-                            </button>
-                          )}
-                          {onDeleteRecord && onRequestConfirm && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                onRequestConfirm({
-                                  title: 'Quitar pasajero del viaje',
-                                  description: `¿Seguro que deseas quitar a ${rec.fullName} (DNI ${rec.dni}) de este viaje?`,
-                                  confirmLabel: 'Quitar',
-                                  destructive: true,
-                                  onConfirm: () => onDeleteRecord(rec.id),
-                                })
-                              }
-                              className="inline-flex min-h-[32px] min-w-[32px] items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 hover:bg-red-50 hover:text-red-600"
-                              title="Quitar pasajero"
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </button>
-                          )}
-                          <div className="text-right pl-1">
-                            <div className="font-mono text-xs font-semibold tabular-nums text-slate-700">
-                              {rec.time}
-                            </div>
-                            {!isDriverView && (
-                              <div className="text-[11px] text-slate-400">
-                                {rec.syncedToCloud ? 'En Nube' : 'Local'}
-                              </div>
-                            )}
-                          </div>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Modal rápido de edición de pasajero en Últimos Escaneos */}
-      {editingRecent && (
-        <div
-          className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/75 p-4"
-          role="dialog"
-          aria-modal="true"
-        >
-          <form
-            onSubmit={handleSaveRecentEdit}
-            className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl space-y-3.5"
-          >
-            <div className="flex items-start justify-between gap-2">
-              <div>
-                <h3 className="text-base font-extrabold text-slate-900">
-                  Editar Pasajero
-                </h3>
-                <p className="text-xs font-mono text-slate-500">
-                  DNI {editingRecent.dni} · {editingRecent.plate}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setEditingRecent(null)}
-                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-800"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <label className="block">
-              <span className="text-xs font-bold text-slate-700">Apellidos y Nombres</span>
-              <input
-                type="text"
-                required
-                value={editRecentName}
-                onChange={(e) => setEditRecentName(e.target.value)}
-                className="mt-1 min-h-[42px] w-full rounded-xl border border-slate-300 px-3 text-sm uppercase text-slate-900 focus:border-blue-600 focus:outline-none"
-              />
-            </label>
-            <div className="grid grid-cols-2 gap-2.5">
-              <label className="block">
-                <span className="text-xs font-bold text-slate-700">Modo</span>
-                <select
-                  value={editRecentMode}
-                  onChange={(e) =>
-                    setEditRecentMode(e.target.value as 'ingreso_manana' | 'salida_bus')
-                  }
-                  className="mt-1 min-h-[40px] w-full rounded-xl border border-slate-300 bg-white px-2.5 text-xs font-bold text-slate-900 focus:border-blue-600 focus:outline-none"
-                >
-                  <option value="ingreso_manana">Ingreso (Subida)</option>
-                  <option value="salida_bus">Salida Bus</option>
-                </select>
-              </label>
-              <label className="block">
-                <span className="text-xs font-bold text-slate-700">Estado</span>
-                <select
-                  value={editRecentStatus}
-                  onChange={(e) =>
-                    setEditRecentStatus(e.target.value as 'NUEVO' | 'LABORANDO')
-                  }
-                  className="mt-1 min-h-[40px] w-full rounded-xl border border-slate-300 bg-white px-2.5 text-xs font-bold text-slate-900 focus:border-blue-600 focus:outline-none"
-                >
-                  <option value="LABORANDO">Trabajando</option>
-                  <option value="NUEVO">Nuevo</option>
-                </select>
-              </label>
-            </div>
-            <label className="block">
-              <span className="text-xs font-bold text-slate-700">Nota / Paradero (opcional)</span>
-              <input
-                type="text"
-                maxLength={140}
-                value={editRecentNote}
-                onChange={(e) => setEditRecentNote(e.target.value)}
-                className="mt-1 min-h-[40px] w-full rounded-xl border border-slate-300 px-3 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
-              />
-            </label>
-            <div className="flex items-center justify-end gap-2 pt-1">
-              <button
-                type="button"
-                onClick={() => setEditingRecent(null)}
-                className="min-h-[40px] rounded-xl border border-slate-300 bg-white px-4 text-xs font-bold text-slate-700 hover:bg-slate-50"
-              >
-                Cancelar
-              </button>
-              <button
-                type="submit"
-                disabled={savingRecentEdit}
-                className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl bg-blue-700 px-4 text-xs font-extrabold text-white hover:bg-blue-800 disabled:opacity-60"
-              >
-                <Check className="h-4 w-4" />
-                <span>{savingRecentEdit ? 'Guardando...' : 'Guardar'}</span>
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
+      {/* Últimos scaneos (N) — Acordeón suave persistido + Modal de edición */}
+      <RegisterRecentScansSection
+        recentToday={recentToday}
+        activeBusPlate={activeBus.plate}
+        activeTripNumber={activeTripNumber}
+        isDriverView={isDriverView}
+        recentScansOpen={recentScansOpen}
+        onToggleAccordion={toggleRecentScansAccordion}
+        canQuickAdjustStatus={canQuickAdjustStatus}
+        onQuickChangeStatus={onQuickChangeStatus}
+        onUpdateRecord={onUpdateRecord}
+        onDeleteRecord={onDeleteRecord}
+        onRequestConfirm={onRequestConfirm}
+        editingRecent={editingRecent}
+        onOpenEditModal={(rec) => {
+          setEditingRecent(rec);
+          setEditRecentName(rec.fullName);
+          setEditRecentStatus(rec.workerStatus === 'NUEVO' ? 'NUEVO' : 'LABORANDO');
+          setEditRecentMode(rec.mode === 'salida_bus' ? 'salida_bus' : 'ingreso_manana');
+          setEditRecentNote(rec.supervisorNote || '');
+        }}
+        onCloseEditModal={() => setEditingRecent(null)}
+        editRecentName={editRecentName}
+        onEditRecentNameChange={setEditRecentName}
+        editRecentMode={editRecentMode}
+        onEditRecentModeChange={setEditRecentMode}
+        editRecentStatus={editRecentStatus}
+        onEditRecentStatusChange={setEditRecentStatus}
+        editRecentNote={editRecentNote}
+        onEditRecentNoteChange={setEditRecentNote}
+        savingRecentEdit={savingRecentEdit}
+        onSaveRecentEdit={handleSaveRecentEdit}
+      />
 
       {/* Pantalla completa 1.5s al escanear + barra de Deshacer por 5s */}
       <ScanResultFeedback

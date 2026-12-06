@@ -3,7 +3,6 @@ import {
   AlertTriangle,
   Ban,
   BellRing,
-  Bot,
   Building2,
   Bus,
   CalendarPlus,
@@ -42,7 +41,6 @@ import {
   grantDriverLicenseDays,
   rejectPaymentRequest,
   savePlatformSettings,
-  setAutoActivationEnabled,
   toggleDriverLicenseSuspension,
 } from '../services/firebaseDb';
 import {auth} from '../services/googleAuth';
@@ -132,7 +130,6 @@ export const CreatorCompaniesTab: React.FC<CreatorCompaniesTabProps> = ({
   const [rejectingPagoId, setRejectingPagoId] = useState<string | null>(null);
   const [rejectReasonInput, setRejectReasonInput] = useState('');
   const [previewComprobante, setPreviewComprobante] = useState<{title: string; value: string} | null>(null);
-  const [togglingAuto, setTogglingAuto] = useState(false);
   const [expandedDriverPaymentsUid, setExpandedDriverPaymentsUid] = useState<string | null>(null);
   const [showAuditPanel, setShowAuditPanel] = useState(false);
   const [showDirectory, setShowDirectory] = useState(false);
@@ -651,27 +648,6 @@ export const CreatorCompaniesTab: React.FC<CreatorCompaniesTabProps> = ({
     }
   };
 
-  const handleToggleAutoActivation = async () => {
-    setTogglingAuto(true);
-    const next = !platformSettings.autoActivationEnabled;
-    try {
-      await setAutoActivationEnabled(creatorEmail, next, platformSettings);
-      onNotify?.(
-        next
-          ? 'Activación automática ACTIVADA (bot /api/webhook-pagos habilitado).'
-          : 'Activación automática DESACTIVADA (modo aprobación manual).',
-        'info'
-      );
-    } catch (err) {
-      onNotify?.(
-        err instanceof Error ? err.message : 'No se pudo cambiar la activación automática.',
-        'err'
-      );
-    } finally {
-      setTogglingAuto(false);
-    }
-  };
-
   const handleApprovePayment = (pago: PaymentRequest) => {
     setPendingApprovalPago(pago);
   };
@@ -1081,27 +1057,6 @@ export const CreatorCompaniesTab: React.FC<CreatorCompaniesTabProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            {/* Switch maestro de activación automática (Bot futuro Yape/Plin) */}
-            <button
-              type="button"
-              disabled={togglingAuto || !isOnline}
-              onClick={handleToggleAutoActivation}
-              className={`min-h-[40px] inline-flex items-center gap-2 rounded-xl border px-3.5 py-2 text-xs font-extrabold transition-colors disabled:opacity-50 whitespace-nowrap ${
-                platformSettings.autoActivationEnabled
-                  ? 'border-emerald-400 bg-emerald-500/20 text-emerald-200 hover:bg-emerald-500/30'
-                  : 'border-zinc-700 bg-zinc-900 text-zinc-300 hover:bg-zinc-800'
-              }`}
-              title="Habilita o desactiva el modo automático para la conexión futura con bot de pagos"
-            >
-              <Bot className="h-4 w-4 text-emerald-400 shrink-0" />
-              <span>
-                Activación automática:{' '}
-                <strong className={platformSettings.autoActivationEnabled ? 'text-emerald-300' : 'text-amber-300'}>
-                  {platformSettings.autoActivationEnabled ? 'ON' : 'OFF'}
-                </strong>
-              </span>
-            </button>
-
             {onOpenTab && (
               <button
                 type="button"
@@ -1223,7 +1178,7 @@ export const CreatorCompaniesTab: React.FC<CreatorCompaniesTabProps> = ({
                 Cola de Pagos Reportados y Activación de Planes
               </span>
               <span className="block text-[11px] text-zinc-500">
-                {pendingPayments.length} por revisar · {payments.length} total · Webhook: POST /api/webhook-pagos
+                {pendingPayments.length} por revisar · {payments.length} total · Aprobación manual (Yape/Plin/Transferencia)
               </span>
             </span>
           </span>
@@ -1793,23 +1748,23 @@ export const CreatorCompaniesTab: React.FC<CreatorCompaniesTabProps> = ({
         <button
           type="button"
           onClick={() => setShowAbusePanel((v) => !v)}
-          className="w-full px-4 py-3.5 flex items-center justify-between gap-2 text-left hover:bg-zinc-50 transition-colors"
+          className="min-h-[48px] w-full px-4 py-3.5 flex items-center justify-between gap-2 text-left hover:bg-zinc-50 transition-colors"
         >
           <span className="inline-flex items-center gap-2.5 min-w-0">
-            <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-amber-100 text-amber-800 shrink-0">
+            <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-amber-100 text-amber-800 shrink-0">
               <ShieldAlert className="h-4 w-4" />
             </span>
             <span className="min-w-0">
-              <span className="block text-xs sm:text-sm font-extrabold text-zinc-950 truncate">
+              <span className="block text-sm font-extrabold text-zinc-950 truncate">
                 Alertas de Pruebas Duplicadas (Anti-Abuso)
               </span>
-              <span className="block text-[11px] text-zinc-500">
+              <span className="block text-xs text-zinc-600">
                 Bloqueo de prueba repetida por mismo RUC, DNI o teléfono
               </span>
             </span>
           </span>
           <span className="inline-flex items-center gap-2 shrink-0">
-            <span className="rounded-full bg-amber-100 px-2.5 py-0.5 font-mono text-[11px] font-bold text-amber-900">
+            <span className="rounded-full bg-amber-100 px-2.5 py-0.5 font-mono text-xs font-bold text-amber-900">
               {abuseLogs.length + duplicateBlockedAccounts.total}
             </span>
             {showAbusePanel ? (
@@ -1826,8 +1781,8 @@ export const CreatorCompaniesTab: React.FC<CreatorCompaniesTabProps> = ({
           }`}
         >
           <div className="overflow-hidden">
-            <div className="border-t border-zinc-200 p-4 space-y-3 bg-zinc-50/70 text-xs">
-              <div className="flex items-center justify-between gap-2">
+            <div className="border-t border-zinc-200 p-4 space-y-3 bg-zinc-50/70 text-xs sm:text-sm">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="font-bold text-zinc-700">
                   Intentos interceptados por RUC / DNI / Teléfono ({abuseLogs.length})
                 </span>
@@ -1835,20 +1790,25 @@ export const CreatorCompaniesTab: React.FC<CreatorCompaniesTabProps> = ({
                   type="button"
                   disabled={loadingAbuseLogs || !isOnline}
                   onClick={() => void loadAbuseLogs()}
-                  className="min-h-[32px] inline-flex items-center gap-1 rounded-lg border border-zinc-300 bg-white px-2.5 font-bold text-zinc-800"
+                  className="min-h-[44px] inline-flex items-center gap-1.5 rounded-xl border border-zinc-300 bg-white px-3.5 py-2 text-xs sm:text-sm font-bold text-zinc-800 hover:bg-zinc-100 disabled:opacity-50"
                 >
-                  <RefreshCw className={`h-3 w-3 ${loadingAbuseLogs ? 'animate-spin' : ''}`} />
-                  <span>Actualizar</span>
+                  <RefreshCw className={`h-3.5 w-3.5 ${loadingAbuseLogs ? 'animate-spin' : ''}`} />
+                  <span>{loadingAbuseLogs ? 'Actualizando...' : 'Actualizar'}</span>
                 </button>
               </div>
+              {!isOnline && (
+                <div className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs sm:text-sm text-amber-950">
+                  Sin señal de internet: conecta el equipo para consultar alertas recientes en la nube.
+                </div>
+              )}
               {abuseLogs.length === 0 && duplicateBlockedAccounts.total === 0 ? (
-                <p className="text-zinc-500 py-2">No se han detectado intentos de pruebas duplicadas.</p>
+                <p className="text-zinc-600 py-2">No se han detectado intentos de pruebas duplicadas.</p>
               ) : (
                 <div className="space-y-2 max-h-64 overflow-y-auto">
                   {abuseLogs.map((item) => (
                     <div
                       key={item.id}
-                      className="rounded-xl border border-amber-200 bg-white px-3 py-2 flex flex-wrap items-center justify-between gap-2"
+                      className="rounded-xl border border-amber-200 bg-white px-3 py-2.5 flex flex-wrap items-center justify-between gap-2"
                     >
                       <div>
                         <span className="font-mono font-bold uppercase text-amber-900">
@@ -1858,7 +1818,7 @@ export const CreatorCompaniesTab: React.FC<CreatorCompaniesTabProps> = ({
                           · Intento de {item.attemptedEmail} ({item.accountType})
                         </span>
                       </div>
-                      <span className="text-[11px] text-zinc-500">
+                      <span className="text-xs text-zinc-500">
                         {new Date(item.at).toLocaleString('es-PE')}
                       </span>
                     </div>
@@ -1875,23 +1835,23 @@ export const CreatorCompaniesTab: React.FC<CreatorCompaniesTabProps> = ({
         <button
           type="button"
           onClick={() => setShowHistoryArchive((v) => !v)}
-          className="w-full px-4 py-3.5 flex items-center justify-between gap-2 text-left hover:bg-zinc-50 transition-colors"
+          className="min-h-[48px] w-full px-4 py-3.5 flex items-center justify-between gap-2 text-left hover:bg-zinc-50 transition-colors"
         >
           <span className="inline-flex items-center gap-2.5 min-w-0">
-            <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-amber-100 text-amber-800 shrink-0">
+            <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-amber-100 text-amber-800 shrink-0">
               <Stamp className="h-4 w-4" />
             </span>
             <span className="min-w-0">
-              <span className="block text-xs sm:text-sm font-extrabold text-zinc-950 truncate">
+              <span className="block text-sm font-extrabold text-zinc-950 truncate">
                 Archivos Históricos de Garita (PDF y Excel Sellados)
               </span>
-              <span className="block text-[11px] text-zinc-500">
+              <span className="block text-xs text-zinc-600">
                 Historial de 6 meses con manifiestos firmados y sellados de toda la flota
               </span>
             </span>
           </span>
           <span className="inline-flex items-center gap-2 shrink-0">
-            <span className="rounded-full bg-amber-100 px-2.5 py-0.5 font-mono text-[11px] font-bold text-amber-900">
+            <span className="rounded-full bg-amber-100 px-2.5 py-0.5 font-mono text-xs font-bold text-amber-900">
               {sealedCount}
             </span>
             {showHistoryArchive ? (
@@ -1921,23 +1881,23 @@ export const CreatorCompaniesTab: React.FC<CreatorCompaniesTabProps> = ({
         <button
           type="button"
           onClick={() => setShowAuditPanel((v) => !v)}
-          className="w-full px-4 py-3.5 flex items-center justify-between gap-2 text-left hover:bg-zinc-50 transition-colors"
+          className="min-h-[48px] w-full px-4 py-3.5 flex items-center justify-between gap-2 text-left hover:bg-zinc-50 transition-colors"
         >
           <span className="inline-flex items-center gap-2.5 min-w-0">
-            <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-zinc-100 text-zinc-800 shrink-0">
+            <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-zinc-100 text-zinc-800 shrink-0">
               <History className="h-4 w-4" />
             </span>
             <span className="min-w-0">
-              <span className="block text-xs sm:text-sm font-extrabold text-zinc-950 truncate">
+              <span className="block text-sm font-extrabold text-zinc-950 truncate">
                 Registro de Auditoría (Quién aprobó, cambió unidades o activó planes)
               </span>
-              <span className="block text-[11px] text-zinc-500">
+              <span className="block text-xs text-zinc-600">
                 Bitácora inmutable de acciones manuales y automáticas del sistema
               </span>
             </span>
           </span>
           <span className="inline-flex items-center gap-2 shrink-0">
-            <span className="rounded-full bg-zinc-100 px-2.5 py-0.5 font-mono text-[11px] font-bold text-zinc-700">
+            <span className="rounded-full bg-zinc-100 px-2.5 py-0.5 font-mono text-xs font-bold text-zinc-700">
               {auditLogs.length}
             </span>
             {showAuditPanel ? (
@@ -1951,7 +1911,7 @@ export const CreatorCompaniesTab: React.FC<CreatorCompaniesTabProps> = ({
         {showAuditPanel && (
           <div className="border-t border-zinc-200 p-4 bg-zinc-50/70">
             {auditLogs.length === 0 ? (
-              <p className="text-xs text-zinc-500 text-center py-4">
+              <p className="text-sm text-zinc-600 text-center py-4">
                 Aún no hay eventos de auditoría registrados.
               </p>
             ) : (
@@ -1959,13 +1919,13 @@ export const CreatorCompaniesTab: React.FC<CreatorCompaniesTabProps> = ({
                 {auditLogs.map((log) => (
                   <div
                     key={log.id}
-                    className="rounded-xl border border-zinc-200 bg-white px-3.5 py-2.5 text-xs space-y-0.5"
+                    className="rounded-xl border border-zinc-200 bg-white px-3.5 py-2.5 text-xs sm:text-sm space-y-0.5"
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="font-mono text-[11px] font-extrabold text-zinc-900">
+                      <span className="font-mono text-xs font-extrabold text-zinc-900">
                         {log.accion}
                       </span>
-                      <span className="text-[11px] text-zinc-500">
+                      <span className="text-xs text-zinc-500">
                         {log.fechaMs
                           ? new Date(log.fechaMs).toLocaleString('es-PE', {
                               day: '2-digit',
@@ -1993,16 +1953,16 @@ export const CreatorCompaniesTab: React.FC<CreatorCompaniesTabProps> = ({
         <button
           type="button"
           onClick={() => setShowAdvanced((v) => !v)}
-          className="w-full px-4 py-3 flex items-center justify-between text-xs font-bold text-zinc-700 hover:bg-zinc-50 transition-colors"
+          className="min-h-[48px] w-full px-4 py-3 flex items-center justify-between text-xs sm:text-sm font-bold text-zinc-800 hover:bg-zinc-50 transition-colors"
         >
           <span className="inline-flex items-center gap-2">
-            <SlidersHorizontal className="h-4 w-4 text-zinc-500" />
+            <SlidersHorizontal className="h-4 w-4 text-zinc-600 shrink-0" />
             <span>Opciones Avanzadas (Dominio, ApisPeru y Automatización)</span>
           </span>
           {showAdvanced ? (
-            <ChevronUp className="h-4 w-4 text-zinc-500" />
+            <ChevronUp className="h-4 w-4 text-zinc-500 shrink-0" />
           ) : (
-            <ChevronDown className="h-4 w-4 text-zinc-500" />
+            <ChevronDown className="h-4 w-4 text-zinc-500 shrink-0" />
           )}
         </button>
 
@@ -2013,7 +1973,7 @@ export const CreatorCompaniesTab: React.FC<CreatorCompaniesTabProps> = ({
                 <button
                   type="button"
                   onClick={() => onOpenTab('config')}
-                  className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl border border-zinc-300 bg-white px-3.5 py-2 text-xs font-bold text-zinc-800 hover:bg-zinc-100"
+                  className="min-h-[44px] inline-flex items-center gap-2 rounded-xl border border-zinc-300 bg-white px-4 py-2 text-xs sm:text-sm font-bold text-zinc-800 hover:bg-zinc-100"
                 >
                   <Settings className="h-4 w-4" />
                   <span>Dominio, ApisPeru y Respaldos</span>
@@ -2021,7 +1981,7 @@ export const CreatorCompaniesTab: React.FC<CreatorCompaniesTabProps> = ({
                 <button
                   type="button"
                   onClick={() => onOpenTab('make')}
-                  className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl border border-zinc-300 bg-white px-3.5 py-2 text-xs font-bold text-zinc-800 hover:bg-zinc-100"
+                  className="min-h-[44px] inline-flex items-center gap-2 rounded-xl border border-zinc-300 bg-white px-4 py-2 text-xs sm:text-sm font-bold text-zinc-800 hover:bg-zinc-100"
                 >
                   <Webhook className="h-4 w-4" />
                   <span>Automatización (Make, Zapier, n8n, Webhook)</span>

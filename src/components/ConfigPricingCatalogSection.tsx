@@ -14,7 +14,6 @@ import type {
   CompanyLicense,
   DriverLicense,
   PackageTarget,
-  PaymentGatewayProvider,
   PendingConfirmation,
   PlatformSettingsConfig,
   PricingPackage,
@@ -77,21 +76,9 @@ export const ConfigPricingCatalogSection: React.FC<ConfigPricingCatalogSectionPr
   const [autoBillOnBusAdd, setAutoBillOnBusAdd] = useState(
     platformSettings.autoBillOnBusAdd !== false
   );
-  const [autoGatewayEnabledInput, setAutoGatewayEnabledInput] = useState(
-    Boolean(platformSettings.automaticGatewayEnabled)
-  );
-  const [manualPaymentEnabledInput, setManualPaymentEnabledInput] = useState(
-    platformSettings.manualPaymentEnabled !== false
-  );
-  const [autoActivationEnabledInput, setAutoActivationEnabledInput] = useState(
-    Boolean(platformSettings.autoActivationEnabled)
-  );
-  const [gatewayProviderInput, setGatewayProviderInput] = useState<PaymentGatewayProvider>(
-    platformSettings.gatewayProvider || 'yape_directo'
-  );
   const [savingGlobalRates, setSavingGlobalRates] = useState(false);
 
-  const [showAdvancedGateways, setShowAdvancedGateways] = useState(false);
+  const [showAdvancedOptions, setShowAdvancedOptions] = useState(false);
   const [showLiveAssignments, setShowLiveAssignments] = useState(false);
 
   // Formulario Crear / Editar Paquete
@@ -125,10 +112,6 @@ export const ConfigPricingCatalogSection: React.FC<ConfigPricingCatalogSectionPr
     setQuarterlyDiscountInput(String(platformSettings.quarterlyDiscountPct ?? 10));
     setAnnualDiscountInput(String(platformSettings.annualDiscountPct ?? 20));
     setAutoBillOnBusAdd(platformSettings.autoBillOnBusAdd !== false);
-    setAutoGatewayEnabledInput(Boolean(platformSettings.automaticGatewayEnabled));
-    setManualPaymentEnabledInput(platformSettings.manualPaymentEnabled !== false);
-    setAutoActivationEnabledInput(Boolean(platformSettings.autoActivationEnabled));
-    setGatewayProviderInput(platformSettings.gatewayProvider || 'yape_directo');
   }, [platformSettings]);
 
   const handleSaveGlobalRates = async (e: React.FormEvent) => {
@@ -147,12 +130,6 @@ export const ConfigPricingCatalogSection: React.FC<ConfigPricingCatalogSectionPr
       const nextQuarterlyDiscount = Math.max(0, Math.min(80, Number(quarterlyDiscountInput) || 0));
       const nextAnnualDiscount = Math.max(0, Math.min(80, Number(annualDiscountInput) || 0));
 
-      if (!autoGatewayEnabledInput && !manualPaymentEnabledInput) {
-        onNotify?.('Debes mantener al menos un método de pago activo (manual o pasarela).', 'err');
-        setSavingGlobalRates(false);
-        return;
-      }
-
       await savePlatformSettings(adminEmail, {
         ...platformSettings,
         trialDays: nextTrialDays,
@@ -165,12 +142,8 @@ export const ConfigPricingCatalogSection: React.FC<ConfigPricingCatalogSectionPr
         quarterlyDiscountPct: nextQuarterlyDiscount,
         annualDiscountPct: nextAnnualDiscount,
         autoBillOnBusAdd,
-        automaticGatewayEnabled: autoGatewayEnabledInput,
-        manualPaymentEnabled: manualPaymentEnabledInput,
-        autoActivationEnabled: autoActivationEnabledInput,
-        gatewayProvider: gatewayProviderInput,
       });
-      onNotify?.('Tarifas globales, descuentos y pasarela guardados.', 'ok');
+      onNotify?.('Tarifas globales y descuentos guardados.', 'ok');
     } catch (err) {
       onNotify?.(
         err instanceof Error ? err.message : 'No se pudieron guardar las tarifas.',
@@ -471,108 +444,59 @@ export const ConfigPricingCatalogSection: React.FC<ConfigPricingCatalogSectionPr
 
         <button
           type="button"
-          onClick={() => setShowAdvancedGateways((v) => !v)}
+          onClick={() => setShowAdvancedOptions((v) => !v)}
           className="min-h-[44px] w-full flex items-center justify-between rounded-xl border border-zinc-200 bg-zinc-50 px-3.5 py-2 text-sm font-bold text-zinc-800 hover:bg-zinc-100"
         >
-          <span>Más opciones (Descuentos Trimestral/Anual y Pasarela)</span>
-          {showAdvancedGateways ? (
+          <span>Más opciones (Descuentos Trimestral/Anual y Avisos)</span>
+          {showAdvancedOptions ? (
             <ChevronUp className="h-4 w-4" />
           ) : (
             <ChevronDown className="h-4 w-4" />
           )}
         </button>
 
-        {showAdvancedGateways && (
+        {showAdvancedOptions && (
           <div className="space-y-3 pt-1">
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              <div className="rounded-xl border border-zinc-200 bg-zinc-50 p-3.5 space-y-2.5">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-sm font-extrabold text-zinc-900">
-                    Ciclos Largos y Descuentos
-                  </span>
-                  <label className="inline-flex items-center gap-2 text-sm font-bold text-zinc-800 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={longPeriodsEnabledInput}
-                      onChange={(e) => setLongPeriodsEnabledInput(e.target.checked)}
-                      className="h-4 w-4 rounded border-zinc-300"
-                    />
-                    <span>Habilitar Trimestral / Anual</span>
-                  </label>
-                </div>
-                <div className="grid grid-cols-2 gap-2.5">
-                  <label className="block">
-                    <span className="text-sm font-bold text-zinc-700">Dcto Trimestral (%)</span>
-                    <input
-                      type="number"
-                      min="0"
-                      max="80"
-                      step="1"
-                      value={quarterlyDiscountInput}
-                      onChange={(e) => setQuarterlyDiscountInput(e.target.value)}
-                      className="mt-1 min-h-[42px] w-full rounded-xl border border-zinc-300 bg-white px-3 font-mono text-sm font-bold text-zinc-950"
-                    />
-                  </label>
-                  <label className="block">
-                    <span className="text-sm font-bold text-zinc-700">Dcto Anual (%)</span>
-                    <input
-                      type="number"
-                      min="0"
-                      max="80"
-                      step="1"
-                      value={annualDiscountInput}
-                      onChange={(e) => setAnnualDiscountInput(e.target.value)}
-                      className="mt-1 min-h-[42px] w-full rounded-xl border border-zinc-300 bg-white px-3 font-mono text-sm font-bold text-zinc-950"
-                    />
-                  </label>
-                </div>
+            <div className="rounded-xl border border-zinc-200 bg-zinc-50 p-3.5 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-sm font-extrabold text-zinc-900">
+                  Ciclos Largos y Descuentos
+                </span>
+                <label className="inline-flex items-center gap-2 text-sm font-bold text-zinc-800 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={longPeriodsEnabledInput}
+                    onChange={(e) => setLongPeriodsEnabledInput(e.target.checked)}
+                    className="h-4 w-4 rounded border-zinc-300"
+                  />
+                  <span>Habilitar Trimestral / Anual</span>
+                </label>
               </div>
-
-              <div className="rounded-xl border border-zinc-200 bg-zinc-50 p-3.5 space-y-2.5">
-                <div className="text-sm font-extrabold text-zinc-900">
-                  Pasarela y Activación
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-sm">
-                  <label className="inline-flex items-center gap-2 font-semibold text-zinc-800 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={autoGatewayEnabledInput}
-                      onChange={(e) => setAutoGatewayEnabledInput(e.target.checked)}
-                      className="h-4 w-4 rounded border-zinc-300"
-                    />
-                    <span>Pago automático</span>
-                  </label>
-                  <label className="inline-flex items-center gap-2 font-semibold text-zinc-800 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={manualPaymentEnabledInput}
-                      onChange={(e) => setManualPaymentEnabledInput(e.target.checked)}
-                      className="h-4 w-4 rounded border-zinc-300"
-                    />
-                    <span>Pago manual (Yape/Plin)</span>
-                  </label>
-                  <label className="inline-flex items-center gap-2 font-semibold text-zinc-800 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={autoActivationEnabledInput}
-                      onChange={(e) => setAutoActivationEnabledInput(e.target.checked)}
-                      className="h-4 w-4 rounded border-zinc-300"
-                    />
-                    <span>Activación automática</span>
-                  </label>
-                  <select
-                    value={gatewayProviderInput}
-                    onChange={(e) =>
-                      setGatewayProviderInput(e.target.value as PaymentGatewayProvider)
-                    }
-                    className="min-h-[40px] w-full rounded-lg border border-zinc-300 bg-white px-2.5 text-sm font-bold text-zinc-900"
-                  >
-                    <option value="yape_directo">Proveedor: Yape Directo</option>
-                    <option value="culqi">Proveedor: Culqi</option>
-                    <option value="niubiz">Proveedor: Niubiz</option>
-                    <option value="kushki">Proveedor: Kushki</option>
-                  </select>
-                </div>
+              <div className="grid grid-cols-2 gap-2.5">
+                <label className="block">
+                  <span className="text-sm font-bold text-zinc-700">Dcto Trimestral (%)</span>
+                  <input
+                    type="number"
+                    min="0"
+                    max="80"
+                    step="1"
+                    value={quarterlyDiscountInput}
+                    onChange={(e) => setQuarterlyDiscountInput(e.target.value)}
+                    className="mt-1 min-h-[42px] w-full rounded-xl border border-zinc-300 bg-white px-3 font-mono text-sm font-bold text-zinc-950"
+                  />
+                </label>
+                <label className="block">
+                  <span className="text-sm font-bold text-zinc-700">Dcto Anual (%)</span>
+                  <input
+                    type="number"
+                    min="0"
+                    max="80"
+                    step="1"
+                    value={annualDiscountInput}
+                    onChange={(e) => setAnnualDiscountInput(e.target.value)}
+                    className="mt-1 min-h-[42px] w-full rounded-xl border border-zinc-300 bg-white px-3 font-mono text-sm font-bold text-zinc-950"
+                  />
+                </label>
               </div>
             </div>
 

@@ -67,21 +67,21 @@ export const OtherRegisterModes: React.FC<OtherRegisterModesProps> = ({
           <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-zinc-100 text-zinc-800 border border-zinc-200">
             <Keyboard className="h-4 w-4" />
           </div>
-          <div className="min-w-0">
-            <div className="text-sm font-extrabold text-zinc-900 truncate">
-              Otras formas de registrar
-            </div>
-            <div className="text-xs text-zinc-500 truncate">
-              Digitar 8 números, dictar por voz o agregar pasajero manual
+            <div className="min-w-0">
+              <div className="text-sm font-extrabold text-zinc-900 truncate">
+                Otras formas de registrar
+              </div>
+              <div className="text-xs sm:text-sm text-zinc-600 truncate">
+                Digitar 8 números, dictar por voz o agregar pasajero manual
+              </div>
             </div>
           </div>
-        </div>
-        <ChevronDown
-          className={`h-5 w-5 text-zinc-500 shrink-0 transition-transform duration-200 ${
-            open ? 'rotate-180' : ''
-          }`}
-        />
-      </button>
+          <ChevronDown
+            className={`h-5 w-5 text-zinc-500 shrink-0 transition-transform duration-200 ${
+              open ? 'rotate-180' : ''
+            }`}
+          />
+        </button>
 
       {open && (
         <div className="border-t border-zinc-200/80 p-3.5 sm:p-4 space-y-3.5">
@@ -91,7 +91,7 @@ export const OtherRegisterModes: React.FC<OtherRegisterModesProps> = ({
                 <h3 className="text-sm font-bold text-zinc-900">
                   {isDriverView ? 'Digitar o dictar DNI' : 'Ingreso Manual / USB / Voz'}
                 </h3>
-                <p className="text-xs text-zinc-600">
+                <p className="text-xs sm:text-sm text-zinc-600">
                   Escribe los 8 números del DNI o usa el micrófono
                 </p>
               </div>
@@ -149,7 +149,7 @@ export const OtherRegisterModes: React.FC<OtherRegisterModesProps> = ({
               <button
                 type="button"
                 onClick={onToggleDirectManualForm}
-                className="min-h-[44px] inline-flex items-center gap-1.5 rounded-xl border border-emerald-600/35 bg-emerald-50 px-3.5 py-2 text-xs font-extrabold text-emerald-900 hover:bg-emerald-100"
+                className="min-h-[44px] inline-flex items-center gap-1.5 rounded-xl border border-emerald-600/35 bg-emerald-50 px-3.5 py-2 text-xs sm:text-sm font-extrabold text-emerald-900 hover:bg-emerald-100"
               >
                 <UserPlus className="h-4 w-4" />
                 <span>{showDirectManualForm ? 'Cerrar Manual' : 'Agregar con Nombre'}</span>
@@ -169,10 +169,10 @@ export const OtherRegisterModes: React.FC<OtherRegisterModesProps> = ({
                 <button
                   type="button"
                   onClick={onToggleDirectManualForm}
-                  className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-lg text-slate-600 hover:bg-white hover:text-slate-900"
+                  className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-xl text-slate-700 hover:bg-white hover:text-slate-950"
                   aria-label="Cerrar formulario manual"
                 >
-                  <X className="h-4 w-4" />
+                  <X className="h-5 w-5" />
                 </button>
               </div>
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
@@ -186,14 +186,14 @@ export const OtherRegisterModes: React.FC<OtherRegisterModesProps> = ({
                     void onDirectManualDniChange(e.target.value);
                   }}
                   placeholder="DNI 8 dígitos"
-                  className="min-h-[46px] w-full rounded-xl border border-slate-300 bg-white px-3 font-mono text-base text-slate-900 focus:border-emerald-600 focus:outline-none"
+                  className="min-h-[48px] w-full rounded-xl border border-slate-300 bg-white px-3 font-mono text-base text-slate-900 focus:border-emerald-600 focus:outline-none"
                 />
                 <select
                   value={directManualStatus}
                   onChange={(e) =>
                     onDirectManualStatusChange(e.target.value as 'NUEVO' | 'LABORANDO')
                   }
-                  className="min-h-[46px] w-full rounded-xl border border-slate-300 bg-white px-3 text-sm font-bold text-slate-900 focus:border-emerald-600 focus:outline-none"
+                  className="min-h-[48px] w-full rounded-xl border border-slate-300 bg-white px-3 text-sm font-bold text-slate-900 focus:border-emerald-600 focus:outline-none"
                 >
                   <option value="LABORANDO">Trabajando (Verde)</option>
                   <option value="NUEVO">Nuevo (Amarillo)</option>
@@ -205,7 +205,7 @@ export const OtherRegisterModes: React.FC<OtherRegisterModesProps> = ({
                 value={directManualName}
                 onChange={(e) => onDirectManualNameChange(e.target.value)}
                 placeholder="Apellidos y Nombres Completos"
-                className="min-h-[46px] w-full rounded-xl border border-slate-300 bg-white px-3 text-sm uppercase text-slate-900 focus:border-emerald-600 focus:outline-none"
+                className="min-h-[48px] w-full rounded-xl border border-slate-300 bg-white px-3 text-sm uppercase text-slate-900 focus:border-emerald-600 focus:outline-none"
               />
               <input
                 type="text"
@@ -213,7 +213,7 @@ export const OtherRegisterModes: React.FC<OtherRegisterModesProps> = ({
                 value={directManualNote}
                 onChange={(e) => onDirectManualNoteChange(e.target.value)}
                 placeholder="Nota / Paradero (opcional)"
-                className="min-h-[44px] w-full rounded-xl border border-slate-300 bg-white px-3 text-sm text-slate-900 focus:border-emerald-600 focus:outline-none"
+                className="min-h-[48px] w-full rounded-xl border border-slate-300 bg-white px-3 text-sm text-slate-900 focus:border-emerald-600 focus:outline-none"
               />
               <button
                 type="submit"

@@ -259,7 +259,7 @@ export const AuthGateScreen: React.FC<AuthGateScreenProps> = ({
               resetMessages();
               setStep('invite');
             }}
-            className="text-xs font-bold text-emerald-300 underline"
+            className="min-h-[44px] inline-flex items-center px-2.5 text-xs sm:text-sm font-bold text-emerald-300 underline shrink-0"
           >
             Cambiar
           </button>
@@ -489,7 +489,7 @@ export const AuthGateScreen: React.FC<AuthGateScreenProps> = ({
                 resetMessages();
                 setStep('email_check');
               }}
-              className="text-xs font-bold text-amber-400 hover:underline shrink-0"
+              className="min-h-[44px] inline-flex items-center px-2.5 text-xs sm:text-sm font-bold text-amber-400 hover:underline shrink-0"
             >
               Cambiar
             </button>
@@ -632,7 +632,7 @@ export const AuthGateScreen: React.FC<AuthGateScreenProps> = ({
                 resetMessages();
                 setStep(cleanInvite ? 'email_check' : 'signup_role');
               }}
-              className="text-xs font-bold text-amber-400 hover:underline shrink-0"
+              className="min-h-[44px] inline-flex items-center px-2.5 text-xs sm:text-sm font-bold text-amber-400 hover:underline shrink-0"
             >
               Cambiar
             </button>

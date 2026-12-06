@@ -46,8 +46,6 @@ export type PaymentOperationType =
   | 'mejora_plan'
   | 'bajar_plan';
 
-export type PaymentGatewayProvider = 'yape_directo' | 'culqi' | 'niubiz' | 'kushki';
-
 export type ScannerPreferenceMode = 'auto' | 'camera' | 'bluetooth';
 
 export interface PricingPackage {
@@ -98,11 +96,6 @@ export interface PlatformSettingsConfig {
   companyProFeePen?: number;
   companyProBusLimit?: number;
   autoBillOnBusAdd?: boolean;
-  autoActivationEnabled?: boolean;
-  automaticGatewayEnabled?: boolean;
-  manualPaymentEnabled?: boolean;
-  gatewayProvider?: PaymentGatewayProvider;
-  automationWebhookUrl?: string;
   financeServerPen?: number;
   financeFirebasePen?: number;
   financeApisPeruPen?: number;
@@ -499,7 +492,7 @@ export interface PaymentRequest {
   comision?: number;
   monto_neto?: number;
   metodo_pago: PaymentMethod;
-  proveedor?: PaymentGatewayProvider | 'manual';
+  proveedor?: string;
   codigo_operacion: string;
   comprobante?: string;
   fecha_reporte_ms: number;
@@ -545,20 +538,6 @@ export interface BillingCalculationResult {
   inicioPeriodoMs: number;
   finPeriodoMs: number;
   summaryText: string;
-}
-
-export interface GatewayChargeResponse {
-  ok: boolean;
-  provider: PaymentGatewayProvider;
-  transactionId: string;
-  checkoutUrl?: string;
-  qrText?: string;
-  status: 'PENDING' | 'PAID' | 'FAILED' | 'REQUIRES_REVIEW';
-  amountPen: number;
-  commissionPen: number;
-  netPen: number;
-  simulated?: boolean;
-  message?: string;
 }
 
 export interface AuditLogEntry {

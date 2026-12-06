@@ -1089,36 +1089,36 @@ export const ControlTab: React.FC<ControlTabProps> = ({
           {showAddPassenger && canEditDailyRecords && onAddManualRecord && (
             <form
               onSubmit={handleSubmitManualPassenger}
-              className="rounded-2xl border-2 border-emerald-500 bg-emerald-50/70 p-4 space-y-3 shadow-xs"
+              className="rounded-2xl border-2 border-emerald-500 bg-emerald-50/70 p-4 sm:p-5 space-y-3.5 shadow-xs"
             >
               <div className="flex items-start justify-between gap-2">
                 <div>
-                  <h3 className="text-sm font-extrabold text-slate-900">
+                  <h3 className="text-sm sm:text-base font-extrabold text-slate-900">
                     Agregar Pasajero Manualmente · Bus {activeBus.plate}
                   </h3>
-                  <p className="text-xs text-slate-600">
+                  <p className="text-xs sm:text-sm text-slate-600 mt-0.5">
                     Digita el DNI (si ya subió antes se autocompleta) y sus datos para añadirlo al viaje sin usar cámara.
                   </p>
                 </div>
                 <button
                   type="button"
                   onClick={() => setShowAddPassenger(false)}
-                  className="rounded-lg p-1 text-slate-500 hover:bg-white hover:text-slate-900"
+                  className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-xl text-slate-500 hover:bg-white hover:text-slate-900"
                   aria-label="Cerrar formulario manual"
                 >
-                  <X className="h-4 w-4" />
+                  <X className="h-5 w-5" />
                 </button>
               </div>
 
               {addPaxError && (
-                <div className="rounded-xl border border-red-300 bg-red-50 px-3 py-2 text-xs font-bold text-red-700">
+                <div className="rounded-xl border border-red-300 bg-red-50 px-3.5 py-2.5 text-sm font-bold text-red-700">
                   {addPaxError}
                 </div>
               )}
 
-              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-12 items-end">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-12 items-end">
                 <label className="sm:col-span-3 block">
-                  <span className="text-[11px] font-bold text-slate-700">DNI (8 dígitos)</span>
+                  <span className="text-xs sm:text-sm font-bold text-slate-700">DNI (8 dígitos)</span>
                   <input
                     type="text"
                     inputMode="numeric"
@@ -1129,12 +1129,12 @@ export const ControlTab: React.FC<ControlTabProps> = ({
                       void handleAddPaxDniChange(e.target.value);
                     }}
                     placeholder="71234567"
-                    className="mt-1 min-h-[40px] w-full rounded-xl border border-slate-300 bg-white px-3 font-mono text-sm text-slate-900 focus:border-emerald-600 focus:outline-none"
+                    className="mt-1 min-h-[48px] w-full rounded-xl border border-slate-300 bg-white px-3 font-mono text-sm text-slate-900 focus:border-emerald-600 focus:outline-none"
                   />
                 </label>
 
                 <label className="sm:col-span-5 block">
-                  <span className="text-[11px] font-bold text-slate-700">
+                  <span className="text-xs sm:text-sm font-bold text-slate-700">
                     Apellidos y Nombres Completos
                   </span>
                   <input
@@ -1143,18 +1143,18 @@ export const ControlTab: React.FC<ControlTabProps> = ({
                     value={addPaxName}
                     onChange={(e) => setAddPaxName(e.target.value)}
                     placeholder="PEREZ GOMEZ JUAN CARLOS"
-                    className="mt-1 min-h-[40px] w-full rounded-xl border border-slate-300 bg-white px-3 text-sm uppercase text-slate-900 focus:border-emerald-600 focus:outline-none"
+                    className="mt-1 min-h-[48px] w-full rounded-xl border border-slate-300 bg-white px-3 text-sm uppercase text-slate-900 focus:border-emerald-600 focus:outline-none"
                   />
                 </label>
 
                 <label className="sm:col-span-2 block">
-                  <span className="text-[11px] font-bold text-slate-700">Modo</span>
+                  <span className="text-xs sm:text-sm font-bold text-slate-700">Modo</span>
                   <select
                     value={addPaxMode}
                     onChange={(e) =>
                       setAddPaxMode(e.target.value as 'ingreso_manana' | 'salida_bus')
                     }
-                    className="mt-1 min-h-[40px] w-full rounded-xl border border-slate-300 bg-white px-2.5 text-xs font-bold text-slate-900 focus:border-emerald-600 focus:outline-none"
+                    className="mt-1 min-h-[48px] w-full rounded-xl border border-slate-300 bg-white px-3 text-sm font-bold text-slate-900 focus:border-emerald-600 focus:outline-none"
                   >
                     <option value="ingreso_manana">Ingreso (Subida)</option>
                     <option value="salida_bus">Salida Bus</option>
@@ -1162,13 +1162,13 @@ export const ControlTab: React.FC<ControlTabProps> = ({
                 </label>
 
                 <label className="sm:col-span-2 block">
-                  <span className="text-[11px] font-bold text-slate-700">Estado</span>
+                  <span className="text-xs sm:text-sm font-bold text-slate-700">Estado</span>
                   <select
                     value={addPaxStatus}
                     onChange={(e) =>
                       setAddPaxStatus(e.target.value as 'NUEVO' | 'LABORANDO')
                     }
-                    className="mt-1 min-h-[40px] w-full rounded-xl border border-slate-300 bg-white px-2.5 text-xs font-bold text-slate-900 focus:border-emerald-600 focus:outline-none"
+                    className="mt-1 min-h-[48px] w-full rounded-xl border border-slate-300 bg-white px-3 text-sm font-bold text-slate-900 focus:border-emerald-600 focus:outline-none"
                   >
                     <option value="LABORANDO">Trabajando</option>
                     <option value="NUEVO">Nuevo</option>
@@ -1176,11 +1176,11 @@ export const ControlTab: React.FC<ControlTabProps> = ({
                 </label>
 
                 <label className="sm:col-span-3 block">
-                  <span className="text-[11px] font-bold text-slate-700">Viaje del día</span>
+                  <span className="text-xs sm:text-sm font-bold text-slate-700">Viaje del día</span>
                   <select
                     value={addPaxTrip}
                     onChange={(e) => setAddPaxTrip(Number(e.target.value))}
-                    className="mt-1 min-h-[40px] w-full rounded-xl border border-slate-300 bg-white px-2.5 text-xs font-bold text-slate-900 focus:border-emerald-600 focus:outline-none"
+                    className="mt-1 min-h-[48px] w-full rounded-xl border border-slate-300 bg-white px-3 text-sm font-bold text-slate-900 focus:border-emerald-600 focus:outline-none"
                   >
                     {availableTrips.map((t) => (
                       <option key={t} value={t}>
@@ -1192,7 +1192,7 @@ export const ControlTab: React.FC<ControlTabProps> = ({
                 </label>
 
                 <label className="sm:col-span-6 block">
-                  <span className="text-[11px] font-bold text-slate-700">
+                  <span className="text-xs sm:text-sm font-bold text-slate-700">
                     Nota / Paradero (opcional)
                   </span>
                   <input
@@ -1201,7 +1201,7 @@ export const ControlTab: React.FC<ControlTabProps> = ({
                     value={addPaxNote}
                     onChange={(e) => setAddPaxNote(e.target.value)}
                     placeholder="Ej. Subió en paradero plaza / cambio manual"
-                    className="mt-1 min-h-[40px] w-full rounded-xl border border-slate-300 bg-white px-3 text-xs text-slate-900 focus:border-emerald-600 focus:outline-none"
+                    className="mt-1 min-h-[48px] w-full rounded-xl border border-slate-300 bg-white px-3 text-sm text-slate-900 focus:border-emerald-600 focus:outline-none"
                   />
                 </label>
 
@@ -1209,7 +1209,7 @@ export const ControlTab: React.FC<ControlTabProps> = ({
                   <button
                     type="submit"
                     disabled={savingManualPax}
-                    className="min-h-[40px] w-full inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-extrabold text-white hover:bg-emerald-700 disabled:opacity-60"
+                    className="min-h-[48px] w-full inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-2 text-sm font-extrabold text-white hover:bg-emerald-700 disabled:opacity-60 transition-colors"
                   >
                     <Check className="h-4 w-4 shrink-0" />
                     <span>{savingManualPax ? 'Guardando...' : 'Guardar Pasajero'}</span>
@@ -1285,7 +1285,7 @@ export const ControlTab: React.FC<ControlTabProps> = ({
                 <p className="text-sm font-semibold text-slate-700">
                   No hay registros para mostrar en esta fecha o filtro
                 </p>
-                <p className="mt-1 text-xs text-slate-500">
+                <p className="mt-1 text-sm text-slate-500">
                   Los escaneos que realices en la pestaña Registro aparecerán aquí en tiempo real.
                 </p>
               </div>
@@ -1321,7 +1321,7 @@ export const ControlTab: React.FC<ControlTabProps> = ({
                               )
                             }
                             aria-label={`Cambiar estado de ${rec.fullName}`}
-                            className={`min-h-[36px] shrink-0 rounded-lg px-2.5 py-1 text-[11px] font-bold cursor-pointer ${statusBadgeClass(
+                            className={`min-h-[44px] shrink-0 rounded-xl px-3 py-1.5 text-xs font-bold cursor-pointer ${statusBadgeClass(
                               rec.workerStatus
                             )}`}
                           >
@@ -1330,7 +1330,7 @@ export const ControlTab: React.FC<ControlTabProps> = ({
                           </select>
                         ) : (
                           <span
-                            className={`inline-block shrink-0 rounded-md px-2.5 py-1 text-[11px] font-bold ${statusBadgeClass(
+                            className={`inline-block shrink-0 rounded-lg px-2.5 py-1 text-xs font-bold ${statusBadgeClass(
                               rec.workerStatus
                             )}`}
                           >
@@ -1352,14 +1352,14 @@ export const ControlTab: React.FC<ControlTabProps> = ({
                           <span aria-hidden="true"> · </span>
                           <span className="font-mono font-semibold">{rec.plate}</span>
                           {!isAuthenticatedDriver && rec.busId && !activeBusIdSet.has(rec.busId) && (
-                            <span className="ml-1.5 inline-block rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-900">
+                            <span className="ml-1.5 inline-block rounded bg-amber-100 px-1.5 py-0.5 text-xs font-bold text-amber-900">
                               Bus eliminado (Histórico)
                             </span>
                           )}
                           <span aria-hidden="true"> · </span>
                           <span>{rec.company}</span>
                           {rec.supervisorNote && (
-                            <span className="block text-[11px] text-slate-500 mt-0.5">
+                            <span className="block text-xs text-slate-500 mt-0.5">
                               {rec.supervisorNote}
                             </span>
                           )}
@@ -1383,8 +1383,9 @@ export const ControlTab: React.FC<ControlTabProps> = ({
                                 <button
                                   type="button"
                                   onClick={() => openEditRecordModal(rec)}
-                                  className="inline-flex min-h-[38px] min-w-[38px] items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:bg-blue-50 hover:text-blue-700"
+                                  className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-slate-200 text-slate-700 hover:bg-blue-50 hover:text-blue-700"
                                   title="Editar pasajero"
+                                  aria-label={`Editar a ${rec.fullName}`}
                                 >
                                   <Edit3 className="h-4 w-4" />
                                 </button>
@@ -1400,8 +1401,9 @@ export const ControlTab: React.FC<ControlTabProps> = ({
                                     onConfirm: () => onDeleteRecord(rec.id),
                                   })
                                 }
-                                className="inline-flex min-h-[38px] min-w-[38px] items-center justify-center rounded-lg border border-slate-200 text-slate-500 hover:bg-red-50 hover:text-red-600"
+                                className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-slate-200 text-slate-600 hover:bg-red-50 hover:text-red-600"
                                 title="Eliminar registro"
+                                aria-label={`Eliminar a ${rec.fullName}`}
                               >
                                 <Trash2 className="h-4 w-4" />
                               </button>
@@ -1455,7 +1457,7 @@ export const ControlTab: React.FC<ControlTabProps> = ({
                                   )
                                 }
                                 aria-label={`Cambiar estado de ${rec.fullName}`}
-                                className={`rounded-lg px-2.5 py-1 text-[11px] font-bold cursor-pointer ${statusBadgeClass(
+                                className={`min-h-[38px] rounded-lg px-2.5 py-1 text-xs font-bold cursor-pointer ${statusBadgeClass(
                                   rec.workerStatus
                                 )}`}
                               >
@@ -1464,7 +1466,7 @@ export const ControlTab: React.FC<ControlTabProps> = ({
                               </select>
                             ) : (
                               <span
-                                className={`inline-block rounded-md px-2 py-0.5 text-[11px] font-bold ${statusBadgeClass(
+                                className={`inline-block rounded-md px-2.5 py-1 text-xs font-bold ${statusBadgeClass(
                                   rec.workerStatus
                                 )}`}
                               >
@@ -1476,12 +1478,12 @@ export const ControlTab: React.FC<ControlTabProps> = ({
                             <div className="font-semibold">
                               {modeLabel(rec.mode)}
                             </div>
-                            <div className="text-[11px] font-semibold text-slate-600">
+                            <div className="text-xs font-semibold text-slate-600">
                               Viaje {rec.tripNumber ?? 1}
                               {rec.tripLabel ? ` · ${rec.tripLabel}` : ''}
                             </div>
                             {rec.supervisorNote && (
-                              <div className="text-[11px] text-slate-500">{rec.supervisorNote}</div>
+                              <div className="text-xs text-slate-500">{rec.supervisorNote}</div>
                             )}
                           </td>
                           <td className="px-4 py-3 text-xs text-slate-600 whitespace-nowrap">
@@ -1490,7 +1492,7 @@ export const ControlTab: React.FC<ControlTabProps> = ({
                               <span className="font-mono font-semibold">{rec.plate}</span>
                               <span>· {rec.route}</span>
                               {!isAuthenticatedDriver && rec.busId && !activeBusIdSet.has(rec.busId) && (
-                                <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-900">
+                                <span className="rounded bg-amber-100 px-1.5 py-0.5 text-xs font-bold text-amber-900">
                                   Bus eliminado
                                 </span>
                               )}
@@ -1511,13 +1513,14 @@ export const ControlTab: React.FC<ControlTabProps> = ({
                           )}
                           {canEditDailyRecords && (
                             <td className="px-4 py-3 text-right whitespace-nowrap">
-                              <div className="inline-flex items-center justify-end gap-1">
+                              <div className="inline-flex items-center justify-end gap-1.5">
                                 {onUpdateRecord && (
                                   <button
                                     type="button"
                                     onClick={() => openEditRecordModal(rec)}
-                                    className="rounded-lg p-1.5 text-slate-500 hover:bg-blue-50 hover:text-blue-700"
+                                    className="inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:bg-blue-50 hover:text-blue-700"
                                     title="Editar pasajero"
+                                    aria-label={`Editar a ${rec.fullName}`}
                                   >
                                     <Edit3 className="h-4 w-4" />
                                   </button>
@@ -1533,8 +1536,9 @@ export const ControlTab: React.FC<ControlTabProps> = ({
                                       onConfirm: () => onDeleteRecord(rec.id),
                                     })
                                   }
-                                  className="rounded-lg p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600"
+                                  className="inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-lg border border-slate-200 text-slate-500 hover:bg-red-50 hover:text-red-600"
                                   title="Eliminar registro"
+                                  aria-label={`Eliminar a ${rec.fullName}`}
                                 >
                                   <Trash2 className="h-4 w-4" />
                                 </button>

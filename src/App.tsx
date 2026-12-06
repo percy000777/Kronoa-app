@@ -3715,7 +3715,7 @@ export default function App() {
                     type="button"
                     disabled={manualTransferring}
                     onClick={handleActivateOnlineTransfer}
-                    className={`min-h-[34px] sm:min-h-[36px] inline-flex items-center gap-1 sm:gap-1.5 rounded-lg px-2 sm:px-3 py-1.5 text-[11px] sm:text-xs font-bold transition-all active:scale-[0.98] whitespace-nowrap shrink-0 ${
+                    className={`min-h-[44px] inline-flex items-center gap-1.5 rounded-lg px-2.5 sm:px-3.5 py-2 text-xs font-bold transition-all active:scale-[0.98] whitespace-nowrap shrink-0 ${
                       pendingSyncCount > 0
                         ? 'bg-emerald-500 text-zinc-950 hover:bg-emerald-400 shadow-xs'
                         : 'border border-zinc-700 bg-zinc-900 text-zinc-100 hover:bg-zinc-800'
@@ -3745,7 +3745,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={handleGoogleSignOut}
-                    className="min-h-[34px] sm:min-h-[36px] inline-flex items-center gap-1 rounded-lg border border-zinc-700 bg-zinc-900 px-2 sm:px-2.5 py-1.5 text-xs font-bold text-zinc-200 hover:bg-zinc-800 shrink-0"
+                    className="min-h-[44px] inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 sm:px-3 py-2 text-xs font-bold text-zinc-200 hover:bg-zinc-800 shrink-0"
                     title="Cerrar sesión"
                   >
                     <LogOut className="h-3.5 w-3.5" />
@@ -3824,7 +3824,7 @@ export default function App() {
                 <RefreshCw className="h-4 w-4 animate-spin" />
                 <span>Verificando acceso autorizado KRONOS...</span>
               </div>
-              <p className="text-xs text-zinc-400">
+              <p className="text-sm text-zinc-300">
                 Cargando cabina de control y datos sincronizados.
               </p>
             </div>
@@ -3854,7 +3854,7 @@ export default function App() {
           ) : isLicenseBlocked ? (
             <Suspense
               fallback={
-                <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center text-xs font-semibold text-slate-500">
+                <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center text-sm font-semibold text-slate-600">
                   Cargando estado de tu plan...
                 </div>
               }
@@ -3907,23 +3907,23 @@ export default function App() {
                       setEditingBus(activeBus);
                       setBusModalOpen(true);
                     }}
-                    className="inline-flex items-center gap-1 rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1 text-[11px] font-bold text-zinc-200 hover:bg-zinc-800 shrink-0"
+                    className="min-h-[44px] inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-xs font-bold text-zinc-200 hover:bg-zinc-800 shrink-0"
                   >
-                    <Edit3 className="h-3 w-3" />
+                    <Edit3 className="h-3.5 w-3.5" />
                     <span>Cambiar Bus</span>
                   </button>
                 </div>
 
-                <div className="flex flex-wrap items-center justify-between sm:justify-end gap-2 shrink-0 text-[11px]">
+                <div className="flex flex-wrap items-center justify-between sm:justify-end gap-2 shrink-0 text-xs">
                   {isCompanyAssignedDriver ? (
-                    <span className="rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1 font-bold text-zinc-300">
+                    <span className="rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 font-bold text-zinc-300">
                       Flota: {assignedCompany?.companyName || activeBus.clientCompany}
                     </span>
                   ) : (
                     <button
                       type="button"
                       onClick={() => setActiveTab('plan')}
-                      className={`rounded-lg px-2.5 py-1 font-extrabold tabular-nums transition-colors ${
+                      className={`min-h-[44px] rounded-lg px-3 py-1.5 font-extrabold tabular-nums transition-colors ${
                         driverLicenseStatus.daysRemaining <= (platformSettings.alertDaysBefore ?? 3)
                           ? 'bg-amber-400 text-zinc-950 hover:bg-amber-300'
                           : 'border border-emerald-500/40 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25'
@@ -3955,21 +3955,21 @@ export default function App() {
                       setEditingBus(activeBus);
                       setBusModalOpen(true);
                     }}
-                    className="inline-flex items-center gap-1 rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1 text-[11px] font-bold text-zinc-200 hover:bg-zinc-800 shrink-0"
+                    className="min-h-[44px] inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-xs font-bold text-zinc-200 hover:bg-zinc-800 shrink-0"
                   >
-                    <Edit3 className="h-3 w-3" />
+                    <Edit3 className="h-3.5 w-3.5" />
                     <span>Editar Bus</span>
                   </button>
                 </div>
 
-                <div className="flex flex-wrap items-center justify-between sm:justify-end gap-2 shrink-0 text-[11px]">
+                <div className="flex flex-wrap items-center justify-between sm:justify-end gap-2 shrink-0 text-xs">
                   <button
                     type="button"
                     onClick={() => {
                       setConfigInitialSection('paquetes');
                       setActiveTab('config');
                     }}
-                    className={`rounded-lg px-2.5 py-1 font-extrabold tabular-nums transition-colors ${
+                    className={`min-h-[44px] rounded-lg px-3 py-1.5 font-extrabold tabular-nums transition-colors ${
                       driverLicenseStatus.daysRemaining <= (platformSettings.alertDaysBefore ?? 3)
                         ? 'bg-amber-400 text-zinc-950 hover:bg-amber-300'
                         : 'border border-emerald-500/40 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25'
@@ -4077,8 +4077,8 @@ export default function App() {
                 return (
                   <>
                     {recentlyActivated && (
-                      <div className="no-print rounded-2xl border border-emerald-300 bg-emerald-50 px-4 py-2.5 text-xs text-emerald-950 flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex items-center gap-2">
+                      <div className="no-print rounded-2xl border border-emerald-300 bg-emerald-50 px-4 py-3 text-xs sm:text-sm text-emerald-950 flex flex-wrap items-center justify-between gap-2.5">
+                        <div className="flex items-center gap-2 min-w-0">
                           <Sparkles className="h-4 w-4 text-emerald-600 shrink-0" />
                           <span>
                             <strong>¡Tu plan fue activado!</strong> Vigente hasta{' '}
@@ -4103,15 +4103,15 @@ export default function App() {
                               setActiveTab('plan');
                             }
                           }}
-                          className="rounded-lg bg-emerald-600 px-3 py-1 text-[11px] font-bold text-white hover:bg-emerald-700"
+                          className="min-h-[44px] rounded-xl bg-emerald-600 px-3.5 py-2 text-xs sm:text-sm font-bold text-white hover:bg-emerald-700 shrink-0"
                         >
                           Ver mi plan
                         </button>
                       </div>
                     )}
                     {expiringSoon && (
-                      <div className="no-print rounded-2xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-xs text-amber-950 flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex items-center gap-2">
+                      <div className="no-print rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs sm:text-sm text-amber-950 flex flex-wrap items-center justify-between gap-2.5">
+                        <div className="flex items-center gap-2 min-w-0">
                           <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0" />
                           <span>
                             <strong>
@@ -4133,15 +4133,15 @@ export default function App() {
                               setActiveTab('plan');
                             }
                           }}
-                          className="rounded-lg bg-amber-600 px-3 py-1 text-[11px] font-bold text-white hover:bg-amber-700"
+                          className="min-h-[44px] rounded-xl bg-amber-600 px-3.5 py-2 text-xs sm:text-sm font-bold text-white hover:bg-amber-700 shrink-0"
                         >
                           Renovar ahora
                         </button>
                       </div>
                     )}
                     {isEmpresaOwner && empresaQuotaStatus.exceedsPostTrialLimit && (
-                      <div className="no-print rounded-2xl border border-rose-300 bg-rose-50 px-4 py-2.5 text-xs text-rose-950 flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex items-center gap-2">
+                      <div className="no-print rounded-2xl border border-rose-300 bg-rose-50 px-4 py-3 text-xs sm:text-sm text-rose-950 flex flex-wrap items-center justify-between gap-2.5">
+                        <div className="flex items-center gap-2 min-w-0">
                           <AlertTriangle className="h-4 w-4 text-rose-600 shrink-0" />
                           <span>
                             <strong>Límite de buses superado tras la prueba:</strong> tienes{' '}
@@ -4156,7 +4156,7 @@ export default function App() {
                             setConfigInitialSection('paquetes');
                             setActiveTab('config');
                           }}
-                          className="rounded-lg bg-rose-600 px-3 py-1 text-[11px] font-bold text-white hover:bg-rose-700"
+                          className="min-h-[44px] rounded-xl bg-rose-600 px-3.5 py-2 text-xs sm:text-sm font-bold text-white hover:bg-rose-700 shrink-0"
                         >
                           Agregar unidades
                         </button>
@@ -4167,7 +4167,7 @@ export default function App() {
               })()}
 
             {isInAppBrowser && (
-              <div className="no-print rounded-2xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-xs text-amber-950">
+              <div className="no-print rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs sm:text-sm leading-relaxed text-amber-950">
                 <strong>Abriste el link dentro de WhatsApp o Messenger:</strong> para que cargue rápido,
                 funcione en la nube e instales la app en tu celular, toca el menú <strong>⋮</strong> o{' '}
                 <strong>Compartir</strong> arriba/abajo y elige <strong>Abrir en Chrome / Safari</strong>.
@@ -4175,15 +4175,15 @@ export default function App() {
             )}
 
             {loadingLocal ? (
-              <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-500">
-                Cargando base local de KRONOS...
+              <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center text-sm font-medium text-slate-600">
+                Cargando datos guardados en el dispositivo...
               </div>
             ) : (
               <>
                 <Suspense
                   fallback={
-                    <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center text-xs font-semibold text-slate-500">
-                      Cargando módulo...
+                    <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center text-sm font-semibold text-slate-600">
+                      Cargando pantalla...
                     </div>
                   }
                 >
@@ -4493,13 +4493,13 @@ export default function App() {
         )}
 
         {/* Pie legal discreto (Política de Privacidad Ley N° 29733 y Términos) */}
-        <footer className="no-print pt-3 pb-2 text-center text-xs text-zinc-300 flex flex-wrap items-center justify-center gap-x-3 gap-y-1">
+        <footer className="no-print pt-3 pb-2 text-center text-xs text-zinc-300 flex flex-wrap items-center justify-center gap-x-2 gap-y-1">
           <span>KRONOS Control de Flotas · v{CURRENT_APP_VERSION}</span>
           <span aria-hidden="true">·</span>
           <button
             type="button"
             onClick={() => setLegalModalTab('privacidad')}
-            className="min-h-[36px] font-semibold text-zinc-200 hover:text-white underline underline-offset-2"
+            className="min-h-[44px] px-2 font-semibold text-zinc-200 hover:text-white underline underline-offset-2"
           >
             Política de Privacidad (Ley N° 29733)
           </button>
@@ -4507,7 +4507,7 @@ export default function App() {
           <button
             type="button"
             onClick={() => setLegalModalTab('terminos')}
-            className="min-h-[36px] font-semibold text-zinc-200 hover:text-white underline underline-offset-2"
+            className="min-h-[44px] px-2 font-semibold text-zinc-200 hover:text-white underline underline-offset-2"
           >
             Términos y Condiciones
           </button>

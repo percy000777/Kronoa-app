@@ -7,8 +7,6 @@ import {
   History,
   Lock,
   Printer,
-  Save,
-  Search,
   SlidersHorizontal,
   Webhook,
 } from 'lucide-react';
@@ -38,6 +36,7 @@ import {formatShortDmy, getLocalYmd} from '../utils/operationalDate';
 import {BluetoothHidCapture} from './BluetoothHidCapture';
 import {GaritaArchiveSection} from './GaritaArchiveSection';
 import {GaritaDeliveryCard} from './GaritaDeliveryCard';
+import {GaritaMetaEditorSection} from './GaritaMetaEditorSection';
 import {GaritaPrintSheet} from './GaritaPrintSheet';
 import {SignatureModal} from './SignatureModal';
 
@@ -661,6 +660,11 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
         'Datos de Garita guardados como referencia para los siguientes viajes y otros días.',
         'ok'
       );
+    } catch {
+      onNotify?.(
+        'Los datos quedaron guardados en el teléfono, pero no pudieron subir a la nube. Verifica tu señal e inténtalo de nuevo.',
+        'err'
+      );
     } finally {
       setSavingMeta(false);
     }
@@ -687,9 +691,28 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
           }).`,
           'ok'
         );
+      } else if (!isOnline) {
+        onNotify?.(
+          `Sin señal de internet y el RUC ${rucVal} no está guardado aún. Escribe el nombre de la empresa manualmente.`,
+          'info'
+        );
+      } else if (res.limitReached) {
+        onNotify?.(
+          'Se alcanzó el límite de consultas automáticas SUNAT/APISPERU. Escribe el nombre de la empresa manualmente.',
+          'info'
+        );
       } else {
-        onNotify?.(res.error || `No se encontró razón social para RUC ${rucVal}.`, 'err');
+        onNotify?.(
+          res.error ||
+            `No se encontró razón social para RUC ${rucVal}. Verifica los 11 dígitos o escríbela manualmente.`,
+          'err'
+        );
       }
+    } catch {
+      onNotify?.(
+        `No se pudo consultar el RUC ${rucVal} en este momento. Puedes escribir la razón social manualmente.`,
+        'err'
+      );
     } finally {
       setLookingUpRuc(null);
     }
@@ -1070,250 +1093,51 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
           )}
 
           {/* Fila 2: Barra Plegable Datos de Garita (RUC, Lic., Hora, Obs.) */}
-          <div>
-            <button
-              type="button"
-              onClick={() => setShowMetaEditor((v) => !v)}
-              className="min-h-[42px] w-full flex items-center justify-between gap-2 rounded-full border border-slate-300 bg-white px-4 py-2 text-xs sm:text-sm font-bold text-slate-800 hover:bg-slate-50 shadow-2xs transition-colors"
-            >
-              <span className="w-4 shrink-0 hidden sm:inline" aria-hidden="true" />
-              <span className="inline-flex items-center gap-2 min-w-0">
-                <SlidersHorizontal className="h-4 w-4 text-slate-700 shrink-0" />
-                <span className="truncate">Datos de Garita (RUC, Lic., Hora, Obs.)</span>
-              </span>
-              {showMetaEditor ? (
-                <ChevronUp className="h-4 w-4 text-slate-500 shrink-0" />
-              ) : (
-                <ChevronDown className="h-4 w-4 text-slate-500 shrink-0" />
-              )}
-            </button>
-
-            {showMetaEditor && (
-              canEditBusDetails ? (
-                <form
-                  onSubmit={handleSaveGaritaMeta}
-                  className="mt-3 rounded-2xl border border-slate-200 bg-white p-4 space-y-3 shadow-xs"
-                >
-                  <div className="border-b border-slate-100 pb-2 text-[11px] text-slate-600">
-                    <span>
-                      Los datos guardados aquí quedan por defecto para los siguientes viajes de este bus y otros días.
-                    </span>
-                  </div>
-
-                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
-                    <label className="block">
-                      <span className="text-[11px] font-bold text-slate-600">Empresa Cliente</span>
-                      <input
-                        type="text"
-                        value={clientCompany}
-                        onChange={(e) => setClientCompany(e.target.value)}
-                        className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900"
-                      />
-                    </label>
-                    <label className="block">
-                      <span className="text-[11px] font-bold text-slate-600">RUC Empresa Cliente</span>
-                      <div className="mt-1 flex items-center gap-1.5">
-                        <input
-                          type="text"
-                          inputMode="numeric"
-                          maxLength={15}
-                          placeholder="20XXXXXXXXX"
-                          value={companyRuc}
-                          onChange={(e) => setCompanyRuc(e.target.value.replace(/\D/g, '').slice(0, 15))}
-                          className="w-full min-w-0 rounded-xl border border-slate-300 bg-white px-3 py-2 font-mono text-xs text-slate-900"
-                        />
-                        <button
-                          type="button"
-                          disabled={lookingUpRuc !== null}
-                          onClick={() => {
-                            void handleLookupRucField('company');
-                          }}
-                          title="Completar Razón Social desde RUC"
-                          className="min-h-[34px] inline-flex items-center gap-1 rounded-xl border border-slate-300 bg-slate-50 px-2.5 text-[11px] font-bold text-slate-800 hover:bg-slate-100 disabled:opacity-50 shrink-0"
-                        >
-                          <Search className="h-3.5 w-3.5" />
-                          <span>{lookingUpRuc === 'company' ? '...' : 'RUC'}</span>
-                        </button>
-                      </div>
-                    </label>
-                    <label className="block">
-                      <span className="text-[11px] font-bold text-slate-600">Empresa Transportista</span>
-                      <input
-                        type="text"
-                        value={serviceCompany}
-                        onChange={(e) => setServiceCompany(e.target.value)}
-                        placeholder="KRONOS Flotas"
-                        className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900"
-                      />
-                    </label>
-                    <label className="block">
-                      <span className="text-[11px] font-bold text-slate-600">RUC Transportista</span>
-                      <div className="mt-1 flex items-center gap-1.5">
-                        <input
-                          type="text"
-                          inputMode="numeric"
-                          maxLength={15}
-                          placeholder="20XXXXXXXXX"
-                          value={serviceRuc}
-                          onChange={(e) => setServiceRuc(e.target.value.replace(/\D/g, '').slice(0, 15))}
-                          className="w-full min-w-0 rounded-xl border border-slate-300 bg-white px-3 py-2 font-mono text-xs text-slate-900"
-                        />
-                        <button
-                          type="button"
-                          disabled={lookingUpRuc !== null}
-                          onClick={() => {
-                            void handleLookupRucField('service');
-                          }}
-                          title="Completar Razón Social desde RUC"
-                          className="min-h-[34px] inline-flex items-center gap-1 rounded-xl border border-slate-300 bg-slate-50 px-2.5 text-[11px] font-bold text-slate-800 hover:bg-slate-100 disabled:opacity-50 shrink-0"
-                        >
-                          <Search className="h-3.5 w-3.5" />
-                          <span>{lookingUpRuc === 'service' ? '...' : 'RUC'}</span>
-                        </button>
-                      </div>
-                    </label>
-
-                    <label className="block">
-                      <span className="text-[11px] font-bold text-slate-600">Nombre del Conductor</span>
-                      <input
-                        type="text"
-                        value={driverName}
-                        onChange={(e) => setDriverName(e.target.value)}
-                        className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900"
-                      />
-                    </label>
-                    <label className="block">
-                      <span className="text-[11px] font-bold text-slate-600">DNI del Conductor</span>
-                      <input
-                        type="text"
-                        inputMode="numeric"
-                        maxLength={12}
-                        placeholder="8 dígitos"
-                        value={driverDni}
-                        onChange={(e) => setDriverDni(e.target.value.replace(/\D/g, '').slice(0, 12))}
-                        className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 font-mono text-xs text-slate-900"
-                      />
-                    </label>
-                    <label className="block">
-                      <span className="text-[11px] font-bold text-slate-600">Licencia / Brevete</span>
-                      <input
-                        type="text"
-                        placeholder="Ej. Q44556677 (A-IIIb)"
-                        value={driverLicense}
-                        onChange={(e) => setDriverLicense(e.target.value.toUpperCase())}
-                        className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 font-mono text-xs text-slate-900"
-                      />
-                    </label>
-                    <label className="block">
-                      <span className="text-[11px] font-bold text-slate-600">Placa del Vehículo</span>
-                      <input
-                        type="text"
-                        value={plate}
-                        onChange={(e) => setPlate(e.target.value.toUpperCase())}
-                        className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 font-mono text-xs uppercase text-slate-900"
-                      />
-                    </label>
-
-                    <label className="block">
-                      <span className="text-[11px] font-bold text-slate-600">Tipo / Capacidad Unidad</span>
-                      <input
-                        type="text"
-                        placeholder="Ej. Bus Mercedes 45 pax"
-                        value={vehicleType}
-                        onChange={(e) => setVehicleType(e.target.value)}
-                        className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900"
-                      />
-                    </label>
-                    <label className="block">
-                      <span className="text-[11px] font-bold text-slate-600">Ruta del Servicio</span>
-                      <input
-                        type="text"
-                        value={route}
-                        onChange={(e) => setRoute(e.target.value)}
-                        className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900"
-                      />
-                    </label>
-                    <label className="block">
-                      <span className="text-[11px] font-bold text-slate-600">Garita / Puerta de Control</span>
-                      <input
-                        type="text"
-                        placeholder="Ej. Garita Principal / Puerta 2"
-                        value={garitaCheckpoint}
-                        onChange={(e) => setGaritaCheckpoint(e.target.value)}
-                        className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900"
-                      />
-                    </label>
-                    <label className="block">
-                      <span className="text-[11px] font-bold text-slate-600">Hora de Partida (Manual)</span>
-                      <input
-                        type="time"
-                        value={garitaManualDepartureTime}
-                        onChange={(e) => setGaritaManualDepartureTime(e.target.value)}
-                        className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 font-mono text-xs text-slate-900"
-                      />
-                    </label>
-                    <label className="block">
-                      <span className="text-[11px] font-bold text-slate-600">
-                        Llegada a Garita (Editable / Auto)
-                      </span>
-                      <input
-                        type="time"
-                        value={garitaTime}
-                        onChange={(e) => setGaritaTime(e.target.value)}
-                        className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 font-mono text-xs text-slate-900"
-                      />
-                    </label>
-                  </div>
-
-                  <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
-                    <label className="flex-1 block">
-                      <span className="text-[11px] font-bold text-slate-600">
-                        Observaciones / Documentación en Garita (SOAT, Rev. Técnica, Guías, etc.)
-                      </span>
-                      <input
-                        type="text"
-                        maxLength={200}
-                        placeholder="Ej. SOAT y Rev. Técnica vigentes · Unidad inspeccionada conforme"
-                        value={garitaNotes}
-                        onChange={(e) => setGaritaNotes(e.target.value)}
-                        className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900"
-                      />
-                    </label>
-                    <button
-                      type="submit"
-                      disabled={savingMeta}
-                      className="min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-blue-700 px-4 py-2 text-xs font-bold text-white hover:bg-blue-800 disabled:opacity-60 whitespace-nowrap"
-                    >
-                      <Save className="h-3.5 w-3.5" />
-                      <span>{savingMeta ? 'Guardando...' : 'Guardar'}</span>
-                    </button>
-                  </div>
-                </form>
-              ) : (
-                <div className="mt-3 rounded-2xl border border-slate-200 bg-white p-3.5 text-xs text-slate-700 grid grid-cols-1 sm:grid-cols-3 gap-2">
-                  <div>
-                    <span className="text-slate-500">Empresa: </span>
-                    <strong>{trip.company}</strong>
-                    {trip.companyRuc ? ` · RUC ${trip.companyRuc}` : ''}
-                  </div>
-                  <div>
-                    <span className="text-slate-500">Conductor: </span>
-                    <strong>{trip.driverName}</strong>
-                    {trip.driverLicense ? ` · Lic ${trip.driverLicense}` : ''}
-                  </div>
-                  <div>
-                    <span className="text-slate-500">Garita: </span>
-                    <strong>{trip.garitaCheckpoint}</strong>
-                  </div>
-                </div>
-              )
-            )}
-          </div>
+          <GaritaMetaEditorSection
+            open={showMetaEditor}
+            onToggleOpen={() => setShowMetaEditor((v) => !v)}
+            canEditBusDetails={canEditBusDetails}
+            trip={trip}
+            clientCompany={clientCompany}
+            onChangeClientCompany={setClientCompany}
+            companyRuc={companyRuc}
+            onChangeCompanyRuc={setCompanyRuc}
+            serviceCompany={serviceCompany}
+            onChangeServiceCompany={setServiceCompany}
+            serviceRuc={serviceRuc}
+            onChangeServiceRuc={setServiceRuc}
+            driverName={driverName}
+            onChangeDriverName={setDriverName}
+            driverDni={driverDni}
+            onChangeDriverDni={setDriverDni}
+            driverLicense={driverLicense}
+            onChangeDriverLicense={setDriverLicense}
+            plate={plate}
+            onChangePlate={setPlate}
+            vehicleType={vehicleType}
+            onChangeVehicleType={setVehicleType}
+            route={route}
+            onChangeRoute={setRoute}
+            garitaCheckpoint={garitaCheckpoint}
+            onChangeGaritaCheckpoint={setGaritaCheckpoint}
+            garitaManualDepartureTime={garitaManualDepartureTime}
+            onChangeGaritaManualDepartureTime={setGaritaManualDepartureTime}
+            garitaTime={garitaTime}
+            onChangeGaritaTime={setGaritaTime}
+            garitaNotes={garitaNotes}
+            onChangeGaritaNotes={setGaritaNotes}
+            lookingUpRuc={lookingUpRuc}
+            onLookupRuc={(target) => {
+              void handleLookupRucField(target);
+            }}
+            savingMeta={savingMeta}
+            onSaveMeta={handleSaveGaritaMeta}
+          />
 
           {/* Fila 3: Hora de Partida (Manual) PRIMERO + Llegada a Garita (Auto reloj equipo) SEGUNDO */}
           <div className="flex flex-wrap items-center justify-between gap-2.5 px-0.5">
             <div className="flex flex-wrap items-center gap-3">
-              <label className="inline-flex items-center gap-1.5 rounded-full border border-slate-300 bg-white px-3 py-1 text-xs font-bold text-slate-800">
+              <label className="min-h-[44px] inline-flex items-center gap-2 rounded-full border border-slate-300 bg-white px-3.5 py-2 text-sm font-bold text-slate-800">
                 <span className="whitespace-nowrap">Hora de Partida:</span>
                 <input
                   type="time"
@@ -1332,7 +1156,7 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
                       ).catch(() => {});
                     }
                   }}
-                  className="bg-transparent font-mono text-xs font-extrabold text-slate-900 focus:outline-none"
+                  className="bg-transparent font-mono text-sm font-extrabold text-slate-900 focus:outline-none"
                 />
               </label>
 

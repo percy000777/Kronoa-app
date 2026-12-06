@@ -218,7 +218,7 @@ export const ControlRosterPanel: React.FC<ControlRosterPanelProps> = ({
                             status: e.target.value as RosterMember['status'],
                           })
                         }
-                        className={`min-h-[40px] shrink-0 rounded-lg px-2.5 py-1 text-xs font-bold ${statusBadgeClass(
+                        className={`min-h-[44px] shrink-0 rounded-xl px-2.5 py-1 text-xs font-bold ${statusBadgeClass(
                           m.status
                         )}`}
                       >
@@ -268,7 +268,7 @@ export const ControlRosterPanel: React.FC<ControlRosterPanelProps> = ({
                                 status: e.target.value as RosterMember['status'],
                               })
                             }
-                            className={`rounded-lg px-2.5 py-1 text-xs font-bold ${statusBadgeClass(
+                            className={`min-h-[44px] rounded-xl px-2.5 py-1 text-xs font-bold ${statusBadgeClass(
                               m.status
                             )}`}
                           >
@@ -302,7 +302,8 @@ export const ControlRosterPanel: React.FC<ControlRosterPanelProps> = ({
                                 onConfirm: () => onDeleteRosterMember(m.dni),
                               })
                             }
-                            className="rounded-lg p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600"
+                            aria-label={`Eliminar a ${m.fullName} del padrón`}
+                            className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-xl text-slate-500 hover:bg-red-50 hover:text-red-600"
                           >
                             <Trash2 className="h-4 w-4" />
                           </button>
@@ -372,10 +373,10 @@ export const ControlEditRecordModal: React.FC<ControlEditRecordModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-800"
+            className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 hover:text-slate-900"
             aria-label="Cerrar edición"
           >
-            <X className="h-4 w-4" />
+            <X className="h-5 w-5" />
           </button>
         </div>
 
@@ -474,14 +475,14 @@ export const ControlEditRecordModal: React.FC<ControlEditRecordModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="min-h-[46px] rounded-xl border border-slate-300 bg-white px-4 text-sm font-bold text-slate-700 hover:bg-slate-50"
+            className="min-h-[48px] rounded-xl border border-slate-300 bg-white px-4 text-sm font-bold text-slate-700 hover:bg-slate-50"
           >
             Cancelar
           </button>
           <button
             type="submit"
             disabled={saving}
-            className="min-h-[46px] inline-flex items-center gap-1.5 rounded-xl bg-blue-700 px-4 text-sm font-extrabold text-white hover:bg-blue-800 disabled:opacity-60"
+            className="min-h-[48px] inline-flex items-center gap-1.5 rounded-xl bg-blue-700 px-4 text-sm font-extrabold text-white hover:bg-blue-800 disabled:opacity-60"
           >
             <Check className="h-4 w-4" />
             <span>{saving ? 'Guardando...' : 'Guardar Cambios'}</span>

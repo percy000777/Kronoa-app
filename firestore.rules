@@ -198,7 +198,7 @@ service cloud.firestore {
         optBool(data, 'autoActivationEnabled') &&
         optBool(data, 'automaticGatewayEnabled') &&
         optBool(data, 'manualPaymentEnabled') &&
-        (!('gatewayProvider' in data) || data.gatewayProvider in ['yape_directo', 'culqi', 'niubiz', 'kushki']) &&
+        optStr(data, 'gatewayProvider', 40) &&
         optStr(data, 'automationWebhookUrl', 240) &&
         optNum(data, 'financeServerPen') &&
         optNum(data, 'financeFirebasePen') &&

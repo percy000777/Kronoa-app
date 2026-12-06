@@ -141,19 +141,19 @@ export const WhatsAppTab: React.FC<WhatsAppTabProps> = ({
             </div>
             <div className="min-w-0">
               <h2 className="text-base font-bold text-slate-900">Envío de Reporte por WhatsApp</h2>
-              <p className="text-xs text-slate-500 truncate">
+              <p className="text-xs sm:text-sm text-slate-600 truncate">
                 Bus activo: <strong>{activeBus.plate}</strong> ({activeBus.clientCompany})
               </p>
             </div>
           </div>
 
           {allowAllBusesToggle && (
-            <label className="flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer">
+            <label className="min-h-[44px] flex items-center gap-2.5 text-sm font-semibold text-slate-800 cursor-pointer">
               <input
                 type="checkbox"
                 checked={includeAllBuses}
                 onChange={(e) => setIncludeAllBuses(e.target.checked)}
-                className="h-4 w-4 rounded border-slate-300 text-blue-700"
+                className="h-5 w-5 rounded border-slate-300 text-blue-700"
               />
               <span>Incluir registros de todos los buses de KRONOS</span>
             </label>
@@ -161,7 +161,7 @@ export const WhatsAppTab: React.FC<WhatsAppTabProps> = ({
 
           <div className="space-y-3">
             <label className="block">
-              <span className="text-xs font-semibold text-slate-700">
+              <span className="text-xs sm:text-sm font-semibold text-slate-700">
                 WhatsApp de la Dueña (Perú 9 dígitos o con +51)
               </span>
               <input
@@ -172,12 +172,12 @@ export const WhatsAppTab: React.FC<WhatsAppTabProps> = ({
                   onUpdatePhones(e.target.value, adminPhone);
                 }}
                 placeholder="Ej. 987654321"
-                className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2.5 font-mono text-sm focus:border-emerald-600 focus:outline-none"
+                className="mt-1 min-h-[48px] w-full rounded-xl border border-slate-300 px-3 py-2.5 font-mono text-sm focus:border-emerald-600 focus:outline-none"
               />
             </label>
 
             <label className="block">
-              <span className="text-xs font-semibold text-slate-700">
+              <span className="text-xs sm:text-sm font-semibold text-slate-700">
                 WhatsApp Encargado / Administrador (Opcional)
               </span>
               <input
@@ -188,7 +188,7 @@ export const WhatsAppTab: React.FC<WhatsAppTabProps> = ({
                   onUpdatePhones(ownerPhone, e.target.value);
                 }}
                 placeholder="Ej. 912345678"
-                className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2.5 font-mono text-sm focus:border-emerald-600 focus:outline-none"
+                className="mt-1 min-h-[48px] w-full rounded-xl border border-slate-300 px-3 py-2.5 font-mono text-sm focus:border-emerald-600 focus:outline-none"
               />
             </label>
           </div>
@@ -198,7 +198,7 @@ export const WhatsAppTab: React.FC<WhatsAppTabProps> = ({
               href={ownerWa ? `https://wa.me/${ownerWa}?text=${encodedMsg}` : `https://wa.me/?text=${encodedMsg}`}
               target="_blank"
               rel="noopener noreferrer"
-              className="min-h-[46px] w-full inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-bold text-white hover:bg-emerald-700 transition-colors"
+              className="min-h-[48px] w-full inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-bold text-white hover:bg-emerald-700 transition-colors"
             >
               <Send className="h-4 w-4" />
               <span>{ownerWa ? 'Enviar Reporte a WhatsApp Dueña' : 'Enviar Reporte a WhatsApp'}</span>
@@ -209,7 +209,7 @@ export const WhatsAppTab: React.FC<WhatsAppTabProps> = ({
                 href={`https://wa.me/${adminWa}?text=${encodedMsg}`}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="min-h-[46px] w-full inline-flex items-center justify-center gap-2 rounded-xl border border-emerald-600 bg-emerald-50 px-4 py-2.5 text-sm font-bold text-emerald-800 hover:bg-emerald-100 transition-colors"
+                className="min-h-[48px] w-full inline-flex items-center justify-center gap-2 rounded-xl border border-emerald-600 bg-emerald-50 px-4 py-2.5 text-sm font-bold text-emerald-800 hover:bg-emerald-100 transition-colors"
               >
                 <Send className="h-4 w-4" />
                 <span>Enviar Reporte a Administrador</span>
@@ -219,7 +219,7 @@ export const WhatsAppTab: React.FC<WhatsAppTabProps> = ({
             <button
               type="button"
               onClick={handleCopy}
-              className="min-h-[44px] w-full inline-flex items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50 transition-colors"
+              className="min-h-[44px] w-full inline-flex items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs sm:text-sm font-bold text-slate-700 hover:bg-slate-50 transition-colors"
             >
               {copied ? <Check className="h-4 w-4 text-emerald-600" /> : <Copy className="h-4 w-4" />}
               <span>{copied ? 'Reporte Copiado' : 'Copiar Texto del Reporte'}</span>
@@ -234,7 +234,7 @@ export const WhatsAppTab: React.FC<WhatsAppTabProps> = ({
               <h3 className="text-sm font-bold text-red-950">
                 Alerta Crítica Inmediata ({criticalEvents.length} hoy)
               </h3>
-              <p className="text-xs text-red-800">
+              <p className="text-xs sm:text-sm text-red-800">
                 Envía solo eventos críticos (no autorizados o cesados) a la Dueña o Administradores.
               </p>
             </div>
@@ -244,7 +244,7 @@ export const WhatsAppTab: React.FC<WhatsAppTabProps> = ({
               href={ownerWa ? `https://wa.me/${ownerWa}?text=${criticalMsg}` : `https://wa.me/?text=${criticalMsg}`}
               target="_blank"
               rel="noopener noreferrer"
-              className="min-h-[42px] flex-1 inline-flex items-center justify-center gap-2 rounded-xl bg-red-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-red-700 transition-colors"
+              className="min-h-[44px] flex-1 inline-flex items-center justify-center gap-2 rounded-xl bg-red-600 px-3.5 py-2 text-xs sm:text-sm font-bold text-white hover:bg-red-700 transition-colors"
             >
               <AlertTriangle className="h-4 w-4" />
               <span>Alertar a Dueña</span>
@@ -254,7 +254,7 @@ export const WhatsAppTab: React.FC<WhatsAppTabProps> = ({
                 href={`https://wa.me/${adminWa}?text=${criticalMsg}`}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="min-h-[42px] flex-1 inline-flex items-center justify-center gap-2 rounded-xl border border-red-600 bg-white px-3.5 py-2 text-xs font-bold text-red-700 hover:bg-red-100 transition-colors"
+                className="min-h-[44px] flex-1 inline-flex items-center justify-center gap-2 rounded-xl border border-red-600 bg-white px-3.5 py-2 text-xs sm:text-sm font-bold text-red-700 hover:bg-red-100 transition-colors"
               >
                 <AlertTriangle className="h-4 w-4" />
                 <span>Alertar a Admin</span>
@@ -271,7 +271,7 @@ export const WhatsAppTab: React.FC<WhatsAppTabProps> = ({
             <button
               type="button"
               onClick={() => setMessageText(generatedReport)}
-              className="text-xs font-semibold text-blue-700 hover:underline"
+              className="min-h-[44px] rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs sm:text-sm font-bold text-blue-700 hover:bg-blue-50"
             >
               Restaurar automático
             </button>
@@ -280,7 +280,7 @@ export const WhatsAppTab: React.FC<WhatsAppTabProps> = ({
             rows={18}
             value={messageText}
             onChange={(e) => setMessageText(e.target.value)}
-            className="w-full rounded-xl border border-slate-300 bg-slate-50 p-3.5 font-mono text-xs leading-relaxed text-slate-900 focus:border-blue-600 focus:bg-white focus:outline-none"
+            className="w-full rounded-xl border border-slate-300 bg-slate-50 p-3.5 font-mono text-xs sm:text-sm leading-relaxed text-slate-900 focus:border-blue-600 focus:bg-white focus:outline-none"
           />
         </div>
       </div>

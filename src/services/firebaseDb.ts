@@ -38,7 +38,6 @@ import type {
   PackageBillingSummary,
   PackageTarget,
   PaymentApprover,
-  PaymentGatewayProvider,
   PaymentMethod,
   PaymentOperationType,
   PaymentRequest,
@@ -718,11 +717,6 @@ export const DEFAULT_PLATFORM_SETTINGS: PlatformSettingsConfig = {
   companyProFeePen: 60,
   companyProBusLimit: 10,
   autoBillOnBusAdd: true,
-  autoActivationEnabled: false,
-  automaticGatewayEnabled: false,
-  manualPaymentEnabled: true,
-  gatewayProvider: 'yape_directo',
-  automationWebhookUrl: '',
   financeServerPen: 20,
   financeFirebasePen: 0,
   financeApisPeruPen: 0,
@@ -1037,11 +1031,6 @@ export function subscribePlatformSettings(
       }
       const d = snap.data();
       const rawPhone = String(d.providerWhatsapp || d.yapePhone || '');
-      const rawProvider = String(d.gatewayProvider || 'yape_directo');
-      const gatewayProvider: PaymentGatewayProvider =
-        rawProvider === 'culqi' || rawProvider === 'niubiz' || rawProvider === 'kushki'
-          ? rawProvider
-          : 'yape_directo';
       onUpdate({
         trialDays: Number(d.trialDays || 7),
         alertDaysBefore: Math.max(1, Math.min(29, Number(d.alertDaysBefore || 3))),
@@ -1071,12 +1060,6 @@ export function subscribePlatformSettings(
         companyProBusLimit:
           typeof d.companyProBusLimit === 'number' ? Number(d.companyProBusLimit) : 10,
         autoBillOnBusAdd: d.autoBillOnBusAdd === undefined ? true : Boolean(d.autoBillOnBusAdd),
-        autoActivationEnabled: Boolean(d.autoActivationEnabled),
-        automaticGatewayEnabled: Boolean(d.automaticGatewayEnabled),
-        manualPaymentEnabled:
-          d.manualPaymentEnabled === undefined ? true : Boolean(d.manualPaymentEnabled),
-        gatewayProvider,
-        automationWebhookUrl: String(d.automationWebhookUrl || ''),
         financeServerPen: typeof d.financeServerPen === 'number' ? Number(d.financeServerPen) : 20,
         financeFirebasePen: typeof d.financeFirebasePen === 'number' ? Number(d.financeFirebasePen) : 0,
         financeApisPeruPen: typeof d.financeApisPeruPen === 'number' ? Number(d.financeApisPeruPen) : 0,
@@ -1115,12 +1098,6 @@ export async function savePlatformSettings(
     OWNER_ADMIN_EMAIL
   );
   const cleanProviderName = clampStr(config.providerName || 'Proveedor KRONOS', 80, 'Proveedor KRONOS');
-  const gatewayProvider: PaymentGatewayProvider =
-    config.gatewayProvider === 'culqi' ||
-    config.gatewayProvider === 'niubiz' ||
-    config.gatewayProvider === 'kushki'
-      ? config.gatewayProvider
-      : 'yape_directo';
 
   const payload: Record<string, unknown> = {
     yapePhone: cleanProviderWhatsapp,
@@ -1182,12 +1159,6 @@ export async function savePlatformSettings(
       Math.min(500, Math.round(Number(config.companyProBusLimit ?? 10)))
     ),
     autoBillOnBusAdd: config.autoBillOnBusAdd === undefined ? true : Boolean(config.autoBillOnBusAdd),
-    autoActivationEnabled: Boolean(config.autoActivationEnabled),
-    automaticGatewayEnabled: Boolean(config.automaticGatewayEnabled),
-    manualPaymentEnabled:
-      config.manualPaymentEnabled === undefined ? true : Boolean(config.manualPaymentEnabled),
-    gatewayProvider,
-    automationWebhookUrl: clampStr(config.automationWebhookUrl || '', 240),
     financeServerPen: Math.max(0, roundCurrency(Number(config.financeServerPen ?? 20))),
     financeFirebasePen: Math.max(0, roundCurrency(Number(config.financeFirebasePen ?? 0))),
     financeApisPeruPen: Math.max(0, roundCurrency(Number(config.financeApisPeruPen ?? 0))),
@@ -1211,23 +1182,6 @@ export async function savePlatformSettings(
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
-}
-
-export async function setAutoActivationEnabled(
-  creatorEmail: string,
-  enabled: boolean,
-  currentSettings: PlatformSettingsConfig
-): Promise<void> {
-  await savePlatformSettings(creatorEmail, {
-    ...currentSettings,
-    autoActivationEnabled: enabled,
-  });
-  await logAuditAction({
-    quien: creatorEmail,
-    accion: 'SWITCH_ACTIVACION_AUTOMATICA',
-    objetivo: 'platform_settings/yape_plin',
-    detalle: `Activación automática cambiada a ${enabled ? 'ON' : 'OFF'}.`,
-  }).catch(() => {});
 }
 
 export function subscribePricingPackages(
@@ -3750,10 +3704,7 @@ function mapPaymentDoc(id: string, d: Record<string, unknown>): PaymentRequest {
   const ciclo: BillingCycle =
     rawCiclo === 'trimestral' || rawCiclo === 'anual' ? rawCiclo : 'mensual';
   const rawProv = String(d.proveedor || 'manual');
-  const proveedor: PaymentGatewayProvider | 'manual' =
-    rawProv === 'yape_directo' || rawProv === 'culqi' || rawProv === 'niubiz' || rawProv === 'kushki'
-      ? rawProv
-      : 'manual';
+  const proveedor = rawProv || 'manual';
 
   return {
     id: String(d.id || id),
@@ -3918,7 +3869,7 @@ export async function createPaymentReport(params: {
   comision?: number;
   montoNeto?: number;
   metodoPago: PaymentMethod;
-  proveedor?: PaymentGatewayProvider | 'manual';
+  proveedor?: string;
   codigoOperacion: string;
   comprobante?: string;
   inicioPeriodoMs?: number;

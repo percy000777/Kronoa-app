@@ -585,7 +585,7 @@ export const EmpresaDashboardTab: React.FC<EmpresaDashboardTabProps> = ({
           <button
             type="button"
             onClick={() => openReportPayment(0, 'mejora_plan', betterPlanHint.recommendedPackage)}
-            className="rounded-xl bg-emerald-600 hover:bg-emerald-700 px-3.5 py-2 text-xs font-extrabold text-white whitespace-nowrap"
+            className="min-h-[44px] rounded-xl bg-emerald-600 hover:bg-emerald-700 px-4 py-2 text-xs sm:text-sm font-extrabold text-white whitespace-nowrap"
           >
             Cambiar a {betterPlanHint.recommendedPackage.name}
           </button>
@@ -593,14 +593,14 @@ export const EmpresaDashboardTab: React.FC<EmpresaDashboardTabProps> = ({
       )}
 
       {quotaStatus.exceedsPostTrialLimit && (
-        <div className="rounded-2xl border border-amber-400 bg-amber-50 px-4 py-3.5 flex flex-wrap items-center justify-between gap-3 text-amber-950">
-          <div className="flex items-start gap-2.5 text-xs max-w-2xl">
+        <div className="rounded-2xl border border-amber-400 bg-amber-50 px-4 py-4 flex flex-wrap items-center justify-between gap-3 text-amber-950">
+          <div className="flex items-start gap-2.5 text-xs sm:text-sm max-w-2xl">
             <Lock className="w-5 h-5 text-amber-700 shrink-0 mt-0.5" />
             <div>
               <p className="font-extrabold">
                 Superas el cupo de tu plan actual tras terminar la prueba gratuita
               </p>
-              <p className="text-[11px] text-amber-900 mt-0.5">
+              <p className="text-xs sm:text-sm text-amber-900 mt-0.5">
                 Tus buses y registros existentes se mantienen intactos (no se borra nada), pero el
                 registro de nuevas unidades o conductores está bloqueado hasta ampliar tu plan.
               </p>
@@ -615,7 +615,7 @@ export const EmpresaDashboardTab: React.FC<EmpresaDashboardTabProps> = ({
                   'buses_extra'
                 )
               }
-              className="rounded-xl bg-emerald-600 hover:bg-emerald-700 px-3.5 py-2 text-xs font-extrabold text-white"
+              className="min-h-[44px] rounded-xl bg-emerald-600 hover:bg-emerald-700 px-4 py-2 text-xs sm:text-sm font-extrabold text-white"
             >
               Agregar más unidades
             </button>
@@ -623,7 +623,7 @@ export const EmpresaDashboardTab: React.FC<EmpresaDashboardTabProps> = ({
               <button
                 type="button"
                 onClick={onOpenPackagesSettings}
-                className="rounded-xl border border-amber-400 bg-white hover:bg-amber-100 px-3.5 py-2 text-xs font-extrabold text-amber-950"
+                className="min-h-[44px] rounded-xl border border-amber-400 bg-white hover:bg-amber-100 px-4 py-2 text-xs sm:text-sm font-extrabold text-amber-950"
               >
                 Mejorar plan
               </button>
@@ -908,6 +908,7 @@ export const EmpresaDashboardTab: React.FC<EmpresaDashboardTabProps> = ({
         activeBusesCount={buses.length}
         currentExtraBuses={quotaStatus.extraBuses}
         platformSettings={platformSettings}
+        isOnline={isOnline}
         onClose={() => setPaymentModalOpen(false)}
         onSubmitted={() => {
           onNotify?.(

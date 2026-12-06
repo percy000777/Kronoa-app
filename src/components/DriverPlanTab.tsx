@@ -164,6 +164,11 @@ export const DriverPlanTab: React.FC<DriverPlanTabProps> = ({
             renovación y facturación la administra el dueño de tu empresa. Comunícate con tu
             administrador para restablecer el acceso.
           </p>
+          {!isOnline && (
+            <div className="rounded-xl border border-amber-400/50 bg-amber-500/15 px-3.5 py-2.5 text-xs sm:text-sm text-amber-100">
+              Sin señal de internet: conecta el equipo para verificar si tu empresa ya renovó el plan.
+            </div>
+          )}
           <div className="flex flex-wrap items-center gap-2 pt-1">
             <button
               type="button"
@@ -238,7 +243,7 @@ export const DriverPlanTab: React.FC<DriverPlanTabProps> = ({
           <div className="w-9 h-9 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0">
             <Sparkles className="w-5 h-5" />
           </div>
-          <div className="text-xs">
+          <div className="text-xs sm:text-sm">
             <p className="font-black text-emerald-950">¡Tu plan fue activado!</p>
             <p className="text-emerald-800">
               {license?.lastActivatedPlanName || billingSummary?.packageName || 'Plan Conductor'}{' '}
@@ -249,11 +254,11 @@ export const DriverPlanTab: React.FC<DriverPlanTabProps> = ({
       )}
 
       {license?.renewalScheduledStartMs && license?.renewalScheduledEndMs && (
-        <div className="rounded-2xl border border-blue-200 bg-blue-50 px-4 py-3 text-xs text-blue-950">
+        <div className="rounded-2xl border border-blue-200 bg-blue-50 px-4 py-3 text-xs sm:text-sm text-blue-950">
           <p className="font-extrabold">
             Renovación anticipada programada ({license.scheduledPlanName || billingSummary?.packageName || 'Plan Conductor'})
           </p>
-          <p className="text-[11px] text-blue-800">
+          <p className="text-xs text-blue-800">
             Inicia el{' '}
             <strong>{new Date(license.renewalScheduledStartMs).toLocaleDateString('es-PE')}</strong>{' '}
             y vence el{' '}
@@ -263,15 +268,15 @@ export const DriverPlanTab: React.FC<DriverPlanTabProps> = ({
       )}
 
       {licenseStatus.active && licenseStatus.daysRemaining <= alertThresholdDays && (
-        <div className="rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-amber-950">
-          <div className="flex items-center gap-2.5 text-xs">
+        <div className="rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 flex flex-wrap items-center justify-between gap-2.5 text-amber-950">
+          <div className="flex items-center gap-2.5 text-xs sm:text-sm min-w-0">
             <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0" />
             <div>
               <p className="font-extrabold">
                 Tu plan vence en {licenseStatus.daysRemaining} día
                 {licenseStatus.daysRemaining === 1 ? '' : 's'} ({endsDateStr})
               </p>
-              <p className="text-[11px] text-amber-800">
+              <p className="text-xs text-amber-800">
                 Reporta tu pago antes del vencimiento para no interrumpir tus escaneos ni Garita.
               </p>
             </div>
@@ -279,7 +284,7 @@ export const DriverPlanTab: React.FC<DriverPlanTabProps> = ({
           <button
             type="button"
             onClick={() => handleOpenPaymentModal()}
-            className="min-h-[48px] rounded-xl bg-amber-600 hover:bg-amber-700 px-4 py-2 text-sm font-extrabold text-white"
+            className="min-h-[48px] rounded-xl bg-amber-600 hover:bg-amber-700 px-4 py-2 text-sm font-extrabold text-white shrink-0"
           >
             Ya pagué / Reportar pago
           </button>
@@ -354,6 +359,12 @@ export const DriverPlanTab: React.FC<DriverPlanTabProps> = ({
           </div>
         </div>
 
+        {!isOnline && (
+          <div className="rounded-xl border border-amber-400/50 bg-amber-500/15 px-3.5 py-2.5 text-xs sm:text-sm text-amber-100">
+            Sin señal de internet: «Verificar activación» y el envío de pagos requieren conexión. Tus escaneos previos siguen seguros en el celular.
+          </div>
+        )}
+
         <div className="flex flex-wrap items-center gap-2 pt-1">
           <button
             type="button"
@@ -378,15 +389,15 @@ export const DriverPlanTab: React.FC<DriverPlanTabProps> = ({
       {/* Tarifario de Planes para Choferes */}
       <div className="kronos-surface rounded-2xl border border-zinc-300 p-4 sm:p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 min-w-0">
             <ShieldCheck className="h-5 w-5 text-emerald-600 shrink-0" />
-            <div>
+            <div className="min-w-0">
               <h2 className="text-sm sm:text-base font-extrabold text-zinc-950">
                 {isEmpresaMode
                   ? 'Tarifario de Planes — Empresa'
                   : 'Tarifario de Planes — Chofer Independiente'}
               </h2>
-              <p className="text-xs text-zinc-600">
+              <p className="text-xs sm:text-sm text-zinc-600">
                 {isEmpresaMode
                   ? 'Elige o renueva el plan de tu flota (incluye dueño + buses). Reporta tu pago para reactivar al instante.'
                   : 'Elige o renueva tu plan personal. Al reportar tu pago, el desarrollador activa tu acceso al instante.'}
@@ -395,7 +406,7 @@ export const DriverPlanTab: React.FC<DriverPlanTabProps> = ({
           </div>
           {apisPeruQuota && (
             <span
-              className={`rounded-lg border px-2.5 py-1 font-mono text-[11px] font-extrabold tabular-nums ${
+              className={`rounded-lg border px-2.5 py-1 font-mono text-xs font-extrabold tabular-nums ${
                 apisPeruQuota.userBlocked || apisPeruQuota.globalBlocked
                   ? 'border-amber-300 bg-amber-50 text-amber-900'
                   : 'border-emerald-200 bg-emerald-50 text-emerald-900'
@@ -454,7 +465,7 @@ export const DriverPlanTab: React.FC<DriverPlanTabProps> = ({
             <button
               type="button"
               onClick={() => void onSignOut()}
-              className="min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-zinc-300 bg-white px-4 py-2 text-xs font-bold text-zinc-700 hover:bg-zinc-100"
+              className="min-h-[48px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-zinc-300 bg-white px-4 py-2 text-sm font-bold text-zinc-700 hover:bg-zinc-100"
             >
               <LogOut className="h-4 w-4" />
               <span>Cerrar Sesión</span>
@@ -472,10 +483,10 @@ export const DriverPlanTab: React.FC<DriverPlanTabProps> = ({
                 <Bus className="h-4 w-4" />
               </div>
               <div>
-                <h2 className="text-sm font-extrabold text-zinc-950">
+                <h2 className="text-sm sm:text-base font-extrabold text-zinc-950">
                   {isSingleBusScoped ? 'Mi Unidad Asignada' : 'Mis Buses'}
                 </h2>
-                <p className="text-xs text-zinc-600">
+                <p className="text-xs sm:text-sm text-zinc-600">
                   {isSingleBusScoped
                     ? 'Acceso exclusivo a tu bus propio sin visibilidad de otras unidades.'
                     : 'Cambia el nombre, placa o ruta de tus buses en cualquier momento.'}
@@ -487,7 +498,7 @@ export const DriverPlanTab: React.FC<DriverPlanTabProps> = ({
               <button
                 type="button"
                 onClick={onOpenNewBus}
-                className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl bg-zinc-900 px-3.5 py-2 text-xs font-extrabold text-white hover:bg-zinc-800 whitespace-nowrap"
+                className="min-h-[44px] inline-flex items-center gap-1.5 rounded-xl bg-zinc-900 px-3.5 py-2 text-xs sm:text-sm font-extrabold text-white hover:bg-zinc-800 whitespace-nowrap"
               >
                 <Plus className="h-4 w-4" />
                 <span>Agregar Bus</span>
@@ -508,7 +519,7 @@ export const DriverPlanTab: React.FC<DriverPlanTabProps> = ({
                   <button
                     type="button"
                     onClick={() => onSelectBus(bus.id)}
-                    className="min-w-0 flex-1 text-left space-y-0.5"
+                    className="min-h-[44px] min-w-0 flex-1 text-left space-y-0.5"
                   >
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="font-mono rounded-md bg-zinc-900 px-2 py-0.5 text-xs font-extrabold text-white">
@@ -518,13 +529,13 @@ export const DriverPlanTab: React.FC<DriverPlanTabProps> = ({
                         {bus.clientCompany}
                       </span>
                       {isSelected && (
-                        <span className="inline-flex items-center gap-1 rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-extrabold text-emerald-800">
+                        <span className="inline-flex items-center gap-1 rounded bg-emerald-100 px-2 py-0.5 text-xs font-extrabold text-emerald-800">
                           <CheckCircle2 className="h-3 w-3" />
                           <span>En uso</span>
                         </span>
                       )}
                     </div>
-                    <div className="text-xs text-zinc-600 truncate">
+                    <div className="text-xs sm:text-sm text-zinc-600 truncate">
                       {bus.route} · Turno {bus.shift} · {bus.driverName}
                     </div>
                   </button>
@@ -532,9 +543,9 @@ export const DriverPlanTab: React.FC<DriverPlanTabProps> = ({
                   <button
                     type="button"
                     onClick={() => onOpenEditBus(bus)}
-                    className="min-h-[38px] inline-flex items-center gap-1.5 rounded-xl border border-zinc-300 bg-white px-3 py-1.5 text-xs font-bold text-zinc-800 hover:bg-zinc-100 shrink-0"
+                    className="min-h-[44px] inline-flex items-center gap-1.5 rounded-xl border border-zinc-300 bg-white px-3.5 py-2 text-xs sm:text-sm font-bold text-zinc-800 hover:bg-zinc-100 shrink-0"
                   >
-                    <Edit3 className="h-3.5 w-3.5" />
+                    <Edit3 className="h-4 w-4" />
                     <span>Editar Datos del Bus</span>
                   </button>
                 </div>
@@ -542,15 +553,21 @@ export const DriverPlanTab: React.FC<DriverPlanTabProps> = ({
             })}
           </div>
 
+          {!isOnline && pendingSyncCount > 0 && (
+            <div className="rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2 text-xs sm:text-sm text-amber-950">
+              Tienes {pendingSyncCount} registro(s) en el celular esperando señal para subir a la nube.
+            </div>
+          )}
+
           {/* Sincronización y Salida */}
           <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-zinc-200">
             <button
               type="button"
               disabled={syncing || !isOnline}
               onClick={() => void onSyncNow()}
-              className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl border border-zinc-300 bg-white px-3.5 py-2 text-xs font-bold text-zinc-800 hover:bg-zinc-100 disabled:opacity-50"
+              className="min-h-[44px] inline-flex items-center gap-1.5 rounded-xl border border-zinc-300 bg-white px-3.5 py-2 text-xs sm:text-sm font-bold text-zinc-800 hover:bg-zinc-100 disabled:opacity-50"
             >
-              <RefreshCw className={`h-3.5 w-3.5 ${syncing ? 'animate-spin' : ''}`} />
+              <RefreshCw className={`h-4 w-4 ${syncing ? 'animate-spin' : ''}`} />
               <span>
                 {syncing
                   ? 'Guardando en la nube...'
@@ -563,9 +580,9 @@ export const DriverPlanTab: React.FC<DriverPlanTabProps> = ({
             <button
               type="button"
               onClick={() => void onSignOut()}
-              className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2 text-xs font-bold text-red-700 hover:bg-red-100"
+              className="min-h-[44px] inline-flex items-center gap-1.5 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2 text-xs sm:text-sm font-bold text-red-700 hover:bg-red-100"
             >
-              <LogOut className="h-3.5 w-3.5" />
+              <LogOut className="h-4 w-4" />
               <span>Cerrar Sesión</span>
             </button>
           </div>
@@ -587,6 +604,7 @@ export const DriverPlanTab: React.FC<DriverPlanTabProps> = ({
           inTrial={licenseStatus.inTrial}
           activeBusesCount={isEmpresaMode ? buses.length : 1}
           platformSettings={platformSettings}
+          isOnline={isOnline}
           onClose={() => setPaymentModalOpen(false)}
           onSubmitted={() => {
             onNotify?.(
