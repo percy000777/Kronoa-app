@@ -196,8 +196,9 @@ export const ControlTab: React.FC<ControlTabProps> = ({
       .catch(() => {});
   }, []);
 
-  const isPadronUnlocked = unlockedPinLevel === 'admin';
-  const canEditDailyRecords = Boolean(canEditRecords ?? (canEditRoster || isPadronUnlocked));
+  const hasAdminPinUnlock = unlockedPinLevel === 'admin';
+  const isPadronUnlocked = Boolean(canEditRoster || hasAdminPinUnlock);
+  const canEditDailyRecords = Boolean(canEditRecords ?? (canEditRoster || hasAdminPinUnlock));
   const effectiveFleetScope: 'active' | 'all' = isSingleBusScoped ? 'active' : fleetScope;
   const effectiveSubTab: 'diario' | 'historico' | 'padron' =
     subTab === 'padron' && !(canEditRoster || isPadronUnlocked) ? 'diario' : subTab;
@@ -1599,6 +1600,7 @@ export const ControlTab: React.FC<ControlTabProps> = ({
         <ControlRosterPanel
           role={role}
           isPadronUnlocked={isPadronUnlocked}
+          canLockPadron={hasAdminPinUnlock}
           adminPinConfigured={adminPinConfigured}
           pinInput={pinInput}
           pinError={pinError}

@@ -10,18 +10,24 @@ export interface NewGoogleSetupResult {
   companyName?: string;
 }
 
+const SHOW_INDEPENDENT_DRIVER_OPTION = false;
+
 interface NewAccountRoleModalProps {
   defaultName?: string;
   submitting?: boolean;
   onComplete: (result: NewGoogleSetupResult) => Promise<void>;
+  onBackToLogin?: () => void;
 }
 
 export const NewAccountRoleModal: React.FC<NewAccountRoleModalProps> = ({
   defaultName = '',
   submitting = false,
   onComplete,
+  onBackToLogin,
 }) => {
-  const [selectedRole, setSelectedRole] = useState<AccountType | null>(null);
+  const [selectedRole, setSelectedRole] = useState<AccountType | null>(() =>
+    SHOW_INDEPENDENT_DRIVER_OPTION ? null : 'empresa'
+  );
   const [displayName, setDisplayName] = useState(defaultName);
   const [plate, setPlate] = useState('');
   const [companyName, setCompanyName] = useState('');
@@ -56,11 +62,11 @@ export const NewAccountRoleModal: React.FC<NewAccountRoleModalProps> = ({
       <div className="text-center space-y-2">
         <KronosLogoMark className="mx-auto h-16 w-16 rounded-2xl border border-amber-500/60" />
         <h2 className="font-display text-xl font-extrabold text-white">
-          ¿Cómo usarás KRONOS?
+          {SHOW_INDEPENDENT_DRIVER_OPTION ? '¿Cómo usarás KRONOS?' : 'Crea tu cuenta de Empresa'}
         </h2>
         <p className="text-sm text-zinc-300">
           {selectedRole
-            ? 'Completa estos datos para activar tus 7 días gratis.'
+            ? 'Completa estos datos para activar tu prueba gratis (desde 1 bus).'
             : 'Elige una opción para preparar tu pantalla.'}
         </p>
       </div>
@@ -73,21 +79,23 @@ export const NewAccountRoleModal: React.FC<NewAccountRoleModalProps> = ({
 
       {!selectedRole ? (
         <div className="space-y-3">
-          <button
-            type="button"
-            onClick={() => setSelectedRole('conductor')}
-            className="w-full min-h-[88px] flex items-center gap-3.5 rounded-2xl border border-amber-400/50 bg-zinc-900 p-4 text-left hover:bg-zinc-800 transition-colors"
-          >
-            <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-amber-400 text-zinc-950">
-              <Bus className="h-6 w-6" />
-            </div>
-            <div>
-              <div className="text-base font-extrabold text-white">Chofer / Bus propio</div>
-              <div className="text-sm text-zinc-300">
-                Escanea DNI, controla tu bus y firma la garita.
+          {SHOW_INDEPENDENT_DRIVER_OPTION && (
+            <button
+              type="button"
+              onClick={() => setSelectedRole('conductor')}
+              className="w-full min-h-[88px] flex items-center gap-3.5 rounded-2xl border border-amber-400/50 bg-zinc-900 p-4 text-left hover:bg-zinc-800 transition-colors"
+            >
+              <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-amber-400 text-zinc-950">
+                <Bus className="h-6 w-6" />
               </div>
-            </div>
-          </button>
+              <div>
+                <div className="text-base font-extrabold text-white">Chofer / Bus propio</div>
+                <div className="text-sm text-zinc-300">
+                  Escanea DNI, controla tu bus y firma la garita.
+                </div>
+              </div>
+            </button>
+          )}
 
           <button
             type="button"
@@ -98,9 +106,11 @@ export const NewAccountRoleModal: React.FC<NewAccountRoleModalProps> = ({
               <Building2 className="h-6 w-6" />
             </div>
             <div>
-              <div className="text-base font-extrabold text-white">Empresa</div>
+              <div className="text-base font-extrabold text-white">
+                Empresa / Dueño de bus (desde 1 bus)
+              </div>
               <div className="text-sm text-zinc-300">
-                Administra varios buses, choferes y reportes.
+                ¿Tienes 1 bus o varios? Inicia con el Plan Inicial, administra choferes y reportes.
               </div>
             </div>
           </button>
@@ -138,7 +148,7 @@ export const NewAccountRoleModal: React.FC<NewAccountRoleModalProps> = ({
           ) : (
             <div>
               <label className="block text-sm font-bold text-zinc-200 mb-1">
-                Nombre de tu empresa
+                Nombre de tu empresa o contratista (desde 1 bus)
               </label>
               <input
                 type="text"
@@ -159,17 +169,30 @@ export const NewAccountRoleModal: React.FC<NewAccountRoleModalProps> = ({
             {submitting ? 'Guardando...' : 'Empezar ahora'}
           </button>
 
-          <button
-            type="button"
-            onClick={() => {
-              setError(null);
-              setSelectedRole(null);
-            }}
-            className="min-h-[44px] w-full inline-flex items-center justify-center gap-1.5 text-sm font-bold text-zinc-400 hover:text-white"
-          >
-            <ArrowLeft className="h-4 w-4" />
-            <span>Elegir otra opción</span>
-          </button>
+          {SHOW_INDEPENDENT_DRIVER_OPTION && (
+            <button
+              type="button"
+              onClick={() => {
+                setError(null);
+                setSelectedRole(null);
+              }}
+              className="min-h-[44px] w-full inline-flex items-center justify-center gap-1.5 text-sm font-bold text-zinc-400 hover:text-white"
+            >
+              <ArrowLeft className="h-4 w-4" />
+              <span>Elegir otra opción</span>
+            </button>
+          )}
+
+          {!SHOW_INDEPENDENT_DRIVER_OPTION && onBackToLogin && (
+            <button
+              type="button"
+              onClick={onBackToLogin}
+              className="min-h-[44px] w-full inline-flex items-center justify-center gap-1.5 text-xs font-bold text-zinc-400 hover:text-white"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" />
+              <span>¿Eres chofer con código? Volver al inicio</span>
+            </button>
+          )}
         </form>
       )}
     </div>

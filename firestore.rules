@@ -79,6 +79,23 @@ service cloud.firestore {
       return isCreatorSuperAdmin() || isDesignatedOwner();
     }
 
+    function callerGrantId() {
+      return ('grant_' + tokenEmailLower()).replace('[^a-zA-Z0-9_-]', '_');
+    }
+
+    function isCallerAssignedDriver() {
+      return isVerified() &&
+        tokenEmailLower().size() <= 114 &&
+        exists(/databases/$(database)/documents/access_grants/$(callerGrantId())) &&
+        get(/databases/$(database)/documents/access_grants/$(callerGrantId())).data.active == true &&
+        get(/databases/$(database)/documents/access_grants/$(callerGrantId())).data.role == 'chofer';
+    }
+
+    function callerHasBusGrant(busId) {
+      return isCallerAssignedDriver() &&
+        busId in get(/databases/$(database)/documents/access_grants/$(callerGrantId())).data.allowedBusIds;
+    }
+
     function hasActiveDriverLicense() {
       return isAdmin() ||
         (isVerified() &&
@@ -560,6 +577,54 @@ service cloud.firestore {
         (!('previousMode' in data) || data.previousMode in ['ingreso_manana', 'salida_bus', 'permiso', 'abandono']) &&
         (!('nextMode' in data) || data.nextMode in ['ingreso_manana', 'salida_bus', 'permiso', 'abandono']) &&
         optStr(data, 'reason', 240) &&
+        optStr(data, 'companyId', 128) &&
+        optStr(data, 'companyOwnerEmail', 120) &&
+        data.allowedEmails is list && data.allowedEmails.size() <= 50 &&
+        (data.allowedEmails.size() == 0 || data.allowedEmails[0] is string) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidBusAuditEvent(data, busId) {
+      return data.keys().hasAll([
+          'id',
+          'busId',
+          'targetType',
+          'targetId',
+          'action',
+          'changedFields',
+          'actorUid',
+          'actorEmail',
+          'actorRole',
+          'allowedEmails',
+          'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id',
+          'busId',
+          'targetType',
+          'targetId',
+          'action',
+          'changedFields',
+          'summary',
+          'actorUid',
+          'actorEmail',
+          'actorRole',
+          'companyId',
+          'companyOwnerEmail',
+          'allowedEmails',
+          'createdAt'
+        ]) &&
+        data.id is string && data.id.size() >= 1 && data.id.size() <= 128 &&
+        data.busId == busId &&
+        data.targetType in ['bus', 'garita_signature', 'roster'] &&
+        data.targetId is string && data.targetId.size() >= 1 && data.targetId.size() <= 128 &&
+        data.action in ['CREATED', 'EDITED', 'DELETED'] &&
+        data.changedFields is list && data.changedFields.size() >= 1 && data.changedFields.size() <= 25 &&
+        data.changedFields[0] is string &&
+        optStr(data, 'summary', 240) &&
+        data.actorUid is string && data.actorUid.size() >= 1 && data.actorUid.size() <= 128 &&
+        data.actorEmail is string && data.actorEmail.size() >= 5 && data.actorEmail.size() <= 120 &&
+        data.actorRole is string && data.actorRole.size() >= 1 && data.actorRole.size() <= 40 &&
         optStr(data, 'companyId', 128) &&
         optStr(data, 'companyOwnerEmail', 120) &&
         data.allowedEmails is list && data.allowedEmails.size() <= 50 &&
@@ -1133,11 +1198,12 @@ service cloud.firestore {
         incoming().diff(existing()).affectedKeys().hasOnly(['ownerEmail', 'ownerName', 'updatedAt']);
       allow delete: if isValidId(docId) && docId == 'primary' && isCreatorSuperAdmin();
     }
-   // Buses aislados por Empresa / Conductor (bloqueados automáticamente al vencer la prueba/licencia)
+   // Buses aislados por Empresa / Conductor (el chofer solo puede leer y editar campos básicos/garita de SU bus)
     match /buses/{busId} {
       allow get: if isValidId(busId) && hasActiveDriverLicense() &&
         (isAdmin() ||
           resource == null ||
+          callerHasBusGrant(busId) ||
           existing().ownerUid == request.auth.uid ||
           isSameCallerEmail(existing().creatorEmail) ||
           isSameCallerEmail(existing().companyOwnerEmail) ||
@@ -1157,7 +1223,9 @@ service cloud.firestore {
       allow create: if isValidId(busId) && hasActiveDriverLicense() &&
         isValidBus(incoming()) &&
         incoming().ownerUid == request.auth.uid &&
-        (isAdmin() || isSameCallerEmail(incoming().creatorEmail) || isSameCallerEmail(incoming().companyOwnerEmail)) &&
+        (isAdmin() ||
+          (!isCallerAssignedDriver() &&
+            (isSameCallerEmail(incoming().creatorEmail) || isSameCallerEmail(incoming().companyOwnerEmail)))) &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time &&
         (isCreatorSuperAdmin() || 'acunaalachep@gmail.com' in incoming().allowedEmails);
@@ -1168,18 +1236,72 @@ service cloud.firestore {
         incoming().updatedAt == request.time &&
         (isCreatorSuperAdmin() || 'acunaalachep@gmail.com' in incoming().allowedEmails) &&
         (isAdmin() ||
-          existing().ownerUid == request.auth.uid ||
-          isSameCallerEmail(existing().creatorEmail) ||
           isSameCallerEmail(existing().companyOwnerEmail) ||
-          isSameCallerEmail(existing().driverEmail) ||
+          (!isCallerAssignedDriver() &&
+            (existing().ownerUid == request.auth.uid || isSameCallerEmail(existing().creatorEmail))) ||
+          (callerHasBusGrant(busId) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'plate',
+              'route',
+              'vehicleType',
+              'clientCompany',
+              'companyRuc',
+              'serviceCompany',
+              'serviceRuc',
+              'driverName',
+              'driverDni',
+              'driverLicense',
+              'driverEmail',
+              'shift',
+              'garitaCheckpoint',
+              'garitaDepartureTime',
+              'garitaManualDepartureTime',
+              'garitaNotes',
+              'updatedAt'
+            ])) ||
           (isCallerInEmailList(incoming().allowedEmails) &&
+            (!('companyOwnerEmail' in existing()) || existing().companyOwnerEmail == '' || existing().companyOwnerEmail in incoming().allowedEmails) &&
+            ('lastDriverInviteCode' in incoming()) &&
+            incoming().lastDriverInviteCode is string &&
+            incoming().lastDriverInviteCode.size() >= 6 &&
+            isValidId(incoming().lastDriverInviteCode) &&
+            exists(/databases/$(database)/documents/driver_invites/$(incoming().lastDriverInviteCode)) &&
+            get(/databases/$(database)/documents/driver_invites/$(incoming().lastDriverInviteCode)).data.busId == busId &&
+            get(/databases/$(database)/documents/driver_invites/$(incoming().lastDriverInviteCode)).data.status == 'PENDING' &&
+            getAfter(/databases/$(database)/documents/driver_invites/$(incoming().lastDriverInviteCode)).data.status == 'CLAIMED' &&
             incoming().diff(existing()).affectedKeys().hasOnly(['allowedEmails', 'driverEmail', 'lastDriverInviteCode', 'updatedAt'])));
       allow delete: if isValidId(busId) && hasActiveDriverLicense() &&
         (isAdmin() ||
-          existing().ownerUid == request.auth.uid ||
-          isSameCallerEmail(existing().creatorEmail) ||
           isSameCallerEmail(existing().companyOwnerEmail) ||
-          isSameCallerEmail(existing().driverEmail));
+          (!isCallerAssignedDriver() &&
+            (existing().ownerUid == request.auth.uid || isSameCallerEmail(existing().creatorEmail))));
+
+      // Auditoría append-only de ediciones de bus, garita y padrón del bus
+      match /audit_events/{eventId} {
+        allow get: if isValidId(busId) && isValidId(eventId) && hasActiveDriverLicense() &&
+          (isAdmin() ||
+            resource == null ||
+            existing().actorUid == request.auth.uid ||
+            isSameCallerEmail(existing().companyOwnerEmail) ||
+            isCallerInEmailList(existing().allowedEmails));
+        allow list: if isValidId(busId) && hasActiveDriverLicense() &&
+          (isCreatorListAllowed() ||
+            resource.data.actorUid == request.auth.uid ||
+            resource.data.companyOwnerEmail == request.auth.token.email ||
+            resource.data.companyOwnerEmail == request.auth.token.email.lower() ||
+            request.auth.token.email in resource.data.allowedEmails ||
+            request.auth.token.email.lower() in resource.data.allowedEmails);
+        allow create: if isValidId(busId) && isValidId(eventId) && hasActiveDriverLicense() &&
+          isValidBusAuditEvent(incoming(), busId) &&
+          incoming().id == eventId &&
+          incoming().actorUid == request.auth.uid &&
+          isSameCallerEmail(incoming().actorEmail) &&
+          incoming().createdAt == request.time &&
+          (isCreatorSuperAdmin() || 'acunaalachep@gmail.com' in incoming().allowedEmails) &&
+          (isAdmin() || callerHasBusGrant(busId) || isCallerInEmailList(incoming().allowedEmails)) &&
+          existsAfter(/databases/$(database)/documents/buses/$(busId));
+        allow update, delete: if false;
+      }
     }
    // Registros diarios de pasajeros aislados por Empresa / Conductor
     match /daily_records/{recordId} {
@@ -1188,7 +1310,8 @@ service cloud.firestore {
           resource == null ||
           existing().createdByUid == request.auth.uid ||
           isSameCallerEmail(existing().companyOwnerEmail) ||
-          isCallerInEmailList(existing().allowedEmails));
+          isCallerInEmailList(existing().allowedEmails) ||
+          callerHasBusGrant(existing().busId));
       allow list: if hasActiveDriverLicense() &&
         (isCreatorListAllowed() ||
           resource.data.createdByUid == request.auth.uid ||
@@ -1202,7 +1325,7 @@ service cloud.firestore {
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time &&
         (isCreatorSuperAdmin() || 'acunaalachep@gmail.com' in incoming().allowedEmails) &&
-        (isAdmin() || isCallerInEmailList(incoming().allowedEmails));
+        (isAdmin() || isCallerInEmailList(incoming().allowedEmails) || callerHasBusGrant(incoming().busId));
       allow update: if isValidId(recordId) && hasActiveDriverLicense() &&
         isValidDailyRecord(incoming()) &&
         incoming().createdByUid == existing().createdByUid &&
@@ -1212,7 +1335,8 @@ service cloud.firestore {
         (isAdmin() ||
           existing().createdByUid == request.auth.uid ||
           isSameCallerEmail(existing().companyOwnerEmail) ||
-          isCallerInEmailList(existing().allowedEmails)) &&
+          isCallerInEmailList(existing().allowedEmails) ||
+          callerHasBusGrant(existing().busId)) &&
         incoming().diff(existing()).affectedKeys().hasOnly([
           'companyId',
           'companyOwnerEmail',
@@ -1236,7 +1360,10 @@ service cloud.firestore {
         (!('correctionCount' in incoming()) || !('correctionCount' in existing()) || incoming().correctionCount >= existing().correctionCount) &&
         (!('lastCorrectedAt' in incoming()) || incoming().lastCorrectedAt == request.time || (('lastCorrectedAt' in existing()) && incoming().lastCorrectedAt == existing().lastCorrectedAt));
       allow delete: if isValidId(recordId) && hasActiveDriverLicense() &&
-        (isAdmin() || existing().createdByUid == request.auth.uid || isSameCallerEmail(existing().companyOwnerEmail));
+        (isAdmin() ||
+          existing().createdByUid == request.auth.uid ||
+          isSameCallerEmail(existing().companyOwnerEmail) ||
+          callerHasBusGrant(existing().busId));
 
       // Auditoría inmutable por escaneo (Ley N° 29733: solo SHA-256 y trazabilidad de cambios)
       match /audit_events/{eventId} {
@@ -1260,7 +1387,7 @@ service cloud.firestore {
           isSameCallerEmail(incoming().actorEmail) &&
           incoming().createdAt == request.time &&
           (isCreatorSuperAdmin() || 'acunaalachep@gmail.com' in incoming().allowedEmails) &&
-          (isAdmin() || isCallerInEmailList(incoming().allowedEmails)) &&
+          (isAdmin() || isCallerInEmailList(incoming().allowedEmails) || callerHasBusGrant(incoming().busId)) &&
           (incoming().action == 'DELETED'
             ? (exists(/databases/$(database)/documents/daily_records/$(recordId)) &&
                !existsAfter(/databases/$(database)/documents/daily_records/$(recordId)))
@@ -1276,7 +1403,8 @@ service cloud.firestore {
           resource == null ||
           existing().updatedByUid == request.auth.uid ||
           isSameCallerEmail(existing().companyOwnerEmail) ||
-          isCallerInEmailList(existing().allowedEmails));
+          isCallerInEmailList(existing().allowedEmails) ||
+          callerHasBusGrant(existing().busId));
       allow list: if hasActiveDriverLicense() &&
         (isCreatorListAllowed() ||
           resource.data.updatedByUid == request.auth.uid ||
@@ -1290,7 +1418,7 @@ service cloud.firestore {
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time &&
         (isCreatorSuperAdmin() || 'acunaalachep@gmail.com' in incoming().allowedEmails) &&
-        (isAdmin() || isCallerInEmailList(incoming().allowedEmails));
+        (isAdmin() || isCallerInEmailList(incoming().allowedEmails) || callerHasBusGrant(incoming().busId));
       allow update: if isValidId(sigId) && hasActiveDriverLicense() &&
         isValidGaritaSignature(incoming()) &&
         incoming().createdAt == existing().createdAt &&
@@ -1300,7 +1428,8 @@ service cloud.firestore {
         (isAdmin() ||
           existing().updatedByUid == request.auth.uid ||
           isSameCallerEmail(existing().companyOwnerEmail) ||
-          isCallerInEmailList(existing().allowedEmails)) &&
+          isCallerInEmailList(existing().allowedEmails) ||
+          callerHasBusGrant(existing().busId)) &&
         incoming().diff(existing()).affectedKeys().hasOnly([
           'companyId',
           'companyOwnerEmail',
@@ -1333,7 +1462,10 @@ service cloud.firestore {
           'updatedAt'
         ]);
       allow delete: if isValidId(sigId) && hasActiveDriverLicense() &&
-        (isAdmin() || existing().updatedByUid == request.auth.uid || isSameCallerEmail(existing().companyOwnerEmail));
+        (isAdmin() ||
+          existing().updatedByUid == request.auth.uid ||
+          isSameCallerEmail(existing().companyOwnerEmail) ||
+          callerHasBusGrant(existing().busId));
     }
 
     // Empresas de Transporte (registro propio o por Creador + aislamiento multi-empresa)
@@ -1551,7 +1683,6 @@ service cloud.firestore {
             isSameCallerEmail(incoming().email) &&
             incoming().role == 'chofer' &&
             incoming().canManageBuses == false &&
-            incoming().canEditRoster == false &&
             incoming().canSendWhatsapp == false));
       allow update: if isValidId(grantId) && isVerified() && hasActiveDriverLicense() &&
         isValidAccessGrant(incoming()) &&
@@ -1564,7 +1695,6 @@ service cloud.firestore {
             incoming().email == existing().email &&
             incoming().role == 'chofer' &&
             incoming().canManageBuses == false &&
-            incoming().canEditRoster == false &&
             incoming().canSendWhatsapp == false));
       allow delete: if isValidId(grantId) && isVerified() &&
         (isAdmin() ||

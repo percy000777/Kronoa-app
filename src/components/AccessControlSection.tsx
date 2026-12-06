@@ -168,12 +168,12 @@ export const AccessControlSection: React.FC<AccessControlSectionProps> = ({
   const handleRolePreset = (nextRole: 'supervisor' | 'chofer') => {
     setRole(nextRole);
     if (nextRole === 'chofer') {
-      // Chofer: estrictamente escaneo, control y garita PDF de su bus asignado (sin Config ni Guía)
+      // Chofer: escaneo, garita PDF, edición de su bus y padrón de pasajeros (sin WhatsApp ni crear/borrar buses)
       setCanScan(true);
       setCanViewControl(true);
       setCanExportGarita(true);
       setCanSendWhatsapp(false);
-      setCanEditRoster(false);
+      setCanEditRoster(true);
       setCanManageBuses(false);
       setAllBusesAccess(false);
       if (selectedBusIds.length === 0 && buses[0]) {
@@ -203,7 +203,7 @@ export const AccessControlSection: React.FC<AccessControlSectionProps> = ({
     setCanViewControl(g.canViewControl);
     setCanExportGarita(g.canExportGarita);
     setCanSendWhatsapp(targetRole === 'chofer' ? false : g.canSendWhatsapp);
-    setCanEditRoster(targetRole === 'chofer' ? false : g.canEditRoster);
+    setCanEditRoster(targetRole === 'chofer' ? (g.canEditRoster ?? true) : g.canEditRoster);
     setCanManageBuses(targetRole === 'chofer' ? false : g.canManageBuses);
     const isAll = !g.allowedBusIds || g.allowedBusIds.length === 0;
     setAllBusesAccess(isAll);
@@ -246,7 +246,7 @@ export const AccessControlSection: React.FC<AccessControlSectionProps> = ({
         canViewControl,
         canExportGarita,
         canSendWhatsapp: isDriver ? false : canSendWhatsapp,
-        canEditRoster: isDriver ? false : canEditRoster,
+        canEditRoster,
         canManageBuses: isDriver ? false : canManageBuses,
         allowedBusIds: allBusesAccess ? [] : selectedBusIds,
         companyId: activeCompany?.id,
@@ -707,7 +707,7 @@ export const AccessControlSection: React.FC<AccessControlSectionProps> = ({
               {label: 'Control / Histórico', checked: canViewControl, set: setCanViewControl, driverBlocked: false},
               {label: 'Hoja Garita PDF', checked: canExportGarita, set: setCanExportGarita, driverBlocked: false},
               {label: 'Enviar WhatsApp', checked: role === 'chofer' ? false : canSendWhatsapp, set: setCanSendWhatsapp, driverBlocked: role === 'chofer'},
-              {label: 'Editar Padrón', checked: role === 'chofer' ? false : canEditRoster, set: setCanEditRoster, driverBlocked: role === 'chofer'},
+              {label: 'Editar Padrón', checked: canEditRoster, set: setCanEditRoster, driverBlocked: false},
               {label: 'Crear/Editar Buses', checked: role === 'chofer' ? false : canManageBuses, set: setCanManageBuses, driverBlocked: role === 'chofer'},
             ].map((perm) => (
               <label

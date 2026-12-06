@@ -27,6 +27,7 @@ import type {
   AccessRequest,
   AuditLogEntry,
   BillingCycle,
+  BusAuditTargetType,
   BusUnit,
   CompanyLicense,
   DailyRecord,
@@ -2501,7 +2502,7 @@ export async function claimDriverKey(params: {
     canViewControl: true,
     canExportGarita: true,
     canSendWhatsapp: false,
-    canEditRoster: false,
+    canEditRoster: true,
     canManageBuses: false,
     allowedBusIds: [sanitizeId(inv.busId)],
     companyId: sanitizeId(inv.companyId),
@@ -2720,19 +2721,130 @@ export async function removeAccessGrant(
 
 // --- SHARED BUSES ---
 
+export const BUS_DRIVER_EDITABLE_FIELDS = [
+  'plate',
+  'route',
+  'vehicleType',
+  'clientCompany',
+  'companyRuc',
+  'serviceCompany',
+  'serviceRuc',
+  'driverName',
+  'driverDni',
+  'driverLicense',
+  'driverEmail',
+  'shift',
+  'garitaCheckpoint',
+  'garitaDepartureTime',
+  'garitaManualDepartureTime',
+  'garitaNotes',
+] as const;
+
+function buildBusAuditPayload(params: {
+  eventId: string;
+  busId: string;
+  targetType: BusAuditTargetType;
+  targetId: string;
+  action: 'CREATED' | 'EDITED' | 'DELETED';
+  changedFields: string[];
+  summary?: string;
+  actorUid: string;
+  actorEmail: string;
+  actorRole: string;
+  companyId?: string;
+  companyOwnerEmail?: string;
+  allowedEmails: string[];
+}): Record<string, unknown> {
+  const cleanFields = Array.from(
+    new Set(params.changedFields.map((f) => clampStr(f, 48)).filter(Boolean))
+  ).slice(0, 25);
+  const safeFields = cleanFields.length > 0 ? cleanFields : ['bus'];
+  const payload: Record<string, unknown> = {
+    id: sanitizeId(params.eventId),
+    busId: sanitizeId(params.busId),
+    targetType: params.targetType,
+    targetId: clampStr(params.targetId, 128, sanitizeId(params.busId)),
+    action: params.action,
+    changedFields: safeFields,
+    actorUid: sanitizeId(params.actorUid),
+    actorEmail: clampStr(params.actorEmail.toLowerCase(), 120, OWNER_ADMIN_EMAIL),
+    actorRole: clampStr(params.actorRole || 'chofer', 40, 'chofer'),
+    allowedEmails: Array.from(
+      new Set([
+        OWNER_ADMIN_EMAIL,
+        ...params.allowedEmails.map((e) => e.toLowerCase()),
+        params.actorEmail.toLowerCase(),
+      ])
+    )
+      .filter((e) => e.includes('@'))
+      .slice(0, 50),
+    createdAt: serverTimestamp(),
+  };
+  if (params.summary) {
+    payload.summary = clampStr(params.summary, 240);
+  }
+  if (params.companyId) {
+    payload.companyId = clampStr(params.companyId, 128);
+  }
+  if (params.companyOwnerEmail) {
+    payload.companyOwnerEmail = clampStr(params.companyOwnerEmail.toLowerCase(), 120);
+  }
+  return payload;
+}
+
+export async function recordBusAuditEvent(params: {
+  busId: string;
+  targetType: BusAuditTargetType;
+  targetId: string;
+  action: 'CREATED' | 'EDITED' | 'DELETED';
+  changedFields: string[];
+  summary?: string;
+  actorUid: string;
+  actorEmail: string;
+  actorRole: string;
+  companyId?: string;
+  companyOwnerEmail?: string;
+  allowedEmails?: string[];
+}): Promise<void> {
+  const safeBusId = sanitizeId(params.busId);
+  const eventId = sanitizeId(
+    `aud_bus_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`
+  );
+  const path = `buses/${safeBusId}/audit_events/${eventId}`;
+  try {
+    await setDoc(
+      doc(db, 'buses', safeBusId, 'audit_events', eventId),
+      buildBusAuditPayload({
+        ...params,
+        eventId,
+        busId: safeBusId,
+        allowedEmails: params.allowedEmails || [],
+      })
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
 export async function syncBusToFirestore(
   bus: BusUnit,
   actorUid: string,
   grants: AccessGrant[],
   actorEmail?: string,
   designatedOwnerEmail?: string,
-  companyOwnerEmail?: string
+  companyOwnerEmail?: string,
+  options?: {driverRestrictedEdit?: boolean; actorRole?: string}
 ): Promise<void> {
   const busId = sanitizeId(bus.id);
   const path = `buses/${busId}`;
   const docRef = doc(db, 'buses', busId);
+  const callerEmail = clampStr(
+    (actorEmail || auth.currentUser?.email || OWNER_ADMIN_EMAIL).toLowerCase(),
+    120,
+    OWNER_ADMIN_EMAIL
+  );
   const resolvedCreatorEmail = clampStr(
-    (bus.creatorEmail || actorEmail || auth.currentUser?.email || OWNER_ADMIN_EMAIL).toLowerCase(),
+    (bus.creatorEmail || callerEmail).toLowerCase(),
     120,
     OWNER_ADMIN_EMAIL
   );
@@ -2755,7 +2867,11 @@ export async function syncBusToFirestore(
 
   try {
     const snap = await getDoc(docRef);
-    const existingData = snap.exists() ? snap.data() : null;
+    const existingData = snap.exists() ? (snap.data() as Record<string, unknown>) : null;
+    if (options?.driverRestrictedEdit && (!snap.exists() || !existingData)) {
+      throw new Error('Solo el administrador puede registrar unidades nuevas.');
+    }
+
     const preservedCreatorEmail = clampStr(
       String(existingData?.creatorEmail || resolvedCreatorEmail).toLowerCase(),
       120,
@@ -2779,13 +2895,12 @@ export async function syncBusToFirestore(
       optionalCompanyFields.companyOwnerEmail = resolvedEffectiveCompanyOwner;
     }
 
-    const payload = {
+    const editablePayload: Record<string, unknown> = {
       plate: clampStr(normalizedBus.plate.toUpperCase(), 20, 'BUS-01'),
       driverName: clampStr(normalizedBus.driverName, 80, 'Conductor'),
       driverDni: clampStr(normalizedBus.driverDni || '', 16),
       driverLicense: clampStr(normalizedBus.driverLicense || '', 30),
       driverEmail: clampStr(normalizedBus.driverEmail || '', 120),
-      ...optionalCompanyFields,
       route: clampStr(normalizedBus.route, 120, 'Ruta Principal'),
       clientCompany: clampStr(normalizedBus.clientCompany, 120, 'Empresa Cliente'),
       companyRuc: clampStr(normalizedBus.companyRuc || '', 20),
@@ -2797,6 +2912,11 @@ export async function syncBusToFirestore(
       garitaManualDepartureTime: clampStr(normalizedBus.garitaManualDepartureTime || '', 20),
       garitaNotes: clampStr(normalizedBus.garitaNotes || '', 240),
       shift: normalizedBus.shift,
+    };
+
+    const fullPayload = {
+      ...editablePayload,
+      ...optionalCompanyFields,
       spreadsheetId: clampStr(normalizedBus.spreadsheetId || '', 160),
       spreadsheetTitle: clampStr(normalizedBus.spreadsheetTitle || '', 160),
       allowedEmails,
@@ -2804,13 +2924,90 @@ export async function syncBusToFirestore(
     };
 
     if (snap.exists() && existingData) {
+      const changedFields = BUS_DRIVER_EDITABLE_FIELDS.filter(
+        (key) => String(existingData[key] ?? '') !== String(editablePayload[key] ?? '')
+      );
+      const existingAllowed = Array.isArray(existingData.allowedEmails)
+        ? existingData.allowedEmails.map((x) => String(x).toLowerCase())
+        : allowedEmails;
+      const auditAllowed = Array.from(
+        new Set([
+          OWNER_ADMIN_EMAIL,
+          ...existingAllowed,
+          ...(resolvedEffectiveCompanyOwner ? [resolvedEffectiveCompanyOwner] : []),
+          callerEmail,
+        ])
+      ).slice(0, 50);
+
+      if (options?.driverRestrictedEdit) {
+        if (changedFields.length === 0) return;
+        const driverUpdatePayload: Record<string, unknown> = {
+          updatedAt: serverTimestamp(),
+        };
+        for (const field of changedFields) {
+          driverUpdatePayload[field] = editablePayload[field];
+        }
+        const batch = writeBatch(db);
+        batch.update(docRef, driverUpdatePayload);
+        const eventId = sanitizeId(
+          `aud_bus_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`
+        );
+        batch.set(
+          doc(db, 'buses', busId, 'audit_events', eventId),
+          buildBusAuditPayload({
+            eventId,
+            busId,
+            targetType: 'bus',
+            targetId: busId,
+            action: 'EDITED',
+            changedFields: [...changedFields],
+            summary: `Edición de unidad: ${changedFields.join(', ')}`,
+            actorUid,
+            actorEmail: callerEmail,
+            actorRole: options.actorRole || 'chofer',
+            companyId: resolvedCompanyId || undefined,
+            companyOwnerEmail: resolvedEffectiveCompanyOwner || undefined,
+            allowedEmails: auditAllowed,
+          })
+        );
+        await batch.commit();
+        return;
+      }
+
       const updatePayload = existingData.creatorEmail
-        ? payload
-        : {...payload, creatorEmail: preservedCreatorEmail};
-      await updateDoc(docRef, updatePayload);
+        ? fullPayload
+        : {...fullPayload, creatorEmail: preservedCreatorEmail};
+      if (changedFields.length > 0) {
+        const batch = writeBatch(db);
+        batch.update(docRef, updatePayload);
+        const eventId = sanitizeId(
+          `aud_bus_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`
+        );
+        batch.set(
+          doc(db, 'buses', busId, 'audit_events', eventId),
+          buildBusAuditPayload({
+            eventId,
+            busId,
+            targetType: 'bus',
+            targetId: busId,
+            action: 'EDITED',
+            changedFields: [...changedFields],
+            summary: `Edición de unidad: ${changedFields.join(', ')}`,
+            actorUid,
+            actorEmail: callerEmail,
+            actorRole: options?.actorRole || 'empresa',
+            companyId: resolvedCompanyId || undefined,
+            companyOwnerEmail: resolvedEffectiveCompanyOwner || undefined,
+            allowedEmails: auditAllowed,
+          })
+        );
+        await batch.commit();
+      } else {
+        await updateDoc(docRef, updatePayload);
+      }
     } else {
       await setDoc(docRef, {
-        ...payload,
+        ...fullPayload,
         creatorEmail: resolvedCreatorEmail,
         ownerUid: sanitizeId(actorUid),
         createdAt: serverTimestamp(),
@@ -2827,18 +3024,23 @@ export async function syncAllBusesToFirestore(
   grants: AccessGrant[],
   actorEmail?: string,
   designatedOwnerEmail?: string,
-  companyOwnerEmail?: string
+  companyOwnerEmail?: string,
+  options?: {driverRestrictedEdit?: boolean; actorRole?: string}
 ): Promise<void> {
   if (buses.length === 0) return;
   const path = 'buses';
   const fallbackActorEmail = (actorEmail || auth.currentUser?.email || OWNER_ADMIN_EMAIL).toLowerCase();
   try {
     const batch = writeBatch(db);
+    let hasWrites = false;
     for (const bus of buses) {
       const busId = sanitizeId(bus.id);
       const docRef = doc(db, 'buses', busId);
       const snap = await getDoc(docRef);
-      const existingData = snap.exists() ? snap.data() : null;
+      const existingData = snap.exists() ? (snap.data() as Record<string, unknown>) : null;
+      if (options?.driverRestrictedEdit && (!snap.exists() || !existingData)) {
+        continue;
+      }
       const resolvedCreatorEmail = clampStr(
         String(existingData?.creatorEmail || bus.creatorEmail || fallbackActorEmail).toLowerCase(),
         120,
@@ -2864,13 +3066,12 @@ export async function syncAllBusesToFirestore(
       if (bus.companyId) optionalCompanyFields.companyId = clampStr(bus.companyId, 128);
       if (resolvedCompanyOwner) optionalCompanyFields.companyOwnerEmail = resolvedCompanyOwner;
 
-      const common = {
+      const editableFields: Record<string, unknown> = {
         plate: clampStr(normalizedBus.plate.toUpperCase(), 20, 'BUS-01'),
         driverName: clampStr(normalizedBus.driverName, 80, 'Conductor'),
         driverDni: clampStr(normalizedBus.driverDni || '', 16),
         driverLicense: clampStr(normalizedBus.driverLicense || '', 30),
         driverEmail: clampStr(normalizedBus.driverEmail || '', 120),
-        ...optionalCompanyFields,
         route: clampStr(normalizedBus.route, 120, 'Ruta Principal'),
         clientCompany: clampStr(normalizedBus.clientCompany, 120, 'Empresa Cliente'),
         companyRuc: clampStr(normalizedBus.companyRuc || '', 20),
@@ -2882,16 +3083,61 @@ export async function syncAllBusesToFirestore(
         garitaManualDepartureTime: clampStr(normalizedBus.garitaManualDepartureTime || '', 20),
         garitaNotes: clampStr(normalizedBus.garitaNotes || '', 240),
         shift: normalizedBus.shift,
+      };
+
+      const common = {
+        ...editableFields,
+        ...optionalCompanyFields,
         spreadsheetId: clampStr(normalizedBus.spreadsheetId || '', 160),
         spreadsheetTitle: clampStr(normalizedBus.spreadsheetTitle || '', 160),
         allowedEmails,
         updatedAt: serverTimestamp(),
       };
-      if (snap.exists()) {
+      if (snap.exists() && existingData) {
+        if (options?.driverRestrictedEdit) {
+          const changedFields = BUS_DRIVER_EDITABLE_FIELDS.filter(
+            (key) => String(existingData[key] ?? '') !== String(editableFields[key] ?? '')
+          );
+          if (changedFields.length === 0) continue;
+          const driverUpdatePayload: Record<string, unknown> = {
+            updatedAt: serverTimestamp(),
+          };
+          for (const field of changedFields) {
+            driverUpdatePayload[field] = editableFields[field];
+          }
+          batch.update(docRef, driverUpdatePayload);
+          const existingAllowed = Array.isArray(existingData.allowedEmails)
+            ? existingData.allowedEmails.map((x) => String(x).toLowerCase())
+            : [];
+          const eventId = sanitizeId(
+            `aud_bus_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`
+          );
+          batch.set(
+            doc(db, 'buses', busId, 'audit_events', eventId),
+            buildBusAuditPayload({
+              eventId,
+              busId,
+              targetType: 'bus',
+              targetId: busId,
+              action: 'EDITED',
+              changedFields: [...changedFields],
+              summary: `Sincronización de edición: ${changedFields.join(', ')}`,
+              actorUid,
+              actorEmail: fallbackActorEmail,
+              actorRole: options.actorRole || 'chofer',
+              companyId: bus.companyId || (existingData.companyId ? String(existingData.companyId) : undefined),
+              companyOwnerEmail: resolvedCompanyOwner || undefined,
+              allowedEmails: [OWNER_ADMIN_EMAIL, ...existingAllowed, fallbackActorEmail],
+            })
+          );
+          hasWrites = true;
+          continue;
+        }
         const updatePayload = existingData?.creatorEmail
           ? common
           : {...common, creatorEmail: resolvedCreatorEmail};
         batch.update(docRef, updatePayload);
+        hasWrites = true;
       } else {
         batch.set(docRef, {
           ...common,
@@ -2899,9 +3145,12 @@ export async function syncAllBusesToFirestore(
           ownerUid: sanitizeId(actorUid),
           createdAt: serverTimestamp(),
         });
+        hasWrites = true;
       }
     }
-    await batch.commit();
+    if (hasWrites) {
+      await batch.commit();
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
@@ -3201,6 +3450,20 @@ export async function pushDailyRecordToFirestore(
       batch.update(docRef, updatePayload);
 
       if (shouldWriteAudit) {
+        const editedFieldNames: string[] = [];
+        if (String(prev.workerStatus || '') !== record.workerStatus) editedFieldNames.push('workerStatus');
+        if (String(prev.fullName || '') !== clampStr(record.fullName, 140, 'SIN NOMBRE')) {
+          editedFieldNames.push('fullName');
+        }
+        if (String(prev.mode || '') !== record.mode) editedFieldNames.push('mode');
+        if (String(prev.supervisorNote || '') !== String(optFields.supervisorNote || '')) {
+          editedFieldNames.push('supervisorNote');
+        }
+        const rawReason = options?.audit?.reason || optFields.supervisorNote?.toString() || 'Edición';
+        const detailedReason =
+          editedFieldNames.length > 0 && !rawReason.includes('Campos:')
+            ? `${rawReason} [Campos: ${editedFieldNames.join(', ')}]`
+            : rawReason;
         const action: ScanAuditAction =
           options?.audit?.action ||
           (String(prev.workerStatus || '') !== record.workerStatus &&
@@ -3230,7 +3493,7 @@ export async function pushDailyRecordToFirestore(
             nextName: options?.audit?.nextName || clampStr(record.fullName, 140, 'SIN NOMBRE'),
             previousMode: options?.audit?.previousMode || (prev.mode as ScanMode | undefined),
             nextMode: options?.audit?.nextMode || record.mode,
-            reason: options?.audit?.reason || optFields.supervisorNote?.toString(),
+            reason: detailedReason,
             companyId: record.companyId || (prev.companyId ? String(prev.companyId) : undefined),
             companyOwnerEmail:
               record.companyOwnerEmail ||

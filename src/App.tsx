@@ -116,6 +116,7 @@ import {
   isOwnerAdminUser,
   pushDailyRecordToFirestore,
   pushGaritaSignaturesToFirestore,
+  recordBusAuditEvent,
   refreshMyDriverLicenseFromServer,
   removeAccessGrant,
   requestDriverLicenseRenewal,
@@ -315,8 +316,8 @@ export default function App() {
       const modo = new URLSearchParams(window.location.search).get('modo');
       if (modo === 'empresa') return 'empresa';
     }
-    if (initialInviteCode.startsWith('KR')) return 'empresa';
-    return 'conductor';
+    if (initialInviteCode.startsWith('DR')) return 'conductor';
+    return 'empresa';
   });
   const [needsGoogleRoleSetup, setNeedsGoogleRoleSetup] = useState(false);
   const [savingGoogleRoleSetup, setSavingGoogleRoleSetup] = useState(false);
@@ -532,21 +533,15 @@ export default function App() {
 
   const canCreateBus = isCreator || isEmpresaOwner;
 
-  const effectivePermissions: AccessPermissions = useMemo(() => {
-    return {
-      canScan: true,
-      canViewControl: true,
-      canExportGarita: true,
-      canSendWhatsapp: false,
-      canEditRoster: isCreator || isEmpresaOwner,
-      canManageBuses: isCreator || isEmpresaOwner,
-    };
-  }, [isCreator, isEmpresaOwner]);
-
   const visibleBuses = useMemo(() => {
     if (!user) return [];
     if (isCreator) return buses;
     const userEmail = (user.email || '').toLowerCase();
+    const grantedIds = myGrant?.allowedBusIds || [];
+    if (isAuthenticatedDriver && grantedIds.length > 0) {
+      const granted = buses.filter((b) => grantedIds.includes(b.id));
+      return granted.length > 0 ? [granted[0]] : [];
+    }
     const matched = buses.filter(
       (b) =>
         (Boolean(b.ownerUid) && b.ownerUid === user.uid) ||
@@ -555,15 +550,10 @@ export default function App() {
           ((b.driverEmail || '').toLowerCase() === userEmail ||
             (b.creatorEmail || '').toLowerCase() === userEmail ||
             (b.companyOwnerEmail || '').toLowerCase() === userEmail)) ||
-        (Boolean(myGrant?.allowedBusIds?.length) && myGrant!.allowedBusIds.includes(b.id))
+        (grantedIds.length > 0 && grantedIds.includes(b.id))
     );
     if (isAuthenticatedDriver) {
-      if (matched.length === 0) return [];
-      if (myGrant?.allowedBusIds?.length) {
-        const granted = matched.find((b) => myGrant.allowedBusIds.includes(b.id));
-        if (granted) return [granted];
-      }
-      return [matched[0]];
+      return matched.length > 0 ? [matched[0]] : [];
     }
     return matched;
   }, [user, isCreator, isAuthenticatedDriver, buses, ownedCompany?.id, myGrant]);
@@ -672,6 +662,44 @@ export default function App() {
     [isAuthenticatedDriver, isCompanyAssignedDriver]
   );
 
+  const effectivePermissions: AccessPermissions = useMemo(() => {
+    if (isCreator || isEmpresaOwner) {
+      return {
+        canScan: true,
+        canViewControl: true,
+        canExportGarita: true,
+        canSendWhatsapp: true,
+        canEditRoster: true,
+        canManageBuses: true,
+      };
+    }
+    if (isCompanyAssignedDriver) {
+      return {
+        canScan: true,
+        canViewControl: false,
+        canExportGarita: true,
+        canSendWhatsapp: false,
+        canEditRoster: true,
+        canManageBuses: false,
+      };
+    }
+    // Respaldo para cuentas heredadas de chofer independiente
+    return {
+      canScan: true,
+      canViewControl: true,
+      canExportGarita: true,
+      canSendWhatsapp: false,
+      canEditRoster: false,
+      canManageBuses: false,
+    };
+  }, [isCreator, isEmpresaOwner, isCompanyAssignedDriver]);
+
+  useEffect(() => {
+    if (isSingleBusScoped && visibleBuses.length > 0 && activeBusId !== visibleBuses[0].id) {
+      setActiveBusId(visibleBuses[0].id);
+    }
+  }, [isSingleBusScoped, visibleBuses, activeBusId]);
+
   const empresaUsedDriverSeats = useMemo(() => {
     if (!isEmpresaOwner) return 0;
     const ownerLower = (user?.email || '').trim().toLowerCase();
@@ -714,14 +742,16 @@ export default function App() {
     ]
   );
 
+  const currentAuditRole = isCreator ? 'creador' : isEmpresaOwner ? 'empresa' : 'chofer';
+
   const canEditBus = useCallback(
     (bus: BusUnit) => {
       if (!user) return false;
       if (isCreator) return true;
-      if (bus.id === 'placeholder_empty' || bus.id === 'bus_principal') return true;
       if (isAuthenticatedDriver) {
-        return visibleBuses.some((vb) => vb.id === bus.id);
+        return bus.id !== 'placeholder_empty' && visibleBuses.some((vb) => vb.id === bus.id);
       }
+      if (bus.id === 'placeholder_empty' || bus.id === 'bus_principal') return true;
       const userEmail = (user.email || '').toLowerCase();
       return (
         (Boolean(bus.ownerUid) && bus.ownerUid === user.uid) ||
@@ -1860,6 +1890,12 @@ export default function App() {
   };
 
   const handleSelectBus = async (busId: string) => {
+    if (isSingleBusScoped) {
+      const allowedId = visibleBuses[0]?.id;
+      if (!allowedId || busId !== allowedId) {
+        return;
+      }
+    }
     if (busId !== activeBusId && !isAdmin && unlockedPinLevel === 'chofer') {
       setUnlockedPinLevel('none');
     }
@@ -2116,6 +2152,9 @@ export default function App() {
   };
 
   const persistBusUpdate = async (savedBus: BusUnit, makeActive = true) => {
+    if (isAuthenticatedDriver && (savedBus.id === 'placeholder_empty' || !canEditBus(savedBus))) {
+      throw new Error('Solo puedes modificar los datos de tu bus asignado.');
+    }
     const currentUserEmail = (user?.email || '').trim().toLowerCase();
     const taggedBus: BusUnit = {
       ...savedBus,
@@ -2135,7 +2174,11 @@ export default function App() {
         accessGrants,
         currentUserEmail || OWNER_ADMIN_EMAIL,
         undefined,
-        taggedBus.companyOwnerEmail
+        taggedBus.companyOwnerEmail,
+        {
+          driverRestrictedEdit: isAuthenticatedDriver,
+          actorRole: currentAuditRole,
+        }
       );
       if (!isCreator) {
         updateMyDriverProfile(user.uid, {
@@ -2176,6 +2219,9 @@ export default function App() {
   ) => {
     const realEditingId =
       editingId && editingId !== 'placeholder_empty' ? editingId : undefined;
+    if (!realEditingId && !effectivePermissions.canManageBuses) {
+      throw new Error('Tu cuenta no tiene permiso para crear unidades nuevas.');
+    }
     if (!realEditingId && isEmpresaOwner && !empresaQuotaStatus.canAddBus) {
       showToast(
         `Límite alcanzado (${empresaQuotaStatus.activeBuses} de ${empresaQuotaStatus.allowedBuses} buses en tu plan). Agrega más unidades o mejora tu plan en Ajustes.`,
@@ -2184,6 +2230,9 @@ export default function App() {
       return;
     }
     const existing = realEditingId ? buses.find((b) => b.id === realEditingId) : undefined;
+    if (realEditingId && (!existing || !canEditBus(existing))) {
+      throw new Error('Solo puedes editar los datos de tu bus asignado.');
+    }
     const currentUserEmail = (user?.email || '').trim().toLowerCase();
     const resolvedDriverEmail = (data.driverEmail || currentUserEmail).trim().toLowerCase();
     const scopedFallbackId =
@@ -2334,6 +2383,10 @@ export default function App() {
   };
 
   const handleDeleteBus = (bus: BusUnit) => {
+    if (!effectivePermissions.canManageBuses) {
+      showToast('Tu cuenta no tiene permiso para eliminar buses.', 'err');
+      return;
+    }
     const canDelete = isCreator ? buses.length > 1 : visibleBuses.length > 1;
     if (!canDelete) {
       showToast(
@@ -2398,7 +2451,11 @@ export default function App() {
           accessGrants,
           user.email || OWNER_ADMIN_EMAIL,
           undefined,
-          ownedCompany?.ownerEmail
+          ownedCompany?.ownerEmail,
+          {
+            driverRestrictedEdit: isAuthenticatedDriver,
+            actorRole: currentAuditRole,
+          }
         ).catch(() => {});
       }
 
@@ -2663,7 +2720,30 @@ export default function App() {
         undefined,
         activeBus.companyOwnerEmail || ownedCompany?.ownerEmail
       );
-      pushGaritaSignaturesToFirestore(updated, user.uid, sigAllowed).catch(() => {});
+      pushGaritaSignaturesToFirestore(updated, user.uid, sigAllowed)
+        .then(() => {
+          if (activeBus.id !== 'placeholder_empty') {
+            recordBusAuditEvent({
+              busId: activeBus.id,
+              targetType: 'garita_signature',
+              targetId: updated.key || `${activeBus.id}__${todayStr}`,
+              action: 'EDITED',
+              changedFields: [
+                party === 'driver' ? 'firma_conductor' : 'firma_garita',
+                'garitaControlTime',
+                'manualDepartureTime',
+              ],
+              summary: `Firma de garita (${party === 'driver' ? 'Conductor' : 'Garita'}) · Viaje ${activeTripNumber}`,
+              actorUid: user.uid,
+              actorEmail: actorEmail || OWNER_ADMIN_EMAIL,
+              actorRole: currentAuditRole,
+              companyId: updated.companyId,
+              companyOwnerEmail: updated.companyOwnerEmail,
+              allowedEmails: sigAllowed,
+            }).catch(() => {});
+          }
+        })
+        .catch(() => {});
     }
 
     if (
@@ -2786,7 +2866,28 @@ export default function App() {
         undefined,
         activeBus.companyOwnerEmail || ownedCompany?.ownerEmail
       );
-      pushGaritaSignaturesToFirestore(updated, user.uid, sigAllowed).catch(() => {});
+      pushGaritaSignaturesToFirestore(updated, user.uid, sigAllowed)
+        .then(() => {
+          if (activeBus.id !== 'placeholder_empty') {
+            recordBusAuditEvent({
+              busId: activeBus.id,
+              targetType: 'garita_signature',
+              targetId: updated.key || `${activeBus.id}__${todayStr}`,
+              action: 'EDITED',
+              changedFields: ['returnReceipt', 'garitaControlTime'],
+              summary: receipt
+                ? `Conformidad de garita (${receipt.status}) · Viaje ${activeTripNumber}`
+                : `Constancia de garita limpiada · Viaje ${activeTripNumber}`,
+              actorUid: user.uid,
+              actorEmail: actorEmail || OWNER_ADMIN_EMAIL,
+              actorRole: currentAuditRole,
+              companyId: updated.companyId,
+              companyOwnerEmail: updated.companyOwnerEmail,
+              allowedEmails: sigAllowed,
+            }).catch(() => {});
+          }
+        })
+        .catch(() => {});
     }
 
     if (receipt && isOnline && makeStatus?.configured && makeStatus.autoSendGarita) {
@@ -2885,8 +2986,6 @@ export default function App() {
 
   const makeAuditEventId = (prefix: string) =>
     `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
-
-  const currentAuditRole = isCreator ? 'creador' : isEmpresaOwner ? 'empresa' : 'chofer';
 
   const handleRecordAdded = async (record: DailyRecord, newRosterMember?: RosterMember) => {
     const targetBus = resolveBusForRecord(record, buses) || activeBus;
@@ -3042,7 +3141,7 @@ export default function App() {
         payloadHash: updatedRecord.payloadHash,
         previousStatus: targetRecord.workerStatus,
         nextStatus,
-        reason: 'Cambio rápido de estado',
+        reason: `Campo workerStatus (${targetRecord.workerStatus} -> ${nextStatus})`,
         companyId: updatedRecord.companyId,
         companyOwnerEmail: updatedRecord.companyOwnerEmail,
         createdAtMs: nowMs,
@@ -3068,7 +3167,7 @@ export default function App() {
             actorRole: currentAuditRole,
             previousStatus: targetRecord.workerStatus,
             nextStatus,
-            reason: 'Cambio rápido de estado',
+            reason: `Campo workerStatus (${targetRecord.workerStatus} -> ${nextStatus})`,
           },
         })
           .then(async () => {
@@ -3155,6 +3254,15 @@ export default function App() {
         ? 'STATUS_CHANGED'
         : 'EDITED';
 
+    const changedFields: string[] = [];
+    if (targetRecord.fullName !== cleanName) changedFields.push('fullName');
+    if (targetRecord.workerStatus !== updates.workerStatus) changedFields.push('workerStatus');
+    if (targetRecord.mode !== updates.mode) changedFields.push('mode');
+    if ((targetRecord.supervisorNote || '') !== cleanNote) changedFields.push('supervisorNote');
+    const editAuditReason = `${cleanNote || 'Edición manual de pasajero'}${
+      changedFields.length > 0 ? ` [Campos: ${changedFields.join(', ')}]` : ''
+    }`;
+
     const localAudit: ScanAuditEvent = {
       id: auditEventId,
       recordId: updatedRecord.id,
@@ -3175,7 +3283,7 @@ export default function App() {
       nextName: cleanName,
       previousMode: targetRecord.mode,
       nextMode: updates.mode,
-      reason: cleanNote || 'Corrección desde Control',
+      reason: editAuditReason,
       companyId: updatedRecord.companyId,
       companyOwnerEmail: updatedRecord.companyOwnerEmail,
       createdAtMs: nowMs,
@@ -3244,7 +3352,7 @@ export default function App() {
             nextName: cleanName,
             previousMode: targetRecord.mode,
             nextMode: updates.mode,
-            reason: cleanNote || 'Corrección desde Control',
+            reason: editAuditReason,
           },
         });
         await putScanAuditEventLocal({...localAudit, syncedToCloud: true}).catch(() => {});
@@ -3325,12 +3433,98 @@ export default function App() {
         ? prev.map((m) => (m.dni === member.dni ? member : m))
         : [member, ...prev];
     });
+    if (user && isOnline && !isLicenseBlocked && activeBus.id !== 'placeholder_empty') {
+      const actorEmail = (user.email || '').toLowerCase();
+      const allowed = buildRecordAllowedEmails(
+        {
+          id: activeBus.id,
+          companyId: activeBus.companyId || ownedCompany?.id,
+          companyOwnerEmail: activeBus.companyOwnerEmail || ownedCompany?.ownerEmail,
+          busId: activeBus.id,
+          date: todayStr,
+          time: '00:00:00',
+          mode: 'ingreso_manana',
+          dni: member.dni,
+          fullName: member.fullName,
+          workerStatus: member.status,
+          route: activeBus.route,
+          plate: activeBus.plate,
+          driverName: activeBus.driverName,
+          driverEmail: activeBus.driverEmail,
+          company: activeBus.clientCompany,
+          syncedToSheets: false,
+          tokenSpent: false,
+        },
+        activeBus,
+        accessGrants,
+        actorEmail,
+        undefined,
+        activeBus.companyOwnerEmail || ownedCompany?.ownerEmail
+      );
+      recordBusAuditEvent({
+        busId: activeBus.id,
+        targetType: 'roster',
+        targetId: member.dni,
+        action: 'EDITED',
+        changedFields: ['roster', 'workerStatus', 'fullName', 'route'],
+        summary: `Padrón actualizado: ${member.fullName} (DNI ${member.dni} · ${member.status})`,
+        actorUid: user.uid,
+        actorEmail: actorEmail || OWNER_ADMIN_EMAIL,
+        actorRole: currentAuditRole,
+        companyId: activeBus.companyId || ownedCompany?.id,
+        companyOwnerEmail: activeBus.companyOwnerEmail || ownedCompany?.ownerEmail,
+        allowedEmails: allowed,
+      }).catch(() => {});
+    }
     showToast(`Padrón actualizado: ${member.fullName}`, 'ok');
   };
 
   const handleDeleteRosterMember = async (dni: string) => {
     await deleteRosterMemberLocal(dni);
     setRoster((prev) => prev.filter((m) => m.dni !== dni));
+    if (user && isOnline && !isLicenseBlocked && activeBus.id !== 'placeholder_empty') {
+      const actorEmail = (user.email || '').toLowerCase();
+      const allowed = buildRecordAllowedEmails(
+        {
+          id: activeBus.id,
+          companyId: activeBus.companyId || ownedCompany?.id,
+          companyOwnerEmail: activeBus.companyOwnerEmail || ownedCompany?.ownerEmail,
+          busId: activeBus.id,
+          date: todayStr,
+          time: '00:00:00',
+          mode: 'ingreso_manana',
+          dni,
+          fullName: 'PADRÓN',
+          workerStatus: 'LABORANDO',
+          route: activeBus.route,
+          plate: activeBus.plate,
+          driverName: activeBus.driverName,
+          driverEmail: activeBus.driverEmail,
+          company: activeBus.clientCompany,
+          syncedToSheets: false,
+          tokenSpent: false,
+        },
+        activeBus,
+        accessGrants,
+        actorEmail,
+        undefined,
+        activeBus.companyOwnerEmail || ownedCompany?.ownerEmail
+      );
+      recordBusAuditEvent({
+        busId: activeBus.id,
+        targetType: 'roster',
+        targetId: dni,
+        action: 'DELETED',
+        changedFields: ['roster'],
+        summary: `Trabajador eliminado del padrón (DNI ${dni})`,
+        actorUid: user.uid,
+        actorEmail: actorEmail || OWNER_ADMIN_EMAIL,
+        actorRole: currentAuditRole,
+        companyId: activeBus.companyId || ownedCompany?.id,
+        companyOwnerEmail: activeBus.companyOwnerEmail || ownedCompany?.ownerEmail,
+        allowedEmails: allowed,
+      }).catch(() => {});
+    }
     showToast('Trabajador eliminado del padrón local', 'info');
   };
 
@@ -3466,6 +3660,10 @@ export default function App() {
   );
 
   const handleRequestNewBus = useCallback(() => {
+    if (!effectivePermissions.canManageBuses) {
+      showToast('Tu cuenta no tiene permisos para registrar unidades.', 'err');
+      return;
+    }
     if (isEmpresaOwner && !empresaQuotaStatus.canAddBus) {
       showToast(
         `Tu plan actual permite hasta ${empresaQuotaStatus.allowedBuses} bus(es). Agrega más unidades o mejora tu plan para registrar nuevos buses.`,
@@ -3477,7 +3675,13 @@ export default function App() {
     }
     setEditingBus(null);
     setBusModalOpen(true);
-  }, [isEmpresaOwner, empresaQuotaStatus.canAddBus, empresaQuotaStatus.allowedBuses, showToast]);
+  }, [
+    effectivePermissions.canManageBuses,
+    isEmpresaOwner,
+    empresaQuotaStatus.canAddBus,
+    empresaQuotaStatus.allowedBuses,
+    showToast,
+  ]);
 
   const navItems = useMemo(() => {
     const items: Array<{id: ActiveTab; label: string; mobileLabel: string; icon: React.ReactNode}> = [];
@@ -3492,8 +3696,8 @@ export default function App() {
     } else if (isEmpresaOwner) {
       items.push({
         id: 'empresa',
-        label: 'Mi Empresa',
-        mobileLabel: 'Empresa',
+        label: 'Resumen',
+        mobileLabel: 'Resumen',
         icon: <Building2 className="h-5 w-5 shrink-0 pointer-events-none" />,
       });
     }
@@ -3501,8 +3705,8 @@ export default function App() {
     if (effectivePermissions.canScan) {
       items.push({
         id: 'registro',
-        label: isAuthenticatedDriver ? 'Escanear' : 'Registro',
-        mobileLabel: isAuthenticatedDriver ? 'Escanear' : 'Registro',
+        label: isCreator ? 'Registro' : 'Escanear',
+        mobileLabel: isCreator ? 'Registro' : 'Escanear',
         icon: <QrCode className="h-5 w-5 shrink-0 pointer-events-none" />,
       });
     }
@@ -3539,14 +3743,35 @@ export default function App() {
       });
     }
     return items;
-  }, [effectivePermissions, isCreator, isEmpresaOwner, isAuthenticatedDriver, isIndependentDriver]);
+  }, [effectivePermissions, isCreator, isEmpresaOwner, isIndependentDriver]);
 
-  // Asegurar que activeTab siempre esté permitido
+  const isTabAllowed = useCallback(
+    (tab: ActiveTab): boolean => {
+      if (tab === 'make') return isCreator;
+      return navItems.some((item) => item.id === tab);
+    },
+    [navItems, isCreator]
+  );
+
+  const setAllowedTab = useCallback(
+    (tab: ActiveTab) => {
+      if (isTabAllowed(tab)) {
+        setActiveTab(tab);
+      } else if (navItems[0]) {
+        setActiveTab(navItems[0].id);
+      }
+    },
+    [isTabAllowed, navItems]
+  );
+
+  // Asegurar que activeTab y rutas ?tab= siempre respeten los permisos del rol
   useEffect(() => {
-    if (!navItems.some((item) => item.id === activeTab) && navItems[0]) {
+    if (!authInitialized) return;
+    if (user && !isCreator && !driverLicenseLoaded) return;
+    if (!isTabAllowed(activeTab) && navItems[0]) {
       setActiveTab(navItems[0].id);
     }
-  }, [navItems, activeTab]);
+  }, [authInitialized, user, isCreator, driverLicenseLoaded, isTabAllowed, activeTab, navItems]);
 
   const {isInstalled, isStandalone, isNativeApp} = usePWAInstall();
 
@@ -3850,6 +4075,7 @@ export default function App() {
               defaultName={user?.displayName || ''}
               submitting={savingGoogleRoleSetup}
               onComplete={handleCompleteNewGoogleSetup}
+              onBackToLogin={handleGoogleSignOut}
             />
           ) : isLicenseBlocked ? (
             <Suspense
@@ -3901,17 +4127,19 @@ export default function App() {
                   <span className="font-semibold text-zinc-200 truncate max-w-[170px] sm:max-w-xs">
                     {activeBus.clientCompany}
                   </span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEditingBus(activeBus);
-                      setBusModalOpen(true);
-                    }}
-                    className="min-h-[44px] inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-xs font-bold text-zinc-200 hover:bg-zinc-800 shrink-0"
-                  >
-                    <Edit3 className="h-3.5 w-3.5" />
-                    <span>Cambiar Bus</span>
-                  </button>
+                  {!isCompanyAssignedDriver && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingBus(activeBus);
+                        setBusModalOpen(true);
+                      }}
+                      className="min-h-[44px] inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-xs font-bold text-zinc-200 hover:bg-zinc-800 shrink-0"
+                    >
+                      <Edit3 className="h-3.5 w-3.5" />
+                      <span>Cambiar Bus</span>
+                    </button>
+                  )}
                 </div>
 
                 <div className="flex flex-wrap items-center justify-between sm:justify-end gap-2 shrink-0 text-xs">
@@ -4190,7 +4418,7 @@ export default function App() {
                   {activeTab === 'registro' && effectivePermissions.canScan && (
                     <RegisterTab
                       role={effectiveRole}
-                      canManageBuses={canCreateBus}
+                      canManageBuses={effectivePermissions.canManageBuses}
                       canEditActiveBus={canEditBus(activeBus)}
                       canQuickAdjustStatus={Boolean(user)}
                       isSingleBusScoped={isSingleBusScoped}
@@ -4224,7 +4452,13 @@ export default function App() {
                       onRequestConfirm={setPendingConfirm}
                       onNotify={showToast}
                       onOpenGarita={() =>
-                        setActiveTab(effectivePermissions.canExportGarita ? 'garita' : 'control')
+                        setAllowedTab(
+                          effectivePermissions.canExportGarita
+                            ? 'garita'
+                            : effectivePermissions.canViewControl
+                            ? 'control'
+                            : 'registro'
+                        )
                       }
                       onOpenPrivacyPolicy={() => setLegalModalTab('privacidad')}
                       pendingSyncCount={pendingSyncCount}
@@ -4277,7 +4511,7 @@ export default function App() {
                       isOnline={isOnline}
                       currentUserKey={(user?.email || user?.uid || 'local').toLowerCase()}
                       canEditBusDetails={canEditBus(activeBus)}
-                      isDriverSimple={!isCreator}
+                      isDriverSimple={isAuthenticatedDriver}
                       garitaPhone={sheetConfig.whatsappGaritaPhone || ''}
                       ownerPhone={
                         sheetConfig.whatsappOwnerPhone || sheetConfig.whatsappAdminPhone || ''
@@ -4400,7 +4634,7 @@ export default function App() {
                       todayStr={todayStr}
                       isOnline={isOnline}
                       sharedAppUrl={sharedAppUrl}
-                      onOpenTab={(tab) => setActiveTab(tab)}
+                      onOpenTab={(tab) => setAllowedTab(tab)}
                       onRequestConfirm={setPendingConfirm}
                       onNotify={showToast}
                     />
@@ -4478,8 +4712,8 @@ export default function App() {
                       makeStatus={makeStatus}
                       requestingRenewal={requestingRenewal}
                       onRequestPlanRenewal={handleRequestPlanRenewal}
-                      onOpenMakeTab={() => setActiveTab('make')}
-                      onOpenCreatorTab={() => setActiveTab('empresas')}
+                      onOpenMakeTab={() => setAllowedTab('make')}
+                      onOpenCreatorTab={() => setAllowedTab('empresas')}
                       onSaveMakeConfig={handleSaveMakeConfig}
                       onDispatchAutomation={dispatchToMake}
                       onRequestConfirm={setPendingConfirm}
@@ -4580,10 +4814,11 @@ export default function App() {
         <BusModal
           open={busModalOpen}
           editingBus={editingBus}
-          isDriverSimple={!isCreator}
+          isDriverSimple={isAuthenticatedDriver}
           defaultDriverName={user?.displayName || activeBus.driverName || ''}
           canDelete={Boolean(
-            editingBus &&
+            effectivePermissions.canManageBuses &&
+              editingBus &&
               (isCreator ? buses.length > 1 : visibleBuses.length > 1)
           )}
           onDelete={handleDeleteBus}

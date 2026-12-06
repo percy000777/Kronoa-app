@@ -1515,6 +1515,40 @@
         "allowedEmails",
         "createdAt"
       ]
+    },
+    "BusAuditEvent": {
+      "title": "BusAuditEvent",
+      "description": "Immutable append-only audit trail for driver and admin edits to bus details, Garita signatures, and bus roster.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "busId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "targetType": { "type": "string", "enum": ["bus", "garita_signature", "roster"] },
+        "targetId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "action": { "type": "string", "enum": ["CREATED", "EDITED", "DELETED"] },
+        "changedFields": { "type": "array" },
+        "summary": { "type": "string", "maxLength": 240 },
+        "actorUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "actorEmail": { "type": "string", "minLength": 5, "maxLength": 120 },
+        "actorRole": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "companyId": { "type": "string", "maxLength": 128 },
+        "companyOwnerEmail": { "type": "string", "maxLength": 120 },
+        "allowedEmails": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "busId",
+        "targetType",
+        "targetId",
+        "action",
+        "changedFields",
+        "actorUid",
+        "actorEmail",
+        "actorRole",
+        "allowedEmails",
+        "createdAt"
+      ]
     }
   },
   "firestore": {
@@ -1601,6 +1635,12 @@
         "$ref": "#/entities/SharedBus"
       },
       "description": "Shared fleet buses and independent Google Sheet IDs (visible to Sheets only for Creator and Company Owner)."
+    },
+    "/buses/{busId}/audit_events/{eventId}": {
+      "schema": {
+        "$ref": "#/entities/BusAuditEvent"
+      },
+      "description": "Immutable append-only audit trail for edits to bus basic details, Garita signatures, and bus roster."
     },
     "/daily_records/{recordId}": {
       "schema": {

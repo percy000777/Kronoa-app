@@ -57,9 +57,11 @@ type AuthStep =
   | 'signup_role'
   | 'signup_details';
 
+const SHOW_INDEPENDENT_DRIVER_OPTION = false;
+
 export const AuthGateScreen: React.FC<AuthGateScreenProps> = ({
   initialInviteCode = '',
-  initialAccountType = 'conductor',
+  initialAccountType = 'empresa',
   isOnline,
   isStandalone,
   isNativeApp,
@@ -81,7 +83,11 @@ export const AuthGateScreen: React.FC<AuthGateScreenProps> = ({
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [accountType, setAccountType] = useState<AccountType>(
-    initialInviteCode.startsWith('KR') ? 'empresa' : initialAccountType
+    initialInviteCode.startsWith('KR')
+      ? 'empresa'
+      : initialInviteCode.startsWith('DR')
+      ? 'conductor'
+      : initialAccountType
   );
   const [displayName, setDisplayName] = useState('');
   const [busPlate, setBusPlate] = useState('');
@@ -139,6 +145,9 @@ export const AuthGateScreen: React.FC<AuthGateScreenProps> = ({
       }
       if (cleanInvite) {
         setAccountType(cleanInvite.startsWith('KR') ? 'empresa' : 'conductor');
+        setStep('signup_details');
+      } else if (!SHOW_INDEPENDENT_DRIVER_OPTION) {
+        setAccountType('empresa');
         setStep('signup_details');
       } else {
         setStep('signup_role');
@@ -545,7 +554,12 @@ export const AuthGateScreen: React.FC<AuthGateScreenProps> = ({
               type="button"
               onClick={() => {
                 resetMessages();
-                setStep(cleanInvite ? 'signup_details' : 'signup_role');
+                if (cleanInvite || !SHOW_INDEPENDENT_DRIVER_OPTION) {
+                  if (!cleanInvite) setAccountType('empresa');
+                  setStep('signup_details');
+                } else {
+                  setStep('signup_role');
+                }
               }}
               className="min-h-[44px] text-sm font-bold text-zinc-300 hover:text-white"
             >
@@ -557,25 +571,27 @@ export const AuthGateScreen: React.FC<AuthGateScreenProps> = ({
 
       {step === 'signup_role' && (
         <div className="space-y-3 text-left">
-          <button
-            type="button"
-            onClick={() => {
-              resetMessages();
-              setAccountType('conductor');
-              setStep('signup_details');
-            }}
-            className="w-full min-h-[88px] flex items-center gap-3.5 rounded-2xl border border-amber-400/50 bg-zinc-900 p-4 text-left hover:bg-zinc-800/90 transition-colors"
-          >
-            <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-amber-400 text-zinc-950">
-              <Bus className="h-6 w-6" />
-            </div>
-            <div className="min-w-0">
-              <div className="text-base font-extrabold text-white">Chofer / Bus propio</div>
-              <div className="text-sm text-zinc-300">
-                Escanea DNI, lleva tu control diario y hoja de garita.
+          {SHOW_INDEPENDENT_DRIVER_OPTION && (
+            <button
+              type="button"
+              onClick={() => {
+                resetMessages();
+                setAccountType('conductor');
+                setStep('signup_details');
+              }}
+              className="w-full min-h-[88px] flex items-center gap-3.5 rounded-2xl border border-amber-400/50 bg-zinc-900 p-4 text-left hover:bg-zinc-800/90 transition-colors"
+            >
+              <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-amber-400 text-zinc-950">
+                <Bus className="h-6 w-6" />
               </div>
-            </div>
-          </button>
+              <div className="min-w-0">
+                <div className="text-base font-extrabold text-white">Chofer / Bus propio</div>
+                <div className="text-sm text-zinc-300">
+                  Escanea DNI, lleva tu control diario y hoja de garita.
+                </div>
+              </div>
+            </button>
+          )}
 
           <button
             type="button"
@@ -590,9 +606,11 @@ export const AuthGateScreen: React.FC<AuthGateScreenProps> = ({
               <Building2 className="h-6 w-6" />
             </div>
             <div className="min-w-0">
-              <div className="text-base font-extrabold text-white">Empresa</div>
+              <div className="text-base font-extrabold text-white">
+                Empresa / Dueño de bus (desde 1 bus)
+              </div>
               <div className="text-sm text-zinc-300">
-                Controla varios buses, crea claves para choferes y descarga reportes.
+                ¿Tienes 1 bus o varios? Inicia con el Plan Inicial, invita choferes y descarga reportes.
               </div>
             </div>
           </button>
@@ -630,7 +648,9 @@ export const AuthGateScreen: React.FC<AuthGateScreenProps> = ({
               type="button"
               onClick={() => {
                 resetMessages();
-                setStep(cleanInvite ? 'email_check' : 'signup_role');
+                setStep(
+                  cleanInvite || !SHOW_INDEPENDENT_DRIVER_OPTION ? 'email_check' : 'signup_role'
+                );
               }}
               className="min-h-[44px] inline-flex items-center px-2.5 text-xs sm:text-sm font-bold text-amber-400 hover:underline shrink-0"
             >
@@ -686,7 +706,7 @@ export const AuthGateScreen: React.FC<AuthGateScreenProps> = ({
           {!cleanInvite && accountType === 'empresa' && (
             <div>
               <label className="block text-sm font-bold text-zinc-200 mb-1">
-                Nombre de tu empresa
+                Nombre de tu empresa o contratista (desde 1 bus)
               </label>
               <div className="relative">
                 <Building2 className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 h-5 w-5 text-emerald-400" />

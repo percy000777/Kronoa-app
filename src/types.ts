@@ -348,6 +348,25 @@ export interface ScanAuditEvent {
   syncedToCloud?: boolean;
 }
 
+export type BusAuditTargetType = 'bus' | 'garita_signature' | 'roster';
+
+export interface BusAuditEvent {
+  id: string;
+  busId: string;
+  targetType: BusAuditTargetType;
+  targetId: string;
+  action: 'CREATED' | 'EDITED' | 'DELETED';
+  changedFields: string[];
+  summary?: string;
+  actorUid: string;
+  actorEmail: string;
+  actorRole: string;
+  companyId?: string;
+  companyOwnerEmail?: string;
+  allowedEmails?: string[];
+  createdAtMs?: number;
+}
+
 export interface DailyRecord {
   id: string;
   companyId?: string;

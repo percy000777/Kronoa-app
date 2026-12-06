@@ -12,6 +12,7 @@ import {scanSourceLabel} from '../utils/scanCrypto';
 interface ControlRosterPanelProps {
   role: UserRole;
   isPadronUnlocked: boolean;
+  canLockPadron?: boolean;
   adminPinConfigured: boolean | null;
   pinInput: string;
   pinError: string | null;
@@ -39,6 +40,7 @@ interface ControlRosterPanelProps {
 export const ControlRosterPanel: React.FC<ControlRosterPanelProps> = ({
   role,
   isPadronUnlocked,
+  canLockPadron = true,
   adminPinConfigured,
   pinInput,
   pinError,
@@ -113,13 +115,15 @@ export const ControlRosterPanel: React.FC<ControlRosterPanelProps> = ({
                 Cambia estados entre Trabajando (Verde) o Nuevo (Amarillo) en tiempo real.
               </p>
             </div>
-            <button
-              type="button"
-              onClick={onLockPadron}
-              className="min-h-[44px] rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"
-            >
-              Bloquear
-            </button>
+            {canLockPadron && (
+              <button
+                type="button"
+                onClick={onLockPadron}
+                className="min-h-[44px] rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                Bloquear
+              </button>
+            )}
           </div>
 
           <form

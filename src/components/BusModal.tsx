@@ -128,7 +128,9 @@ export const BusModal: React.FC<BusModalProps> = ({
     setSaving(true);
     setErr(null);
     try {
-      const cleanedDriverEmail = (isDriverSimple ? currentUserEmail : driverEmail)
+      const cleanedDriverEmail = (
+        isDriverSimple ? editingBus?.driverEmail || currentUserEmail : driverEmail
+      )
         .trim()
         .toLowerCase();
       if (
@@ -217,7 +219,7 @@ export const BusModal: React.FC<BusModalProps> = ({
           <div className={isDriverSimple ? 'block' : 'grid grid-cols-1 gap-3 sm:grid-cols-3'}>
             <label className={isDriverSimple ? 'block' : 'sm:col-span-2 block'}>
               <span className="text-xs sm:text-sm font-bold text-zinc-700">
-                {isDriverSimple ? 'Nombre de tu Bus o Empresa' : 'Empresa Cliente'}
+                {isDriverSimple ? 'Nombre de la Unidad o Empresa' : 'Empresa Cliente'}
               </span>
               <input
                 type="text"
@@ -289,8 +291,8 @@ export const BusModal: React.FC<BusModalProps> = ({
             </label>
           )}
 
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-            <label className="sm:col-span-2 block">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-12">
+            <label className="sm:col-span-5 block">
               <span className="text-xs sm:text-sm font-bold text-zinc-700">Ruta</span>
               <input
                 type="text"
@@ -302,7 +304,17 @@ export const BusModal: React.FC<BusModalProps> = ({
                 className="mt-1 min-h-[48px] w-full rounded-xl border border-zinc-300 px-3 py-2 text-sm text-zinc-900 focus:border-zinc-900 focus:outline-none"
               />
             </label>
-            <label className="block">
+            <label className="sm:col-span-4 block">
+              <span className="text-xs sm:text-sm font-bold text-zinc-700">Capacidad / Tipo</span>
+              <input
+                type="text"
+                placeholder="Ej. Bus 45 pax"
+                value={vehicleType}
+                onChange={(e) => setVehicleType(e.target.value)}
+                className="mt-1 min-h-[48px] w-full rounded-xl border border-zinc-300 px-3 py-2 text-sm text-zinc-900 focus:border-zinc-900 focus:outline-none"
+              />
+            </label>
+            <label className="sm:col-span-3 block">
               <span className="text-xs sm:text-sm font-bold text-zinc-700">Turno</span>
               <select
                 value={shift}
@@ -332,7 +344,7 @@ export const BusModal: React.FC<BusModalProps> = ({
 
             {showOptionalExtras && (
               <div className="border-t border-zinc-200 p-3 space-y-2.5">
-                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                   <label className="block">
                     <span className="text-xs font-semibold text-zinc-600">DNI Conductor</span>
                     <input
@@ -353,16 +365,6 @@ export const BusModal: React.FC<BusModalProps> = ({
                       value={driverLicense}
                       onChange={(e) => setDriverLicense(e.target.value.toUpperCase())}
                       className="mt-1 min-h-[44px] w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 font-mono text-sm text-zinc-900 focus:border-zinc-900 focus:outline-none"
-                    />
-                  </label>
-                  <label className="block">
-                    <span className="text-xs font-semibold text-zinc-600">Capacidad / Tipo</span>
-                    <input
-                      type="text"
-                      placeholder="Ej. Bus 45 pax"
-                      value={vehicleType}
-                      onChange={(e) => setVehicleType(e.target.value)}
-                      className="mt-1 min-h-[44px] w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900 focus:border-zinc-900 focus:outline-none"
                     />
                   </label>
                 </div>

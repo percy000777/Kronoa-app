@@ -1164,7 +1164,7 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
         </div>
 
         {/* Selector rápido de unidad */}
-        {(buses.length > 1 || (!isDriverView && isSingleBusScoped)) && (
+        {!isSingleBusScoped && buses.length > 1 && (
           <div className="flex items-center gap-2.5 border-t border-zinc-800 pt-2.5">
             <label htmlFor="active-bus-select" className="text-[11px] font-bold text-zinc-400 whitespace-nowrap">
               {isSingleBusScoped ? 'Unidad asignada:' : 'Cambiar bus:'}
@@ -1274,7 +1274,7 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
             })}
           </div>
 
-          {canQuickAdjustStatus && !isDriverView && (
+          {canQuickAdjustStatus && (
             <button
               type="button"
               onClick={() => setShowScanOptions((prev) => !prev)}
@@ -1350,7 +1350,7 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
       </div>
 
       {/* Opciones avanzadas plegadas por defecto para mantener limpia la pantalla */}
-      {canQuickAdjustStatus && !isDriverView && showScanOptions && (
+      {canQuickAdjustStatus && showScanOptions && (
         <div className="rounded-xl border border-zinc-300/80 bg-white/95 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2.5 shadow-xs">
           <span className="text-[11px] font-semibold text-zinc-600">
             Clasificación al escanear (opcional):

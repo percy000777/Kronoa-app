@@ -19,7 +19,7 @@ export const DIRTY_DOZEN_CASES = [
   {name: 'Oversized memberEmails or allowedEmails (>50) array', expected: 'PERMISSION_DENIED'},
   {name: 'Non-creator listing /activation_invites or claiming mismatched expectedEmail', expected: 'PERMISSION_DENIED'},
   {name: 'Driver claiming /driver_invites for multiple buses or mutating companyId/spreadsheetId', expected: 'PERMISSION_DENIED'},
-  {name: 'Driver attempting to update buses/{busId} or existing daily_records/{recordId}', expected: 'PERMISSION_DENIED'},
+  {name: 'Driver attempting to update non-whitelisted fields on buses/{busId} or edit another bus', expected: 'PERMISSION_DENIED'},
   {name: 'User self-approving /access_requests/{uid} or reading another user request', expected: 'PERMISSION_DENIED'},
   {name: 'Updating or deleting immutable /daily_records/{recordId}/audit_events/{eventId}', expected: 'PERMISSION_DENIED'},
   {name: 'Injecting rawPayload or malformed non-SHA256 payloadHash into daily_records or audit_events', expected: 'PERMISSION_DENIED'},
@@ -56,6 +56,37 @@ export const FASE_0_MANUAL_PAYMENT_CASES = [
   },
   {
     name: 'Company Owner cannot extend companies/{companyId}.subscriptionEndsAt without valid payment_claims flow',
+    expected: 'PERMISSION_DENIED',
+  },
+] as const;
+
+export const FASE_2_DRIVER_BUS_EDIT_CASES = [
+  {
+    name: 'Assigned driver (access_grants.allowedBusIds includes bus_1) updates whitelisted fields (plate, route, vehicleType, clientCompany, garitaCheckpoint) on buses/bus_1 alongside atomic /buses/bus_1/audit_events/{eventId}',
+    expected: 'ALLOW',
+  },
+  {
+    name: 'Assigned driver attempts to read or update another bus (buses/bus_2 not in allowedBusIds)',
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    name: 'Assigned driver attempts to change companyId, ownerUid, allowedEmails, or spreadsheetId on buses/bus_1',
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    name: 'Assigned driver attempts to create a new bus or delete buses/bus_1',
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    name: 'Assigned driver updates daily_records and garita_signatures of bus_1 keeping createdAt immutable',
+    expected: 'ALLOW',
+  },
+  {
+    name: 'Assigned driver attempts to alter createdAt on daily_records or garita_signatures of bus_1',
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    name: 'Any caller attempts to update or delete immutable /buses/{busId}/audit_events/{eventId}',
     expected: 'PERMISSION_DENIED',
   },
 ] as const;
