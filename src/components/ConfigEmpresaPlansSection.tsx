@@ -1,7 +1,25 @@
-import React, {useState} from 'react';
+import React, {useMemo, useState} from 'react';
 import type {User} from 'firebase/auth';
-import {AlertTriangle, ChevronDown, ChevronUp, CreditCard, Plus, Sparkles} from 'lucide-react';
-import {schedulePlanDowngradeOrBusReduction} from '../services/firebaseDb';
+import {
+  AlertTriangle,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Copy,
+  CreditCard,
+  Info,
+  MessageCircle,
+  Plus,
+  ShieldCheck,
+  Sparkles,
+  Wallet,
+} from 'lucide-react';
+import {
+  EXPORT_LOCKED_OWNER_MESSAGE,
+  formatLimaCutoffDateFull,
+  getBillingState,
+} from '../services/billingState';
+import {OWNER_ADMIN_EMAIL, schedulePlanDowngradeOrBusReduction} from '../services/firebaseDb';
 import type {
   BillingCycle,
   BusUnit,
@@ -60,6 +78,8 @@ export const ConfigEmpresaPlansSection: React.FC<ConfigEmpresaPlansSectionProps>
   onNotify,
 }) => {
   const [showMoreEmpresaBilling, setShowMoreEmpresaBilling] = useState(false);
+  const [showHowToPay, setShowHowToPay] = useState(false);
+  const [copiedPhone, setCopiedPhone] = useState(false);
 
   // Estados del modal de reporte de pago y programación de plan menor
   const [paymentModalOpen, setPaymentModalOpen] = useState(false);
@@ -71,17 +91,36 @@ export const ConfigEmpresaPlansSection: React.FC<ConfigEmpresaPlansSectionProps>
   const [downgradeReductionCount, setDowngradeReductionCount] = useState<string>('0');
   const [savingDowngrade, setSavingDowngrade] = useState(false);
 
-  const endsAtMs = quotaStatus?.effectiveEndsAtMs ?? licenseStatus?.effectiveEndsAtMs ?? 0;
-  const endsDateLabel =
-    endsAtMs > 0
-      ? new Date(endsAtMs).toLocaleDateString('es-PE', {
-          day: '2-digit',
-          month: 'short',
-          year: 'numeric',
-        })
-      : 'Por confirmar';
-  const daysLeft = quotaStatus?.daysRemaining ?? licenseStatus?.daysRemaining ?? 0;
-  const alertThreshold = Math.max(1, Number(platformSettings.alertDaysBefore ?? 3));
+  const billingState = useMemo(() => {
+    if (activeCompany || myDriverLicense) {
+      return getBillingState({
+        manualSuspended: Boolean(
+          activeCompany?.manualSuspended || myDriverLicense?.manualSuspended
+        ),
+        trialEndsAtMs: Math.max(
+          Number(activeCompany?.trialEndsAtMs || 0),
+          Number(myDriverLicense?.trialEndsAtMs || 0)
+        ),
+        subscriptionEndsAtMs: Math.max(
+          Number(activeCompany?.subscriptionEndsAtMs || 0),
+          Number(myDriverLicense?.subscriptionEndsAtMs || 0)
+        ),
+      });
+    }
+    const fallbackMs = quotaStatus?.effectiveEndsAtMs ?? licenseStatus?.effectiveEndsAtMs ?? 0;
+    return getBillingState({
+      manualSuspended: licenseStatus?.status === 'SUSPENDED',
+      trialEndsAtMs: quotaStatus?.inTrial || licenseStatus?.inTrial ? fallbackMs : 0,
+      subscriptionEndsAtMs:
+        !quotaStatus?.inTrial && !licenseStatus?.inTrial ? fallbackMs : 0,
+    });
+  }, [activeCompany, myDriverLicense, quotaStatus, licenseStatus]);
+
+  const endsAtMs = billingState.effectiveEndsAtMs;
+  const endsDateLabel = billingState.cutoffDateYmd
+    ? formatLimaCutoffDateFull(billingState.cutoffDateYmd)
+    : 'Por confirmar';
+  const daysLeft = quotaStatus?.daysRemaining ?? licenseStatus?.daysRemaining ?? billingState.daysUntilCutoff;
   const recentlyActivated = Boolean(
     activeCompany?.lastActivatedAtMs &&
       Date.now() - activeCompany.lastActivatedAtMs <= 72 * 60 * 60 * 1000
@@ -104,6 +143,37 @@ export const ConfigEmpresaPlansSection: React.FC<ConfigEmpresaPlansSectionProps>
   const smallerPackages = currentEmpresaPkg
     ? empresaPkgs.filter((p) => p.includedBuses < currentEmpresaPkg.includedBuses)
     : [];
+
+  const providerPhone = (platformSettings.providerWhatsapp || '').trim();
+  const providerName = (platformSettings.providerName || 'Desarrollador KRONOS').trim();
+  const providerEmail = (platformSettings.providerEmail || OWNER_ADMIN_EMAIL).trim().toLowerCase();
+  const rawWaDigits = providerPhone.replace(/\D/g, '');
+  const waDigits =
+    rawWaDigits.length === 9 && rawWaDigits.startsWith('9') ? `51${rawWaDigits}` : rawWaDigits;
+  const monthlyEstimatePen =
+    (currentEmpresaPkg?.pricePen ?? 30) +
+    Math.max(0, activeCompany?.extraBusesPurchased ?? 0) * extraBusFee;
+  const waPayMessage = `Hola ${providerName}, quiero pagar mi plan de KRONOS para ${
+    activeCompany?.companyName || activeBus.clientCompany
+  }.\nPlan: ${quotaStatus?.packageName || myBillingSummary.packageName}\nMonto mensual: S/ ${monthlyEstimatePen.toFixed(
+    2
+  )}\nMi correo: ${user?.email || activeCompany?.ownerEmail || ''}`;
+  const waPayHref = waDigits
+    ? `https://wa.me/${waDigits}?text=${encodeURIComponent(waPayMessage)}`
+    : `https://wa.me/?text=${encodeURIComponent(waPayMessage)}`;
+
+  const stateDisplay =
+    billingState.state === 'SUSPENDED'
+      ? {label: 'Suspendida', cls: 'text-red-700'}
+      : billingState.state === 'EXPORT_LOCKED'
+      ? {label: 'Export. pausada', cls: 'text-rose-700'}
+      : billingState.state === 'GRACE'
+      ? {label: `En gracia (+${billingState.daysOverdue}d)`, cls: 'text-amber-800'}
+      : billingState.state === 'WARNING'
+      ? {label: `Por vencer (${daysLeft}d)`, cls: 'text-amber-800'}
+      : billingState.inTrial
+      ? {label: `Prueba (${daysLeft}d)`, cls: 'text-emerald-700'}
+      : {label: `Al día (${daysLeft}d)`, cls: 'text-emerald-700'};
 
   return (
     <div className="space-y-4">
@@ -153,11 +223,11 @@ export const ConfigEmpresaPlansSection: React.FC<ConfigEmpresaPlansSectionProps>
         </div>
       )}
 
-      {licenseStatus && (!licenseStatus.active || licenseStatus.daysRemaining <= alertThreshold) && (
+      {billingState.state !== 'ACTIVE' && (
         <div
           className={`rounded-2xl border px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-sm ${
-            !licenseStatus.active
-              ? 'border-red-300 bg-red-50 text-red-950'
+            billingState.state === 'SUSPENDED' || billingState.state === 'EXPORT_LOCKED'
+              ? 'border-rose-300 bg-rose-50 text-rose-950'
               : 'border-amber-300 bg-amber-50 text-amber-950'
           }`}
         >
@@ -165,15 +235,30 @@ export const ConfigEmpresaPlansSection: React.FC<ConfigEmpresaPlansSectionProps>
             <AlertTriangle className="h-5 w-5 shrink-0 mt-0.5" />
             <div>
               <div className="font-extrabold">
-                {!licenseStatus.active
-                  ? 'Tu periodo de prueba o plan venció'
-                  : `Tu ${licenseStatus.inTrial ? 'prueba gratis' : 'plan'} vence en ${daysLeft} día(s)`}
+                {billingState.state === 'SUSPENDED'
+                  ? 'Cuenta suspendida manualmente'
+                  : billingState.state === 'EXPORT_LOCKED'
+                  ? `Exportación PDF y Excel pausada (corte el ${endsDateLabel})`
+                  : billingState.state === 'GRACE'
+                  ? `Plan vencido hace ${billingState.daysOverdue} día(s) · En gracia`
+                  : `Tu ${billingState.inTrial ? 'prueba gratis' : 'plan'} vence el ${endsDateLabel}`}
               </div>
               <div className="text-xs sm:text-sm">
-                Elige un plan o reporta tu pago para mantener tu cuenta activa.
+                {billingState.state === 'SUSPENDED'
+                  ? 'Comunícate con el proveedor o reporta tu pago por Yape o Transferencia para reactivar tu acceso.'
+                  : billingState.state === 'EXPORT_LOCKED'
+                  ? EXPORT_LOCKED_OWNER_MESSAGE
+                  : 'El escáner y la sincronización siguen activos. Renueva por Yape o Transferencia antes del corte.'}
               </div>
             </div>
           </div>
+          <button
+            type="button"
+            onClick={() => setShowHowToPay(true)}
+            className="min-h-[44px] rounded-xl bg-zinc-900 px-4 text-xs sm:text-sm font-extrabold text-white hover:bg-zinc-800 shrink-0"
+          >
+            Ver cómo pagar
+          </button>
         </div>
       )}
 
@@ -181,9 +266,7 @@ export const ConfigEmpresaPlansSection: React.FC<ConfigEmpresaPlansSectionProps>
       <div className="rounded-2xl border border-zinc-200 bg-white p-4 sm:p-5 space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
-            <div className="text-xs font-bold uppercase tracking-wider text-zinc-500">
-              Tu Plan Actual
-            </div>
+            <div className="text-xs font-semibold text-zinc-500">Tu plan actual</div>
             <h2 className="text-lg font-extrabold text-zinc-950">
               {quotaStatus?.packageName || myBillingSummary.packageName}
             </h2>
@@ -195,7 +278,9 @@ export const ConfigEmpresaPlansSection: React.FC<ConfigEmpresaPlansSectionProps>
             </p>
           </div>
           <div className="rounded-xl border border-zinc-200 bg-zinc-50 px-4 py-2.5 text-right shrink-0">
-            <div className="text-xs font-bold uppercase text-zinc-500">Vence ({daysLeft}d)</div>
+            <div className="text-xs font-semibold text-zinc-500">
+              Corte 23:59 Lima {daysLeft > 0 ? `(${daysLeft}d)` : ''}
+            </div>
             <div className="font-mono text-base font-extrabold tabular-nums text-zinc-950">
               {endsDateLabel}
             </div>
@@ -204,35 +289,27 @@ export const ConfigEmpresaPlansSection: React.FC<ConfigEmpresaPlansSectionProps>
 
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-sm">
           <div className="rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2.5">
-            <div className="text-xs font-bold uppercase text-zinc-500">Usuarios Incl.</div>
+            <div className="text-xs font-semibold text-zinc-500">Usuarios incl.</div>
             <div className="mt-0.5 font-mono text-base font-extrabold tabular-nums text-zinc-950">
               {allowedUsersCount}
             </div>
           </div>
           <div className="rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2.5">
-            <div className="text-xs font-bold uppercase text-zinc-500">En Uso</div>
+            <div className="text-xs font-semibold text-zinc-500">En uso</div>
             <div className="mt-0.5 font-mono text-base font-extrabold tabular-nums text-zinc-950">
               {activeUsersCount} de {allowedUsersCount}
             </div>
           </div>
           <div className="rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2.5">
-            <div className="text-xs font-bold uppercase text-zinc-500">Buses</div>
+            <div className="text-xs font-semibold text-zinc-500">Buses</div>
             <div className="mt-0.5 font-mono text-base font-extrabold tabular-nums text-zinc-950">
               {activeBusesCount} de {allowedBusesCount}
             </div>
           </div>
           <div className="rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2.5">
-            <div className="text-xs font-bold uppercase text-zinc-500">Estado</div>
-            <div
-              className={`mt-0.5 font-mono text-base font-extrabold tabular-nums ${
-                licenseStatus?.active ? 'text-emerald-700' : 'text-red-600'
-              }`}
-            >
-              {!licenseStatus?.active
-                ? 'VENCIDO'
-                : quotaStatus?.inTrial
-                ? `PRUEBA (${daysLeft}d)`
-                : `ACTIVO (${daysLeft}d)`}
+            <div className="text-xs font-semibold text-zinc-500">Estado</div>
+            <div className={`mt-0.5 font-mono text-base font-extrabold tabular-nums ${stateDisplay.cls}`}>
+              {stateDisplay.label}
             </div>
           </div>
         </div>
@@ -254,6 +331,19 @@ export const ConfigEmpresaPlansSection: React.FC<ConfigEmpresaPlansSectionProps>
 
           <button
             type="button"
+            onClick={() => setShowHowToPay((v) => !v)}
+            className={`min-h-[48px] inline-flex items-center gap-2 rounded-xl border px-4 py-2.5 text-sm font-extrabold transition-colors ${
+              showHowToPay
+                ? 'border-zinc-900 bg-zinc-900 text-white'
+                : 'border-zinc-300 bg-white text-zinc-900 hover:bg-zinc-100'
+            }`}
+          >
+            <Wallet className="h-4 w-4" />
+            <span>{showHowToPay ? 'Ocultar cómo pagar' : 'Cómo pagar'}</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => {
               setPaymentModalOpType('buses_extra');
               setSelectedPlanForModal(currentEmpresaPkg);
@@ -266,6 +356,90 @@ export const ConfigEmpresaPlansSection: React.FC<ConfigEmpresaPlansSectionProps>
             <span>Agregar buses (+S/ {extraBusFee.toFixed(2)})</span>
           </button>
         </div>
+
+        {showHowToPay && (
+          <div className="rounded-2xl border border-emerald-300 bg-emerald-50/70 p-4 space-y-3">
+            <div className="flex items-start gap-2.5">
+              <ShieldCheck className="h-5 w-5 text-emerald-700 shrink-0 mt-0.5" />
+              <div className="min-w-0">
+                <h3 className="text-sm font-extrabold text-zinc-950">
+                  Pago directo por Yape, Plin o Transferencia bancaria
+                </h3>
+                <p className="text-xs sm:text-sm text-zinc-700 mt-0.5">
+                  Realiza el pago al proveedor con el monto exacto de tu plan y luego registra tu
+                  número de operación en «Ya pagué / Reportar pago».
+                </p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
+              <div className="rounded-xl border border-emerald-200 bg-white p-3 space-y-1">
+                <div className="text-xs font-medium text-zinc-500">
+                  Número Yape / Plin del proveedor
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-mono text-base font-extrabold text-zinc-950">
+                    {providerPhone || 'Solicitar por WhatsApp'}
+                  </span>
+                  {providerPhone && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        try {
+                          await navigator.clipboard.writeText(providerPhone);
+                          setCopiedPhone(true);
+                          window.setTimeout(() => setCopiedPhone(false), 2000);
+                        } catch {
+                          // ignore
+                        }
+                      }}
+                      className="min-h-[44px] inline-flex items-center gap-1 rounded-lg border border-zinc-300 bg-zinc-50 px-3 text-xs font-bold text-zinc-800 hover:bg-zinc-100"
+                    >
+                      {copiedPhone ? (
+                        <Check className="h-3.5 w-3.5 text-emerald-600" />
+                      ) : (
+                        <Copy className="h-3.5 w-3.5" />
+                      )}
+                      <span>{copiedPhone ? 'Copiado' : 'Copiar'}</span>
+                    </button>
+                  )}
+                </div>
+                <div className="text-xs text-zinc-600">Titular: {providerName}</div>
+              </div>
+
+              <div className="rounded-xl border border-emerald-200 bg-white p-3 space-y-1">
+                <div className="text-xs font-medium text-zinc-500">Monto mensual actual</div>
+                <div className="font-mono text-lg font-extrabold tabular-nums text-emerald-700">
+                  S/ {monthlyEstimatePen.toFixed(2)}
+                </div>
+                <div className="text-xs text-zinc-600">
+                  {quotaStatus?.packageName || myBillingSummary.packageName} · {allowedBusesCount}{' '}
+                  bus(es)
+                </div>
+              </div>
+            </div>
+
+            <div className="flex items-start gap-2 text-xs text-zinc-700">
+              <Info className="h-4 w-4 text-emerald-700 shrink-0 mt-0.5" />
+              <span>
+                Para transferencia bancaria o CCI, solicita el número de cuenta por WhatsApp o al
+                correo <strong className="font-mono">{providerEmail}</strong>.
+              </span>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <a
+                href={waPayHref}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl border border-zinc-300 bg-white hover:bg-zinc-100 px-4 py-2 text-sm font-bold text-zinc-900"
+              >
+                <MessageCircle className="h-4 w-4 text-emerald-700 shrink-0" />
+                <span>Consultar por WhatsApp</span>
+              </a>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Modal confirmación para bajar de plan o reducir buses */}
@@ -449,14 +623,17 @@ export const ConfigEmpresaPlansSection: React.FC<ConfigEmpresaPlansSectionProps>
               platformSettings={platformSettings}
               userEmail={user?.email}
               companyName={`${activeCompany?.companyName || activeBus.clientCompany} (${myBillingSummary.packageName})`}
+              inTrial={billingState.inTrial}
               context={
-                licenseStatus && !licenseStatus.active
+                billingState.state === 'EXPORT_LOCKED' ||
+                billingState.state === 'SUSPENDED' ||
+                billingState.state === 'GRACE'
                   ? 'expired'
-                  : licenseStatus && licenseStatus.daysRemaining <= alertThreshold
+                  : billingState.state === 'WARNING'
                   ? 'expiring'
                   : 'upgrade'
               }
-              daysRemaining={licenseStatus?.daysRemaining}
+              daysRemaining={daysLeft}
               onRequestPlanRenewal={onRequestPlanRenewal}
               renewalRequestedAtMs={myDriverLicense?.renewalRequestedAtMs}
               requestingRenewal={requestingRenewal}

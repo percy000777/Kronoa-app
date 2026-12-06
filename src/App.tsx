@@ -3,7 +3,6 @@ import type {User} from 'firebase/auth';
 import {
   AlertTriangle,
   Building2,
-  Bus,
   CheckCircle2,
   ClipboardList,
   Clock,
@@ -24,6 +23,7 @@ import {
 import {
   EXPORT_LOCKED_DRIVER_MESSAGE,
   EXPORT_LOCKED_OWNER_MESSAGE,
+  formatLimaCutoffDateFull,
   formatLimaCutoffDayLabel,
   getBillingState,
   type BillingCompanyInput,
@@ -3863,12 +3863,12 @@ export default function App() {
   }, []);
 
   const handleBlockedExport = useCallback(() => {
-    if (isEmpresaOwner) {
+    if (isEmpresaOwner || isIndependentDriver) {
       showToast(EXPORT_LOCKED_OWNER_MESSAGE, 'err');
     } else {
       showToast(EXPORT_LOCKED_DRIVER_MESSAGE, 'err');
     }
-  }, [isEmpresaOwner, showToast]);
+  }, [isEmpresaOwner, isIndependentDriver, showToast]);
 
   // Puerta de acceso KRONOS: solo bloquea sin sesión o con suspensión manual
   const isUnauthenticated = authInitialized && !user;
@@ -4188,7 +4188,7 @@ export default function App() {
                 pendingSyncCount={pendingSyncCount}
                 isOnline={isOnline}
                 isExpiredGate
-                isCompanyAssignedDriver={isCompanyAssignedDriver || !isEmpresaOwner}
+                isCompanyAssignedDriver={isCompanyAssignedDriver}
                 accountType={isEmpresaOwner ? 'empresa' : 'conductor'}
                 empresaId={ownedCompany?.id || assignedCompany?.id}
                 companyName={ownedCompany?.companyName || assignedCompany?.companyName}
@@ -4211,9 +4211,11 @@ export default function App() {
             {!isCreator && !isEmpresaOwner ? (
               <div className="no-print rounded-2xl border border-amber-500/35 bg-zinc-950/92 px-3.5 py-2.5 text-xs text-zinc-100 shadow-sm backdrop-blur-md flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between overflow-hidden min-w-0">
                 <div className="flex flex-wrap items-center gap-2 min-w-0">
-                  <span className="inline-flex items-center gap-1 rounded-md bg-amber-400 px-2 py-0.5 text-[10px] font-extrabold uppercase text-zinc-950 shrink-0">
-                    <Bus className="h-3 w-3" />
-                    <span>{activeBus.plate}</span>
+                  <span className="font-mono text-xs font-extrabold text-amber-300 shrink-0">
+                    {activeBus.plate}
+                  </span>
+                  <span className="text-zinc-500" aria-hidden="true">
+                    ·
                   </span>
                   <span className="font-semibold text-zinc-200 truncate max-w-[170px] sm:max-w-xs">
                     {activeBus.clientCompany}
@@ -4228,15 +4230,40 @@ export default function App() {
                       className="min-h-[44px] inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-xs font-bold text-zinc-200 hover:bg-zinc-800 shrink-0"
                     >
                       <Edit3 className="h-3.5 w-3.5" />
-                      <span>Cambiar Bus</span>
+                      <span>Editar Bus</span>
                     </button>
                   )}
                 </div>
 
                 <div className="flex flex-wrap items-center justify-between sm:justify-end gap-2 shrink-0 text-xs">
-                  <span className="rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 font-bold text-zinc-300">
-                    Flota: {assignedCompany?.companyName || activeBus.clientCompany}
-                  </span>
+                  {isCompanyAssignedDriver ? (
+                    <span className="text-xs font-semibold text-zinc-300">
+                      Flota: {assignedCompany?.companyName || activeBus.clientCompany}
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setAllowedTab('plan')}
+                      className={`min-h-[44px] rounded-lg px-3 py-1.5 font-extrabold tabular-nums transition-colors ${
+                        effectiveBillingState.state === 'EXPORT_LOCKED'
+                          ? 'bg-rose-500 text-white hover:bg-rose-400'
+                          : effectiveBillingState.state === 'WARNING' ||
+                            effectiveBillingState.state === 'GRACE'
+                          ? 'bg-amber-400 text-zinc-950 hover:bg-amber-300'
+                          : 'border border-emerald-500/40 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25'
+                      }`}
+                    >
+                      {effectiveBillingState.state === 'EXPORT_LOCKED'
+                        ? 'Exportación pausada · Renovar'
+                        : effectiveBillingState.state === 'GRACE'
+                        ? `En gracia · Corte ${formatLimaCutoffDayLabel(effectiveBillingState.cutoffDateYmd)} · Renovar`
+                        : effectiveBillingState.state === 'WARNING'
+                        ? `Vence el ${formatLimaCutoffDayLabel(effectiveBillingState.cutoffDateYmd)} · Mi Plan`
+                        : effectiveBillingState.inTrial
+                        ? `Prueba: ${driverLicenseStatus.daysRemaining}d · Mi Plan`
+                        : `Plan: ${driverLicenseStatus.daysRemaining}d · Al día`}
+                    </button>
+                  )}
                 </div>
               </div>
             ) : isEmpresaOwner ? (
@@ -4371,7 +4398,7 @@ export default function App() {
               </div>
             )}
 
-            {isEmpresaOwner &&
+            {(isEmpresaOwner || isIndependentDriver) &&
               (() => {
                 const activatedAtMs =
                   ownedCompany?.lastActivatedAtMs || myDriverLicense?.lastActivatedAtMs || 0;
@@ -4387,6 +4414,15 @@ export default function App() {
                     effectiveBillingState.state === 'GRACE') &&
                   dismissedBillingBannerKey !== billingBannerKey;
                 const cutoffDay = formatLimaCutoffDayLabel(effectiveBillingState.cutoffDateYmd);
+                const cutoffFull = formatLimaCutoffDateFull(effectiveBillingState.cutoffDateYmd);
+                const openBillingScreen = () => {
+                  if (isEmpresaOwner) {
+                    setConfigInitialSection('paquetes');
+                    setActiveTab('config');
+                  } else {
+                    setAllowedTab('plan');
+                  }
+                };
 
                 return (
                   <>
@@ -4395,24 +4431,13 @@ export default function App() {
                         <div className="flex items-center gap-2 min-w-0">
                           <Sparkles className="h-4 w-4 text-emerald-600 shrink-0" />
                           <span>
-                            <strong>¡Tu plan fue activado!</strong> Vigente hasta{' '}
-                            <strong>
-                              {effectiveBillingState.effectiveEndsAtMs
-                                ? new Date(effectiveBillingState.effectiveEndsAtMs).toLocaleDateString(
-                                    'es-PE',
-                                    {day: '2-digit', month: '2-digit', year: 'numeric'}
-                                  )
-                                : '—'}
-                            </strong>
-                            .
+                            <strong>¡Tu plan fue activado!</strong> Vigente hasta el{' '}
+                            <strong className="tabular-nums">{cutoffFull}</strong> (23:59 Lima).
                           </span>
                         </div>
                         <button
                           type="button"
-                          onClick={() => {
-                            setConfigInitialSection('paquetes');
-                            setActiveTab('config');
-                          }}
+                          onClick={openBillingScreen}
                           className="min-h-[44px] rounded-xl bg-emerald-600 px-3.5 py-2 text-xs sm:text-sm font-bold text-white hover:bg-emerald-700 shrink-0"
                         >
                           Ver mi plan
@@ -4433,19 +4458,16 @@ export default function App() {
                         <div className="flex items-center gap-1.5 shrink-0">
                           <button
                             type="button"
-                            onClick={() => {
-                              setConfigInitialSection('paquetes');
-                              setActiveTab('config');
-                            }}
-                            className="min-h-[36px] rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-amber-700"
+                            onClick={openBillingScreen}
+                            className="min-h-[44px] rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-amber-700"
                           >
-                            Ver instrucciones de pago
+                            Ver cómo pagar
                           </button>
                           <button
                             type="button"
                             aria-label="Cerrar aviso de vencimiento"
                             onClick={() => setDismissedBillingBannerKey(billingBannerKey)}
-                            className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-lg text-amber-800 hover:bg-amber-200/70"
+                            className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-lg text-amber-800 hover:bg-amber-200/70"
                           >
                             <X className="h-4 w-4" />
                           </button>
@@ -4468,10 +4490,7 @@ export default function App() {
                         </div>
                         <button
                           type="button"
-                          onClick={() => {
-                            setConfigInitialSection('paquetes');
-                            setActiveTab('config');
-                          }}
+                          onClick={openBillingScreen}
                           className="min-h-[44px] rounded-xl bg-rose-600 px-3.5 py-2 text-xs sm:text-sm font-extrabold text-white hover:bg-rose-700 shrink-0"
                         >
                           Renovar ahora
@@ -4479,7 +4498,7 @@ export default function App() {
                       </div>
                     )}
 
-                    {empresaQuotaStatus.exceedsPostTrialLimit && (
+                    {isEmpresaOwner && empresaQuotaStatus.exceedsPostTrialLimit && (
                       <div className="no-print rounded-2xl border border-rose-300 bg-rose-50 px-4 py-3 text-xs sm:text-sm text-rose-950 flex flex-wrap items-center justify-between gap-2.5">
                         <div className="flex items-center gap-2 min-w-0">
                           <AlertTriangle className="h-4 w-4 text-rose-600 shrink-0" />

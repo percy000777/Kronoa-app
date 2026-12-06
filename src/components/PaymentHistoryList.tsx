@@ -1,5 +1,6 @@
 import React from 'react';
 import {CheckCircle2, Clock, XCircle} from 'lucide-react';
+import {formatLimaCutoffDateFull, getLimaYmd} from '../services/billingState';
 import type {PaymentRequest} from '../types';
 
 export const PaymentHistoryList: React.FC<{payments: PaymentRequest[]}> = ({payments}) => {
@@ -7,12 +8,18 @@ export const PaymentHistoryList: React.FC<{payments: PaymentRequest[]}> = ({paym
 
   return (
     <div className="space-y-2.5">
-      <p className="text-sm font-extrabold text-slate-800">Historial de pagos reportados</p>
+      <p className="text-sm font-extrabold text-slate-900">Historial de pagos reportados</p>
       <div className="space-y-2">
         {payments.slice(0, 8).map((p) => {
           const isApproved = p.estado === 'aprobado';
           const isRejected = p.estado === 'rechazado';
           const isReview = p.estado === 'pendiente_revision';
+          const periodoLabel =
+            p.inicio_periodo_ms && p.fin_periodo_ms
+              ? `${formatLimaCutoffDateFull(getLimaYmd(p.inicio_periodo_ms))} - ${formatLimaCutoffDateFull(
+                  getLimaYmd(p.fin_periodo_ms)
+                )}`
+              : '';
           return (
             <div
               key={p.id}
@@ -27,33 +34,36 @@ export const PaymentHistoryList: React.FC<{payments: PaymentRequest[]}> = ({paym
               }`}
             >
               <div className="space-y-0.5 min-w-0">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-extrabold text-slate-900">{p.plan_solicitado_nombre}</span>
-                  <span className="text-xs font-bold text-slate-700 tabular-nums">
-                    S/ {p.monto.toFixed(2)} · {p.metodo_pago}
-                  </span>
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-slate-800">
+                  <span className="font-extrabold text-slate-950">{p.plan_solicitado_nombre}</span>
+                  <span aria-hidden="true">·</span>
+                  <span className="font-bold tabular-nums">S/ {p.monto.toFixed(2)}</span>
+                  <span aria-hidden="true">·</span>
+                  <span>{p.metodo_pago}</span>
                   {p.ciclo && p.ciclo !== 'mensual' && (
-                    <span className="text-xs font-extrabold uppercase bg-white border border-slate-200 px-2 py-0.5 rounded text-slate-700">
-                      {p.ciclo}
-                    </span>
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span className="capitalize font-semibold">{p.ciclo}</span>
+                    </>
                   )}
-                  <span className="text-xs font-mono bg-white/80 px-2 py-0.5 rounded border border-slate-200 text-slate-700">
-                    Op: {p.codigo_operacion}
-                  </span>
+                  <span aria-hidden="true">·</span>
+                  <span className="font-mono text-xs text-slate-700">Op. {p.codigo_operacion}</span>
                 </div>
-                <p className="text-xs text-slate-600">
+                <p className="text-xs text-slate-600 tabular-nums">
                   {p.fecha_reporte_ms
-                    ? new Date(p.fecha_reporte_ms).toLocaleString('es-PE')
+                    ? new Date(p.fecha_reporte_ms).toLocaleString('es-PE', {
+                        timeZone: 'America/Lima',
+                        day: '2-digit',
+                        month: '2-digit',
+                        year: 'numeric',
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      })
                     : 'Reciente'}
                   {p.tipo_operacion === 'buses_extra' || p.buses_adicionales > 0
                     ? ` · +${p.buses_adicionales} bus(es) extra`
                     : ''}
-                  {p.inicio_periodo_ms && p.fin_periodo_ms
-                    ? ` · Periodo: ${new Date(p.inicio_periodo_ms).toLocaleDateString('es-PE')} - ${new Date(p.fin_periodo_ms).toLocaleDateString('es-PE')}`
-                    : ''}
-                  {p.comision !== undefined && p.comision > 0
-                    ? ` · Comisión S/ ${p.comision.toFixed(2)}`
-                    : ''}
+                  {periodoLabel ? ` · Periodo: ${periodoLabel}` : ''}
                 </p>
                 {isRejected && p.motivo_rechazo && (
                   <p className="text-xs font-bold text-red-700">
@@ -62,30 +72,32 @@ export const PaymentHistoryList: React.FC<{payments: PaymentRequest[]}> = ({paym
                 )}
               </div>
               <span
-                className={`inline-flex items-center gap-1.5 self-start sm:self-center px-3 py-1.5 rounded-lg text-xs font-extrabold uppercase whitespace-nowrap ${
+                className={`inline-flex items-center gap-1.5 self-start sm:self-center text-xs font-extrabold whitespace-nowrap shrink-0 ${
                   isApproved
-                    ? 'bg-emerald-600 text-white'
+                    ? 'text-emerald-800'
                     : isRejected
-                    ? 'bg-red-600 text-white'
+                    ? 'text-red-700'
                     : isReview
-                    ? 'bg-orange-600 text-white'
-                    : 'bg-amber-500 text-white'
+                    ? 'text-orange-800'
+                    : 'text-amber-800'
                 }`}
               >
                 {isApproved ? (
-                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  <CheckCircle2 className="w-4 h-4 shrink-0" />
                 ) : isRejected ? (
-                  <XCircle className="w-3.5 h-3.5" />
+                  <XCircle className="w-4 h-4 shrink-0" />
                 ) : (
-                  <Clock className="w-3.5 h-3.5" />
+                  <Clock className="w-4 h-4 shrink-0" />
                 )}
-                {p.estado === 'aprobado'
-                  ? `Aprobado (${p.aprobado_por || 'manual'})`
-                  : p.estado === 'rechazado'
-                  ? 'Rechazado'
-                  : isReview
-                  ? 'En revisión'
-                  : 'Pendiente'}
+                <span>
+                  {p.estado === 'aprobado'
+                    ? 'Aprobado'
+                    : p.estado === 'rechazado'
+                    ? 'Rechazado'
+                    : isReview
+                    ? 'En revisión'
+                    : 'Pendiente'}
+                </span>
               </span>
             </div>
           );

@@ -3,6 +3,8 @@ import type {User} from 'firebase/auth';
 import {
   Calculator,
   CalendarClock,
+  Check,
+  Copy,
   CreditCard,
   ImagePlus,
   Loader2,
@@ -29,6 +31,7 @@ import {
   getCycleLabel,
   sugerirMejorPlan,
 } from '../services/billingMath';
+import {formatLimaCutoffDateFull, getLimaYmd} from '../services/billingState';
 import {createPaymentReport, DEFAULT_PRICING_PACKAGES} from '../services/firebaseDb';
 import {apiUrl} from '../utils/appUrls';
 
@@ -147,6 +150,7 @@ export const PaymentReportModal: React.FC<PaymentReportModalProps> = ({
   const [codigoOperacion, setCodigoOperacion] = useState('');
   const [comprobanteText, setComprobanteText] = useState('');
   const [comprobanteImage, setComprobanteImage] = useState('');
+  const [copiedPhone, setCopiedPhone] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [serverCalculation, setServerCalculation] = useState<BillingCalculationResult | null>(null);
 
@@ -646,11 +650,11 @@ export const PaymentReportModal: React.FC<PaymentReportModalProps> = ({
             </div>
 
             <div className="pt-2 border-t border-slate-200/80 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
-              <span className="inline-flex items-center gap-1 font-semibold">
+              <span className="inline-flex items-center gap-1 font-semibold tabular-nums">
                 <CalendarClock className="w-4 h-4 text-slate-500" />
                 <span>
-                  Vigencia: {new Date(effectiveCalc.inicioPeriodoMs).toLocaleDateString('es-PE')} →{' '}
-                  {new Date(effectiveCalc.finPeriodoMs).toLocaleDateString('es-PE')}
+                  Vigencia: {formatLimaCutoffDateFull(getLimaYmd(effectiveCalc.inicioPeriodoMs))} →{' '}
+                  {formatLimaCutoffDateFull(getLimaYmd(effectiveCalc.finPeriodoMs))}
                 </span>
               </span>
               <span className="font-bold text-slate-800 tabular-nums">
@@ -661,20 +665,49 @@ export const PaymentReportModal: React.FC<PaymentReportModalProps> = ({
           </div>
 
           {/* Sección Pago Manual (Yape / Plin / Transferencia) */}
-          <div className="rounded-xl bg-emerald-50 border border-emerald-200 px-3.5 py-3 text-xs sm:text-sm text-emerald-950 space-y-1.5">
+          <div className="rounded-xl bg-emerald-50 border border-emerald-200 px-3.5 py-3 text-xs sm:text-sm text-emerald-950 space-y-2">
                 <p className="font-extrabold">
                   Datos del proveedor: {platformSettings.providerName || 'Proveedor KRONOS'}
                 </p>
-                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                    {platformSettings.providerWhatsapp && (
+                      <span>
+                        Yape / Plin:{' '}
+                        <strong className="font-mono text-sm">
+                          {platformSettings.providerWhatsapp}
+                        </strong>
+                      </span>
+                    )}
+                    {platformSettings.providerEmail && (
+                      <span>
+                        Correo: <strong className="font-mono">{platformSettings.providerEmail}</strong>
+                      </span>
+                    )}
+                  </div>
                   {platformSettings.providerWhatsapp && (
-                    <span>
-                      Yape / Plin / WhatsApp: <strong>{platformSettings.providerWhatsapp}</strong>
-                    </span>
-                  )}
-                  {platformSettings.providerEmail && (
-                    <span>
-                      Correo: <strong>{platformSettings.providerEmail}</strong>
-                    </span>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        try {
+                          await navigator.clipboard.writeText(
+                            platformSettings.providerWhatsapp || ''
+                          );
+                          setCopiedPhone(true);
+                          setTimeout(() => setCopiedPhone(false), 2000);
+                        } catch {
+                          // ignore clipboard errors
+                        }
+                      }}
+                      className="min-h-[44px] inline-flex items-center gap-1.5 rounded-xl border border-emerald-300 bg-white px-3 text-xs font-bold text-emerald-900 hover:bg-emerald-100 shrink-0"
+                    >
+                      {copiedPhone ? (
+                        <Check className="h-3.5 w-3.5 text-emerald-600" />
+                      ) : (
+                        <Copy className="h-3.5 w-3.5" />
+                      )}
+                      <span>{copiedPhone ? 'Copiado' : 'Copiar número'}</span>
+                    </button>
                   )}
                 </div>
                 {waHref && (
@@ -682,10 +715,10 @@ export const PaymentReportModal: React.FC<PaymentReportModalProps> = ({
                     href={waHref}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex min-h-[36px] items-center gap-1.5 font-extrabold text-emerald-800 underline underline-offset-2"
+                    className="inline-flex min-h-[44px] items-center gap-1.5 font-extrabold text-emerald-800 underline underline-offset-2"
                   >
                     <MessageCircle className="w-4 h-4" />
-                    Avisar también por WhatsApp
+                    <span>Avisar o pedir cuenta CCI por WhatsApp</span>
                   </a>
                 )}
               </div>

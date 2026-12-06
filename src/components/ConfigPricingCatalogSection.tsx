@@ -546,12 +546,12 @@ export const ConfigPricingCatalogSection: React.FC<ConfigPricingCatalogSectionPr
                 <div className="min-w-0 flex-1 space-y-0.5">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="text-sm font-extrabold text-zinc-950">{pkg.name}</span>
-                    <span className="text-xs font-bold uppercase text-zinc-500">
+                    <span className="text-xs font-semibold text-zinc-600">
                       · {pkg.target === 'conductor' ? 'Conductor' : `Empresa (${pkg.includedBuses + 1} usuarios)`}
                     </span>
                     {pkg.isPopular && (
-                      <span className="rounded bg-amber-300 px-1.5 py-0.5 text-[11px] font-extrabold uppercase text-zinc-950">
-                        Más popular
+                      <span className="text-xs font-extrabold text-emerald-700">
+                        · Recomendado
                       </span>
                     )}
                     {!pkg.active && (
@@ -722,19 +722,9 @@ export const ConfigPricingCatalogSection: React.FC<ConfigPricingCatalogSectionPr
                   onChange={(e) => setPkgIsPopular(e.target.checked)}
                   className="h-4 w-4 rounded border-zinc-300"
                 />
-                <span>Destacar como &ldquo;Más popular&rdquo;</span>
+                <span>Destacar como recomendado</span>
               </label>
             )}
-            <label className="block">
-              <span className="text-xs font-bold text-zinc-600">Código interno (opcional)</span>
-              <input
-                type="text"
-                value={pkgAutomationCode}
-                onChange={(e) => setPkgAutomationCode(e.target.value.toUpperCase())}
-                placeholder="KRONOS_EMP_ESTANDAR"
-                className="mt-1 min-h-[40px] w-full rounded-xl border border-zinc-300 px-3 font-mono text-sm uppercase text-zinc-900"
-              />
-            </label>
           </div>
 
           <button

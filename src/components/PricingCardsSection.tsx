@@ -124,16 +124,16 @@ export const PricingCardsSection: React.FC<PricingCardsSectionProps> = ({
           <div className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-slate-200 bg-white p-1">
             {(
               [
-                {id: 'mensual', label: 'Mensual', badge: ''},
+                {id: 'mensual', label: 'Mensual', note: ''},
                 {
                   id: 'trimestral',
                   label: 'Trimestral',
-                  badge: quarterlyPct > 0 ? `-${quarterlyPct}%` : '',
+                  note: quarterlyPct > 0 ? `(-${quarterlyPct}%)` : '',
                 },
                 {
                   id: 'anual',
                   label: 'Anual',
-                  badge: annualPct > 0 ? `-${annualPct}%` : '',
+                  note: annualPct > 0 ? `(-${annualPct}%)` : '',
                 },
               ] as const
             ).map((opt) => {
@@ -143,22 +143,20 @@ export const PricingCardsSection: React.FC<PricingCardsSectionProps> = ({
                   key={opt.id}
                   type="button"
                   onClick={() => setActiveCycle(opt.id)}
-                  className={`min-h-[36px] inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-extrabold transition-colors cursor-pointer ${
+                  className={`min-h-[44px] inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-extrabold transition-colors cursor-pointer whitespace-nowrap ${
                     selected
                       ? 'bg-slate-900 text-white shadow-xs'
                       : 'text-slate-700 hover:bg-slate-100'
                   }`}
                 >
                   <span>{opt.label}</span>
-                  {opt.badge && (
+                  {opt.note && (
                     <span
-                      className={`rounded px-1.5 py-0.5 text-[10px] font-black tabular-nums ${
-                        selected
-                          ? 'bg-emerald-500 text-slate-950'
-                          : 'bg-emerald-100 text-emerald-800'
+                      className={`font-mono tabular-nums ${
+                        selected ? 'text-emerald-300' : 'text-emerald-700'
                       }`}
                     >
-                      {opt.badge}
+                      {opt.note}
                     </span>
                   )}
                 </button>
@@ -174,31 +172,31 @@ export const PricingCardsSection: React.FC<PricingCardsSectionProps> = ({
             <p className="text-xs font-extrabold text-slate-900">
               Calculadora de buses adicionales (opcional)
             </p>
-            <p className="text-[11px] text-slate-600 mt-0.5">
-              Fórmula de cupo: <strong>usuarios totales = buses del plan + 1 (dueño)</strong>. Cada bus adicional suma +1 usuario.
+            <p className="text-xs text-slate-600 mt-0.5">
+              Cupo total: <strong>buses del plan + 1 (dueño)</strong>. Cada bus adicional suma +1 usuario.
             </p>
           </div>
           <div className="inline-flex items-center gap-2 self-start sm:self-auto bg-white border border-slate-200 rounded-xl px-2.5 py-1.5 shadow-xs">
-            <span className="text-[11px] font-bold text-slate-600">Buses extra:</span>
+            <span className="text-xs font-bold text-slate-600 pl-1">Buses extra:</span>
             <button
               type="button"
               onClick={() => setExtraBuses((prev) => Math.max(0, prev - 1))}
               disabled={extraBuses <= 0}
               aria-label="Restar bus adicional"
-              className="w-8 h-8 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 disabled:opacity-40 flex items-center justify-center text-slate-700"
+              className="min-h-[44px] min-w-[44px] rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 disabled:opacity-40 flex items-center justify-center text-slate-700"
             >
-              <Minus className="w-3.5 h-3.5" />
+              <Minus className="w-4 h-4" />
             </button>
-            <span className="min-w-[24px] text-center text-sm font-black text-slate-900 tabular-nums">
+            <span className="min-w-[28px] text-center text-sm font-black text-slate-900 tabular-nums">
               {extraBuses}
             </span>
             <button
               type="button"
               onClick={() => setExtraBuses((prev) => Math.min(100, prev + 1))}
               aria-label="Sumar bus adicional"
-              className="w-8 h-8 rounded-lg border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 flex items-center justify-center text-emerald-700"
+              className="min-h-[44px] min-w-[44px] rounded-lg border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 flex items-center justify-center text-emerald-700"
             >
-              <Plus className="w-3.5 h-3.5" />
+              <Plus className="w-4 h-4" />
             </button>
           </div>
         </div>
@@ -210,7 +208,7 @@ export const PricingCardsSection: React.FC<PricingCardsSectionProps> = ({
             <TrendingDown className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
             <div>
               <p className="font-extrabold">Recomendación de ahorro inteligente</p>
-              <p className="text-[11px] text-emerald-900 mt-0.5">{planUpgradeSuggestion.reason}</p>
+              <p className="text-xs text-emerald-900 mt-0.5">{planUpgradeSuggestion.reason}</p>
             </div>
           </div>
           <button
@@ -228,7 +226,7 @@ export const PricingCardsSection: React.FC<PricingCardsSectionProps> = ({
               );
               onSelectPlan(rec, extraNeeded, cycleCalc.finalTotalPen, effectiveCycle);
             }}
-            className="min-h-[38px] rounded-xl bg-emerald-600 hover:bg-emerald-700 px-3.5 py-2 text-xs font-extrabold text-white whitespace-nowrap shadow-xs cursor-pointer"
+            className="min-h-[44px] rounded-xl bg-emerald-600 hover:bg-emerald-700 px-3.5 py-2 text-xs font-extrabold text-white whitespace-nowrap shadow-xs cursor-pointer"
           >
             Elegir {planUpgradeSuggestion.recommendedPackage.name}
           </button>
@@ -277,25 +275,28 @@ export const PricingCardsSection: React.FC<PricingCardsSectionProps> = ({
               }`}
             >
               <div>
-                <div className="flex items-center justify-between gap-2 mb-3">
-                  <span className="inline-flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wider text-slate-500">
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-2 text-xs">
+                  <span className="inline-flex items-center gap-1.5 font-bold text-slate-600">
                     {target === 'empresa' ? (
                       <Users className="w-3.5 h-3.5 text-emerald-600" />
                     ) : (
                       <Bus className="w-3.5 h-3.5 text-emerald-600" />
                     )}
-                    {target === 'empresa' ? 'Flota Empresa' : 'Chofer Directo'}
+                    <span>{target === 'empresa' ? 'Flota Empresa' : 'Chofer Directo'}</span>
                   </span>
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex items-center gap-2">
                     {isCurrent && (
-                      <span className="px-2 py-0.5 rounded-md bg-slate-900 text-white text-[10px] font-extrabold uppercase">
-                        Plan actual
+                      <span className="font-extrabold text-slate-900">Plan actual</span>
+                    )}
+                    {isCurrent && isPopular && (
+                      <span className="text-slate-400" aria-hidden="true">
+                        ·
                       </span>
                     )}
                     {isPopular && (
-                      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md bg-emerald-600 text-white text-[10px] font-extrabold uppercase shadow-xs">
-                        <Sparkles className="w-3 h-3" />
-                        Más popular
+                      <span className="inline-flex items-center gap-1 font-extrabold text-emerald-700">
+                        <Sparkles className="w-3.5 h-3.5" />
+                        <span>Recomendado</span>
                       </span>
                     )}
                   </div>
@@ -303,7 +304,7 @@ export const PricingCardsSection: React.FC<PricingCardsSectionProps> = ({
 
                 <h4 className="text-lg font-black text-slate-900">{pkg.name}</h4>
 
-                <div className="mt-3 flex items-baseline gap-1.5">
+                <div className="mt-2.5 flex items-baseline gap-1.5">
                   <span className="text-sm font-bold text-slate-500">S/</span>
                   <span className="text-4xl font-black tracking-tight text-slate-900 tabular-nums">
                     {formatPen(totalPen)}
@@ -313,39 +314,42 @@ export const PricingCardsSection: React.FC<PricingCardsSectionProps> = ({
                   </span>
                 </div>
 
-                <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[11px]">
-                  <span className="rounded-md bg-emerald-50 border border-emerald-200 px-2 py-0.5 font-extrabold text-emerald-800 tabular-nums">
+                <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs tabular-nums">
+                  <span className="font-bold text-emerald-800">
                     S/ {formatPen(perBusMonthlyPen)} por bus/mes
                   </span>
                   {cycleCalc.discountPct > 0 && (
-                    <span className="rounded-md bg-amber-100 px-2 py-0.5 font-extrabold text-amber-900 tabular-nums">
-                      Ahorras S/ {formatPen(cycleCalc.discountPen)} (-{cycleCalc.discountPct}%)
-                    </span>
+                    <>
+                      <span className="text-slate-400" aria-hidden="true">
+                        ·
+                      </span>
+                      <span className="font-extrabold text-amber-800">
+                        Ahorras S/ {formatPen(cycleCalc.discountPen)} (-{cycleCalc.discountPct}%)
+                      </span>
+                    </>
                   )}
                 </div>
 
                 {target === 'empresa' && extraBuses > 0 && (
-                  <p className="mt-1.5 text-[11px] font-semibold text-emerald-700">
+                  <p className="mt-1.5 text-xs font-semibold text-emerald-700">
                     Base S/ {formatPen(pkg.pricePen)}/mes + {extraBuses} bus(es) extra (S/{' '}
                     {formatPen(extraBuses * extraFee)}/mes)
                   </p>
                 )}
 
-                <div className="mt-3 rounded-xl bg-slate-50 border border-slate-200/80 px-3 py-2 flex items-center justify-between gap-2">
+                <div className="mt-3 rounded-xl bg-slate-50 border border-slate-200/80 px-3 py-2.5 flex items-center justify-between gap-2">
                   <div>
                     <p className="text-xs font-extrabold text-slate-900">
                       {totalBuses} {totalBuses === 1 ? 'bus' : 'buses'} incluidos
                     </p>
-                    <p className="text-[11px] text-slate-600">
+                    <p className="text-xs text-slate-600">
                       {target === 'empresa'
                         ? `1 dueño + ${totalBuses} bus(es)`
                         : 'Cuenta individual'}
                     </p>
                   </div>
-                  <div className="text-right">
-                    <span className="inline-block px-2.5 py-1 rounded-lg bg-emerald-100 text-emerald-900 text-xs font-black tabular-nums">
-                      {totalUsers} {totalUsers === 1 ? 'usuario' : 'usuarios'}
-                    </span>
+                  <div className="text-right text-xs font-black text-emerald-800 tabular-nums">
+                    {totalUsers} {totalUsers === 1 ? 'usuario' : 'usuarios'}
                   </div>
                 </div>
 
