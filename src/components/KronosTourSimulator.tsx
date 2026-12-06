@@ -65,49 +65,49 @@ const ONBOARDING_STEPS_EMPRESA = [
     id: 1,
     title: 'Registra tus buses y claves de chofer',
     summary:
-      'En tu panel Empresa crea cada bus y genera una clave DR para que cada chofer entre directo a su unidad.',
-    tip: 'Cada chofer solo ve su bus y no puede ver otros buses.',
+      'En Ajustes → Flota crea cada bus y genera una clave DR para que cada chofer entre directo a su unidad.',
+    tip: 'Cada chofer solo ve su bus y no puede ver otros buses ni datos de pago.',
   },
   {
     id: 2,
-    title: 'Mira los viajes en tiempo real',
+    title: 'Mira tu flota en Resumen y Control',
     summary:
-      'En Control revisas los pasajeros escaneados por cada placa y las alertas al instante.',
-    tip: 'Filtra por fecha, turno o placa cuando quieras.',
+      'Resumen muestra el estado en vivo de toda tu flota, y en Control revisas los pasajeros escaneados y alertas al instante.',
+    tip: 'Filtra por fecha, viaje o placa cuando quieras.',
   },
   {
     id: 3,
     title: 'Descarga PDF, Excel y reportes',
     summary:
       'Desde Garita obtienes las hojas firmadas, el Excel formal de la jornada y el envío directo por WhatsApp.',
-    tip: 'Tu plan y tus comprobantes están siempre en Ajustes.',
+    tip: 'Tu plan y reportes de pago Yape/Transferencia están siempre en Ajustes → Planes.',
   },
 ];
 
 const STAGES: StageDef[] = [
   {
     id: 1,
-    tag: 'Etapa 1 · Venta',
+    tag: 'Etapa 1 · Activación',
     title: 'Creador registra a la Empresa y genera Clave Maestra',
     actor: 'Edición Creador',
     summary:
-      'Cuando un cliente ingresa con su correo Gmail o activas una empresa, puedes autorizarle acceso por 7 días en 1 clic desde la pestaña Empresas.',
+      'Cuando un cliente ingresa con su cuenta o activas una empresa, puedes darle 7 días de prueba o renovar por Yape/Transferencia desde la pestaña Cobranza.',
     bullets: [
-      'Creas la empresa en "Empresas" con 1 clic.',
-      'Envías por WhatsApp/SMS su enlace exclusivo (?modo=empresa) + código KRXXXXXX.',
+      'Creas la empresa en "Cobranza" con 1 clic.',
+      'Envías por WhatsApp su enlace exclusivo (?modo=empresa) + código KRXXXXXX.',
       'El cliente nunca ve a otras empresas ni tus configuraciones internas.',
     ],
   },
   {
     id: 2,
-    title: 'Dueño activa y administra su Flota en Vivo',
+    title: 'Dueño supervisa su Flota en Resumen y Control',
     tag: 'Etapa 2 · Activación y Nube',
     actor: 'Edición Empresa',
     summary:
-      'El Dueño entra con su Gmail y confirma su código KRXXXXXX. Administra toda su flota directo desde KRONOS en tiempo real con aislamiento total y respaldos históricos en la nube del Creador.',
+      'El Dueño entra con Google o correo y confirma su código KRXXXXXX. Ve su resumen de flota en vivo con aislamiento total y respaldos en la nube.',
     bullets: [
-      'Para el Dueño: control en vivo de buses, conductores y reportes por WhatsApp, PDF y Excel.',
-      'Para el Creador: panel central en tiempo real con desglose por empresa y Automatización.',
+      'Para el Dueño: Resumen en vivo de buses, conductores, alertas de garita y reportes PDF/Excel.',
+      'Para el Creador: panel central en Cobranza con vencimientos hora Lima y revisión de pagos.',
       'Cada empresa está aislada y nunca ve información ni clientes de otras empresas.',
     ],
     sheetHighlight: 'Control_En_Vivo',
@@ -118,20 +118,20 @@ const STAGES: StageDef[] = [
     title: 'Dueño genera claves únicas DRXXXXXX por cada Bus',
     actor: 'Edición Empresa',
     summary:
-      'Desde "Mi Empresa", el dueño crea sus buses, registra sus conductores y genera una clave DRXXXXXX por cada unidad para compartir con el enlace exclusivo.',
+      'Desde Ajustes → Flota, el dueño crea sus buses, registra sus conductores y genera una clave DRXXXXXX por cada unidad.',
     bullets: [
       'Cada clave DRXXXXXX queda amarrada estrictamente a 1 solo bus.',
       'El conductor NO puede agregar buses nuevos ni ver unidades de otros compañeros.',
-      'El dueño puede revocar o suspender a un conductor o eliminar buses en cualquier momento.',
+      'El dueño puede revocar o suspender a un conductor o quitar buses en cualquier momento.',
     ],
   },
   {
     id: 4,
     tag: 'Etapa 4 · Operación en Vivo',
-    title: 'Conductor escanea en campo -> Dueño descarga PDF, Excel o WhatsApp',
+    title: 'Conductor escanea en campo → Dueño descarga PDF, Excel o WhatsApp',
     actor: 'Edición Conductor',
     summary:
-      'El conductor abre su app (Escanear, Control y Garita). Cada DNI escaneado viaja en tiempo real al tablero del Dueño y se respalda en la nube del Creador para control histórico.',
+      'El conductor abre su app (Escanear, Control y Garita). Cada DNI escaneado viaja en tiempo real al tablero del Dueño y se respalda en la nube.',
     bullets: [
       'Validación instantánea RENIEC con caché cero-tokens repetidos y dictado por voz solo para DNI.',
       'El Dueño recibe listas por WhatsApp, PDF firmado y Excel descargable en 1 clic.',
@@ -141,15 +141,15 @@ const STAGES: StageDef[] = [
   },
   {
     id: 5,
-    tag: 'Etapa 5 · Garita y Licencias',
-    title: 'Garita PDF / Excel y control de licencias',
-    actor: 'Cierre + Control de Licencias',
+    tag: 'Etapa 5 · Garita y Cobranza Lima',
+    title: 'Garita PDF / Excel y renovación manual por Yape o Transferencia',
+    actor: 'Cierre + Cobranza',
     summary:
-      'Conductor y Garita firman el manifiesto digital del día para enviar en PDF, Excel o WhatsApp, conservando un archivo histórico de 6 meses.',
+      'Conductor y Garita firman el manifiesto digital del día en PDF, Excel o WhatsApp. Los cortes vencen a las 23:59 hora Lima con 3 días de gracia.',
     bullets: [
-      'Hoja de Garita imprimible en PDF y Excel (.xls) con firma digital y envío a WhatsApp.',
-      'Aviso previo automático visible únicamente para el Dueño Comprador.',
-      'Control del Creador para suspender o reactivar cualquier empresa en 1 clic.',
+      'Hoja de Garita imprimible en PDF y Excel (.xlsx) con firma digital y envío a WhatsApp.',
+      'Si vence la gracia, solo se pausan PDF/Excel mientras el escaneo en ruta sigue operativo.',
+      'El Creador aprueba pagos Yape/Plin/Transferencia y puede suspender o reactivar en 1 clic.',
     ],
     sheetHighlight: 'Garita_PDF_Excel',
   },

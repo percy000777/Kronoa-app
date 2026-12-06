@@ -2447,8 +2447,8 @@ async function startServer() {
     <p>Para ejercer sus derechos ARCO o solicitar la eliminación definitiva de registros conforme a la Ley N° 29733, escriba a <a href="mailto:acunaalachep@gmail.com">acunaalachep@gmail.com</a>.</p>`
         : `<h2>1. Uso Autorizado</h2>
     <p>KRONOS es una plataforma privada para empresas de transporte y conductores autorizados mediante códigos de acceso emitidos por el Creador o el Dueño de flota. Se prohíbe el uso automatizado o la extracción masiva de consultas RENIEC fuera de la operación diaria.</p>
-    <h2>2. Licencias y Renovación</h2>
-    <p>Las cuentas Gmail y empresas autorizadas cuentan con un acceso inicial de 7 días calendario. Al finalizar ese plazo, la app activa la opción directa para comunicarse con el proveedor (acunaalachep@gmail.com) y coordinar la renovación.</p>
+    <h2>2. Prueba Gratuita, Gracia y Renovación Manual</h2>
+    <p>Las cuentas nuevas cuentan con 7 días calendario de prueba gratuita (corte 23:59 hora Lima) y 3 días de gracia. Si vence sin renovación, se pausan las exportaciones PDF y Excel manteniendo el escaneo en campo hasta confirmar la renovación manual por Yape, Plin o Transferencia Bancaria (acunaalachep@gmail.com).</p>
     <h2>3. Disponibilidad Offline y Soporte</h2>
     <p>La app almacena datos localmente sin conexión y los sincroniza al recuperar internet. Soporte técnico disponible en acunaalachep@gmail.com.</p>`
     }
@@ -2502,17 +2502,17 @@ async function startServer() {
           'Si una empresa elimina un bus, sus registros históricos diarios NO se borran: permanecen guardados en Firestore y en el Control Histórico como respaldo operativo del Creador.'
         );
       }
-      if (qLower.includes('licen') || qLower.includes('venc') || qLower.includes('suspend') || qLower.includes('activ')) {
+      if (qLower.includes('licen') || qLower.includes('venc') || qLower.includes('suspend') || qLower.includes('activ') || qLower.includes('pag') || qLower.includes('yape')) {
         return (
-          'Quien ingresa con su cuenta Gmail solicita acceso al proveedor, quien puede autorizar 7 días en 1 clic desde Empresas. Al vencer los 7 días, la app habilita el botón para comunicarse con el proveedor.'
+          'Las cuentas inician con 7 días gratis (corte 23:59 hora Lima) y 3 días de gracia. Si vence la gracia, solo se pausan PDF/Excel sin cortar el escaneo. La renovación es manual por Yape, Plin o Transferencia desde Cobranza (Creador) o Ajustes → Planes.'
         );
       }
       return (
         'Soy el Bot de Soporte KRONOS. Puedo ayudarte con:\n' +
         '• Instalación del ícono en celular sin barra de Chrome.\n' +
         '• Operación Offline en ruta sin colgarse ni gastar tokens ApisPeru.\n' +
-        '• Claves para Conductores, hojas de Garita PDF/Excel e historial de buses eliminados.\n' +
-        '• Activación, suspensión y renovación de licencias de empresas.'
+        '• Claves DR para Conductores en Ajustes → Flota y hojas de Garita PDF/Excel.\n' +
+        '• Cobranza manual Yape/Plin/Transferencia, vencimientos hora Lima y activación de empresas.'
       );
     };
 
@@ -2548,7 +2548,7 @@ async function startServer() {
           .join('\n'),
         config: {
           systemInstruction:
-            'Eres el Bot Oficial de Soporte Técnico de KRONOS (Control de Flotas y Personal en Perú). Responde SIEMPRE en español claro, práctico y breve (máximo 6 líneas o 4 pasos). Conoces: 1) Roles: Creador/Proveedor (control total, aprueba cuentas Gmail por 7 días en 1 clic, empresas, Automatización/Webhooks y caché ApisPeru), Dueño Empresa (gestiona su flota, registra conductores, Garita PDF/Excel con archivo 6 meses, WhatsApp y al vencer sus 7 días puede comunicarse directo con el proveedor), Conductor (solo escanea DNI en su bus, ve Garita/Control de su bus, sin acceso a config). 2) Si una empresa borra un bus, el historial de pasajeros queda intacto en Control Histórico y en la pestaña Empresas del Creador. 3) Instalación móvil PWA sin barra de Chrome: abrir enlace público en Chrome (Android) -> menú ⋮ -> Instalar aplicación (WebAPK standalone), o Safari -> Agregar a inicio (iOS). 4) Offline sin colgarse: IndexedDB + caché persistente de Firestore + timeouts cortos de red + Service Worker con caché HTML.',
+            'Eres el Bot Oficial de Soporte Técnico de KRONOS (Control de Flotas y Personal en Perú). Responde SIEMPRE en español claro, práctico y breve (máximo 6 líneas o 4 pasos). Conoces: 1) Roles: Creador/Proveedor (control total en Cobranza, prueba de 7 días, aprueba pagos manuales Yape/Plin/Transferencia, suspende/reactiva y revisa caché ApisPeru), Dueño Empresa (ve Resumen de flota en vivo, gestiona buses y claves DR en Ajustes → Flota, ve Garita PDF/Excel y reporta pagos en Ajustes → Planes), Conductor (solo escanea DNI en su bus, ve Control y Garita de su unidad, nunca ve cobros de empresa). 2) Cobranza Lima: corte a las 23:59 hora America/Lima, 3 días de gracia, luego pausa solo de descargas PDF/Excel (EXPORT_LOCKED) sin cortar escaneo ni sync; solo la suspensión manual bloquea el escaneo. 3) Si una empresa borra un bus, el historial queda intacto en Control Histórico y Cobranza. 4) Instalación PWA sin barra de Chrome: Chrome Android → menú ⋮ → Instalar aplicación, o Safari iOS → Compartir → Agregar a inicio. 5) Offline: IndexedDB + caché Firestore + Service Worker.',
         },
       });
 

@@ -58,6 +58,7 @@ import {
   getBillingDaysForCycle,
   roundMoney,
 } from './billingMath';
+import {formatLimaCutoffDateFull, getLimaYmd} from './billingState';
 import {app, auth} from './googleAuth';
 
 function createKronosFirestore(): Firestore {
@@ -4567,7 +4568,7 @@ export async function activarPlan(
           : actorEmail,
       accion: `APROBAR_PAGO_${aprobadoPor.toUpperCase()}`,
       objetivo: `${pago.usuario_email} (${pago.plan_solicitado_nombre})`,
-      detalle: `Op:${tipoOp} (${ciclo}) ${pago.metodo_pago} Ref:${cleanCode} S/${pago.monto.toFixed(2)} (neto S/${computedNet.toFixed(2)}). Vigencia hasta ${new Date(newEndsAtMs).toLocaleDateString('es-PE')} · ${allowedBuses} bus(es) · ${allowedUsers} usr.`,
+      detalle: `Op:${tipoOp} (${ciclo}) ${pago.metodo_pago} Ref:${cleanCode} S/${pago.monto.toFixed(2)} (neto S/${computedNet.toFixed(2)}). Vigencia hasta ${formatLimaCutoffDateFull(getLimaYmd(newEndsAtMs))} · ${allowedBuses} bus(es) · ${allowedUsers} usr.`,
     }).catch(() => {});
 
     return {

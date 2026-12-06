@@ -1280,13 +1280,13 @@ export const ControlTab: React.FC<ControlTabProps> = ({
             )
           ) : (
             <div className="rounded-2xl border border-slate-200 bg-slate-50 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-sm">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="inline-flex items-center gap-1.5 rounded-md bg-emerald-100 px-2 py-0.5 font-bold text-emerald-800">
-                  <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
-                  <span>Tiempo Real · Conductor → Dueño</span>
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                <span className="font-extrabold text-emerald-700">
+                  Tiempo Real · Conductor → Dueño
                 </span>
-                <span className="text-slate-600">
-                  Unidad activa: <strong>{activeBus.plate}</strong> ({activeBus.clientCompany})
+                <span aria-hidden="true" className="text-slate-400">·</span>
+                <span className="text-slate-700">
+                  Unidad activa: <strong className="font-mono text-slate-900">{activeBus.plate}</strong> ({activeBus.clientCompany})
                 </span>
               </div>
             </div>

@@ -6,6 +6,7 @@ import type {
   PlatformSettingsConfig,
   PricingPackage,
 } from '../types.ts';
+import {formatLimaCutoffDateFull, getLimaYmd} from './billingState.ts';
 
 export const BILLING_DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -228,11 +229,7 @@ export function calcularCobroBusesAdicionales(params: {
   const minApplied = rawProrated > 0 && minFee > 0 && rawProrated < minFee;
   const totalToPayNowPen = roundMoney(minApplied ? minFee : rawProrated);
 
-  const expiryStr = new Date(effectiveEnd).toLocaleDateString('es-PE', {
-    day: '2-digit',
-    month: 'short',
-    year: 'numeric',
-  });
+  const expiryStr = formatLimaCutoffDateFull(getLimaYmd(effectiveEnd));
 
   return {
     operationType: 'buses_extra',
@@ -310,16 +307,8 @@ export function calcularCambioDePlan(params: {
     };
   }
 
-  const startDateText = new Date(inicioMs).toLocaleDateString('es-PE', {
-    day: '2-digit',
-    month: 'short',
-    year: 'numeric',
-  });
-  const endDateText = new Date(finMs).toLocaleDateString('es-PE', {
-    day: '2-digit',
-    month: 'short',
-    year: 'numeric',
-  });
+  const startDateText = formatLimaCutoffDateFull(getLimaYmd(inicioMs));
+  const endDateText = formatLimaCutoffDateFull(getLimaYmd(finMs));
 
   const advanceNotice =
     isActivePaid && inicioMs > nowMs + 60_000

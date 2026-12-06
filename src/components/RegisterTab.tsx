@@ -1087,17 +1087,17 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-x-2 gap-y-1 min-w-0">
                 <span
-                  className={`rounded-md px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wider shrink-0 ${
-                    isDriverView
-                      ? 'bg-amber-400 text-zinc-950'
-                      : 'bg-emerald-500 text-zinc-950'
+                  className={`text-xs font-extrabold uppercase tracking-wider shrink-0 ${
+                    isDriverView ? 'text-amber-400' : 'text-emerald-400'
                   }`}
                 >
                   {isDriverView ? 'Mi Bus' : 'Flota Empresa'}
                 </span>
-                <span className="font-mono rounded-lg bg-zinc-100 px-2 py-0.5 text-xs font-extrabold tracking-wider text-zinc-950 shrink-0">
+                <span aria-hidden="true" className="text-zinc-600">·</span>
+                <span className="font-mono text-xs font-extrabold tracking-wider text-zinc-100 shrink-0">
                   {activeBus.plate}
                 </span>
+                <span aria-hidden="true" className="text-zinc-600">·</span>
                 <h1 className="truncate max-w-full text-sm sm:text-base font-extrabold text-white tracking-tight">
                   {activeBus.clientCompany}
                 </h1>
@@ -1106,7 +1106,7 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
                 {activeBus.route} · {activeBus.driverName} · {activeBus.shift}
               </p>
               {activeBus.shift === 'NOCHE' && todayStr !== getLocalYmd() && (
-                <p className="mt-1 inline-flex items-center gap-1.5 rounded-md border border-amber-400/40 bg-amber-400/15 px-2 py-0.5 text-[11px] font-semibold text-amber-200">
+                <p className="mt-1 text-xs font-semibold text-amber-200">
                   Jornada turno noche · Fecha operativa {formatShortDmy(todayStr)}
                 </p>
               )}
@@ -1114,7 +1114,7 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center justify-between sm:justify-end gap-2 shrink-0">
-            <div className="flex items-center gap-2 rounded-xl border border-zinc-700/80 bg-zinc-900/90 px-3 py-1.5 text-xs">
+            <div className="flex items-center gap-2 rounded-xl border border-zinc-700/80 bg-zinc-900/90 px-3 py-2 text-xs">
               <span className="text-zinc-400 font-medium">
                 {isDriverView ? 'Pasajeros:' : 'En Garita:'}
               </span>
@@ -1124,23 +1124,13 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
             </div>
 
             <div className="flex items-center gap-2">
-              {!isDriverView && (
-                <span
-                  className="min-h-[36px] inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/30 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-bold text-emerald-300"
-                  title="Sincronización automática en tiempo real con la nube KRONOS"
-                >
-                  <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
-                  <span className="hidden sm:inline">Tiempo Real</span>
-                </span>
-              )}
-
               {(canManageBuses || canEditActiveBus) && (
                 <>
                   {canManageBuses && (
                     <button
                       type="button"
                       onClick={onOpenNewBus}
-                      className="min-h-[36px] inline-flex items-center gap-1 rounded-lg bg-white px-2.5 py-1 text-[11px] font-extrabold text-zinc-950 hover:bg-zinc-200 transition-colors whitespace-nowrap"
+                      className="min-h-[44px] inline-flex items-center gap-1 rounded-xl bg-white px-3 py-1.5 text-xs font-extrabold text-zinc-950 hover:bg-zinc-200 transition-colors whitespace-nowrap"
                     >
                       <Plus className="h-3.5 w-3.5" />
                       <span>{isDriverView ? 'Nuevo Bus' : 'Bus'}</span>
@@ -1150,7 +1140,7 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
                     <button
                       type="button"
                       onClick={() => onOpenEditBus(activeBus)}
-                      className="min-h-[36px] inline-flex items-center gap-1 rounded-lg border border-zinc-700 bg-zinc-800/90 px-2.5 py-1 text-[11px] font-semibold text-zinc-200 hover:bg-zinc-700 transition-colors whitespace-nowrap"
+                      className="min-h-[44px] inline-flex items-center gap-1 rounded-xl border border-zinc-700 bg-zinc-800/90 px-3 py-1.5 text-xs font-semibold text-zinc-200 hover:bg-zinc-700 transition-colors whitespace-nowrap"
                       title="Configurar nombre y datos del bus"
                     >
                       <Edit3 className="h-3.5 w-3.5" />

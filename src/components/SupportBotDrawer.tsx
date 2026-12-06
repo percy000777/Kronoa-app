@@ -45,12 +45,12 @@ function getOfflineAnswer(question: string): string {
   }
   if (q.includes('elimin') || q.includes('borr') || q.includes('histor')) {
     return (
-      'Los registros diarios NO se pierden al eliminar un bus: quedan guardados de por vida en Control Histórico y en la pestaña Empresas del Creador para contingencia y respaldo operativo.'
+      'Los registros diarios NO se pierden al eliminar un bus: quedan guardados en Control Histórico y en Cobranza del Creador como respaldo operativo.'
     );
   }
   if (q.includes('conductor') || q.includes('chofer') || q.includes('clave') || q.includes('key')) {
     return (
-      'Para registrar o dar acceso a un conductor: entra a "Mi Empresa" -> Registrar Conductor, elige el bus, guarda los datos y comparte su clave por WhatsApp. El conductor solo verá ese bus asignado.'
+      'Para registrar o dar acceso a un conductor: entra a Ajustes → Flota, elige el bus, genera su clave DR y compártela por WhatsApp. El conductor solo verá ese bus asignado.'
     );
   }
   return (
@@ -192,7 +192,7 @@ export const SupportBotDrawer: React.FC<SupportBotDrawerProps> = ({
               type="button"
               onClick={() => setOpen(false)}
               aria-label="Cerrar soporte"
-              className="rounded-lg p-1.5 text-zinc-400 hover:bg-zinc-800 hover:text-white"
+              className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-xl text-zinc-400 hover:bg-zinc-800 hover:text-white"
             >
               <X className="h-4 w-4" />
             </button>
@@ -233,7 +233,7 @@ export const SupportBotDrawer: React.FC<SupportBotDrawerProps> = ({
                 type="button"
                 disabled={sending}
                 onClick={() => sendQuestion(qp)}
-                className="shrink-0 rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1 text-[10px] font-semibold text-zinc-200 hover:bg-zinc-800 whitespace-nowrap"
+                className="min-h-[36px] shrink-0 rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1 text-[11px] font-semibold text-zinc-200 hover:bg-zinc-800 whitespace-nowrap"
               >
                 {qp}
               </button>
@@ -252,13 +252,13 @@ export const SupportBotDrawer: React.FC<SupportBotDrawerProps> = ({
               value={input}
               onChange={(e) => setInput(e.target.value)}
               placeholder="Escribe tu duda sobre KRONOS..."
-              className="min-h-[40px] flex-1 rounded-xl border border-zinc-700 bg-zinc-950 px-3 text-xs text-white placeholder:text-zinc-500 focus:border-zinc-400 focus:outline-none"
+              className="min-h-[44px] flex-1 rounded-xl border border-zinc-700 bg-zinc-950 px-3 text-xs text-white placeholder:text-zinc-500 focus:border-zinc-400 focus:outline-none"
             />
             <button
               type="submit"
               disabled={sending || !input.trim()}
               aria-label="Enviar consulta"
-              className="inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-xl bg-zinc-100 text-zinc-950 hover:bg-white disabled:opacity-45"
+              className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl bg-zinc-100 text-zinc-950 hover:bg-white disabled:opacity-45"
             >
               <Send className="h-4 w-4" />
             </button>

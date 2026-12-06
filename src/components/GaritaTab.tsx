@@ -929,28 +929,36 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
       <div className="no-print rounded-2xl border border-slate-200 bg-[#f4f6f8] overflow-hidden shadow-md min-w-0">
         {/* Franja Superior Oscura: Placa + Viaje + Pasajeros | Exportar PDF / Hoja Excel / Imprimir */}
         <div className="bg-gradient-to-r from-[#12161f] via-[#161d29] to-[#0f141e] px-4 py-3 text-white flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-          <div className="flex flex-wrap items-center gap-2 min-w-0">
-            <span className="rounded-full border border-emerald-400/35 bg-emerald-500/15 px-3 py-1 font-mono text-xs font-extrabold tracking-wider text-emerald-300 shrink-0">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 min-w-0 text-xs">
+            <span className="font-mono font-extrabold tracking-wider text-emerald-300 shrink-0">
               {trip.plate}
             </span>
-            <span className="rounded-full bg-amber-400 px-3 py-1 text-[11px] font-extrabold uppercase tracking-wide text-zinc-950 shrink-0">
+            <span aria-hidden="true" className="text-slate-500">·</span>
+            <span className="font-extrabold uppercase tracking-wide text-amber-300 shrink-0">
               {effectiveTripNumber > 0
                 ? `VIAJE ${effectiveTripNumber}${activeTripLabel ? ` · ${activeTripLabel}` : ''}`
                 : 'TODO EL DÍA'}
             </span>
-            <span className="text-xs font-bold uppercase tracking-wide text-slate-300">
+            <span aria-hidden="true" className="text-slate-500">·</span>
+            <span className="font-bold uppercase tracking-wide text-slate-300 tabular-nums">
               {garitaRows.length} PASAJERO{garitaRows.length === 1 ? '' : 'S'}
             </span>
             {isConformitySaved && (
-              <span className="inline-flex items-center gap-1 rounded-full border border-emerald-400/45 bg-emerald-500/20 px-2.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wide text-emerald-200">
-                <Lock className="h-3 w-3 shrink-0" />
-                <span>Conformidad Sellada · PDF No Editable</span>
-              </span>
+              <>
+                <span aria-hidden="true" className="text-slate-500">·</span>
+                <span className="inline-flex items-center gap-1 font-extrabold uppercase tracking-wide text-emerald-300">
+                  <Lock className="h-3.5 w-3.5 shrink-0" />
+                  <span>Conformidad Sellada · PDF No Editable</span>
+                </span>
+              </>
             )}
             {activeBus.shift === 'NOCHE' && todayStr !== getLocalYmd() && (
-              <span className="inline-flex items-center gap-1 rounded-full border border-amber-400/40 bg-amber-400/15 px-2.5 py-0.5 text-[10px] font-bold text-amber-200">
-                Turno Noche · {formatShortDmy(todayStr)}
-              </span>
+              <>
+                <span aria-hidden="true" className="text-slate-500">·</span>
+                <span className="font-bold text-amber-200">
+                  Turno Noche · {formatShortDmy(todayStr)}
+                </span>
+              </>
             )}
           </div>
 
@@ -1179,7 +1187,7 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
           {/* Fila 3: Hora de Partida (Manual) PRIMERO + Llegada a Garita (Auto reloj equipo) SEGUNDO */}
           <div className="flex flex-wrap items-center justify-between gap-2.5 px-0.5">
             <div className="flex flex-wrap items-center gap-3">
-              <label className="min-h-[44px] inline-flex items-center gap-2 rounded-full border border-slate-300 bg-white px-3.5 py-2 text-sm font-bold text-slate-800">
+              <label className="min-h-[44px] inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm font-bold text-slate-800">
                 <span className="whitespace-nowrap">Hora de Partida:</span>
                 <input
                   type="time"

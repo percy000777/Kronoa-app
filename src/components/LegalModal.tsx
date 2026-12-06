@@ -165,20 +165,23 @@ export const LegalModal: React.FC<LegalModalProps> = ({tab, onChangeTab, onClose
 
               <section className="space-y-1.5">
                 <h3 className="text-sm font-extrabold text-zinc-950">
-                  2. Prueba Gratuita y Control de Licencias
+                  2. Prueba Gratuita, Gracia y Control de Licencias
                 </h3>
                 <ul className="list-disc pl-5 space-y-1">
                   <li>
-                    Cada empresa o cuenta Gmail autorizada por el proveedor recibe un período inicial de
-                    acceso de 7 días calendario desde su activación.
+                    Cada empresa o cuenta autorizada inicia con 7 días calendario de prueba gratuita,
+                    con corte a las 23:59 hora Lima del último día vigente.
                   </li>
                   <li>
-                    Al vencer el período, se habilitará la opción directa para comunicarse con el proveedor
-                    y coordinar la renovación de acceso. Los conductores asignados no visualizan ni gestionan licencias de empresa.
+                    Tras vencer el período contratado o la prueba, existe una ventana de gracia de 3 días.
+                    Si continúa vencida, se pausan únicamente las descargas PDF y Excel hasta reportar y
+                    confirmar el pago manual por Yape, Plin o Transferencia Bancaria, manteniendo operativo
+                    el escaneo en campo.
                   </li>
                   <li>
-                    El vencimiento del período o el uso indebido faculta al Creador a suspender temporalmente
-                    el acceso hasta su regularización.
+                    Los conductores asignados a una flota no visualizan ni gestionan cobros de empresa.
+                    La falta de pago prolongada o uso indebido faculta al administrador a suspender
+                    manualmente el acceso hasta su regularización.
                   </li>
                 </ul>
               </section>
