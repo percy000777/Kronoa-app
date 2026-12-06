@@ -1,26 +1,29 @@
-import React, {useMemo, useState} from 'react';
+import React, {useEffect, useMemo, useState} from 'react';
 import type {User} from 'firebase/auth';
 import {
   AlertTriangle,
   Building2,
+  CalendarDays,
+  Check,
+  CheckCircle2,
+  Clock,
+  Copy,
   CreditCard,
-  Lock,
+  Info,
+  MessageCircle,
   ShieldCheck,
-  SlidersHorizontal,
-  Sparkles,
-  Stamp,
-  Users,
+  Wallet,
 } from 'lucide-react';
 import {
-  computeCompanyLicenseStatus,
+  EXPORT_LOCKED_OWNER_MESSAGE,
+  formatLimaCutoffDateFull,
+  getBillingState,
+} from '../services/billingState';
+import {
   computePackageBillingSummary,
   computePlanQuotaStatus,
-  createDriverInvite,
-  schedulePlanDowngradeOrBusReduction,
-  syncBusToFirestore,
-  upsertAccessGrant,
+  OWNER_ADMIN_EMAIL,
 } from '../services/firebaseDb';
-import {sugerirMejorPlan} from '../services/billingMath';
 import type {
   AccessGrant,
   BusUnit,
@@ -36,31 +39,16 @@ import type {
   PlanQuotaStatus,
   PricingPackage,
 } from '../types';
-import {getPublicShareUrl} from '../utils/appUrls';
-import {EmpresaDriversSection} from './EmpresaDriversSection';
-import {EmpresaDowngradeModal, EmpresaFleetSection} from './EmpresaFleetSection';
-import {GaritaArchiveSection} from './GaritaArchiveSection';
+import {
+  formatDayMonthShort,
+  formatShortDmy,
+  GARITA_ALERT_HOUR_EVENT,
+  getLastNDaysYmd,
+  getLimaCurrentHhMm,
+  readGaritaAlertHour,
+  writeGaritaAlertHour,
+} from '../utils/operationalDate';
 import {PaymentHistoryList, PaymentReportModal} from './PaymentReportModal';
-import {ProviderContactCard} from './ProviderContactCard';
-
-function readSessionBool(key: string, fallback: boolean): boolean {
-  try {
-    const raw = sessionStorage.getItem(key);
-    if (raw === '1' || raw === 'true') return true;
-    if (raw === '0' || raw === 'false') return false;
-  } catch {
-    // ignore storage restriction
-  }
-  return fallback;
-}
-
-function writeSessionBool(key: string, value: boolean): void {
-  try {
-    sessionStorage.setItem(key, value ? '1' : '0');
-  } catch {
-    // ignore storage restriction
-  }
-}
 
 interface EmpresaDashboardTabProps {
   user: User;
@@ -81,20 +69,39 @@ interface EmpresaDashboardTabProps {
   sharedAppUrl?: string;
   requestingRenewal?: boolean;
   pricingPackages?: PricingPackage[];
+  readOnlyPreview?: boolean;
   onOpenPackagesSettings?: () => void;
-  onSelectBus: (busId: string) => void;
-  onUpdateBusLocal: (bus: BusUnit) => Promise<void>;
-  onOpenNewBus: () => void;
-  onOpenEditBus: (bus: BusUnit) => void;
+  onSelectBus?: (busId: string) => void;
+  onUpdateBusLocal?: (bus: BusUnit) => Promise<void>;
+  onOpenNewBus?: () => void;
+  onOpenEditBus?: (bus: BusUnit) => void;
   onRequestPlanRenewal?: () => Promise<void>;
   onNotify?: (text: string, tone?: 'ok' | 'err' | 'info') => void;
+}
+
+function normalizeWaDigits(raw?: string): string {
+  const digits = (raw || '').replace(/\D/g, '');
+  if (!digits) return '';
+  if (digits.length === 9 && digits.startsWith('9')) {
+    return `51${digits}`;
+  }
+  return digits;
+}
+
+function recordMatchesBus(record: DailyRecord, bus: BusUnit): boolean {
+  if (record.busId) return record.busId === bus.id;
+  return record.plate.trim().toUpperCase() === bus.plate.trim().toUpperCase();
+}
+
+function signatureMatchesBus(sig: GaritaSignatures, bus: BusUnit): boolean {
+  if (sig.busId) return sig.busId === bus.id;
+  return (sig.plate || '').trim().toUpperCase() === bus.plate.trim().toUpperCase();
 }
 
 export const EmpresaDashboardTab: React.FC<EmpresaDashboardTabProps> = ({
   user,
   company,
   driverLicense,
-  licenseStatus,
   platformSettings,
   buses,
   activeBus,
@@ -106,65 +113,17 @@ export const EmpresaDashboardTab: React.FC<EmpresaDashboardTabProps> = ({
   quotaStatus: externalQuotaStatus,
   todayStr,
   isOnline,
-  sharedAppUrl,
-  requestingRenewal = false,
   pricingPackages = [],
-  onOpenPackagesSettings,
-  onSelectBus,
-  onUpdateBusLocal,
-  onOpenNewBus,
-  onOpenEditBus,
-  onRequestPlanRenewal,
+  readOnlyPreview = false,
   onNotify,
 }) => {
-  const [driverName, setDriverName] = useState('');
-  const [driverEmail, setDriverEmail] = useState('');
-  const [driverDni, setDriverDni] = useState('');
-  const [driverLicenseNo, setDriverLicenseNo] = useState('');
-  const [driverPhone, setDriverPhone] = useState('');
-  const [selectedBusId, setSelectedBusId] = useState(activeBus?.id || buses[0]?.id || '');
-  const [savingDriver, setSavingDriver] = useState(false);
-  const [copiedCode, setCopiedCode] = useState<string | null>(null);
-  const [showPlanContact, setShowPlanContact] = useState(false);
-  const [showMoreOptions, setShowMoreOptions] = useState(false);
-  const [panelView, setPanelView] = useState<'main' | 'vault'>('main');
-
-  // Acordeones desplegables persistentes en sessionStorage
-  const [driversAccordionOpen, setDriversAccordionOpen] = useState<boolean>(() =>
-    readSessionBool('kronos_acc_emp_drivers', true)
-  );
-  const [busesAccordionOpen, setBusesAccordionOpen] = useState<boolean>(() =>
-    readSessionBool('kronos_acc_emp_buses', true)
-  );
+  const [showHowToPay, setShowHowToPay] = useState(false);
+  const [copiedPhone, setCopiedPhone] = useState(false);
   const [paymentModalOpen, setPaymentModalOpen] = useState(false);
   const [paymentModalExtraBuses, setPaymentModalExtraBuses] = useState(0);
   const [paymentModalOpType, setPaymentModalOpType] = useState<PaymentOperationType>('renovacion');
   const [paymentModalInitialPkg, setPaymentModalInitialPkg] = useState<PricingPackage | null>(null);
-  const [downgradeModalOpen, setDowngradeModalOpen] = useState(false);
-  const [downgradeTargetPkgId, setDowngradeTargetPkgId] = useState('');
-  const [downgradeBusReduction, setDowngradeBusReduction] = useState(0);
-  const [savingDowngrade, setSavingDowngrade] = useState(false);
-
-  const toggleDriversAccordion = () => {
-    setDriversAccordionOpen((prev) => {
-      const next = !prev;
-      writeSessionBool('kronos_acc_emp_drivers', next);
-      return next;
-    });
-  };
-
-  const toggleBusesAccordion = () => {
-    setBusesAccordionOpen((prev) => {
-      const next = !prev;
-      writeSessionBool('kronos_acc_emp_buses', next);
-      return next;
-    });
-  };
-
-  const sealedCount = useMemo(
-    () => signatures.filter((s) => Boolean(s.driver || s.garita || s.returnReceipt)).length,
-    [signatures]
-  );
+  const [limaClockTick, setLimaClockTick] = useState(() => Date.now());
 
   const companyName =
     company?.companyName ||
@@ -172,13 +131,6 @@ export const EmpresaDashboardTab: React.FC<EmpresaDashboardTabProps> = ({
     activeBus?.clientCompany ||
     'Mi Empresa de Transportes';
   const companyRuc = company?.ruc || driverLicense?.ruc || activeBus?.companyRuc || '';
-
-  const effectiveLicenseStatus = useMemo(() => {
-    if (company) {
-      return computeCompanyLicenseStatus(company);
-    }
-    return licenseStatus;
-  }, [company, licenseStatus]);
 
   const effectiveCompany: CompanyLicense = useMemo(() => {
     if (company) return company;
@@ -200,17 +152,32 @@ export const EmpresaDashboardTab: React.FC<EmpresaDashboardTabProps> = ({
     };
   }, [company, user, driverLicense, companyName, companyRuc]);
 
-  const billingSummary = useMemo(
-    () =>
-      computePackageBillingSummary({
-        company: effectiveCompany,
-        driverLicense,
-        packages: pricingPackages,
-        platformSettings,
-        activeBusesCount: buses.length,
-        target: 'empresa',
-      }),
-    [effectiveCompany, driverLicense, pricingPackages, platformSettings, buses.length]
+  const [garitaAlertHour, setGaritaAlertHour] = useState<string>(() =>
+    readGaritaAlertHour(effectiveCompany.id)
+  );
+
+  useEffect(() => {
+    setGaritaAlertHour(readGaritaAlertHour(effectiveCompany.id));
+    const syncAlertHour = () => {
+      setGaritaAlertHour(readGaritaAlertHour(effectiveCompany.id));
+    };
+    window.addEventListener(GARITA_ALERT_HOUR_EVENT, syncAlertHour);
+    return () => window.removeEventListener(GARITA_ALERT_HOUR_EVENT, syncAlertHour);
+  }, [effectiveCompany.id]);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setLimaClockTick(Date.now()), 30000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const handleChangeAlertHour = (nextRaw: string) => {
+    const saved = writeGaritaAlertHour(effectiveCompany.id, nextRaw);
+    setGaritaAlertHour(saved);
+  };
+
+  const currentLimaHhMm = useMemo(
+    () => getLimaCurrentHhMm(new Date(limaClockTick)),
+    [limaClockTick]
   );
 
   const companyConductoresGrants = useMemo(
@@ -218,7 +185,6 @@ export const EmpresaDashboardTab: React.FC<EmpresaDashboardTabProps> = ({
     [accessGrants]
   );
 
-  // Usuarios únicos en uso = 1 cuenta dueño + conductores activos/invitados pendientes
   const activeDriverSeats = useMemo(() => {
     const keys = new Set<string>();
     for (const g of companyConductoresGrants) {
@@ -252,38 +218,36 @@ export const EmpresaDashboardTab: React.FC<EmpresaDashboardTabProps> = ({
     activeUsersInUse,
   ]);
 
-  const alertThresholdDays = Math.max(1, Number(platformSettings.alertDaysBefore ?? 3));
-  const endsDateStr =
-    quotaStatus.effectiveEndsAtMs > 0
-      ? new Date(quotaStatus.effectiveEndsAtMs).toLocaleDateString('es-PE', {
-          day: '2-digit',
-          month: 'short',
-          year: 'numeric',
-        })
-      : 'Por confirmar';
-
-  const lastActivatedMs = company?.lastActivatedAtMs || driverLicense?.lastActivatedAtMs || 0;
-  const recentlyActivated = Boolean(
-    lastActivatedMs > 0 && Date.now() - lastActivatedMs <= 72 * 60 * 60 * 1000
+  const billingSummary = useMemo(
+    () =>
+      computePackageBillingSummary({
+        company: effectiveCompany,
+        driverLicense,
+        packages: pricingPackages,
+        platformSettings,
+        activeBusesCount: buses.length,
+        target: 'empresa',
+      }),
+    [effectiveCompany, driverLicense, pricingPackages, platformSettings, buses.length]
   );
 
-  const todayScans = useMemo(
-    () => records.filter((r) => r.date === todayStr).length,
-    [records, todayStr]
+  const billingState = useMemo(
+    () =>
+      getBillingState({
+        manualSuspended: effectiveCompany.manualSuspended,
+        trialEndsAtMs: effectiveCompany.trialEndsAtMs,
+        subscriptionEndsAtMs: effectiveCompany.subscriptionEndsAtMs,
+      }),
+    [
+      effectiveCompany.manualSuspended,
+      effectiveCompany.trialEndsAtMs,
+      effectiveCompany.subscriptionEndsAtMs,
+    ]
   );
 
-  const baseAppUrl = getPublicShareUrl(sharedAppUrl, platformSettings.publicAppUrl);
-
-  const openReportPayment = (
-    extraBuses = quotaStatus.extraBuses,
-    opType: PaymentOperationType = 'renovacion',
-    initialPkg: PricingPackage | null = null
-  ) => {
-    setPaymentModalExtraBuses(Math.max(0, extraBuses));
-    setPaymentModalOpType(opType);
-    setPaymentModalInitialPkg(initialPkg);
-    setPaymentModalOpen(true);
-  };
+  const endsDateStr = billingState.cutoffDateYmd
+    ? formatLimaCutoffDateFull(billingState.cutoffDateYmd)
+    : 'Por confirmar';
 
   const empresaPackages = useMemo(
     () => pricingPackages.filter((p) => p.active && p.target === 'empresa'),
@@ -298,639 +262,709 @@ export const EmpresaDashboardTab: React.FC<EmpresaDashboardTabProps> = ({
     [empresaPackages, effectiveCompany.packageId, quotaStatus.packageId]
   );
 
-  const betterPlanHint = useMemo(() => {
-    if (empresaPackages.length === 0) return null;
-    const totalNeeded = Math.max(buses.length, quotaStatus.allowedBuses);
-    const res = sugerirMejorPlan({
-      target: 'empresa',
-      currentPackageId: currentCompanyPackage?.id,
-      desiredTotalBuses: totalNeeded,
-      packages: empresaPackages,
-      extraBusFeePen: Number(platformSettings.extraBusFeePen ?? 5),
-    });
-    return res.recommendedPackage && res.monthlySavingsPen > 0 ? res : null;
-  }, [empresaPackages, buses.length, quotaStatus.allowedBuses, currentCompanyPackage?.id, platformSettings.extraBusFeePen]);
+  // Tarjetas de hoy por bus
+  const todayBusSummaries = useMemo(() => {
+    const todayRecords = records.filter((r) => r.date === todayStr);
+    const todaySigs = signatures.filter((s) => s.date === todayStr);
 
-  const handleConfirmDowngrade = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!company) {
-      onNotify?.('Primero registra o confirma tu empresa en la nube.', 'err');
-      return;
-    }
-    const targetPkg = empresaPackages.find((p) => p.id === downgradeTargetPkgId);
-    setSavingDowngrade(true);
-    try {
-      await schedulePlanDowngradeOrBusReduction({
-        company,
-        targetPackageId: targetPkg?.id,
-        targetPackageName: targetPkg?.name,
-        busReductionCount: Math.max(0, downgradeBusReduction),
-      });
-      onNotify?.(
-        'Cambio programado para tu próxima renovación. Tus buses y registros actuales permanecen intactos.',
-        'ok'
-      );
-      setDowngradeModalOpen(false);
-    } catch (err) {
-      onNotify?.(err instanceof Error ? err.message : 'No se pudo programar el cambio.', 'err');
-    } finally {
-      setSavingDowngrade(false);
-    }
-  };
-
-  const handleOpenAddBusGuarded = () => {
-    if (!quotaStatus.active) {
-      onNotify?.(
-        'Tu prueba o plan venció. Contrata o renueva tu plan para agregar nuevas unidades.',
-        'err'
-      );
-      openReportPayment(quotaStatus.extraBuses);
-      return;
-    }
-    if (!quotaStatus.canAddBus) {
-      onNotify?.(
-        `Límite alcanzado (${quotaStatus.activeBuses} de ${quotaStatus.allowedBuses} buses). Agrega más unidades o mejora tu plan.`,
-        'err'
-      );
-      openReportPayment(quotaStatus.extraBuses + 1);
-      return;
-    }
-    onOpenNewBus();
-  };
-
-  const handleRegisterConductor = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!quotaStatus.active) {
-      onNotify?.(
-        'Tu prueba gratuita o plan venció. Contrata un plan para registrar nuevos conductores.',
-        'err'
-      );
-      openReportPayment(quotaStatus.extraBuses);
-      return;
-    }
-    if (!quotaStatus.canAddUser) {
-      onNotify?.(
-        `Límite de usuarios alcanzado (${quotaStatus.activeUsers} de ${quotaStatus.allowedUsers}). Agrega más unidades o mejora tu plan.`,
-        'err'
-      );
-      openReportPayment(quotaStatus.extraBuses + 1);
-      return;
-    }
-
-    const cleanName = driverName.trim();
-    const cleanEmail = driverEmail.trim().toLowerCase();
-    const cleanDni = driverDni.replace(/\D/g, '').slice(0, 8);
-    const cleanLic = driverLicenseNo.trim().toUpperCase();
-    const cleanPhone = driverPhone.trim();
-
-    if (cleanName.length < 2) {
-      onNotify?.('Ingresa el nombre completo del Conductor.', 'err');
-      return;
-    }
-    if (cleanEmail && !cleanEmail.includes('@')) {
-      onNotify?.('El correo del Conductor no es válido.', 'err');
-      return;
-    }
-
-    const targetBus = buses.find((b) => b.id === selectedBusId) || activeBus;
-    if (!targetBus) {
-      onNotify?.('Primero crea o selecciona un bus para asignar al Conductor.', 'err');
-      return;
-    }
-
-    setSavingDriver(true);
-    try {
-      const updatedBus: BusUnit = {
-        ...targetBus,
-        driverName: cleanName,
-        driverDni: cleanDni || targetBus.driverDni || '',
-        driverLicense: cleanLic || targetBus.driverLicense || '',
-        driverEmail: cleanEmail || targetBus.driverEmail || '',
-        companyId: effectiveCompany.id,
-        companyOwnerEmail: effectiveCompany.ownerEmail,
-        clientCompany: companyName,
-      };
-      await onUpdateBusLocal(updatedBus);
-
-      if (isOnline && user.email) {
-        await syncBusToFirestore(
-          updatedBus,
-          user.uid,
-          accessGrants,
-          user.email,
-          undefined,
-          effectiveCompany.ownerEmail
-        );
-
-        const invite = await createDriverInvite({
-          actorUid: user.uid,
-          company: effectiveCompany,
-          bus: updatedBus,
-          driverName: cleanName,
-          driverDni: cleanDni,
-          driverLicense: cleanLic,
-          driverPhone: cleanPhone,
-          route: updatedBus.route,
-          expectedEmail: cleanEmail || undefined,
-        });
-
-        if (cleanEmail) {
-          await upsertAccessGrant(
-            user.uid,
-            {
-              email: cleanEmail,
-              displayName: cleanName,
-              role: 'chofer',
-              active: true,
-              canScan: true,
-              canViewControl: true,
-              canExportGarita: true,
-              canSendWhatsapp: false,
-              canEditRoster: false,
-              canManageBuses: false,
-              allowedBusIds: [updatedBus.id],
-              companyId: effectiveCompany.id,
-              companyOwnerEmail: effectiveCompany.ownerEmail,
-              driverInviteCode: invite.inviteCode,
-            },
-            buses.map((b) => (b.id === updatedBus.id ? updatedBus : b)),
-            accessGrants,
-            undefined,
-            effectiveCompany
-          );
+    return buses.map((bus) => {
+      const busRecs = todayRecords.filter((r) => recordMatchesBus(r, bus));
+      let lastScanTime = '';
+      for (const rec of busRecs) {
+        if (rec.time && rec.time > lastScanTime) {
+          lastScanTime = rec.time;
         }
-
-        onNotify?.(
-          cleanEmail
-            ? `Conductor ${cleanName} registrado y habilitado con clave ${invite.inviteCode}.`
-            : `Conductor ${cleanName} registrado con clave ${invite.inviteCode}.`,
-          'ok'
-        );
-      } else {
-        onNotify?.(`Conductor ${cleanName} asignado al bus ${updatedBus.plate} localmente.`, 'info');
       }
 
-      setDriverName('');
-      setDriverEmail('');
-      setDriverDni('');
-      setDriverLicenseNo('');
-      setDriverPhone('');
-    } catch (err) {
-      onNotify?.(
-        err instanceof Error ? err.message : 'No se pudo registrar al Conductor.',
-        'err'
-      );
-    } finally {
-      setSavingDriver(false);
+      const busSigs = todaySigs.filter((s) => signatureMatchesBus(s, bus));
+      const signedSig = busSigs.find((s) => Boolean(s.driver || s.garita || s.returnReceipt));
+      const garitaSigned = Boolean(signedSig);
+
+      return {
+        bus,
+        passengersToday: busRecs.length,
+        lastScanLabel: lastScanTime ? lastScanTime.slice(0, 5) : 'Sin escaneos',
+        hasScansToday: busRecs.length > 0,
+        garitaSigned,
+        signedAtLabel:
+          signedSig?.garita?.signedAt ||
+          signedSig?.driver?.signedAt ||
+          signedSig?.returnReceipt?.returnedAt ||
+          '',
+      };
+    });
+  }, [buses, records, signatures, todayStr]);
+
+  const totalPassengersToday = useMemo(
+    () => todayBusSummaries.reduce((acc, item) => acc + item.passengersToday, 0),
+    [todayBusSummaries]
+  );
+
+  const signedGaritasToday = useMemo(
+    () => todayBusSummaries.filter((item) => item.garitaSigned).length,
+    [todayBusSummaries]
+  );
+
+  // Alertas simples de hoy
+  const busesWithoutScansToday = useMemo(
+    () => todayBusSummaries.filter((item) => !item.hasScansToday),
+    [todayBusSummaries]
+  );
+
+  const isPastGaritaAlertHour = currentLimaHhMm >= garitaAlertHour;
+  const busesWithPendingGaritaAlert = useMemo(
+    () => (isPastGaritaAlertHour ? todayBusSummaries.filter((item) => !item.garitaSigned) : []),
+    [isPastGaritaAlertHour, todayBusSummaries]
+  );
+
+  // Historial últimos 7 días por bus
+  const last7Days = useMemo(() => getLastNDaysYmd(todayStr, 7), [todayStr]);
+
+  const historyMatrix = useMemo(() => {
+    const daySet = new Set(last7Days);
+    const countsByBusAndDay = new Map<string, Map<string, number>>();
+    for (const bus of buses) {
+      const m = new Map<string, number>();
+      for (const d of last7Days) m.set(d, 0);
+      countsByBusAndDay.set(bus.id, m);
+    }
+
+    for (const rec of records) {
+      if (!daySet.has(rec.date)) continue;
+      const matchedBus = buses.find((b) => recordMatchesBus(rec, b));
+      if (!matchedBus) continue;
+      const dayMap = countsByBusAndDay.get(matchedBus.id);
+      if (!dayMap) continue;
+      dayMap.set(rec.date, (dayMap.get(rec.date) || 0) + 1);
+    }
+
+    const rows = buses.map((bus) => {
+      const dayMap = countsByBusAndDay.get(bus.id);
+      const counts = last7Days.map((d) => dayMap?.get(d) || 0);
+      const total = counts.reduce((sum, n) => sum + n, 0);
+      return {bus, counts, total};
+    });
+
+    const dailyTotals = last7Days.map((_, idx) =>
+      rows.reduce((sum, row) => sum + row.counts[idx], 0)
+    );
+    const grandTotal = dailyTotals.reduce((sum, n) => sum + n, 0);
+    const maxCell = Math.max(1, ...rows.flatMap((r) => r.counts));
+
+    return {rows, dailyTotals, grandTotal, maxCell};
+  }, [buses, records, last7Days]);
+
+  const providerPhone = (platformSettings.providerWhatsapp || '').trim();
+  const providerName = (platformSettings.providerName || 'Desarrollador KRONOS').trim();
+  const providerEmail = (platformSettings.providerEmail || OWNER_ADMIN_EMAIL).trim().toLowerCase();
+  const providerWaDigits = normalizeWaDigits(providerPhone);
+  const exactPlanAmountPen = billingSummary.totalMonthlyPen;
+
+  const billingStatusCopy = useMemo(() => {
+    switch (billingState.state) {
+      case 'SUSPENDED':
+        return {
+          label: 'Cuenta suspendida',
+          toneClass: 'text-red-700',
+          boxClass: 'border-red-300 bg-red-50 text-red-950',
+          detail: 'Comunícate con el proveedor para regularizar tu suscripción.',
+        };
+      case 'EXPORT_LOCKED':
+        return {
+          label: 'Exportación pausada',
+          toneClass: 'text-amber-800',
+          boxClass: 'border-amber-300 bg-amber-50 text-amber-950',
+          detail: EXPORT_LOCKED_OWNER_MESSAGE,
+        };
+      case 'GRACE':
+        return {
+          label: 'En período de gracia',
+          toneClass: 'text-amber-800',
+          boxClass: 'border-amber-300 bg-amber-50 text-amber-950',
+          detail: `Plan vencido hace ${billingState.daysOverdue} día(s). Reporta tu pago para evitar pausa de PDF y Excel.`,
+        };
+      case 'WARNING':
+        return {
+          label: `Vence en ${billingState.daysUntilCutoff} día(s)`,
+          toneClass: 'text-amber-800',
+          boxClass: 'border-amber-300 bg-amber-50 text-amber-950',
+          detail: `Tu ${billingState.inTrial ? 'prueba gratuita' : 'plan'} vence el ${endsDateStr}.`,
+        };
+      default:
+        return {
+          label: billingState.inTrial ? 'Prueba activa' : 'Plan al día',
+          toneClass: 'text-emerald-700',
+          boxClass: 'border-zinc-200 bg-zinc-50 text-zinc-900',
+          detail: `Vigente hasta el ${endsDateStr}.`,
+        };
+    }
+  }, [billingState, endsDateStr]);
+
+  const openReportPayment = (
+    extraBuses = quotaStatus.extraBuses,
+    opType: PaymentOperationType = 'renovacion',
+    initialPkg: PricingPackage | null = currentCompanyPackage
+  ) => {
+    if (readOnlyPreview) return;
+    setPaymentModalExtraBuses(Math.max(0, extraBuses));
+    setPaymentModalOpType(opType);
+    setPaymentModalInitialPkg(initialPkg);
+    setPaymentModalOpen(true);
+  };
+
+  const handleCopyProviderPhone = async () => {
+    if (!providerPhone) return;
+    try {
+      await navigator.clipboard.writeText(providerPhone);
+      setCopiedPhone(true);
+      window.setTimeout(() => setCopiedPhone(false), 2000);
+    } catch {
+      // ignore clipboard errors
     }
   };
 
-  const handleCopyInvite = async (invite: DriverInvite) => {
-    const {getRoleShareUrl} = await import('../utils/appUrls');
-    const directUrl = getRoleShareUrl(baseAppUrl, 'chofer', invite.inviteCode);
-    const text = `Hola ${invite.driverName}, te damos acceso a KRONOS (${companyName}).\nBus: ${invite.busPlate}\n1) Abre este enlace (ya incluye tu clave ${invite.inviteCode}): ${directUrl}\n2) Entra con Google o tu correo.`;
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopiedCode(invite.inviteCode);
-      setTimeout(() => setCopiedCode(null), 2000);
-    } catch {
-      // ignore
-    }
-  };
+  const waPayMessage = `Hola ${providerName}, quiero pagar mi plan de KRONOS para ${companyName}${
+    companyRuc ? ` (RUC ${companyRuc})` : ''
+  }.\nPlan: ${quotaStatus.packageName} (${quotaStatus.allowedBuses} buses)\nMonto: S/ ${exactPlanAmountPen.toFixed(
+    2
+  )}\nMi correo: ${user.email || effectiveCompany.ownerEmail}`;
+
+  const waPayHref = providerWaDigits
+    ? `https://wa.me/${providerWaDigits}?text=${encodeURIComponent(waPayMessage)}`
+    : `https://wa.me/?text=${encodeURIComponent(waPayMessage)}`;
 
   return (
-    <div className="space-y-4">
-      {recentlyActivated && quotaStatus.active && (
-        <div className="rounded-2xl border border-emerald-300 bg-emerald-50 px-4 py-3 flex items-center gap-3 text-emerald-950 shadow-xs">
-          <div className="w-9 h-9 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0">
-            <Sparkles className="w-5 h-5" />
-          </div>
-          <div className="text-xs">
-            <p className="font-black">¡Tu plan fue activado!</p>
-            <p className="text-emerald-800">
-              {company?.lastActivatedPlanName || quotaStatus.packageName} · Cupo:{' '}
-              <strong>{quotaStatus.allowedBuses} buses</strong> ({quotaStatus.allowedUsers} usuarios
-              totales) · Vence el <strong>{endsDateStr}</strong>.
-            </p>
-          </div>
-        </div>
-      )}
-
-      {quotaStatus.active && quotaStatus.daysRemaining <= alertThresholdDays && (
-        <div className="rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-amber-950">
-          <div className="flex items-center gap-2.5 text-xs">
-            <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0" />
-            <div>
-              <p className="font-extrabold">
-                Tu {quotaStatus.inTrial ? 'prueba gratuita' : 'plan empresarial'} vence en{' '}
-                {quotaStatus.daysRemaining} día{quotaStatus.daysRemaining === 1 ? '' : 's'} (
-                {endsDateStr})
-              </p>
-              <p className="text-[11px] text-amber-800">
-                Renueva ahora para mantener activos a todos tus conductores y buses sin bloqueos.
-              </p>
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={() => openReportPayment(quotaStatus.extraBuses)}
-            className="rounded-xl bg-amber-600 hover:bg-amber-700 px-3.5 py-2 text-xs font-extrabold text-white"
-          >
-            Ya pagué / Reportar pago
-          </button>
-        </div>
-      )}
-
-      {effectiveCompany.renewalScheduledStartMs && effectiveCompany.renewalScheduledEndMs && (
-        <div className="rounded-2xl border border-blue-200 bg-blue-50 px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs text-blue-950">
-          <div>
-            <p className="font-extrabold">
-              Renovación anticipada programada ({effectiveCompany.scheduledPlanName || quotaStatus.packageName})
-            </p>
-            <p className="text-[11px] text-blue-800">
-              Inicia el{' '}
-              <strong>
-                {new Date(effectiveCompany.renewalScheduledStartMs).toLocaleDateString('es-PE')}
-              </strong>{' '}
-              y vence el{' '}
-              <strong>
-                {new Date(effectiveCompany.renewalScheduledEndMs).toLocaleDateString('es-PE')}
-              </strong>{' '}
-              (conservarás todos tus días vigentes).
-            </p>
-          </div>
-        </div>
-      )}
-
-      {effectiveCompany.pendingDowngradePackageName && (
-        <div className="rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-950">
-          <p className="font-extrabold">
-            Cambio programado para próxima renovación: {effectiveCompany.pendingDowngradePackageName}
-            {effectiveCompany.pendingBusReduction
-              ? ` (-${effectiveCompany.pendingBusReduction} bus(es) extra)`
-              : ''}
-          </p>
-          <p className="text-[11px] text-amber-800">
-            No se eliminan buses ni registros históricos; al renovar aplicará el nuevo cupo sin reembolso por días restantes.
-          </p>
-        </div>
-      )}
-
-      {betterPlanHint?.recommendedPackage && (
-        <div className="rounded-2xl border border-emerald-300 bg-emerald-50 px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs text-emerald-950">
-          <div>
-            <p className="font-extrabold">Sugerencia de ahorro para tu flota</p>
-            <p className="text-[11px] text-emerald-800">{betterPlanHint.reason}</p>
-          </div>
-          <button
-            type="button"
-            onClick={() => openReportPayment(0, 'mejora_plan', betterPlanHint.recommendedPackage)}
-            className="min-h-[44px] rounded-xl bg-emerald-600 hover:bg-emerald-700 px-4 py-2 text-xs sm:text-sm font-extrabold text-white whitespace-nowrap"
-          >
-            Cambiar a {betterPlanHint.recommendedPackage.name}
-          </button>
-        </div>
-      )}
-
-      {quotaStatus.exceedsPostTrialLimit && (
-        <div className="rounded-2xl border border-amber-400 bg-amber-50 px-4 py-4 flex flex-wrap items-center justify-between gap-3 text-amber-950">
-          <div className="flex items-start gap-2.5 text-xs sm:text-sm max-w-2xl">
-            <Lock className="w-5 h-5 text-amber-700 shrink-0 mt-0.5" />
-            <div>
-              <p className="font-extrabold">
-                Superas el cupo de tu plan actual tras terminar la prueba gratuita
-              </p>
-              <p className="text-xs sm:text-sm text-amber-900 mt-0.5">
-                Tus buses y registros existentes se mantienen intactos (no se borra nada), pero el
-                registro de nuevas unidades o conductores está bloqueado hasta ampliar tu plan.
-              </p>
-            </div>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            <button
-              type="button"
-              onClick={() =>
-                openReportPayment(
-                  Math.max(1, quotaStatus.activeBuses - quotaStatus.includedPlanBuses),
-                  'buses_extra'
-                )
-              }
-              className="min-h-[44px] rounded-xl bg-emerald-600 hover:bg-emerald-700 px-4 py-2 text-xs sm:text-sm font-extrabold text-white"
-            >
-              Agregar más unidades
-            </button>
-            {onOpenPackagesSettings && (
-              <button
-                type="button"
-                onClick={onOpenPackagesSettings}
-                className="min-h-[44px] rounded-xl border border-amber-400 bg-white hover:bg-amber-100 px-4 py-2 text-xs sm:text-sm font-extrabold text-amber-950"
-              >
-                Mejorar plan
-              </button>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* Encabezado Ejecutivo de Empresa */}
-      <div className="rounded-2xl border border-zinc-800 bg-zinc-950 p-4 sm:p-5 text-white shadow-xl space-y-4">
+    <div className="space-y-4 sm:space-y-5 min-w-0">
+      {/* 1. Cabecera Limpia del Resumen (Solo Lectura, Móvil Primero) */}
+      <section className="rounded-2xl border border-zinc-800 bg-zinc-950 p-4 sm:p-5 text-white space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-zinc-700 bg-zinc-900">
-              <Building2 className="h-5 w-5 text-emerald-400" />
+          <div className="flex items-start gap-3 min-w-0">
+            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-zinc-700 bg-zinc-900 text-emerald-400">
+              <Building2 className="h-5 w-5" />
             </div>
             <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-2">
-                <h1 className="font-display text-lg font-extrabold tracking-tight text-white truncate">
-                  {companyName}
-                </h1>
-                {companyRuc && (
-                  <span className="rounded bg-zinc-800 px-2 py-0.5 font-mono text-xs font-bold text-zinc-300">
-                    RUC {companyRuc}
-                  </span>
-                )}
-              </div>
-              <p className="text-sm text-zinc-300">
-                {quotaStatus.packageName} · Vence: <strong className="text-white">{endsDateStr}</strong>
+              <h1 className="font-display text-lg sm:text-xl font-extrabold tracking-tight text-white truncate">
+                {companyName}
+              </h1>
+              <p className="text-xs sm:text-sm text-zinc-300 mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                {companyRuc && <span className="font-mono">RUC {companyRuc}</span>}
+                {companyRuc && <span aria-hidden="true">·</span>}
+                <span>Hoy {formatShortDmy(todayStr)}</span>
+                <span aria-hidden="true">·</span>
+                <span>Hora Lima {currentLimaHhMm}</span>
               </p>
             </div>
+          </div>
+
+          <div className="text-left sm:text-right text-xs text-zinc-400">
+            <div>Resumen operativo</div>
+            <div className="font-semibold text-zinc-200">Solo lectura en vivo</div>
+          </div>
+        </div>
+
+        {/* 3 Indicadores rápidos del día */}
+        <div className="grid grid-cols-3 gap-2.5">
+          <div className="rounded-xl border border-zinc-800 bg-zinc-900 p-3">
+            <div className="text-xs font-medium text-zinc-400">Pasajeros hoy</div>
+            <div className="mt-1 font-mono text-2xl font-extrabold tabular-nums text-white">
+              {totalPassengersToday}
+            </div>
+          </div>
+          <div className="rounded-xl border border-zinc-800 bg-zinc-900 p-3">
+            <div className="text-xs font-medium text-zinc-400">Garitas firmadas</div>
+            <div className="mt-1 font-mono text-2xl font-extrabold tabular-nums text-emerald-400">
+              {signedGaritasToday} / {buses.length}
+            </div>
+          </div>
+          <div className="rounded-xl border border-zinc-800 bg-zinc-900 p-3">
+            <div className="text-xs font-medium text-zinc-400">Buses activos</div>
+            <div className="mt-1 font-mono text-2xl font-extrabold tabular-nums text-zinc-100">
+              {buses.length}
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* Aviso de cobranza si requiere atención */}
+      {billingState.state !== 'ACTIVE' && (
+        <section
+          className={`rounded-2xl border px-4 py-3.5 flex flex-wrap items-center justify-between gap-3 ${billingStatusCopy.boxClass}`}
+        >
+          <div className="flex items-start gap-2.5 text-sm min-w-0 flex-1">
+            <AlertTriangle className="h-5 w-5 shrink-0 mt-0.5" />
+            <div className="min-w-0">
+              <div className="font-extrabold">{billingStatusCopy.label}</div>
+              <p className="text-xs sm:text-sm mt-0.5">{billingStatusCopy.detail}</p>
+            </div>
+          </div>
+          {!readOnlyPreview && (
+            <button
+              type="button"
+              onClick={() => setShowHowToPay(true)}
+              className="min-h-[44px] rounded-xl bg-zinc-900 px-4 py-2 text-xs sm:text-sm font-extrabold text-white hover:bg-zinc-800 whitespace-nowrap shrink-0"
+            >
+              Ver cómo pagar
+            </button>
+          )}
+        </section>
+      )}
+
+      {/* 2. Alertas Simples (Bus sin escaneos + Garita sin firmar según hora configurable) */}
+      <section className="rounded-2xl border border-zinc-200 bg-white p-4 sm:p-5 space-y-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-base font-extrabold text-zinc-950">Alertas de hoy</h2>
+            <p className="text-xs sm:text-sm text-zinc-600">
+              Detecta buses sin movimiento o garitas pendientes según tu hora de corte.
+            </p>
+          </div>
+
+          <label className="inline-flex items-center gap-2 text-xs sm:text-sm font-semibold text-zinc-700">
+            <span>Alerta garita desde</span>
+            <input
+              type="time"
+              value={garitaAlertHour}
+              disabled={readOnlyPreview}
+              onChange={(e) => handleChangeAlertHour(e.target.value)}
+              aria-label="Hora de alerta de garita sin firmar"
+              className="min-h-[44px] rounded-xl border border-zinc-300 bg-white px-2.5 font-mono text-sm font-bold text-zinc-950 focus:border-zinc-900 focus:outline-none disabled:opacity-60"
+            />
+          </label>
+        </div>
+
+        <div className="space-y-2.5">
+          {busesWithoutScansToday.length > 0 && (
+            <div className="rounded-xl border border-amber-300 bg-amber-50 p-3.5 space-y-1.5 text-amber-950">
+              <div className="flex items-center gap-2 text-sm font-extrabold">
+                <AlertTriangle className="h-4 w-4 text-amber-700 shrink-0" />
+                <span>
+                  {busesWithoutScansToday.length}{' '}
+                  {busesWithoutScansToday.length === 1
+                    ? 'bus sin escaneos hoy'
+                    : 'buses sin escaneos hoy'}
+                </span>
+              </div>
+              <ul className="text-xs sm:text-sm text-amber-900 space-y-1 pl-6 list-disc">
+                {busesWithoutScansToday.map(({bus}) => (
+                  <li key={bus.id}>
+                    <span className="font-mono font-bold text-zinc-950">{bus.plate}</span> ·{' '}
+                    {bus.route} · Conductor: {bus.driverName || 'Sin asignar'}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          {busesWithPendingGaritaAlert.length > 0 && (
+            <div className="rounded-xl border border-rose-300 bg-rose-50 p-3.5 space-y-1.5 text-rose-950">
+              <div className="flex items-center gap-2 text-sm font-extrabold">
+                <Clock className="h-4 w-4 text-rose-700 shrink-0" />
+                <span>
+                  Garita sin firmar después de las {garitaAlertHour} (Lima)
+                </span>
+              </div>
+              <ul className="text-xs sm:text-sm text-rose-900 space-y-1 pl-6 list-disc">
+                {busesWithPendingGaritaAlert.map(({bus}) => (
+                  <li key={bus.id}>
+                    <span className="font-mono font-bold text-zinc-950">{bus.plate}</span> ·{' '}
+                    {bus.route} · Conductor: {bus.driverName || 'Sin asignar'}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          {busesWithoutScansToday.length === 0 && busesWithPendingGaritaAlert.length === 0 && (
+            <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3.5 flex items-start gap-2.5 text-sm text-emerald-950">
+              <CheckCircle2 className="h-5 w-5 text-emerald-700 shrink-0 mt-0.5" />
+              <div>
+                <div className="font-bold">Operación sin alertas pendientes</div>
+                <div className="text-xs sm:text-sm text-emerald-900">
+                  {buses.length === 0
+                    ? 'Aún no registras buses en Ajustes.'
+                    : isPastGaritaAlertHour
+                    ? 'Todos los buses registraron escaneos y tienen su garita firmada hoy.'
+                    : `Todos los buses tienen escaneos hoy. La alerta de garita se activará desde las ${garitaAlertHour}.`}
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      </section>
+
+      {/* 3. Tarjetas de Hoy por Bus */}
+      <section className="space-y-3">
+        <div className="flex items-center justify-between gap-2 px-1">
+          <h2 className="text-base font-extrabold text-zinc-950">Estado de hoy por bus</h2>
+          <span className="text-xs font-semibold text-zinc-600">
+            {buses.length} {buses.length === 1 ? 'unidad' : 'unidades'}
+          </span>
+        </div>
+
+        {todayBusSummaries.length === 0 ? (
+          <div className="rounded-2xl border border-zinc-200 bg-white p-6 text-center text-sm text-zinc-600">
+            No tienes buses registrados todavía. Registra tus unidades en la pestaña{' '}
+            <strong className="text-zinc-900">Ajustes</strong>.
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+            {todayBusSummaries.map(
+              ({bus, passengersToday, lastScanLabel, hasScansToday, garitaSigned}) => (
+                <article
+                  key={bus.id}
+                  className="rounded-2xl border border-zinc-200 bg-white p-4 flex flex-col justify-between gap-3"
+                >
+                  <div className="space-y-1 min-w-0">
+                    <div className="flex items-baseline justify-between gap-2">
+                      <h3 className="font-mono text-base font-extrabold text-zinc-950 truncate">
+                        {bus.plate}
+                      </h3>
+                      <span className="text-xs font-semibold text-zinc-500 shrink-0">
+                        Turno {bus.shift}
+                      </span>
+                    </div>
+                    <div className="text-sm font-medium text-zinc-800 truncate">{bus.route}</div>
+                    <div className="text-xs text-zinc-600 truncate">
+                      Conductor: {bus.driverName || 'Sin asignar'}
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-2 pt-2.5 border-t border-zinc-100">
+                    <div>
+                      <div className="text-[11px] font-medium text-zinc-500">Embarcados</div>
+                      <div className="font-mono text-lg font-extrabold tabular-nums text-zinc-950">
+                        {passengersToday}
+                      </div>
+                    </div>
+
+                    <div>
+                      <div className="text-[11px] font-medium text-zinc-500">Últ. escaneo</div>
+                      <div
+                        className={`font-mono text-sm font-bold tabular-nums mt-1 ${
+                          hasScansToday ? 'text-zinc-900' : 'text-amber-700'
+                        }`}
+                      >
+                        {lastScanLabel}
+                      </div>
+                    </div>
+
+                    <div>
+                      <div className="text-[11px] font-medium text-zinc-500">Garita</div>
+                      <div
+                        className={`mt-1 inline-flex items-center gap-1 text-xs sm:text-sm font-bold ${
+                          garitaSigned ? 'text-emerald-700' : 'text-amber-700'
+                        }`}
+                      >
+                        {garitaSigned ? (
+                          <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                        ) : (
+                          <Clock className="h-3.5 w-3.5 shrink-0" />
+                        )}
+                        <span>{garitaSigned ? 'Firmada' : 'Pendiente'}</span>
+                      </div>
+                    </div>
+                  </div>
+                </article>
+              )
+            )}
+          </div>
+        )}
+      </section>
+
+      {/* 4. Historial de 7 Días por Bus */}
+      <section className="rounded-2xl border border-zinc-200 bg-white p-4 sm:p-5 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <CalendarDays className="h-4 w-4 text-zinc-700 shrink-0" />
+            <h2 className="text-base font-extrabold text-zinc-950">
+              Historial de últimos 7 días por bus
+            </h2>
+          </div>
+          <span className="text-xs font-semibold text-zinc-600 tabular-nums">
+            Total 7 días: <strong className="text-zinc-950">{historyMatrix.grandTotal}</strong>{' '}
+            pasajeros
+          </span>
+        </div>
+
+        {buses.length === 0 ? (
+          <p className="text-sm text-zinc-600 py-2">
+            Registra al menos un bus para ver la evolución de los últimos 7 días.
+          </p>
+        ) : (
+          <div className="overflow-x-auto -mx-1 px-1">
+            <table className="w-full min-w-[540px] border-collapse text-left text-xs sm:text-sm">
+              <thead>
+                <tr className="border-b border-zinc-200 text-zinc-500">
+                  <th className="py-2 pr-3 font-semibold sticky left-0 bg-white">Bus</th>
+                  {last7Days.map((ymd, idx) => {
+                    const isTodayCol = idx === last7Days.length - 1;
+                    return (
+                      <th
+                        key={ymd}
+                        className={`py-2 px-2 text-right font-mono tabular-nums ${
+                          isTodayCol ? 'font-extrabold text-zinc-950' : 'font-semibold'
+                        }`}
+                      >
+                        {isTodayCol ? 'Hoy' : formatDayMonthShort(ymd)}
+                      </th>
+                    );
+                  })}
+                  <th className="py-2 pl-3 text-right font-semibold text-zinc-800">7d</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-zinc-100">
+                {historyMatrix.rows.map(({bus, counts, total}) => (
+                  <tr key={bus.id} className="hover:bg-zinc-50">
+                    <td className="py-2.5 pr-3 sticky left-0 bg-white">
+                      <div className="font-mono font-bold text-zinc-950">{bus.plate}</div>
+                      <div className="text-[11px] text-zinc-500 truncate max-w-[140px]">
+                        {bus.route}
+                      </div>
+                    </td>
+                    {counts.map((count, idx) => {
+                      const ratio = Math.round((count / historyMatrix.maxCell) * 100);
+                      const isTodayCol = idx === counts.length - 1;
+                      return (
+                        <td key={last7Days[idx]} className="py-2 px-2 text-right align-middle">
+                          <div
+                            className={`font-mono tabular-nums font-bold ${
+                              count > 0
+                                ? isTodayCol
+                                  ? 'text-emerald-700'
+                                  : 'text-zinc-900'
+                                : 'text-zinc-400 font-normal'
+                            }`}
+                          >
+                            {count}
+                          </div>
+                          <div className="mt-1 h-1 w-full rounded-full bg-zinc-100 overflow-hidden">
+                            {count > 0 && (
+                              <div
+                                className={`h-full rounded-full ${
+                                  isTodayCol ? 'bg-emerald-600' : 'bg-zinc-700'
+                                }`}
+                                style={{width: `${Math.max(12, ratio)}%`}}
+                              />
+                            )}
+                          </div>
+                        </td>
+                      );
+                    })}
+                    <td className="py-2.5 pl-3 text-right font-mono font-extrabold tabular-nums text-zinc-950">
+                      {total}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+              <tfoot>
+                <tr className="border-t border-zinc-200 bg-zinc-50 font-bold text-zinc-900">
+                  <td className="py-2 pr-3 sticky left-0 bg-zinc-50">Total flota</td>
+                  {historyMatrix.dailyTotals.map((sum, idx) => (
+                    <td
+                      key={last7Days[idx]}
+                      className="py-2 px-2 text-right font-mono tabular-nums"
+                    >
+                      {sum}
+                    </td>
+                  ))}
+                  <td className="py-2 pl-3 text-right font-mono tabular-nums text-zinc-950">
+                    {historyMatrix.grandTotal}
+                  </td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+        )}
+      </section>
+
+      {/* 5. Tarjeta "Mi Plan" + Cómo Pagar (Yape / Plin / Transferencia) */}
+      <section className="rounded-2xl border border-zinc-200 bg-white p-4 sm:p-5 space-y-4">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="space-y-1 min-w-0">
+            <div className="text-xs font-semibold text-zinc-500">Mi plan</div>
+            <h2 className="text-lg font-extrabold text-zinc-950">
+              {quotaStatus.packageName}
+            </h2>
+            <p className="text-xs sm:text-sm text-zinc-600 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+              <span className={`font-bold ${billingStatusCopy.toneClass}`}>
+                {billingStatusCopy.label}
+              </span>
+              <span aria-hidden="true">·</span>
+              <span>
+                Vence: <strong className="text-zinc-900">{endsDateStr}</strong>
+              </span>
+            </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
             <button
               type="button"
-              onClick={() => openReportPayment(quotaStatus.extraBuses)}
-              className="min-h-[48px] flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 px-4 py-2 text-sm font-black text-zinc-950 whitespace-nowrap cursor-pointer"
-            >
-              <CreditCard className="h-4 w-4 shrink-0" />
-              <span>Ya pagué / Reportar pago</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setShowMoreOptions((v) => !v)}
-              className={`min-h-[48px] inline-flex items-center justify-center gap-1.5 rounded-xl border px-3.5 py-2 text-sm font-bold whitespace-nowrap ${
-                showMoreOptions
-                  ? 'border-amber-400 bg-amber-400/20 text-amber-200'
-                  : 'border-zinc-700 bg-zinc-900 text-zinc-200 hover:bg-zinc-800'
+              onClick={() => setShowHowToPay((v) => !v)}
+              className={`min-h-[44px] flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 rounded-xl border px-4 py-2 text-sm font-extrabold transition-colors whitespace-nowrap ${
+                showHowToPay
+                  ? 'border-zinc-900 bg-zinc-900 text-white'
+                  : 'border-zinc-300 bg-white text-zinc-900 hover:bg-zinc-100'
               }`}
             >
-              <SlidersHorizontal className="h-4 w-4 shrink-0" />
-              <span>{showMoreOptions ? 'Menos opciones' : 'Más opciones'}</span>
+              <Wallet className="h-4 w-4 shrink-0" />
+              <span>{showHowToPay ? 'Ocultar cómo pagar' : 'Cómo pagar'}</span>
             </button>
+            {!readOnlyPreview && (
+              <button
+                type="button"
+                onClick={() => openReportPayment(quotaStatus.extraBuses)}
+                className="min-h-[44px] flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 px-4 py-2 text-sm font-extrabold text-white whitespace-nowrap"
+              >
+                <CreditCard className="h-4 w-4 shrink-0" />
+                <span>Reportar pago</span>
+              </button>
+            )}
           </div>
         </div>
 
-        {/* KPIs claros de flota y cupo (Usuarios = Buses + 1 Dueño) */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-center">
-          <div className="rounded-xl border border-zinc-800 bg-zinc-900/90 p-3">
-            <div className="font-mono text-xl font-extrabold tabular-nums text-white">
-              {quotaStatus.activeBuses} / {quotaStatus.allowedBuses}
+        {/* Datos clave del plan */}
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-sm">
+          <div className="rounded-xl border border-zinc-200 bg-zinc-50 px-3.5 py-2.5">
+            <div className="text-xs font-medium text-zinc-600">Buses usados vs permitidos</div>
+            <div className="mt-0.5 font-mono text-base font-extrabold tabular-nums text-zinc-950">
+              {quotaStatus.activeBuses} / {quotaStatus.allowedBuses} buses
             </div>
-            <div className="text-xs font-semibold text-zinc-300">Buses Registrados</div>
           </div>
-          <div className="rounded-xl border border-zinc-800 bg-zinc-900/90 p-3">
-            <div className="font-mono text-xl font-extrabold tabular-nums text-emerald-400">
-              {quotaStatus.activeUsers} / {quotaStatus.allowedUsers}
+          <div className="rounded-xl border border-zinc-200 bg-zinc-50 px-3.5 py-2.5">
+            <div className="text-xs font-medium text-zinc-600">Fecha de vencimiento</div>
+            <div className="mt-0.5 font-mono text-base font-extrabold tabular-nums text-zinc-950">
+              {endsDateStr}
             </div>
-            <div className="text-xs font-semibold text-zinc-300">Usuarios (Dueño + Buses)</div>
           </div>
-          <div className="rounded-xl border border-zinc-800 bg-zinc-900/90 p-3">
-            <div className="font-mono text-xl font-extrabold tabular-nums text-amber-300">
-              {todayScans}
+          <div className="rounded-xl border border-zinc-200 bg-zinc-50 px-3.5 py-2.5">
+            <div className="text-xs font-medium text-zinc-600">Monto mensual del plan</div>
+            <div className="mt-0.5 font-mono text-base font-extrabold tabular-nums text-emerald-700">
+              S/ {exactPlanAmountPen.toFixed(2)}
             </div>
-            <div className="text-xs font-semibold text-zinc-300">Escaneos Hoy</div>
-          </div>
-          <div className="rounded-xl border border-zinc-800 bg-zinc-900/90 p-3">
-            <div className="font-mono text-xl font-extrabold tabular-nums text-sky-300">
-              {sealedCount}
-            </div>
-            <div className="text-xs font-semibold text-zinc-300">Garitas Selladas</div>
           </div>
         </div>
 
-        {/* Opciones secundarias de plan y soporte bajo "Más opciones" */}
-        {showMoreOptions && (
-          <div className="rounded-xl border border-zinc-800 bg-zinc-900/80 p-3.5 space-y-3 text-sm">
-            <div className="min-w-0">
-              <span className="text-zinc-400">Plan actual: </span>
-              <span className="font-bold text-white">{quotaStatus.packageName}</span>
-              <span className="text-zinc-300">
-                {' '}· Cupo:{' '}
-                <strong className="font-mono text-white">
-                  {quotaStatus.allowedUsers} usuarios ({quotaStatus.allowedBuses} buses + 1 dueño)
-                </strong>
-                {quotaStatus.inTrial
-                  ? ' · Prueba 7 días (máx. 3 buses)'
-                  : ` · S/ ${billingSummary.totalMonthlyPen.toFixed(2)}/mes`}
+        {/* Instrucciones claras de pago manual Yape / Plin / Transferencia */}
+        {showHowToPay && (
+          <div className="rounded-2xl border border-emerald-300 bg-emerald-50/70 p-4 space-y-3">
+            <div className="flex items-start gap-2.5">
+              <ShieldCheck className="h-5 w-5 text-emerald-700 shrink-0 mt-0.5" />
+              <div className="min-w-0">
+                <h3 className="text-sm font-extrabold text-zinc-950">
+                  Pago directo por Yape, Plin o Transferencia bancaria
+                </h3>
+                <p className="text-xs sm:text-sm text-zinc-700 mt-0.5">
+                  Realiza el pago al proveedor con el monto exacto de tu plan y luego registra tu
+                  número de operación para activar tu período.
+                </p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
+              <div className="rounded-xl border border-emerald-200 bg-white p-3 space-y-1">
+                <div className="text-xs font-medium text-zinc-500">
+                  Número Yape / Plin del proveedor
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-mono text-base font-extrabold text-zinc-950">
+                    {providerPhone || 'Solicitar por WhatsApp'}
+                  </span>
+                  {providerPhone && (
+                    <button
+                      type="button"
+                      onClick={handleCopyProviderPhone}
+                      className="min-h-[36px] inline-flex items-center gap-1 rounded-lg border border-zinc-300 bg-zinc-50 px-2.5 text-xs font-bold text-zinc-800 hover:bg-zinc-100"
+                    >
+                      {copiedPhone ? (
+                        <Check className="h-3.5 w-3.5 text-emerald-600" />
+                      ) : (
+                        <Copy className="h-3.5 w-3.5" />
+                      )}
+                      <span>{copiedPhone ? 'Copiado' : 'Copiar'}</span>
+                    </button>
+                  )}
+                </div>
+                <div className="text-xs text-zinc-600">Titular: {providerName}</div>
+              </div>
+
+              <div className="rounded-xl border border-emerald-200 bg-white p-3 space-y-1">
+                <div className="text-xs font-medium text-zinc-500">Monto exacto a pagar</div>
+                <div className="font-mono text-lg font-extrabold tabular-nums text-emerald-700">
+                  S/ {exactPlanAmountPen.toFixed(2)}
+                </div>
+                <div className="text-xs text-zinc-600">
+                  {quotaStatus.packageName} · {quotaStatus.allowedBuses} bus(es)
+                </div>
+              </div>
+            </div>
+
+            <div className="flex items-start gap-2 text-xs text-zinc-700">
+              <Info className="h-4 w-4 text-emerald-700 shrink-0 mt-0.5" />
+              <span>
+                Para pago por transferencia interbancaria o CCI, solicita el número de cuenta por
+                WhatsApp o al correo <strong className="font-mono">{providerEmail}</strong>.
               </span>
             </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={() => openReportPayment(quotaStatus.extraBuses + 1, 'buses_extra')}
-                className="min-h-[44px] rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-3.5 py-2 text-xs font-bold text-emerald-300 hover:bg-emerald-500/25"
-              >
-                + Agregar unidades
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setDowngradeTargetPkgId(currentCompanyPackage?.id || empresaPackages[0]?.id || '');
-                  setDowngradeBusReduction(0);
-                  setDowngradeModalOpen(true);
-                }}
-                className="min-h-[44px] rounded-xl border border-zinc-700 bg-zinc-800 px-3.5 py-2 text-xs font-bold text-zinc-200 hover:bg-zinc-700"
-              >
-                Reducir buses / Cambiar a plan menor
-              </button>
-              {onOpenPackagesSettings && (
+
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              {!readOnlyPreview && (
                 <button
                   type="button"
-                  onClick={onOpenPackagesSettings}
-                  className="min-h-[44px] rounded-xl border border-zinc-700 bg-zinc-800 px-3.5 py-2 text-xs font-bold text-zinc-100 hover:bg-zinc-700"
+                  onClick={() => openReportPayment(quotaStatus.extraBuses)}
+                  className="min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 px-4 py-2 text-sm font-extrabold text-white"
                 >
-                  Tarifario y Ajustes
+                  <CreditCard className="h-4 w-4 shrink-0" />
+                  <span>Ya pagué · Llenar formulario</span>
                 </button>
               )}
-              <button
-                type="button"
-                onClick={() => setShowPlanContact((v) => !v)}
-                className="min-h-[44px] inline-flex items-center gap-1.5 rounded-xl border border-amber-400/50 bg-amber-400/15 px-3.5 py-2 text-xs font-extrabold text-amber-300 hover:bg-amber-400/25"
+              <a
+                href={waPayHref}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl border border-zinc-300 bg-white hover:bg-zinc-100 px-4 py-2 text-sm font-bold text-zinc-900"
               >
-                <ShieldCheck className="h-4 w-4" />
-                <span>
-                  {effectiveLicenseStatus.inTrial
-                    ? `Prueba: ${effectiveLicenseStatus.daysRemaining}d · Soporte`
-                    : `Plan: ${effectiveLicenseStatus.daysRemaining}d · Soporte`}
-                </span>
-              </button>
+                <MessageCircle className="h-4 w-4 text-emerald-700 shrink-0" />
+                <span>Consultar por WhatsApp</span>
+              </a>
             </div>
           </div>
         )}
 
-        {/* Selector exclusivo de Empresa: Gestión vs Repositorio PDF y Excel Sellados */}
-        <div className="grid grid-cols-2 gap-2 rounded-xl border border-zinc-800 bg-zinc-900 p-1">
-          <button
-            type="button"
-            onClick={() => setPanelView('main')}
-            className={`min-h-[48px] inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-sm font-extrabold transition-colors ${
-              panelView === 'main'
-                ? 'bg-emerald-500 text-zinc-950 shadow-sm'
-                : 'text-zinc-300 hover:bg-zinc-800 hover:text-white'
-            }`}
-          >
-            <Users className="h-4 w-4 shrink-0" />
-            <span>Conductores y Flota</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setPanelView('vault')}
-            className={`min-h-[48px] inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-sm font-extrabold transition-colors ${
-              panelView === 'vault'
-                ? 'bg-amber-400 text-zinc-950 shadow-sm'
-                : 'text-zinc-300 hover:bg-zinc-800 hover:text-white'
-            }`}
-          >
-            <Stamp className="h-4 w-4 shrink-0" />
-            <span>PDF y Excel Sellados ({sealedCount})</span>
-          </button>
-        </div>
-      </div>
+        {myPayments.length > 0 && (
+          <div className="pt-3 border-t border-zinc-200">
+            <PaymentHistoryList payments={myPayments} />
+          </div>
+        )}
+      </section>
 
-      {showPlanContact && (
-        <ProviderContactCard
+      {!readOnlyPreview && (
+        <PaymentReportModal
+          open={paymentModalOpen}
+          user={user}
+          usuarioNombre={effectiveCompany.ownerName || user.displayName || companyName}
+          empresaId={effectiveCompany.id}
+          tipo="empresa"
+          packages={pricingPackages}
+          initialPackage={paymentModalInitialPkg}
+          currentPackage={currentCompanyPackage}
+          initialExtraBuses={paymentModalExtraBuses}
+          initialOperationType={paymentModalOpType}
+          effectiveEndsAtMs={quotaStatus.effectiveEndsAtMs}
+          inTrial={quotaStatus.inTrial}
+          activeBusesCount={buses.length}
+          currentExtraBuses={quotaStatus.extraBuses}
           platformSettings={platformSettings}
-          userEmail={user.email}
-          companyName={companyName}
-          context={
-            !effectiveLicenseStatus.active
-              ? 'expired'
-              : effectiveLicenseStatus.daysRemaining <= alertThresholdDays
-              ? 'expiring'
-              : 'upgrade'
-          }
-          daysRemaining={effectiveLicenseStatus.daysRemaining}
-          onRequestPlanRenewal={onRequestPlanRenewal}
-          renewalRequestedAtMs={driverLicense?.renewalRequestedAtMs}
-          requestingRenewal={requestingRenewal}
+          isOnline={isOnline}
+          onClose={() => setPaymentModalOpen(false)}
+          onSubmitted={() => {
+            onNotify?.(
+              'Pago reportado correctamente. El proveedor verificará tu comprobante y activará tu plan.',
+              'ok'
+            );
+          }}
+          onNotify={(text, tone) => onNotify?.(text, tone)}
         />
       )}
-
-      {myPayments.length > 0 && panelView === 'main' && (
-        <div className="kronos-surface rounded-2xl border border-zinc-300 p-4">
-          <PaymentHistoryList payments={myPayments} />
-        </div>
-      )}
-
-      {panelView === 'vault' ? (
-        <GaritaArchiveSection
-          signatures={signatures}
-          buses={buses}
-          records={records}
-          todayStr={todayStr}
-          title="PDF y Excel Sellados de Garita — Mi Empresa"
-          subtitle="Repositorio exclusivo para Empresa con todos los manifiestos sellados y firmados (últimos 6 meses)."
-        />
-      ) : (
-        <>
-          <EmpresaDriversSection
-            user={user}
-            effectiveCompany={effectiveCompany}
-            companyName={companyName}
-            buses={buses}
-            driverInvites={driverInvites}
-            companyConductoresGrants={companyConductoresGrants}
-            accessGrants={accessGrants}
-            activeDriverSeats={activeDriverSeats}
-            quotaStatus={quotaStatus}
-            isOnline={isOnline}
-            baseAppUrl={baseAppUrl}
-            open={driversAccordionOpen}
-            onToggleOpen={toggleDriversAccordion}
-            driverName={driverName}
-            driverEmail={driverEmail}
-            driverDni={driverDni}
-            driverLicenseNo={driverLicenseNo}
-            driverPhone={driverPhone}
-            selectedBusId={selectedBusId}
-            savingDriver={savingDriver}
-            copiedCode={copiedCode}
-            onChangeDriverName={setDriverName}
-            onChangeDriverEmail={setDriverEmail}
-            onChangeDriverDni={setDriverDni}
-            onChangeDriverLicenseNo={setDriverLicenseNo}
-            onChangeDriverPhone={setDriverPhone}
-            onChangeSelectedBusId={setSelectedBusId}
-            onSubmitDriver={handleRegisterConductor}
-            onCopyInvite={(inv) => void handleCopyInvite(inv)}
-            onOpenReportPayment={openReportPayment}
-            onOpenPackagesSettings={onOpenPackagesSettings}
-          />
-
-          <EmpresaFleetSection
-            buses={buses}
-            activeBus={activeBus}
-            quotaStatus={quotaStatus}
-            open={busesAccordionOpen}
-            onToggleOpen={toggleBusesAccordion}
-            onSelectBus={onSelectBus}
-            onOpenEditBus={onOpenEditBus}
-            onOpenAddBusGuarded={handleOpenAddBusGuarded}
-            onOpenReportPayment={openReportPayment}
-            onOpenPackagesSettings={onOpenPackagesSettings}
-          />
-
-          {/* Reportes de Garita Firmados y Sellados (Últimos 6 Meses) */}
-          <GaritaArchiveSection
-            signatures={signatures}
-            buses={buses}
-            records={records}
-            todayStr={todayStr}
-            title="Historial de Garita Firmados y Sellados — Mi Empresa (6 Meses)"
-            subtitle="Consulta todos los manifiestos de tus conductores firmados y sellados en los últimos 180 días."
-          />
-        </>
-      )}
-
-      <PaymentReportModal
-        open={paymentModalOpen}
-        user={user}
-        usuarioNombre={effectiveCompany.ownerName || user.displayName || companyName}
-        empresaId={effectiveCompany.id}
-        tipo="empresa"
-        packages={pricingPackages}
-        initialPackage={paymentModalInitialPkg}
-        currentPackage={currentCompanyPackage}
-        initialExtraBuses={paymentModalExtraBuses}
-        initialOperationType={paymentModalOpType}
-        effectiveEndsAtMs={quotaStatus.effectiveEndsAtMs}
-        inTrial={quotaStatus.inTrial}
-        activeBusesCount={buses.length}
-        currentExtraBuses={quotaStatus.extraBuses}
-        platformSettings={platformSettings}
-        isOnline={isOnline}
-        onClose={() => setPaymentModalOpen(false)}
-        onSubmitted={() => {
-          onNotify?.(
-            'Pago reportado correctamente. El desarrollador verificará y activará tu plan.',
-            'ok'
-          );
-        }}
-        onNotify={(text, tone) => onNotify?.(text, tone)}
-      />
-
-      <EmpresaDowngradeModal
-        open={downgradeModalOpen}
-        empresaPackages={empresaPackages}
-        targetPkgId={downgradeTargetPkgId}
-        busReduction={downgradeBusReduction}
-        saving={savingDowngrade}
-        isOnline={isOnline}
-        onChangeTargetPkgId={setDowngradeTargetPkgId}
-        onChangeBusReduction={setDowngradeBusReduction}
-        onClose={() => setDowngradeModalOpen(false)}
-        onSubmit={handleConfirmDowngrade}
-      />
     </div>
   );
 };

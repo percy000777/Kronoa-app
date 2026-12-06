@@ -50,3 +50,65 @@ export function formatShortDmy(ymd: string): string {
   if (!m) return ymd;
   return `${m[3]}/${m[2]}/${m[1]}`;
 }
+
+export function formatDayMonthShort(ymd: string): string {
+  const m = ymd.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return ymd;
+  return `${m[3]}/${m[2]}`;
+}
+
+export function getLastNDaysYmd(endYmd: string, count = 7): string[] {
+  const safeCount = Math.max(1, Math.min(31, Math.round(count)));
+  const out: string[] = [];
+  for (let i = safeCount - 1; i >= 0; i--) {
+    out.push(shiftYmd(endYmd, -i));
+  }
+  return out;
+}
+
+const LIMA_OFFSET_MS = 5 * 60 * 60 * 1000;
+
+export function getLimaCurrentHhMm(now = new Date()): string {
+  const lima = new Date(now.getTime() - LIMA_OFFSET_MS);
+  const hh = String(lima.getUTCHours()).padStart(2, '0');
+  const mm = String(lima.getUTCMinutes()).padStart(2, '0');
+  return `${hh}:${mm}`;
+}
+
+export const DEFAULT_GARITA_ALERT_HOUR = '09:00';
+export const GARITA_ALERT_HOUR_EVENT = 'kronos:garita-alert-hour-changed';
+
+export function normalizeGaritaAlertHour(raw?: string | null): string {
+  const match = (raw || '').trim().match(/^([01]?\d|2[0-3]):([0-5]\d)$/);
+  if (!match) return DEFAULT_GARITA_ALERT_HOUR;
+  return `${match[1].padStart(2, '0')}:${match[2]}`;
+}
+
+function garitaAlertStorageKey(companyId?: string): string {
+  const cleanId = (companyId || 'default').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64) || 'default';
+  return `kronos_garita_alert_hour_${cleanId}`;
+}
+
+export function readGaritaAlertHour(companyId?: string): string {
+  if (typeof window === 'undefined') return DEFAULT_GARITA_ALERT_HOUR;
+  try {
+    const saved = window.localStorage.getItem(garitaAlertStorageKey(companyId));
+    return saved ? normalizeGaritaAlertHour(saved) : DEFAULT_GARITA_ALERT_HOUR;
+  } catch {
+    return DEFAULT_GARITA_ALERT_HOUR;
+  }
+}
+
+export function writeGaritaAlertHour(companyId: string | undefined, value: string): string {
+  const normalized = normalizeGaritaAlertHour(value);
+  if (typeof window !== 'undefined') {
+    try {
+      window.localStorage.setItem(garitaAlertStorageKey(companyId), normalized);
+      window.dispatchEvent(new Event(GARITA_ALERT_HOUR_EVENT));
+    } catch {
+      // ignore storage restriction
+    }
+  }
+  return normalized;
+}
+

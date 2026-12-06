@@ -1,6 +1,7 @@
 import React from 'react';
 import {CheckCircle2, X} from 'lucide-react';
 import {calcularNuevoVencimiento, getBillingDaysForCycle, roundMoney} from '../services/billingMath';
+import {formatLimaCutoffDateFull, getLimaYmd} from '../services/billingState';
 import type {
   CompanyLicense,
   DriverLicense,
@@ -46,16 +47,17 @@ export const CreatorPaymentReviewModal: React.FC<CreatorPaymentReviewModalProps>
               <div className="flex items-center gap-2.5">
                 <CheckCircle2 className="h-5 w-5 text-emerald-400 shrink-0" />
                 <div>
-                  <h3 className="text-base font-extrabold">Confirmar Aprobación y Activación</h3>
+                  <h3 className="text-base font-extrabold">Confirmar aprobación y activación</h3>
                   <p className="text-xs text-zinc-400">
-                    Verifica montos, cupos y fechas calculadas antes de activar
+                    Verifica monto, cupo de buses y vigencia hora Lima antes de activar
                   </p>
                 </div>
               </div>
               <button
                 type="button"
                 onClick={onCloseApproval}
-                className="min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-lg text-zinc-400 hover:bg-zinc-800 hover:text-white"
+                aria-label="Cerrar modal de aprobación"
+                className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-lg text-zinc-400 hover:bg-zinc-800 hover:text-white"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -102,52 +104,52 @@ export const CreatorPaymentReviewModal: React.FC<CreatorPaymentReviewModalProps>
               const nextBuses =
                 p.tipo === 'chofer' ? 1 : p.buses_plan + p.buses_adicionales;
               const nextUsers = p.tipo === 'chofer' ? 1 : nextBuses + 1;
+              const startLima = formatLimaCutoffDateFull(getLimaYmd(dates.inicioMs));
+              const endLima = formatLimaCutoffDateFull(getLimaYmd(dates.finMs));
 
               return (
                 <div className="p-5 space-y-4 text-sm">
-                  <div className="rounded-xl border border-zinc-200 bg-zinc-50 p-3.5 space-y-1.5 text-xs">
+                  <div className="rounded-xl border border-zinc-200 bg-zinc-50 p-3.5 space-y-2 text-xs sm:text-sm">
                     <div className="flex justify-between gap-2">
-                      <span className="text-zinc-600">Cliente:</span>
-                      <span className="font-extrabold text-zinc-950">
+                      <span className="text-zinc-600">Cliente</span>
+                      <span className="font-extrabold text-zinc-950 text-right">
                         {p.usuario_nombre} ({p.usuario_email})
                       </span>
                     </div>
                     <div className="flex justify-between gap-2">
-                      <span className="text-zinc-600">Operación y Ciclo:</span>
-                      <span className="font-bold text-zinc-900 uppercase">
-                        {(p.tipo_operacion || 'renovacion').replace('_', ' ')} ·{' '}
-                        {p.ciclo || 'mensual'}
+                      <span className="text-zinc-600">Operación y ciclo</span>
+                      <span className="font-bold text-zinc-900">
+                        {(p.tipo_operacion || 'renovacion').replace('_', ' ')} · {p.ciclo || 'mensual'}
                       </span>
                     </div>
                     <div className="flex justify-between gap-2">
-                      <span className="text-zinc-600">Plan solicitado:</span>
+                      <span className="text-zinc-600">Plan solicitado</span>
                       <span className="font-bold text-zinc-900">{p.plan_solicitado_nombre}</span>
                     </div>
                     <div className="flex justify-between gap-2">
-                      <span className="text-zinc-600">Código operación:</span>
+                      <span className="text-zinc-600">Método y código</span>
                       <span className="font-mono font-bold text-zinc-900">
                         {p.metodo_pago} · {p.codigo_operacion}
                       </span>
                     </div>
                     <div className="flex justify-between gap-2">
-                      <span className="text-zinc-600">Buses / Usuarios:</span>
-                      <span className="font-mono font-bold text-zinc-900">
+                      <span className="text-zinc-600">Buses / Usuarios</span>
+                      <span className="font-mono font-bold tabular-nums text-zinc-900">
                         {prevBuses}b → {nextBuses}b ({nextUsers} usuarios)
                       </span>
                     </div>
                     <div className="flex justify-between gap-2">
-                      <span className="text-zinc-600">Nuevo período:</span>
-                      <span className="font-mono font-bold text-emerald-700">
-                        {new Date(dates.inicioMs).toLocaleDateString('es-PE')} →{' '}
-                        {new Date(dates.finMs).toLocaleDateString('es-PE')}
+                      <span className="text-zinc-600">Vigencia (Lima 23:59)</span>
+                      <span className="font-mono font-bold tabular-nums text-emerald-700">
+                        {startLima} → {endLima}
                       </span>
                     </div>
                     <div className="pt-2 border-t border-zinc-200 flex justify-between gap-2 text-sm">
                       <span className="font-bold text-zinc-800">
-                        Bruto S/ {p.monto.toFixed(2)} (Com. S/ {comm.toFixed(2)})
+                        Monto recibido{comm > 0 ? ` (desc. S/ ${comm.toFixed(2)})` : ''}
                       </span>
-                      <span className="font-mono font-extrabold text-emerald-700">
-                        Neto: S/ {net.toFixed(2)}
+                      <span className="font-mono font-extrabold tabular-nums text-emerald-700">
+                        S/ {net.toFixed(2)}
                       </span>
                     </div>
                   </div>
@@ -168,7 +170,7 @@ export const CreatorPaymentReviewModal: React.FC<CreatorPaymentReviewModalProps>
                     >
                       <CheckCircle2 className="h-4 w-4" />
                       <span>
-                        {busyPaymentId === p.id ? 'Activando...' : 'Confirmar y Activar Plan'}
+                        {busyPaymentId === p.id ? 'Activando...' : 'Confirmar y activar plan'}
                       </span>
                     </button>
                   </div>
@@ -193,7 +195,8 @@ export const CreatorPaymentReviewModal: React.FC<CreatorPaymentReviewModalProps>
               <button
                 type="button"
                 onClick={onClosePreview}
-                className="min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-lg text-zinc-500 hover:bg-zinc-200 hover:text-zinc-900"
+                aria-label="Cerrar comprobante"
+                className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-lg text-zinc-500 hover:bg-zinc-200 hover:text-zinc-900"
               >
                 <X className="h-4 w-4" />
               </button>

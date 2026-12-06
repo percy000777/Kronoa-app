@@ -193,17 +193,21 @@ export const DriverPlanTab: React.FC<DriverPlanTabProps> = ({
   }
 
   const statusConfig = !licenseStatus.active
-    ? {
-        badge: licenseStatus.status === 'SUSPENDED' ? 'CUENTA PAUSADA' : 'ACCESO BLOQUEADO · 7 DÍAS',
-        badgeCls: 'bg-red-600 text-white',
-        title:
-          licenseStatus.status === 'SUSPENDED'
-            ? 'Tu cuenta fue pausada temporalmente'
-            : 'Tu prueba gratis de 7 días terminó',
-        desc:
-          license?.suspensionReason ||
-          `El acceso para tu correo (${driverEmail}) está bloqueado hasta renovar tu plan. Elige un plan abajo y reporta tu pago para reactivar Escanear, Control y Garita.`,
-      }
+    ? licenseStatus.status === 'SUSPENDED'
+      ? {
+          badge: 'CUENTA SUSPENDIDA',
+          badgeCls: 'bg-red-600 text-white',
+          title: 'Tu cuenta fue suspendida manualmente',
+          desc:
+            license?.suspensionReason ||
+            `El acceso para tu correo (${driverEmail}) está pausado temporalmente. Comunícate con administración o reporta tu pago para reactivarlo.`,
+        }
+      : {
+          badge: 'EXPORTACIÓN PAUSADA · RENOVAR PLAN',
+          badgeCls: 'bg-amber-600 text-white',
+          title: 'Periodo vencido (puedes seguir escaneando)',
+          desc: `Tu periodo para (${driverEmail}) venció: el escáner y la sincronización siguen activos, pero las descargas PDF y Excel están pausadas hasta renovar tu plan.`,
+        }
     : licenseStatus.inTrial
     ? {
         badge: `PRUEBA GRATIS · ${licenseStatus.daysRemaining} DÍA${licenseStatus.daysRemaining === 1 ? '' : 'S'}`,

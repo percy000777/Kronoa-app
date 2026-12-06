@@ -93,18 +93,20 @@ export const AccessControlSection: React.FC<AccessControlSectionProps> = ({
   // Múltiples administradores limitados y choferes (uso restringido)
   const [email, setEmail] = useState('');
   const [displayName, setDisplayName] = useState('');
-  const [role, setRole] = useState<'supervisor' | 'chofer'>('supervisor');
+  const [role, setRole] = useState<'supervisor' | 'chofer'>(isCreator ? 'supervisor' : 'chofer');
   const [canScan, setCanScan] = useState(true);
   const [canViewControl, setCanViewControl] = useState(true);
   const [canExportGarita, setCanExportGarita] = useState(true);
-  const [canSendWhatsapp, setCanSendWhatsapp] = useState(true);
+  const [canSendWhatsapp, setCanSendWhatsapp] = useState(isCreator);
   const [canEditRoster, setCanEditRoster] = useState(true);
   const [canManageBuses, setCanManageBuses] = useState(false);
   const [allBusesAccess, setAllBusesAccess] = useState(false);
   const [selectedBusIds, setSelectedBusIds] = useState<string[]>(
     buses[0] ? [buses[0].id] : []
   );
+  const [showAdvancedPerms, setShowAdvancedPerms] = useState(isCreator);
   const [saving, setSaving] = useState(false);
+  const [updatingGrantId, setUpdatingGrantId] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [copiedInvite, setCopiedInvite] = useState(false);
 
@@ -215,6 +217,32 @@ export const AccessControlSection: React.FC<AccessControlSectionProps> = ({
     setSelectedBusIds((prev) =>
       prev.includes(busId) ? prev.filter((id) => id !== busId) : [...prev, busId]
     );
+  };
+
+  const handleQuickAssignBus = async (g: AccessGrant, nextBusValue: string) => {
+    setUpdatingGrantId(g.id);
+    setErr(null);
+    try {
+      await onSaveGrant({
+        email: g.email,
+        displayName: g.displayName,
+        role: g.role === 'chofer' ? 'chofer' : 'supervisor',
+        active: g.active,
+        canScan: g.canScan,
+        canViewControl: g.canViewControl,
+        canExportGarita: g.canExportGarita,
+        canSendWhatsapp: g.canSendWhatsapp,
+        canEditRoster: g.canEditRoster,
+        canManageBuses: g.canManageBuses,
+        allowedBusIds: nextBusValue === 'ALL' ? [] : [nextBusValue],
+        companyId: g.companyId ?? activeCompany?.id,
+        companyOwnerEmail: g.companyOwnerEmail ?? activeCompany?.ownerEmail,
+      });
+    } catch (error) {
+      setErr(error instanceof Error ? error.message : 'No se pudo reasignar el bus.');
+    } finally {
+      setUpdatingGrantId(null);
+    }
   };
 
   const handleAddPerson = async (e: React.FormEvent) => {
@@ -369,10 +397,10 @@ export const AccessControlSection: React.FC<AccessControlSectionProps> = ({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2 text-xs font-extrabold text-emerald-950">
               <KeyRound className="h-4 w-4 text-emerald-700 shrink-0" />
-              <span>Generar Clave de Conductor por Bus (1 Bus = 1 Clave)</span>
+              <span>Invitar Conductor por Clave (1 Bus = 1 Clave)</span>
             </div>
-            <span className="rounded-md bg-emerald-800 px-2 py-0.5 text-[10px] font-bold text-white uppercase">
-              Aislado por Bus
+            <span className="text-xs font-semibold text-emerald-800">
+              Acceso exclusivo a su bus
             </span>
           </div>
 
@@ -496,19 +524,19 @@ export const AccessControlSection: React.FC<AccessControlSectionProps> = ({
                 >
                   <div className="min-w-0 flex-1 space-y-0.5">
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="font-mono font-extrabold text-zinc-900 bg-zinc-100 border border-zinc-300 rounded px-2 py-0.5">
+                      <span className="font-mono font-extrabold text-zinc-950">
                         {inv.inviteCode}
                       </span>
+                      <span className="text-zinc-400" aria-hidden="true">·</span>
                       <span className="font-bold text-slate-900">{inv.busPlate}</span>
                       <span className="text-slate-600">· {inv.driverName}</span>
+                      <span className="text-zinc-400" aria-hidden="true">·</span>
                       <span
-                        className={`rounded px-1.5 py-0.5 text-[10px] font-bold uppercase ${
-                          inv.status === 'CLAIMED'
-                            ? 'bg-emerald-100 text-emerald-800'
-                            : 'bg-amber-100 text-amber-900'
+                        className={`text-xs font-bold ${
+                          inv.status === 'CLAIMED' ? 'text-emerald-700' : 'text-amber-800'
                         }`}
                       >
-                        {inv.status === 'CLAIMED' ? 'ENLAZADO' : 'PENDIENTE'}
+                        {inv.status === 'CLAIMED' ? 'Enlazado' : 'Pendiente'}
                       </span>
                     </div>
                     <div className="text-[11px] text-slate-500 break-all">
@@ -525,7 +553,7 @@ export const AccessControlSection: React.FC<AccessControlSectionProps> = ({
                         <button
                           type="button"
                           onClick={() => handleCopyDriverInvite(inv)}
-                          className="min-h-[34px] inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-bold text-slate-700 hover:bg-slate-100"
+                          className="min-h-[44px] inline-flex items-center gap-1 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-100"
                         >
                           {copiedDriverCode === inv.inviteCode ? (
                             <Check className="h-3.5 w-3.5 text-emerald-600" />
@@ -540,10 +568,10 @@ export const AccessControlSection: React.FC<AccessControlSectionProps> = ({
                           )}`}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="min-h-[34px] inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-emerald-700"
+                          className="min-h-[44px] inline-flex items-center gap-1 rounded-xl bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-700"
                         >
                           <MessageCircle className="h-3.5 w-3.5" />
-                          <span>WA</span>
+                          <span>WhatsApp</span>
                         </a>
                       </>
                     )}
@@ -551,10 +579,10 @@ export const AccessControlSection: React.FC<AccessControlSectionProps> = ({
                       <button
                         type="button"
                         onClick={() => onDeleteDriverInvite(inv.inviteCode)}
-                        className="min-h-[34px] rounded-lg border border-slate-200 p-1.5 text-slate-500 hover:bg-red-50 hover:text-red-600"
+                        className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-xl border border-slate-200 p-2 text-slate-500 hover:bg-red-50 hover:text-red-600"
                         title="Eliminar clave de conductor"
                       >
-                        <Trash2 className="h-3.5 w-3.5" />
+                        <Trash2 className="h-4 w-4" />
                       </button>
                     )}
                   </div>
@@ -696,41 +724,54 @@ export const AccessControlSection: React.FC<AccessControlSectionProps> = ({
 
         {/* Permisos granulares */}
         <div className="space-y-2">
-          <span className="text-xs font-bold text-slate-700 block">
-            {role === 'chofer'
-              ? 'Módulos Permitidos al Conductor (Configuración y Guía bloqueados):'
-              : 'Módulos Permitidos (Marca exactamente qué puede administrar esta persona):'}
-          </span>
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-3 lg:grid-cols-6 text-xs">
-            {[
-              {label: 'Escanear DNIs', checked: canScan, set: setCanScan, driverBlocked: false},
-              {label: 'Control / Histórico', checked: canViewControl, set: setCanViewControl, driverBlocked: false},
-              {label: 'Hoja Garita PDF', checked: canExportGarita, set: setCanExportGarita, driverBlocked: false},
-              {label: 'Enviar WhatsApp', checked: role === 'chofer' ? false : canSendWhatsapp, set: setCanSendWhatsapp, driverBlocked: role === 'chofer'},
-              {label: 'Editar Padrón', checked: canEditRoster, set: setCanEditRoster, driverBlocked: false},
-              {label: 'Crear/Editar Buses', checked: role === 'chofer' ? false : canManageBuses, set: setCanManageBuses, driverBlocked: role === 'chofer'},
-            ].map((perm) => (
-              <label
-                key={perm.label}
-                className={`flex items-center gap-2 rounded-xl border px-2.5 py-2 min-w-0 ${
-                  perm.driverBlocked
-                    ? 'border-slate-200 bg-slate-100 opacity-55 cursor-not-allowed'
-                    : 'border-slate-200 bg-white cursor-pointer'
-                }`}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs font-bold text-slate-700">
+              {role === 'chofer'
+                ? 'Permisos de Conductor (Escanear, Control y Garita habilitados)'
+                : 'Módulos Permitidos (Marca exactamente qué puede administrar esta persona)'}
+            </span>
+            {!isCreator && role === 'chofer' && (
+              <button
+                type="button"
+                onClick={() => setShowAdvancedPerms((v) => !v)}
+                className="min-h-[40px] text-xs font-bold text-slate-700 hover:text-slate-950 underline underline-offset-2"
               >
-                <input
-                  type="checkbox"
-                  disabled={perm.driverBlocked}
-                  checked={perm.checked}
-                  onChange={(e) => perm.set(e.target.checked)}
-                  className="h-4 w-4 shrink-0 rounded border-slate-300 text-blue-700"
-                />
-                <span className="text-[11px] font-semibold leading-tight text-slate-700 break-words">
-                  {perm.label}
-                </span>
-              </label>
-            ))}
+                {showAdvancedPerms ? 'Ocultar permisos avanzados' : 'Ajustar permisos avanzados'}
+              </button>
+            )}
           </div>
+          {(isCreator || role !== 'chofer' || showAdvancedPerms) && (
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3 lg:grid-cols-6 text-xs">
+              {[
+                {label: 'Escanear DNIs', checked: canScan, set: setCanScan, driverBlocked: false},
+                {label: 'Control / Histórico', checked: canViewControl, set: setCanViewControl, driverBlocked: false},
+                {label: 'Hoja Garita PDF', checked: canExportGarita, set: setCanExportGarita, driverBlocked: false},
+                {label: 'Enviar WhatsApp', checked: role === 'chofer' ? false : canSendWhatsapp, set: setCanSendWhatsapp, driverBlocked: role === 'chofer'},
+                {label: 'Editar Padrón', checked: canEditRoster, set: setCanEditRoster, driverBlocked: false},
+                {label: 'Crear/Editar Buses', checked: role === 'chofer' ? false : canManageBuses, set: setCanManageBuses, driverBlocked: role === 'chofer'},
+              ].map((perm) => (
+                <label
+                  key={perm.label}
+                  className={`flex items-center gap-2 rounded-xl border px-2.5 py-2 min-w-0 min-h-[44px] ${
+                    perm.driverBlocked
+                      ? 'border-slate-200 bg-slate-100 opacity-55 cursor-not-allowed'
+                      : 'border-slate-200 bg-white cursor-pointer'
+                  }`}
+                >
+                  <input
+                    type="checkbox"
+                    disabled={perm.driverBlocked}
+                    checked={perm.checked}
+                    onChange={(e) => perm.set(e.target.checked)}
+                    className="h-4 w-4 shrink-0 rounded border-slate-300 text-blue-700"
+                  />
+                  <span className="text-[11px] font-semibold leading-tight text-slate-700 break-words">
+                    {perm.label}
+                  </span>
+                </label>
+              ))}
+            </div>
+          )}
         </div>
 
         {/* Buses autorizados */}
@@ -796,108 +837,124 @@ export const AccessControlSection: React.FC<AccessControlSectionProps> = ({
           </div>
         ) : (
           <div className="divide-y divide-slate-100 rounded-xl border border-slate-200">
-            {grants.map((g) => (
-              <div
-                key={g.id}
-                className="flex flex-wrap items-center justify-between gap-3 p-3.5"
-              >
-                <div className="space-y-1 min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="text-sm font-bold text-slate-900">{g.displayName}</span>
-                    <span className="font-mono text-xs text-slate-500 break-all">{g.email}</span>
-                    <span
-                      className={`rounded-md px-2 py-0.5 text-[10px] font-bold uppercase ${
+            {grants.map((g) => {
+              const currentBusSelection =
+                g.allowedBusIds.length === 0 ? 'ALL' : g.allowedBusIds[0] || 'ALL';
+              return (
+                <div
+                  key={g.id}
+                  className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5"
+                >
+                  <div className="space-y-1 min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-sm">
+                      <span className="font-bold text-slate-900">{g.displayName}</span>
+                      <span className="text-slate-300" aria-hidden="true">·</span>
+                      <span className="font-mono text-xs text-slate-600 break-all">{g.email}</span>
+                      <span className="text-slate-300" aria-hidden="true">·</span>
+                      <span
+                        className={`text-xs font-extrabold ${
+                          g.active ? 'text-emerald-700' : 'text-red-700'
+                        }`}
+                      >
+                        {g.active
+                          ? `Activo · ${g.role === 'chofer' ? 'Conductor' : 'Supervisor'}`
+                          : 'Desactivado'}
+                      </span>
+                    </div>
+                    <div className="text-xs text-slate-600">
+                      Permisos:{' '}
+                      {[
+                        g.canScan && 'Escáner',
+                        g.canViewControl && 'Control',
+                        g.canExportGarita && 'Garita PDF',
+                        g.canSendWhatsapp && 'WhatsApp',
+                        g.canEditRoster && 'Editar Padrón',
+                        g.canManageBuses && 'Buses',
+                      ]
+                        .filter(Boolean)
+                        .join(', ') || 'Ninguno'}
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    {buses.length > 0 && (
+                      <select
+                        aria-label={`Bus asignado para ${g.displayName}`}
+                        disabled={updatingGrantId === g.id}
+                        value={currentBusSelection}
+                        onChange={(e) => void handleQuickAssignBus(g, e.target.value)}
+                        className="min-h-[44px] rounded-xl border border-slate-300 bg-white px-3 text-xs font-bold text-slate-900 focus:border-slate-900 focus:outline-none disabled:opacity-50"
+                      >
+                        {g.role !== 'chofer' && <option value="ALL">Todos los buses</option>}
+                        {g.role === 'chofer' && currentBusSelection === 'ALL' && (
+                          <option value="ALL">Todos los buses</option>
+                        )}
+                        {buses.map((b) => (
+                          <option key={b.id} value={b.id}>
+                            Bus {b.plate}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => handleEditExistingGrant(g)}
+                      className="min-h-[44px] inline-flex items-center gap-1 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-100"
+                      title="Editar módulos o buses de este usuario"
+                    >
+                      <Edit2 className="h-3.5 w-3.5" />
+                      <span>Editar</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={updatingGrantId === g.id}
+                      onClick={() =>
+                        onSaveGrant({
+                          email: g.email,
+                          displayName: g.displayName,
+                          role: g.role === 'chofer' ? 'chofer' : 'supervisor',
+                          active: !g.active,
+                          canScan: g.canScan,
+                          canViewControl: g.canViewControl,
+                          canExportGarita: g.canExportGarita,
+                          canSendWhatsapp: g.canSendWhatsapp,
+                          canEditRoster: g.canEditRoster,
+                          canManageBuses: g.canManageBuses,
+                          allowedBusIds: g.allowedBusIds,
+                          companyId: g.companyId ?? activeCompany?.id,
+                          companyOwnerEmail: g.companyOwnerEmail ?? activeCompany?.ownerEmail,
+                        })
+                      }
+                      className={`min-h-[44px] inline-flex items-center gap-1 rounded-xl border px-3 py-1.5 text-xs font-bold disabled:opacity-50 ${
                         g.active
-                          ? 'bg-emerald-100 text-emerald-800'
-                          : 'bg-red-100 text-red-800'
+                          ? 'border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100'
+                          : 'border-emerald-300 bg-emerald-50 text-emerald-900 hover:bg-emerald-100'
                       }`}
                     >
-                      {g.active
-                        ? `ACTIVO · ${
-                            g.role === 'chofer' ? 'CONDUCTOR' : 'ADMIN LIMITADO'
-                          }`
-                        : 'SUSPENDIDO'}
-                    </span>
-                  </div>
-                  <div className="text-[11px] text-slate-600">
-                    Permisos:{' '}
-                    {[
-                      g.canScan && 'Escáner',
-                      g.canViewControl && 'Control',
-                      g.canExportGarita && 'Garita PDF',
-                      g.canSendWhatsapp && 'WhatsApp',
-                      g.canEditRoster && 'Editar Padrón',
-                      g.canManageBuses && 'Buses',
-                    ]
-                      .filter(Boolean)
-                      .join(', ') || 'Ninguno'}{' '}
-                    · Buses:{' '}
-                    {g.allowedBusIds.length === 0
-                      ? 'Todos'
-                      : g.allowedBusIds
-                          .map((id) => buses.find((b) => b.id === id)?.plate || id)
-                          .join(', ')}
+                      {g.active ? (
+                        <>
+                          <UserX className="h-3.5 w-3.5" />
+                          <span>Desactivar</span>
+                        </>
+                      ) : (
+                        <>
+                          <UserCheck className="h-3.5 w-3.5" />
+                          <span>Activar</span>
+                        </>
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onDeleteGrant(g)}
+                      className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-xl border border-slate-200 p-2 text-slate-500 hover:bg-red-50 hover:text-red-600"
+                      title="Revocar y eliminar acceso"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
                   </div>
                 </div>
-
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => handleEditExistingGrant(g)}
-                    className="min-h-[36px] inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-bold text-slate-700 hover:bg-slate-100"
-                    title="Editar módulos o buses de este usuario"
-                  >
-                    <Edit2 className="h-3.5 w-3.5" />
-                    <span>Editar</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onSaveGrant({
-                        email: g.email,
-                        displayName: g.displayName,
-                        role: g.role === 'chofer' ? 'chofer' : 'supervisor',
-                        active: !g.active,
-                        canScan: g.canScan,
-                        canViewControl: g.canViewControl,
-                        canExportGarita: g.canExportGarita,
-                        canSendWhatsapp: g.canSendWhatsapp,
-                        canEditRoster: g.canEditRoster,
-                        canManageBuses: g.canManageBuses,
-                        allowedBusIds: g.allowedBusIds,
-                        companyId: g.companyId ?? activeCompany?.id,
-                        companyOwnerEmail: g.companyOwnerEmail ?? activeCompany?.ownerEmail,
-                      })
-                    }
-                    className={`min-h-[36px] inline-flex items-center gap-1 rounded-lg border px-3 py-1 text-xs font-bold ${
-                      g.active
-                        ? 'border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100'
-                        : 'border-emerald-300 bg-emerald-50 text-emerald-900 hover:bg-emerald-100'
-                    }`}
-                  >
-                    {g.active ? (
-                      <>
-                        <UserX className="h-3.5 w-3.5" />
-                        <span>Suspender</span>
-                      </>
-                    ) : (
-                      <>
-                        <UserCheck className="h-3.5 w-3.5" />
-                        <span>Reactivar</span>
-                      </>
-                    )}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onDeleteGrant(g)}
-                    className="min-h-[36px] rounded-lg border border-slate-200 p-2 text-slate-500 hover:bg-red-50 hover:text-red-600"
-                    title="Revocar y eliminar acceso"
-                  >
-                    <Trash2 className="h-4 w-4" />
-                  </button>
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </div>

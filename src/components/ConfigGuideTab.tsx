@@ -4,7 +4,7 @@ import {
   ArrowUpRight,
   Building2,
   Bus,
-  Download,
+  Check,
   Edit3,
   Layers,
   Lock,
@@ -12,14 +12,16 @@ import {
   Package,
   Plus,
   ShieldCheck,
+  SlidersHorizontal,
   Trash2,
-  Webhook,
 } from 'lucide-react';
 import {
   DEFAULT_PLATFORM_SETTINGS,
   DEFAULT_PRICING_PACKAGES,
   computePackageBillingSummary,
+  updateCompanyOwnerProfile,
 } from '../services/firebaseDb';
+import {readGaritaAlertHour, writeGaritaAlertHour} from '../utils/operationalDate';
 import type {
   AccessGrant,
   BusUnit,
@@ -216,6 +218,108 @@ export const ConfigGuideTab: React.FC<ConfigGuideTabProps> = ({
   const [fleetFilterOwner, setFleetFilterOwner] = useState<string>('ALL');
   const [fleetSearch, setFleetSearch] = useState('');
 
+  // Datos de empresa y garita para el dueño
+  const [companyNameInput, setCompanyNameInput] = useState(
+    activeCompany?.companyName || activeBus?.clientCompany || ''
+  );
+  const [companyRucInput, setCompanyRucInput] = useState(
+    activeCompany?.ruc || activeBus?.companyRuc || ''
+  );
+  const [ownerNameInput, setOwnerNameInput] = useState(
+    activeCompany?.ownerName || user?.displayName || ''
+  );
+  const [ownerPhoneInput, setOwnerPhoneInput] = useState(
+    activeCompany?.ownerPhone || sheetConfig.whatsappOwnerPhone || ''
+  );
+  const [garitaPhoneInput, setGaritaPhoneInput] = useState(
+    sheetConfig.whatsappGaritaPhone || ''
+  );
+  const [garitaAlertHourInput, setGaritaAlertHourInput] = useState(() =>
+    readGaritaAlertHour(activeCompany?.id)
+  );
+  const [savingCompanyProfile, setSavingCompanyProfile] = useState(false);
+  const [companyProfileSaved, setCompanyProfileSaved] = useState<string | null>(null);
+
+  useEffect(() => {
+    setCompanyNameInput(activeCompany?.companyName || activeBus?.clientCompany || '');
+    setCompanyRucInput(activeCompany?.ruc || activeBus?.companyRuc || '');
+    setOwnerNameInput(activeCompany?.ownerName || user?.displayName || '');
+    setOwnerPhoneInput(activeCompany?.ownerPhone || sheetConfig.whatsappOwnerPhone || '');
+  }, [
+    activeCompany?.id,
+    activeCompany?.companyName,
+    activeCompany?.ruc,
+    activeCompany?.ownerName,
+    activeCompany?.ownerPhone,
+    activeBus?.clientCompany,
+    activeBus?.companyRuc,
+    user?.displayName,
+    sheetConfig.whatsappOwnerPhone,
+  ]);
+
+  useEffect(() => {
+    setGaritaPhoneInput(sheetConfig.whatsappGaritaPhone || '');
+  }, [sheetConfig.whatsappGaritaPhone]);
+
+  useEffect(() => {
+    setGaritaAlertHourInput(readGaritaAlertHour(activeCompany?.id));
+  }, [activeCompany?.id]);
+
+  const handleSaveCompanyAndGarita = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanCompany = companyNameInput.trim();
+    const cleanOwner = ownerNameInput.trim();
+    const cleanRuc = companyRucInput.replace(/[^0-9A-Za-z-]/g, '').slice(0, 20);
+    const cleanOwnerPhone = ownerPhoneInput.trim().slice(0, 24);
+    const cleanGaritaPhone = garitaPhoneInput.trim().slice(0, 24);
+
+    if (cleanCompany.length < 2) {
+      onNotify?.('Ingresa el nombre de tu empresa (mínimo 2 caracteres).', 'err');
+      return;
+    }
+    if (!cleanOwner) {
+      onNotify?.('Ingresa el nombre del responsable o dueño.', 'err');
+      return;
+    }
+
+    setSavingCompanyProfile(true);
+    setCompanyProfileSaved(null);
+    try {
+      const normalizedHour = writeGaritaAlertHour(activeCompany?.id, garitaAlertHourInput);
+      setGaritaAlertHourInput(normalizedHour);
+
+      onUpdateSheetConfig({
+        ...sheetConfig,
+        whatsappOwnerPhone: cleanOwnerPhone,
+        whatsappGaritaPhone: cleanGaritaPhone,
+      });
+
+      if (activeCompany && isOnline) {
+        await updateCompanyOwnerProfile({
+          company: activeCompany,
+          companyName: cleanCompany,
+          ruc: cleanRuc,
+          ownerName: cleanOwner,
+          ownerPhone: cleanOwnerPhone,
+        });
+      }
+
+      const msg =
+        activeCompany && !isOnline
+          ? 'Datos de garita guardados localmente. Conéctate para sincronizar el nombre/RUC en la nube.'
+          : 'Datos de empresa y garita guardados correctamente.';
+      setCompanyProfileSaved(msg);
+      onNotify?.(msg, 'ok');
+    } catch (err) {
+      onNotify?.(
+        err instanceof Error ? err.message : 'No se pudieron guardar los datos de empresa.',
+        'err'
+      );
+    } finally {
+      setSavingCompanyProfile(false);
+    }
+  };
+
   const activeCatalog = useMemo(
     () => (pricingPackages.length > 0 ? pricingPackages : DEFAULT_PRICING_PACKAGES),
     [pricingPackages]
@@ -372,7 +476,7 @@ export const ConfigGuideTab: React.FC<ConfigGuideTabProps> = ({
                 {tierLevel === 1
                   ? 'Administra flotas, precios, paquetes y enlaces del sistema.'
                   : tierLevel === 2
-                  ? 'Agrega buses, asigna conductores y revisa tu plan.'
+                  ? 'Administra buses, conductores, datos de empresa y garita.'
                   : `Acceso exclusivo para tu unidad ${activeBus.plate}.`}
               </p>
             </div>
@@ -442,7 +546,7 @@ export const ConfigGuideTab: React.FC<ConfigGuideTabProps> = ({
                 : 'text-zinc-300 hover:bg-zinc-800 hover:text-white'
             }`}
           >
-            <Webhook className="h-4 w-4 shrink-0" />
+            <SlidersHorizontal className="h-4 w-4 shrink-0" />
             <span className="truncate">{isCreator ? 'Sistema' : 'App y Nube'}</span>
           </button>
         </div>
@@ -629,6 +733,130 @@ export const ConfigGuideTab: React.FC<ConfigGuideTabProps> = ({
               )}
             </div>
           </div>
+
+          {/* Datos de Empresa y Garita (Dueño) */}
+          {isEmpresaOwner && (
+            <form
+              onSubmit={handleSaveCompanyAndGarita}
+              className="rounded-2xl border border-zinc-200 bg-white p-4 sm:p-5 space-y-4"
+            >
+              <div className="flex items-start gap-3">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-zinc-900 text-emerald-400">
+                  <Building2 className="h-5 w-5" />
+                </div>
+                <div className="min-w-0">
+                  <h2 className="text-base font-extrabold text-zinc-950">
+                    Datos de Empresa y Garita
+                  </h2>
+                  <p className="text-sm text-zinc-600">
+                    Actualiza los datos fiscales de tu empresa, teléfonos de WhatsApp y hora límite
+                    para alertas de garita en Resumen.
+                  </p>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                <label className="block">
+                  <span className="text-xs font-bold text-zinc-700">Nombre de Empresa</span>
+                  <input
+                    type="text"
+                    required
+                    minLength={2}
+                    maxLength={120}
+                    value={companyNameInput}
+                    onChange={(e) => setCompanyNameInput(e.target.value)}
+                    placeholder="Ej. Transportes Los Andes S.A.C."
+                    className="mt-1 min-h-[44px] w-full rounded-xl border border-zinc-300 bg-white px-3 text-sm text-zinc-950 focus:border-zinc-900 focus:outline-none"
+                  />
+                </label>
+
+                <label className="block">
+                  <span className="text-xs font-bold text-zinc-700">RUC (Opcional)</span>
+                  <input
+                    type="text"
+                    maxLength={20}
+                    value={companyRucInput}
+                    onChange={(e) => setCompanyRucInput(e.target.value)}
+                    placeholder="20XXXXXXXXX"
+                    className="mt-1 min-h-[44px] w-full rounded-xl border border-zinc-300 bg-white px-3 font-mono text-sm text-zinc-950 focus:border-zinc-900 focus:outline-none"
+                  />
+                </label>
+
+                <label className="block">
+                  <span className="text-xs font-bold text-zinc-700">Nombre del Dueño</span>
+                  <input
+                    type="text"
+                    required
+                    minLength={1}
+                    maxLength={80}
+                    value={ownerNameInput}
+                    onChange={(e) => setOwnerNameInput(e.target.value)}
+                    placeholder="Nombre del responsable"
+                    className="mt-1 min-h-[44px] w-full rounded-xl border border-zinc-300 bg-white px-3 text-sm text-zinc-950 focus:border-zinc-900 focus:outline-none"
+                  />
+                </label>
+
+                <label className="block">
+                  <span className="text-xs font-bold text-zinc-700">
+                    WhatsApp Dueño / Alertas
+                  </span>
+                  <input
+                    type="tel"
+                    maxLength={24}
+                    value={ownerPhoneInput}
+                    onChange={(e) => setOwnerPhoneInput(e.target.value)}
+                    placeholder="9XXXXXXXX"
+                    className="mt-1 min-h-[44px] w-full rounded-xl border border-zinc-300 bg-white px-3 font-mono text-sm text-zinc-950 focus:border-zinc-900 focus:outline-none"
+                  />
+                </label>
+
+                <label className="block">
+                  <span className="text-xs font-bold text-zinc-700">
+                    WhatsApp Control de Garita
+                  </span>
+                  <input
+                    type="tel"
+                    maxLength={24}
+                    value={garitaPhoneInput}
+                    onChange={(e) => setGaritaPhoneInput(e.target.value)}
+                    placeholder="9XXXXXXXX"
+                    className="mt-1 min-h-[44px] w-full rounded-xl border border-zinc-300 bg-white px-3 font-mono text-sm text-zinc-950 focus:border-zinc-900 focus:outline-none"
+                  />
+                </label>
+
+                <label className="block">
+                  <span className="text-xs font-bold text-zinc-700">
+                    Alerta garita sin firmar desde (Lima)
+                  </span>
+                  <input
+                    type="time"
+                    value={garitaAlertHourInput}
+                    onChange={(e) => setGaritaAlertHourInput(e.target.value)}
+                    className="mt-1 min-h-[44px] w-full rounded-xl border border-zinc-300 bg-white px-3 font-mono text-sm font-bold text-zinc-950 focus:border-zinc-900 focus:outline-none"
+                  />
+                </label>
+              </div>
+
+              {companyProfileSaved && (
+                <div className="flex items-center gap-2 text-xs sm:text-sm font-semibold text-emerald-700">
+                  <Check className="h-4 w-4 shrink-0" />
+                  <span>{companyProfileSaved}</span>
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center justify-end gap-2">
+                <button
+                  type="submit"
+                  disabled={savingCompanyProfile}
+                  className="min-h-[48px] w-full sm:w-auto inline-flex items-center justify-center gap-2 rounded-xl bg-zinc-900 px-5 py-2 text-sm font-extrabold text-white hover:bg-zinc-800 disabled:opacity-50"
+                >
+                  <span>
+                    {savingCompanyProfile ? 'Guardando...' : 'Guardar Datos de Empresa y Garita'}
+                  </span>
+                </button>
+              </div>
+            </form>
+          )}
 
           {/* Control de Conductores y Accesos (Solo Creador o Empresa) */}
           {(isCreator || isEmpresaOwner) && (

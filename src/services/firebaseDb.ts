@@ -1792,6 +1792,48 @@ export async function confirmCompanyPurchase(params: {
   throw new Error('Código de confirmación no encontrado. Solicita el código correcto al desarrollador.');
 }
 
+async function syncOwnerDriverLicensesForCompany(
+  company: CompanyLicense,
+  fields: Record<string, unknown>
+): Promise<void> {
+  const cleanOwnerEmail = (company.ownerEmail || '').trim().toLowerCase();
+  const safeId = sanitizeId(company.id);
+  const matchedRefs = new Map<string, ReturnType<typeof doc>>();
+
+  try {
+    const byCompanySnap = await getDocs(
+      query(collection(db, 'driver_licenses'), where('companyId', '==', safeId))
+    );
+    for (const d of byCompanySnap.docs) {
+      const data = d.data() as Record<string, unknown>;
+      const docEmail = String(data.email || '').trim().toLowerCase();
+      if (data.accountType === 'empresa' || (cleanOwnerEmail && docEmail === cleanOwnerEmail)) {
+        matchedRefs.set(d.id, d.ref);
+      }
+    }
+  } catch {
+    // ignore secondary query error
+  }
+
+  if (cleanOwnerEmail) {
+    try {
+      const byEmailSnap = await getDocs(
+        query(collection(db, 'driver_licenses'), where('email', '==', cleanOwnerEmail))
+      );
+      for (const d of byEmailSnap.docs) {
+        matchedRefs.set(d.id, d.ref);
+      }
+    } catch {
+      // ignore secondary query error
+    }
+  }
+
+  if (matchedRefs.size === 0) return;
+  await Promise.all(
+    [...matchedRefs.values()].map((ref) => updateDoc(ref, fields).catch(() => {}))
+  );
+}
+
 export async function toggleCompanySuspension(
   company: CompanyLicense,
   suspend: boolean,
@@ -1799,12 +1841,18 @@ export async function toggleCompanySuspension(
 ): Promise<void> {
   const safeId = sanitizeId(company.id);
   const path = `companies/${safeId}`;
+  const cleanReason = suspend
+    ? clampStr(reason || 'Acceso suspendido por el administrador de KRONOS.', 200)
+    : '';
   try {
     await updateDoc(doc(db, 'companies', safeId), {
       manualSuspended: suspend,
-      suspensionReason: suspend
-        ? clampStr(reason || 'Acceso suspendido por el administrador de KRONOS.', 200)
-        : '',
+      suspensionReason: cleanReason,
+      updatedAt: serverTimestamp(),
+    });
+    await syncOwnerDriverLicensesForCompany(company, {
+      manualSuspended: suspend,
+      suspensionReason: cleanReason,
       updatedAt: serverTimestamp(),
     });
     const actorEmail = (auth.currentUser?.email || '').trim().toLowerCase();
@@ -1829,13 +1877,24 @@ export async function extendCompanyDays(
   const path = `companies/${safeId}`;
   const baseMs = Math.max(Date.now(), company.subscriptionEndsAtMs || 0, company.trialEndsAtMs || 0);
   const nextEndMs = baseMs + Math.max(1, extraDays) * DAY_MS;
+  const planName = clampStr(company.packageName || 'Plan Empresa', 80);
   try {
     await updateDoc(doc(db, 'companies', safeId), {
       subscriptionEndsAt: Timestamp.fromMillis(nextEndMs),
       manualSuspended: false,
       suspensionReason: '',
       lastActivatedAt: serverTimestamp(),
-      lastActivatedPlanName: clampStr(company.packageName || 'Plan Empresa', 80),
+      lastActivatedPlanName: planName,
+      updatedAt: serverTimestamp(),
+    });
+    await syncOwnerDriverLicensesForCompany(company, {
+      subscriptionEndsAt: Timestamp.fromMillis(nextEndMs),
+      manualSuspended: false,
+      suspensionReason: '',
+      lastActivatedAt: serverTimestamp(),
+      lastActivatedPlanName: planName,
+      renewalRequestedAt: deleteField(),
+      renewalNote: '',
       updatedAt: serverTimestamp(),
     });
     const actorEmail = (auth.currentUser?.email || '').trim().toLowerCase();
@@ -4618,8 +4677,14 @@ export async function adjustCompanyUnitsAndRenewal(params: {
   const extraFee = params.newPackage
     ? params.newPackage.extraBusFeePen
     : params.company.extraBusFeePen ?? 5;
-  const baseFee = params.newPackage ? params.newPackage.pricePen : params.company.monthlyFeePen ?? 30;
-  const monthlyFeePen = roundCurrency(baseFee + nextExtra * extraFee);
+  const matchedDefaultPkg = params.company.packageId
+    ? DEFAULT_PRICING_PACKAGES.find((p) => p.id === params.company.packageId)
+    : undefined;
+  const currentMonthly = params.company.monthlyFeePen ?? matchedDefaultPkg?.pricePen ?? 30;
+  const extraDelta = nextExtra - currentExtra;
+  const monthlyFeePen = params.newPackage
+    ? roundCurrency(params.newPackage.pricePen + nextExtra * extraFee)
+    : roundCurrency(Math.max(0, currentMonthly + extraDelta * extraFee));
 
   const updates: Record<string, unknown> = {
     includedBuses,
@@ -4658,3 +4723,41 @@ export async function adjustCompanyUnitsAndRenewal(params: {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }
+
+export async function updateCompanyOwnerProfile(params: {
+  company: CompanyLicense;
+  companyName: string;
+  ruc?: string;
+  ownerName: string;
+  ownerPhone?: string;
+}): Promise<void> {
+  const safeId = sanitizeId(params.company.id);
+  const path = `companies/${safeId}`;
+  const cleanCompanyName = clampMinStr(
+    params.companyName,
+    2,
+    120,
+    params.company.companyName || 'Mi Empresa'
+  );
+  const cleanOwnerName = clampMinStr(
+    params.ownerName,
+    1,
+    80,
+    params.company.ownerName || 'Responsable'
+  );
+  const cleanRuc = clampStr((params.ruc || '').replace(/[^0-9A-Za-z-]/g, ''), 20);
+  const cleanPhone = clampStr(params.ownerPhone || '', 24);
+
+  try {
+    await updateDoc(doc(db, 'companies', safeId), {
+      companyName: cleanCompanyName,
+      ruc: cleanRuc,
+      ownerName: cleanOwnerName,
+      ownerPhone: cleanPhone,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+

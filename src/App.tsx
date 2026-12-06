@@ -3772,8 +3772,8 @@ export default function App() {
     if (isCreator) {
       items.push({
         id: 'empresas',
-        label: 'Panel Creador',
-        mobileLabel: 'Creador',
+        label: 'Cobranza',
+        mobileLabel: 'Cobranza',
         icon: <Building2 className="h-5 w-5 shrink-0 pointer-events-none" />,
       });
     } else if (isEmpresaOwner) {
@@ -4747,6 +4747,8 @@ export default function App() {
                       buses={buses}
                       records={records}
                       garitaSignatures={allGaritaSignatures}
+                      driverInvites={driverInvites}
+                      accessGrants={accessGrants}
                       todayStr={todayStr}
                       isOnline={isOnline}
                       sharedAppUrl={sharedAppUrl}

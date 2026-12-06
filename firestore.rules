@@ -102,13 +102,15 @@ service cloud.firestore {
         companyId.size() >= 1 &&
         isValidId(companyId) &&
         exists(/databases/$(database)/documents/companies/$(companyId)) &&
+        'manualSuspended' in get(/databases/$(database)/documents/companies/$(companyId)).data &&
         get(/databases/$(database)/documents/companies/$(companyId)).data.manualSuspended == true
       );
     }
 
     function callerOwnLicenseNotSuspended() {
       return !exists(/databases/$(database)/documents/driver_licenses/$(request.auth.uid)) ||
-        (get(/databases/$(database)/documents/driver_licenses/$(request.auth.uid)).data.manualSuspended == false &&
+        ((!('manualSuspended' in get(/databases/$(database)/documents/driver_licenses/$(request.auth.uid)).data) ||
+          get(/databases/$(database)/documents/driver_licenses/$(request.auth.uid)).data.manualSuspended == false) &&
          (!('companyId' in get(/databases/$(database)/documents/driver_licenses/$(request.auth.uid)).data) ||
           isCompanyNotSuspended(get(/databases/$(database)/documents/driver_licenses/$(request.auth.uid)).data.companyId)));
     }
