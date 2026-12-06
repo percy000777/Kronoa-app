@@ -664,7 +664,14 @@ export interface CachedPlanSnapshot {
   userEmail: string;
   active: boolean;
   status: LicenseStatusCode;
+  billingState?: 'ACTIVE' | 'WARNING' | 'GRACE' | 'EXPORT_LOCKED' | 'SUSPENDED';
+  manualSuspended?: boolean;
+  trialEndsAtMs?: number;
+  subscriptionEndsAtMs?: number;
   effectiveEndsAtMs: number;
+  companyId?: string;
+  companyName?: string;
+  packageName?: string;
   cachedDate: string;
   cachedAtMs: number;
 }

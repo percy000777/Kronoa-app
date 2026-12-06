@@ -68,6 +68,8 @@ interface ControlTabProps {
   onDeleteRosterMember: (dni: string) => Promise<void>;
   onRequestConfirm: (conf: PendingConfirmation) => void;
   isAuthenticatedDriver?: boolean;
+  exportLocked?: boolean;
+  onBlockedExport?: () => void;
 }
 
 type HistoryPreset = '15d' | '30d' | '90d' | '180d' | '365d' | 'custom';
@@ -148,6 +150,8 @@ export const ControlTab: React.FC<ControlTabProps> = ({
   onDeleteRosterMember,
   onRequestConfirm,
   isAuthenticatedDriver = false,
+  exportLocked = false,
+  onBlockedExport,
 }) => {
   const [subTab, setSubTab] = useState<'diario' | 'historico' | 'padron'>('diario');
   const [showMoreOptions, setShowMoreOptions] = useState(false);
@@ -475,6 +479,10 @@ export const ControlTab: React.FC<ControlTabProps> = ({
   };
 
   const handleExportHistoryExcel = async () => {
+    if (exportLocked) {
+      onBlockedExport?.();
+      return;
+    }
     if (filteredHistoryRecords.length === 0) return;
     const scopeLabel = effectiveFleetScope === 'active' ? activeBus.plate : 'FLOTA';
     const [{exportHistoryToExcel}, auditEvents] = await Promise.all([
@@ -491,6 +499,10 @@ export const ControlTab: React.FC<ControlTabProps> = ({
   };
 
   const handleShareHistoryExcel = async () => {
+    if (exportLocked) {
+      onBlockedExport?.();
+      return;
+    }
     if (filteredHistoryRecords.length === 0) return;
     const scopeLabel = effectiveFleetScope === 'active' ? activeBus.plate : 'FLOTA';
     const [{EXCEL_MIME_TYPE, exportHistoryToExcel, getHistoryExcelFilename}, auditEvents] =
@@ -1575,6 +1587,7 @@ export const ControlTab: React.FC<ControlTabProps> = ({
           canEditDailyRecords={canEditDailyRecords}
           onExportHistoryExcel={handleExportHistoryExcel}
           onShareHistoryExcel={handleShareHistoryExcel}
+          exportLocked={exportLocked}
           onApplyPreset={applyHistoryPreset}
           onClearSpotlight={() => setSpotlightDate(null)}
           onSelectSpotlight={(date) => setSpotlightDate((prev) => (prev === date ? null : date))}

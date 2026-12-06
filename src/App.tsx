@@ -19,7 +19,15 @@ import {
   ShieldCheck,
   Sparkles,
   WifiOff,
+  X,
 } from 'lucide-react';
+import {
+  EXPORT_LOCKED_DRIVER_MESSAGE,
+  EXPORT_LOCKED_OWNER_MESSAGE,
+  formatLimaCutoffDayLabel,
+  getBillingState,
+  type BillingCompanyInput,
+} from './services/billingState';
 import {AuthGateScreen, type AuthSignupPayload} from './components/AuthGateScreen';
 import {BusModal} from './components/BusModal';
 import {ConfirmationModal} from './components/ConfirmationModal';
@@ -103,7 +111,6 @@ import {
   checkIsDelegatedAdmin,
   claimDriverKey,
   computeCompanyLicenseStatus,
-  computeDriverLicenseStatus,
   computePackageBillingSummary,
   computePlanQuotaStatus,
   confirmCompanyPurchase,
@@ -372,6 +379,7 @@ export default function App() {
   const isInAppBrowser = useMemo(() => isEmbeddedInAppBrowser(), []);
   const [deviceId, setDeviceId] = useState<string>(() => getOrCreateDeviceIdSync());
   const [offlinePlanSnapshot, setOfflinePlanSnapshot] = useState<CachedPlanSnapshot | null>(null);
+  const [dismissedBillingBannerKey, setDismissedBillingBannerKey] = useState<string>('');
   const [isAutoSyncing, setIsAutoSyncing] = useState(false);
   const isCloudFlushingRef = useRef(false);
   const isReconnectSyncingRef = useRef(false);
@@ -455,52 +463,76 @@ export default function App() {
     companies,
   ]);
 
-  const hasSameDayOfflineGrace = useMemo(() => {
-    if (isOnline || !user || isCreator || driverLicenseLoaded) return false;
-    const userEmail = (user.email || '').trim().toLowerCase();
-    return Boolean(
-      offlinePlanSnapshot &&
-        offlinePlanSnapshot.userEmail === userEmail &&
-        offlinePlanSnapshot.cachedDate === calendarTodayStr &&
-        offlinePlanSnapshot.active
-    );
-  }, [isOnline, user, isCreator, driverLicenseLoaded, offlinePlanSnapshot, calendarTodayStr]);
-
-  const driverLicenseStatus = useMemo(() => {
-    if (hasSameDayOfflineGrace && offlinePlanSnapshot) {
+  const billingInput = useMemo<BillingCompanyInput | null>(() => {
+    const userEmail = (user?.email || '').trim().toLowerCase();
+    const effectiveCompany = ownedCompany || assignedCompany;
+    if (effectiveCompany || myDriverLicense) {
       return {
-        active: true,
-        status: offlinePlanSnapshot.status,
-        daysRemaining: Math.max(
-          1,
-          Math.ceil((offlinePlanSnapshot.effectiveEndsAtMs - Date.now()) / 86400000)
+        manualSuspended: Boolean(
+          effectiveCompany?.manualSuspended || myDriverLicense?.manualSuspended
         ),
-        effectiveEndsAtMs: offlinePlanSnapshot.effectiveEndsAtMs,
-        inTrial: offlinePlanSnapshot.status === 'TRIAL',
+        trialEndsAtMs: Math.max(
+          Number(effectiveCompany?.trialEndsAtMs || 0),
+          Number(myDriverLicense?.trialEndsAtMs || 0)
+        ),
+        subscriptionEndsAtMs: Math.max(
+          Number(effectiveCompany?.subscriptionEndsAtMs || 0),
+          Number(myDriverLicense?.subscriptionEndsAtMs || 0)
+        ),
       };
     }
-    const base = computeDriverLicenseStatus(myDriverLicense);
-    const effectiveCompany = ownedCompany || assignedCompany;
-    if (!effectiveCompany) return base;
-    const compStatus = computeCompanyLicenseStatus(effectiveCompany);
-    if (base.status === 'SUSPENDED' || compStatus.status === 'SUSPENDED') {
-      return base.status === 'SUSPENDED' ? base : compStatus;
+    if (offlinePlanSnapshot && userEmail && offlinePlanSnapshot.userEmail === userEmail) {
+      return {
+        manualSuspended: Boolean(
+          offlinePlanSnapshot.manualSuspended ??
+            (!offlinePlanSnapshot.active && offlinePlanSnapshot.status === 'SUSPENDED')
+        ),
+        trialEndsAtMs:
+          offlinePlanSnapshot.trialEndsAtMs ?? offlinePlanSnapshot.effectiveEndsAtMs,
+        subscriptionEndsAtMs:
+          offlinePlanSnapshot.subscriptionEndsAtMs ?? offlinePlanSnapshot.effectiveEndsAtMs,
+      };
     }
-    return compStatus.effectiveEndsAtMs > base.effectiveEndsAtMs ? compStatus : base;
-  }, [
-    hasSameDayOfflineGrace,
-    offlinePlanSnapshot,
-    myDriverLicense,
-    ownedCompany,
-    assignedCompany,
-  ]);
+    return null;
+  }, [user?.email, ownedCompany, assignedCompany, myDriverLicense, offlinePlanSnapshot]);
 
-  const isLicenseBlocked = Boolean(
+  const effectiveBillingState = useMemo(
+    () => getBillingState(billingInput, clockTick),
+    [billingInput, clockTick]
+  );
+
+  const driverLicenseStatus = useMemo(() => {
+    const isStillWithinCutoff =
+      !effectiveBillingState.isSuspended && clockTick <= effectiveBillingState.cutoffAtMs;
+    const daysRemaining = isStillWithinCutoff
+      ? Math.max(1, Math.ceil((effectiveBillingState.cutoffAtMs - clockTick) / 86400000))
+      : 0;
+    return {
+      active: isStillWithinCutoff,
+      status: effectiveBillingState.isSuspended
+        ? ('SUSPENDED' as const)
+        : !isStillWithinCutoff
+        ? ('EXPIRED' as const)
+        : effectiveBillingState.inTrial
+        ? ('TRIAL' as const)
+        : ('ACTIVE' as const),
+      daysRemaining,
+      effectiveEndsAtMs: effectiveBillingState.effectiveEndsAtMs,
+      inTrial: effectiveBillingState.inTrial,
+    };
+  }, [effectiveBillingState, clockTick]);
+
+  // Solo la suspensión manual (SUSPENDED) bloquea la app y el escáner.
+  // El vencimiento de prueba/plan pasa a WARNING -> GRACE -> EXPORT_LOCKED sin cortar escaneo ni sincronización.
+  const isSuspendedBlocked = Boolean(
     user &&
       !isCreator &&
-      !hasSameDayOfflineGrace &&
-      driverLicenseLoaded &&
-      !driverLicenseStatus.active
+      effectiveBillingState.isSuspended &&
+      (driverLicenseLoaded || Boolean(offlinePlanSnapshot?.manualSuspended))
+  );
+
+  const exportLocked = Boolean(
+    user && !isCreator && effectiveBillingState.state === 'EXPORT_LOCKED'
   );
 
   const isAdmin = useMemo(
@@ -932,16 +964,25 @@ export default function App() {
   const activeBusRef = useRef(activeBus);
   activeBusRef.current = activeBus;
 
-  // Guardar snapshot diario de licencia para gracia offline del mismo día calendario
+  // Guardar estado de cobro en caché local para operar y evaluar regla de corte/gracia sin internet
   useEffect(() => {
-    if (!user || isCreator || !isOnline || !driverLicenseLoaded) return;
+    if (!user || isCreator || !driverLicenseLoaded) return;
+    if (!isOnline && !ownedCompany && !assignedCompany && !myDriverLicense) return;
     const emailLower = (user.email || '').trim().toLowerCase();
     if (!emailLower) return;
+    const effectiveComp = ownedCompany || assignedCompany;
     const snap: CachedPlanSnapshot = {
       userEmail: emailLower,
       active: driverLicenseStatus.active,
       status: driverLicenseStatus.status,
-      effectiveEndsAtMs: driverLicenseStatus.effectiveEndsAtMs,
+      effectiveEndsAtMs: effectiveBillingState.effectiveEndsAtMs,
+      billingState: effectiveBillingState.state,
+      manualSuspended: effectiveBillingState.isSuspended,
+      trialEndsAtMs: billingInput?.trialEndsAtMs || 0,
+      subscriptionEndsAtMs: billingInput?.subscriptionEndsAtMs || 0,
+      companyId: effectiveComp?.id || myDriverLicense?.companyId,
+      companyName: effectiveComp?.companyName || myDriverLicense?.companyName,
+      packageName: effectiveComp?.packageName || myDriverLicense?.packageName,
       cachedDate: calendarTodayStr,
       cachedAtMs: Date.now(),
     };
@@ -952,16 +993,23 @@ export default function App() {
     isCreator,
     isOnline,
     driverLicenseLoaded,
+    ownedCompany,
+    assignedCompany,
+    myDriverLicense,
     driverLicenseStatus.active,
     driverLicenseStatus.status,
-    driverLicenseStatus.effectiveEndsAtMs,
+    effectiveBillingState.effectiveEndsAtMs,
+    effectiveBillingState.state,
+    effectiveBillingState.isSuspended,
+    billingInput?.trialEndsAtMs,
+    billingInput?.subscriptionEndsAtMs,
     calendarTodayStr,
   ]);
 
   const runFullReconnectSync = useCallback(
     async (showFeedback = true) => {
       if (!user || !isOnline || isReconnectSyncingRef.current) return;
-      if (!isCreator && (!driverLicenseLoaded || !driverLicenseStatus.active)) return;
+      if (!isCreator && (!driverLicenseLoaded || isSuspendedBlocked)) return;
 
       isReconnectSyncingRef.current = true;
       setIsAutoSyncing(true);
@@ -1110,7 +1158,7 @@ export default function App() {
       isOnline,
       isCreator,
       driverLicenseLoaded,
-      driverLicenseStatus.active,
+      isSuspendedBlocked,
       ownedCompany?.id,
       ownedCompany?.ownerEmail,
       todayStr,
@@ -1124,7 +1172,7 @@ export default function App() {
     prevOnlineRef.current = isOnline;
 
     if (!isOnline || !user) return;
-    if (!isCreator && (!driverLicenseLoaded || !driverLicenseStatus.active)) return;
+    if (!isCreator && (!driverLicenseLoaded || isSuspendedBlocked)) return;
 
     let cancelled = false;
     const timer = setTimeout(() => {
@@ -1148,7 +1196,7 @@ export default function App() {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [isOnline, user, isCreator, driverLicenseLoaded, driverLicenseStatus.active, runFullReconnectSync]);
+  }, [isOnline, user, isCreator, driverLicenseLoaded, isSuspendedBlocked, runFullReconnectSync]);
 
   // Inicializar Firebase Auth listener + aislamiento al cambiar de cuenta
   useEffect(() => {
@@ -1519,10 +1567,10 @@ export default function App() {
     };
   }, [user, isCreator, isEmpresaOwner]);
 
-  // 2) Suscripción en tiempo real a buses, registros y firmas (bloqueada automáticamente si vence la prueba)
+  // 2) Suscripción en tiempo real a buses, registros y firmas (solo bloqueada ante suspensión manual)
   useEffect(() => {
     if (!user || !user.email) return;
-    if (!isCreator && (!driverLicenseLoaded || !driverLicenseStatus.active)) {
+    if (!isCreator && (!driverLicenseLoaded || isSuspendedBlocked)) {
       return;
     }
 
@@ -1671,7 +1719,7 @@ export default function App() {
     return () => {
       for (const u of unsubs) u();
     };
-  }, [user, isCreator, driverLicenseLoaded, driverLicenseStatus.active, todayStr]);
+  }, [user, isCreator, driverLicenseLoaded, isSuspendedBlocked, todayStr]);
 
   // Garantizar de inmediato (incluso offline o antes de Firestore) que cada cuenta tenga su propio bus editable
   useEffect(() => {
@@ -1760,7 +1808,7 @@ export default function App() {
       !cloudBusesLoaded ||
       !user ||
       !isOnline ||
-      (!isCreator && (!driverLicenseLoaded || !driverLicenseStatus.active)) ||
+      (!isCreator && (!driverLicenseLoaded || isSuspendedBlocked)) ||
       buses.length === 0 ||
       initialBusCloudPushRef.current
     ) {
@@ -1806,14 +1854,14 @@ export default function App() {
     ownedCompany?.ownerEmail,
     accessGrants,
     driverLicenseLoaded,
-    driverLicenseStatus.active,
+    isSuspendedBlocked,
     isOnline,
     buses,
   ]);
 
   // Vaciar cola de registros locales hacia Firestore en tiempo real (Conductor -> Empresa -> Creador)
   useEffect(() => {
-    if (loadingLocal || !user || !isOnline || isLicenseBlocked || isCloudFlushingRef.current) {
+    if (loadingLocal || !user || !isOnline || isSuspendedBlocked || isCloudFlushingRef.current) {
       return;
     }
     const unsyncedCloud = records.filter((r) => !r.syncedToCloud);
@@ -1866,7 +1914,7 @@ export default function App() {
     loadingLocal,
     user,
     isOnline,
-    isLicenseBlocked,
+    isSuspendedBlocked,
     records,
     buses,
     activeBus,
@@ -2083,11 +2131,22 @@ export default function App() {
         (await ensureDriverTrialOnLogin(user, platformSettings.trialDays || 7));
       if (lic) {
         setMyDriverLicense(lic);
-        const st = computeDriverLicenseStatus(lic);
-        if (st.active) {
-          showToast(`Plan actualizado: ${st.daysRemaining} día(s) disponibles.`, 'ok');
+        const st = getBillingState({
+          manualSuspended: Boolean(lic.manualSuspended || ownedCompany?.manualSuspended || assignedCompany?.manualSuspended),
+          trialEndsAtMs: Math.max(Number(lic.trialEndsAtMs || 0), Number(ownedCompany?.trialEndsAtMs || assignedCompany?.trialEndsAtMs || 0)),
+          subscriptionEndsAtMs: Math.max(Number(lic.subscriptionEndsAtMs || 0), Number(ownedCompany?.subscriptionEndsAtMs || assignedCompany?.subscriptionEndsAtMs || 0)),
+        });
+        if (isCompanyAssignedDriver || !isEmpresaOwner) {
+          showToast(
+            st.isSuspended
+              ? 'Tu acceso sigue suspendido. Avisa al administrador.'
+              : 'Acceso verificado correctamente.',
+            st.isSuspended ? 'info' : 'ok'
+          );
+        } else if (!st.isSuspended) {
+          showToast('Estado de cuenta actualizado.', 'ok');
         } else {
-          showToast('Tu licencia sigue vencida o pausada. Comunícate con el desarrollador.', 'info');
+          showToast('Tu cuenta sigue suspendida manualmente. Comunícate con el administrador.', 'info');
         }
       }
     } finally {
@@ -2167,7 +2226,7 @@ export default function App() {
       driverEmail: (savedBus.driverEmail || currentUserEmail).toLowerCase(),
       creatorEmail: (savedBus.creatorEmail || currentUserEmail || OWNER_ADMIN_EMAIL).toLowerCase(),
     };
-    if (user && isOnline && !isLicenseBlocked) {
+    if (user && isOnline && !isSuspendedBlocked) {
       await syncBusToFirestore(
         taggedBus,
         user.uid,
@@ -2460,7 +2519,7 @@ export default function App() {
       }
 
       let syncedCloudCount = 0;
-      if (user && !isLicenseBlocked) {
+      if (user && !isSuspendedBlocked) {
         const actorEmail = (user.email || '').toLowerCase();
         const unsyncedCloud = records.filter((r) => !r.syncedToCloud);
         if (unsyncedCloud.length > 0) {
@@ -2692,7 +2751,7 @@ export default function App() {
       'ok'
     );
 
-    if (user && isOnline && !isLicenseBlocked) {
+    if (user && isOnline && !isSuspendedBlocked) {
       const actorEmail = (user.email || '').toLowerCase();
       const sigAllowed = buildRecordAllowedEmails(
         {
@@ -2838,7 +2897,7 @@ export default function App() {
       showToast('Constancia de devolución de Garita limpiada.', 'info');
     }
 
-    if (user && isOnline && !isLicenseBlocked) {
+    if (user && isOnline && !isSuspendedBlocked) {
       const actorEmail = (user.email || '').toLowerCase();
       const sigAllowed = buildRecordAllowedEmails(
         {
@@ -3009,7 +3068,7 @@ export default function App() {
       targetBus.companyOwnerEmail || ownedCompany?.ownerEmail
     );
 
-    if (user && isOnline && !isLicenseBlocked) {
+    if (user && isOnline && !isSuspendedBlocked) {
       try {
         await pushDailyRecordToFirestore(finalRecord, user.uid, allowedEmails, {
           createOnly: false,
@@ -3149,7 +3208,7 @@ export default function App() {
       };
       await putScanAuditEventLocal(localAudit).catch(() => {});
 
-      if (user && isOnline && !isLicenseBlocked) {
+      if (user && isOnline && !isSuspendedBlocked) {
         const targetBus = resolveBusForRecord(updatedRecord, buses) || activeBus;
         const allowed = buildRecordAllowedEmails(
           updatedRecord,
@@ -3329,7 +3388,7 @@ export default function App() {
       setRoster((prev) => [createdMember, ...prev]);
     }
 
-    if (user && isOnline && !isLicenseBlocked) {
+    if (user && isOnline && !isSuspendedBlocked) {
       try {
         const targetBus = resolveBusForRecord(updatedRecord, buses) || activeBus;
         const allowed = buildRecordAllowedEmails(
@@ -3433,7 +3492,7 @@ export default function App() {
         ? prev.map((m) => (m.dni === member.dni ? member : m))
         : [member, ...prev];
     });
-    if (user && isOnline && !isLicenseBlocked && activeBus.id !== 'placeholder_empty') {
+    if (user && isOnline && !isSuspendedBlocked && activeBus.id !== 'placeholder_empty') {
       const actorEmail = (user.email || '').toLowerCase();
       const allowed = buildRecordAllowedEmails(
         {
@@ -3482,7 +3541,7 @@ export default function App() {
   const handleDeleteRosterMember = async (dni: string) => {
     await deleteRosterMemberLocal(dni);
     setRoster((prev) => prev.filter((m) => m.dni !== dni));
-    if (user && isOnline && !isLicenseBlocked && activeBus.id !== 'placeholder_empty') {
+    if (user && isOnline && !isSuspendedBlocked && activeBus.id !== 'placeholder_empty') {
       const actorEmail = (user.email || '').toLowerCase();
       const allowed = buildRecordAllowedEmails(
         {
@@ -3541,7 +3600,7 @@ export default function App() {
   // Heartbeat de sincronización de dispositivo y recepción de "Forzar resincronización" del Creador
   useEffect(() => {
     if (!user || !isOnline || !deviceId) return;
-    if (!isCreator && (!driverLicenseLoaded || !driverLicenseStatus.active)) return;
+    if (!isCreator && (!driverLicenseLoaded || isSuspendedBlocked)) return;
 
     let cancelled = false;
     const sendHeartbeat = async () => {
@@ -3589,7 +3648,7 @@ export default function App() {
     isCreator,
     isEmpresaOwner,
     driverLicenseLoaded,
-    driverLicenseStatus.active,
+    isSuspendedBlocked,
     activeBus.plate,
     pendingSyncCount,
     pendingLookupCount,
@@ -3779,11 +3838,19 @@ export default function App() {
     return subscribeAppUpdates(setAppUpdateState);
   }, []);
 
-  // Puerta de acceso KRONOS: abierta para Conductores, Empresas (7 días gratis) y Creador
+  const handleBlockedExport = useCallback(() => {
+    if (isEmpresaOwner) {
+      showToast(EXPORT_LOCKED_OWNER_MESSAGE, 'err');
+    } else {
+      showToast(EXPORT_LOCKED_DRIVER_MESSAGE, 'err');
+    }
+  }, [isEmpresaOwner, showToast]);
+
+  // Puerta de acceso KRONOS: solo bloquea sin sesión o con suspensión manual
   const isUnauthenticated = authInitialized && !user;
   const isWaitingAuth = !authInitialized;
   const isBlocked =
-    isUnauthenticated || isWaitingAuth || needsGoogleRoleSetup || isLicenseBlocked;
+    isUnauthenticated || isWaitingAuth || needsGoogleRoleSetup || isSuspendedBlocked;
 
   // Si una cuenta existente de Google ya tenía Empresa o Permiso asignado, omitir selección inicial
   useEffect(() => {
@@ -4077,11 +4144,11 @@ export default function App() {
               onComplete={handleCompleteNewGoogleSetup}
               onBackToLogin={handleGoogleSignOut}
             />
-          ) : isLicenseBlocked ? (
+          ) : isSuspendedBlocked ? (
             <Suspense
               fallback={
                 <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center text-sm font-semibold text-slate-600">
-                  Cargando estado de tu plan...
+                  Verificando acceso...
                 </div>
               }
             >
@@ -4097,7 +4164,7 @@ export default function App() {
                 pendingSyncCount={pendingSyncCount}
                 isOnline={isOnline}
                 isExpiredGate
-                isCompanyAssignedDriver={isCompanyAssignedDriver}
+                isCompanyAssignedDriver={isCompanyAssignedDriver || !isEmpresaOwner}
                 accountType={isEmpresaOwner ? 'empresa' : 'conductor'}
                 empresaId={ownedCompany?.id || assignedCompany?.id}
                 companyName={ownedCompany?.companyName || assignedCompany?.companyName}
@@ -4143,25 +4210,9 @@ export default function App() {
                 </div>
 
                 <div className="flex flex-wrap items-center justify-between sm:justify-end gap-2 shrink-0 text-xs">
-                  {isCompanyAssignedDriver ? (
-                    <span className="rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 font-bold text-zinc-300">
-                      Flota: {assignedCompany?.companyName || activeBus.clientCompany}
-                    </span>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => setActiveTab('plan')}
-                      className={`min-h-[44px] rounded-lg px-3 py-1.5 font-extrabold tabular-nums transition-colors ${
-                        driverLicenseStatus.daysRemaining <= (platformSettings.alertDaysBefore ?? 3)
-                          ? 'bg-amber-400 text-zinc-950 hover:bg-amber-300'
-                          : 'border border-emerald-500/40 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25'
-                      }`}
-                    >
-                      {driverLicenseStatus.inTrial
-                        ? `Prueba: ${driverLicenseStatus.daysRemaining}d · Renovar`
-                        : `Licencia: ${driverLicenseStatus.daysRemaining}d · Renovar`}
-                    </button>
-                  )}
+                  <span className="rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 font-bold text-zinc-300">
+                    Flota: {assignedCompany?.companyName || activeBus.clientCompany}
+                  </span>
                 </div>
               </div>
             ) : isEmpresaOwner ? (
@@ -4198,12 +4249,21 @@ export default function App() {
                       setActiveTab('config');
                     }}
                     className={`min-h-[44px] rounded-lg px-3 py-1.5 font-extrabold tabular-nums transition-colors ${
-                      driverLicenseStatus.daysRemaining <= (platformSettings.alertDaysBefore ?? 3)
+                      effectiveBillingState.state === 'EXPORT_LOCKED'
+                        ? 'bg-rose-500 text-white hover:bg-rose-400'
+                        : effectiveBillingState.state === 'WARNING' ||
+                          effectiveBillingState.state === 'GRACE'
                         ? 'bg-amber-400 text-zinc-950 hover:bg-amber-300'
                         : 'border border-emerald-500/40 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25'
                     }`}
                   >
-                    {driverLicenseStatus.inTrial
+                    {effectiveBillingState.state === 'EXPORT_LOCKED'
+                      ? `Exportación pausada · Renovar`
+                      : effectiveBillingState.state === 'GRACE'
+                      ? `En gracia · Corte ${formatLimaCutoffDayLabel(effectiveBillingState.cutoffDateYmd)} · Renovar`
+                      : effectiveBillingState.state === 'WARNING'
+                      ? `Vence el ${formatLimaCutoffDayLabel(effectiveBillingState.cutoffDateYmd)} · ${empresaQuotaStatus.activeBuses}/${empresaQuotaStatus.allowedBuses} buses`
+                      : effectiveBillingState.inTrial
                       ? `Prueba: ${driverLicenseStatus.daysRemaining}d · ${empresaQuotaStatus.activeBuses}/${empresaQuotaStatus.allowedBuses} buses`
                       : `Plan: ${driverLicenseStatus.daysRemaining}d · S/ ${empresaBillingSummary.totalMonthlyPen.toFixed(2)}/mes`}
                   </button>
@@ -4287,20 +4347,22 @@ export default function App() {
               </div>
             )}
 
-            {(isIndependentDriver || isEmpresaOwner) &&
+            {isEmpresaOwner &&
               (() => {
-                const activatedAtMs = isEmpresaOwner
-                  ? ownedCompany?.lastActivatedAtMs || myDriverLicense?.lastActivatedAtMs || 0
-                  : myDriverLicense?.lastActivatedAtMs || 0;
+                const activatedAtMs =
+                  ownedCompany?.lastActivatedAtMs || myDriverLicense?.lastActivatedAtMs || 0;
                 const recentlyActivated =
                   activatedAtMs > 0 &&
                   Date.now() - activatedAtMs < 72 * 3600000 &&
-                  driverLicenseStatus.active &&
-                  !driverLicenseStatus.inTrial;
-                const alertThreshold = platformSettings.alertDaysBefore ?? 3;
-                const expiringSoon =
-                  driverLicenseStatus.active &&
-                  driverLicenseStatus.daysRemaining <= alertThreshold;
+                  effectiveBillingState.state === 'ACTIVE' &&
+                  !effectiveBillingState.inTrial;
+
+                const billingBannerKey = `${effectiveBillingState.state}_${effectiveBillingState.cutoffDateYmd}`;
+                const showWarningOrGrace =
+                  (effectiveBillingState.state === 'WARNING' ||
+                    effectiveBillingState.state === 'GRACE') &&
+                  dismissedBillingBannerKey !== billingBannerKey;
+                const cutoffDay = formatLimaCutoffDayLabel(effectiveBillingState.cutoffDateYmd);
 
                 return (
                   <>
@@ -4311,8 +4373,8 @@ export default function App() {
                           <span>
                             <strong>¡Tu plan fue activado!</strong> Vigente hasta{' '}
                             <strong>
-                              {driverLicenseStatus.effectiveEndsAtMs
-                                ? new Date(driverLicenseStatus.effectiveEndsAtMs).toLocaleDateString(
+                              {effectiveBillingState.effectiveEndsAtMs
+                                ? new Date(effectiveBillingState.effectiveEndsAtMs).toLocaleDateString(
                                     'es-PE',
                                     {day: '2-digit', month: '2-digit', year: 'numeric'}
                                   )
@@ -4324,12 +4386,8 @@ export default function App() {
                         <button
                           type="button"
                           onClick={() => {
-                            if (isEmpresaOwner) {
-                              setConfigInitialSection('paquetes');
-                              setActiveTab('config');
-                            } else {
-                              setActiveTab('plan');
-                            }
+                            setConfigInitialSection('paquetes');
+                            setActiveTab('config');
                           }}
                           className="min-h-[44px] rounded-xl bg-emerald-600 px-3.5 py-2 text-xs sm:text-sm font-bold text-white hover:bg-emerald-700 shrink-0"
                         >
@@ -4337,37 +4395,67 @@ export default function App() {
                         </button>
                       </div>
                     )}
-                    {expiringSoon && (
-                      <div className="no-print rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs sm:text-sm text-amber-950 flex flex-wrap items-center justify-between gap-2.5">
+
+                    {showWarningOrGrace && (
+                      <div className="no-print rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2 text-xs sm:text-sm text-amber-950 flex flex-wrap items-center justify-between gap-2">
                         <div className="flex items-center gap-2 min-w-0">
                           <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0" />
                           <span>
-                            <strong>
-                              {driverLicenseStatus.inTrial
-                                ? `Tu prueba gratuita vence en ${driverLicenseStatus.daysRemaining} día(s)`
-                                : `Tu plan vence en ${driverLicenseStatus.daysRemaining} día(s)`}
-                              :
-                            </strong>{' '}
-                            renueva a tiempo para evitar bloqueos en el registro.
+                            {effectiveBillingState.state === 'GRACE'
+                              ? `Tu plan venció el ${cutoffDay} (en gracia). Renueva por Yape/Transferencia.`
+                              : `Tu plan vence el ${cutoffDay}. Renueva por Yape/Transferencia.`}
                           </span>
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setConfigInitialSection('paquetes');
+                              setActiveTab('config');
+                            }}
+                            className="min-h-[36px] rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-amber-700"
+                          >
+                            Ver instrucciones de pago
+                          </button>
+                          <button
+                            type="button"
+                            aria-label="Cerrar aviso de vencimiento"
+                            onClick={() => setDismissedBillingBannerKey(billingBannerKey)}
+                            className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-lg text-amber-800 hover:bg-amber-200/70"
+                          >
+                            <X className="h-4 w-4" />
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    {effectiveBillingState.state === 'EXPORT_LOCKED' && (
+                      <div className="no-print rounded-2xl border-2 border-rose-400 bg-rose-50 px-4 py-3 text-xs sm:text-sm text-rose-950 flex flex-wrap items-center justify-between gap-2.5 shadow-sm">
+                        <div className="flex items-start gap-2.5 min-w-0">
+                          <AlertTriangle className="h-5 w-5 text-rose-600 shrink-0 mt-0.5" />
+                          <div>
+                            <div className="font-extrabold">
+                              Exportación PDF y Excel pausada (corte el {cutoffDay})
+                            </div>
+                            <p className="text-rose-900">
+                              Tu escáner y sincronización siguen funcionando con normalidad. Renueva por Yape o Transferencia para volver a descargar manifiestos y reportes.
+                            </p>
+                          </div>
                         </div>
                         <button
                           type="button"
                           onClick={() => {
-                            if (isEmpresaOwner) {
-                              setConfigInitialSection('paquetes');
-                              setActiveTab('config');
-                            } else {
-                              setActiveTab('plan');
-                            }
+                            setConfigInitialSection('paquetes');
+                            setActiveTab('config');
                           }}
-                          className="min-h-[44px] rounded-xl bg-amber-600 px-3.5 py-2 text-xs sm:text-sm font-bold text-white hover:bg-amber-700 shrink-0"
+                          className="min-h-[44px] rounded-xl bg-rose-600 px-3.5 py-2 text-xs sm:text-sm font-extrabold text-white hover:bg-rose-700 shrink-0"
                         >
                           Renovar ahora
                         </button>
                       </div>
                     )}
-                    {isEmpresaOwner && empresaQuotaStatus.exceedsPostTrialLimit && (
+
+                    {empresaQuotaStatus.exceedsPostTrialLimit && (
                       <div className="no-print rounded-2xl border border-rose-300 bg-rose-50 px-4 py-3 text-xs sm:text-sm text-rose-950 flex flex-wrap items-center justify-between gap-2.5">
                         <div className="flex items-center gap-2 min-w-0">
                           <AlertTriangle className="h-4 w-4 text-rose-600 shrink-0" />
@@ -4500,6 +4588,8 @@ export default function App() {
                       onSaveRosterMember={handleSaveRosterMember}
                       onDeleteRosterMember={handleDeleteRosterMember}
                       onRequestConfirm={setPendingConfirm}
+                      exportLocked={exportLocked}
+                      onBlockedExport={handleBlockedExport}
                     />
                   )}
 
@@ -4512,6 +4602,8 @@ export default function App() {
                       currentUserKey={(user?.email || user?.uid || 'local').toLowerCase()}
                       canEditBusDetails={canEditBus(activeBus)}
                       isDriverSimple={isAuthenticatedDriver}
+                      exportLocked={exportLocked}
+                      onBlockedExport={handleBlockedExport}
                       garitaPhone={sheetConfig.whatsappGaritaPhone || ''}
                       ownerPhone={
                         sheetConfig.whatsappOwnerPhone || sheetConfig.whatsappAdminPhone || ''

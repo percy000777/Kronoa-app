@@ -91,3 +91,21 @@ export const FASE_2_DRIVER_BUS_EDIT_CASES = [
   },
 ] as const;
 
+export const FASE_3_BILLING_GRACE_CASES = [
+  {
+    name: 'Company Owner or assigned driver with expired trialEndsAt/subscriptionEndsAt and manualSuspended == false creates daily_records and garita_signatures',
+    expected: 'ALLOW',
+  },
+  {
+    name: 'Company Owner with companies/{companyId}.manualSuspended == true attempts to write daily_records or garita_signatures',
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    name: 'Assigned driver inherits companies/{companyId}.manualSuspended == true and is blocked from reading/writing daily_records even if driver_licenses/{uid}.manualSuspended == false',
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    name: 'Creator suspends or reactivates company via companies/{companyId}.manualSuspended; non-creator cannot alter manualSuspended',
+    expected: 'PERMISSION_DENIED',
+  },
+] as const;

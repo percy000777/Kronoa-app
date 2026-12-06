@@ -152,21 +152,20 @@ export const DriverPlanTab: React.FC<DriverPlanTabProps> = ({
             </div>
             <div>
               <span className="inline-block rounded-md bg-red-600 px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-white">
-                LICENCIA DE EMPRESA INACTIVA
+                ACCESO SUSPENDIDO
               </span>
               <h1 className="mt-1 font-display text-lg font-extrabold text-white">
-                Tu empresa debe renovar el plan
+                Acceso pausado temporalmente
               </h1>
             </div>
           </div>
           <p className="text-sm leading-relaxed text-zinc-200">
-            Tu cuenta pertenece a una flota empresarial ({activeBus.clientCompany || 'Empresa'}). La
-            renovación y facturación la administra el dueño de tu empresa. Comunícate con tu
-            administrador para restablecer el acceso.
+            Tu cuenta pertenece a una flota ({activeBus.clientCompany || 'Empresa'}) y el acceso
+            se encuentra suspendido temporalmente. Comunícate con tu administrador para restablecerlo.
           </p>
           {!isOnline && (
             <div className="rounded-xl border border-amber-400/50 bg-amber-500/15 px-3.5 py-2.5 text-xs sm:text-sm text-amber-100">
-              Sin señal de internet: conecta el equipo para verificar si tu empresa ya renovó el plan.
+              Sin señal de internet: conecta el equipo para verificar si el acceso fue restablecido.
             </div>
           )}
           <div className="flex flex-wrap items-center gap-2 pt-1">

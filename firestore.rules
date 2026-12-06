@@ -96,13 +96,38 @@ service cloud.firestore {
         busId in get(/databases/$(database)/documents/access_grants/$(callerGrantId())).data.allowedBusIds;
     }
 
+    function isCompanyNotSuspended(companyId) {
+      return !(
+        companyId is string &&
+        companyId.size() >= 1 &&
+        isValidId(companyId) &&
+        exists(/databases/$(database)/documents/companies/$(companyId)) &&
+        get(/databases/$(database)/documents/companies/$(companyId)).data.manualSuspended == true
+      );
+    }
+
+    function callerOwnLicenseNotSuspended() {
+      return !exists(/databases/$(database)/documents/driver_licenses/$(request.auth.uid)) ||
+        (get(/databases/$(database)/documents/driver_licenses/$(request.auth.uid)).data.manualSuspended == false &&
+         (!('companyId' in get(/databases/$(database)/documents/driver_licenses/$(request.auth.uid)).data) ||
+          isCompanyNotSuspended(get(/databases/$(database)/documents/driver_licenses/$(request.auth.uid)).data.companyId)));
+    }
+
+    function callerGrantCompanyNotSuspended() {
+      return !isCallerAssignedDriver() ||
+        !('companyId' in get(/databases/$(database)/documents/access_grants/$(callerGrantId())).data) ||
+        isCompanyNotSuspended(get(/databases/$(database)/documents/access_grants/$(callerGrantId())).data.companyId);
+    }
+
+    // Fase 3: el vencimiento de prueba o suscripción NO bloquea escaneos ni sincronización.
+    // Solo manualSuspended == true (propio o de la empresa asignada) bloquea lecturas/escrituras operativas.
     function hasActiveDriverLicense() {
       return isAdmin() ||
         (isVerified() &&
-          exists(/databases/$(database)/documents/driver_licenses/$(request.auth.uid)) &&
-          get(/databases/$(database)/documents/driver_licenses/$(request.auth.uid)).data.manualSuspended == false &&
-          (get(/databases/$(database)/documents/driver_licenses/$(request.auth.uid)).data.trialEndsAt > request.time ||
-           get(/databases/$(database)/documents/driver_licenses/$(request.auth.uid)).data.subscriptionEndsAt > request.time));
+          (exists(/databases/$(database)/documents/driver_licenses/$(request.auth.uid)) ||
+           isCallerAssignedDriver()) &&
+          callerOwnLicenseNotSuspended() &&
+          callerGrantCompanyNotSuspended());
     }
 
     function optStr(data, key, maxLen) {

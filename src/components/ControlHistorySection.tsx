@@ -5,6 +5,7 @@ import {
   ChevronUp,
   Edit3,
   FileSpreadsheet,
+  Lock,
   Send,
   Trash2,
 } from 'lucide-react';
@@ -45,6 +46,7 @@ interface ControlHistorySectionProps {
   canEditDailyRecords: boolean;
   onExportHistoryExcel: () => void | Promise<void>;
   onShareHistoryExcel: () => void | Promise<void>;
+  exportLocked?: boolean;
   onApplyPreset: (preset: '15d' | '30d' | '90d' | '180d' | '365d') => void;
   onClearSpotlight: () => void;
   onSelectSpotlight: (date: string) => void;
@@ -82,6 +84,7 @@ export const ControlHistorySection: React.FC<ControlHistorySectionProps> = ({
   canEditDailyRecords,
   onExportHistoryExcel,
   onShareHistoryExcel,
+  exportLocked = false,
   onApplyPreset,
   onClearSpotlight,
   onSelectSpotlight,
@@ -133,10 +136,14 @@ export const ControlHistorySection: React.FC<ControlHistorySectionProps> = ({
             <button
               type="button"
               onClick={() => void onExportHistoryExcel()}
-              disabled={filteredCount === 0}
-              className="min-h-[48px] inline-flex items-center gap-1.5 rounded-xl border border-emerald-600 bg-emerald-50 px-4 py-2 text-sm font-bold text-emerald-900 hover:bg-emerald-100 disabled:opacity-50"
+              disabled={!exportLocked && filteredCount === 0}
+              className={`min-h-[48px] inline-flex items-center gap-1.5 rounded-xl border px-4 py-2 text-sm font-bold disabled:opacity-50 ${
+                exportLocked
+                  ? 'border-zinc-300 bg-zinc-100 text-zinc-700 hover:bg-zinc-200'
+                  : 'border-emerald-600 bg-emerald-50 text-emerald-900 hover:bg-emerald-100'
+              }`}
             >
-              <FileSpreadsheet className="h-4 w-4" />
+              {exportLocked ? <Lock className="h-4 w-4" /> : <FileSpreadsheet className="h-4 w-4" />}
               <span>Descargar Excel</span>
             </button>
 
@@ -144,10 +151,14 @@ export const ControlHistorySection: React.FC<ControlHistorySectionProps> = ({
               <button
                 type="button"
                 onClick={() => void onShareHistoryExcel()}
-                disabled={filteredCount === 0}
-                className="min-h-[48px] inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-sm font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
+                disabled={!exportLocked && filteredCount === 0}
+                className={`min-h-[48px] inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-sm font-bold disabled:opacity-50 ${
+                  exportLocked
+                    ? 'bg-zinc-200 text-zinc-700 hover:bg-zinc-300'
+                    : 'bg-emerald-600 text-white hover:bg-emerald-700'
+                }`}
               >
-                <Send className="h-4 w-4" />
+                {exportLocked ? <Lock className="h-4 w-4" /> : <Send className="h-4 w-4" />}
                 <span>Enviar Excel</span>
               </button>
             )}
