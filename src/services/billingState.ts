@@ -1,13 +1,7 @@
-export type BillingStateCode =
-  | 'ACTIVE'
-  | 'WARNING'
-  | 'GRACE'
-  | 'EXPORT_LOCKED'
-  | 'SUSPENDED';
+export type BillingStateCode = 'ACTIVE' | 'WARNING' | 'GRACE' | 'SUSPENDED';
 
 export interface BillingCompanyInput {
   manualSuspended?: boolean;
-  trialEndsAtMs?: number;
   subscriptionEndsAtMs?: number;
 }
 
@@ -17,7 +11,6 @@ export interface BillingStateInfo {
   canScan: boolean;
   canSync: boolean;
   canExport: boolean;
-  inTrial: boolean;
   effectiveEndsAtMs: number;
   cutoffAtMs: number;
   cutoffDateYmd: string;
@@ -31,11 +24,6 @@ export const LIMA_UTC_OFFSET_MS = 5 * 60 * 60 * 1000;
 export const BILLING_DAY_MS = 24 * 60 * 60 * 1000;
 export const BILLING_WARNING_DAYS = 3;
 export const BILLING_GRACE_DAYS = 3;
-
-export const EXPORT_LOCKED_DRIVER_MESSAGE =
-  'Exportación no disponible. Avisa al administrador.';
-export const EXPORT_LOCKED_OWNER_MESSAGE =
-  'Exportación bloqueada por vencimiento. Renueva por Yape o Transferencia para habilitar PDF y Excel.';
 
 /**
  * Devuelve YYYY-MM-DD en zona horaria America/Lima (UTC-5 fijo, sin horario de verano).
@@ -88,10 +76,11 @@ export function formatLimaCutoffDateFull(cutoffDateYmd: string): string {
 }
 
 /**
- * Calcula el estado de cobranza puro y testeable para una empresa o cuenta.
- * - Corte: fin del día de vencimiento en America/Lima (23:59:59.999 -05:00).
- * - Trial cuenta como ACTIVE con sus días y transiciona igual por WARNING -> GRACE -> EXPORT_LOCKED.
- * - Solo manualSuspended === true produce SUSPENDED (único estado que bloquea escaneo y sincronización).
+ * Calcula el estado de cobranza manual de una empresa en America/Lima.
+ * - ACTIVE: más de 3 días hasta el vencimiento.
+ * - WARNING: faltan 3 días o menos hasta 23:59:59.999 del día de vencimiento.
+ * - GRACE: vencido (posterior al corte); no bloquea operación ni exportación.
+ * - SUSPENDED: solo cuando manualSuspended === true (único bloqueo total).
  */
 export function getBillingState(
   company: BillingCompanyInput | null | undefined,
@@ -101,28 +90,24 @@ export function getBillingState(
   const safeNowMs = Number.isFinite(nowMs) ? nowMs : Date.now();
 
   if (!company) {
-    const fallbackEndMs = safeNowMs + 7 * BILLING_DAY_MS;
-    const cutoffDateYmd = getLimaYmd(fallbackEndMs);
-    const cutoffAtMs = getLimaEndOfDayMsFromYmd(cutoffDateYmd);
+    const todayYmd = getLimaYmd(safeNowMs);
+    const cutoffAtMs = getLimaEndOfDayMsFromYmd(todayYmd);
     return {
       state: 'ACTIVE',
       isSuspended: false,
       canScan: true,
       canSync: true,
       canExport: true,
-      inTrial: true,
-      effectiveEndsAtMs: fallbackEndMs,
+      effectiveEndsAtMs: cutoffAtMs,
       cutoffAtMs,
-      cutoffDateYmd,
+      cutoffDateYmd: todayYmd,
       graceEndsAtMs: cutoffAtMs + BILLING_GRACE_DAYS * BILLING_DAY_MS,
-      daysUntilCutoff: 7,
+      daysUntilCutoff: 30,
       daysOverdue: 0,
     };
   }
 
-  const trialEndsAtMs = Math.max(0, Number(company.trialEndsAtMs || 0));
-  const subscriptionEndsAtMs = Math.max(0, Number(company.subscriptionEndsAtMs || 0));
-  const effectiveEndsAtMs = Math.max(trialEndsAtMs, subscriptionEndsAtMs);
+  const effectiveEndsAtMs = Math.max(0, Number(company.subscriptionEndsAtMs || 0));
   const cutoffDateYmd =
     effectiveEndsAtMs > 0 ? getLimaYmd(effectiveEndsAtMs) : getLimaYmd(safeNowMs);
   const cutoffAtMs =
@@ -133,10 +118,6 @@ export function getBillingState(
   const todayLimaYmd = getLimaYmd(safeNowMs);
   const daysUntilCutoff = diffLimaCalendarDays(cutoffDateYmd, todayLimaYmd);
   const daysOverdue = daysUntilCutoff < 0 ? Math.abs(daysUntilCutoff) : 0;
-  const inTrial =
-    trialEndsAtMs > 0 &&
-    safeNowMs <= getLimaEndOfDayMs(trialEndsAtMs) &&
-    subscriptionEndsAtMs <= trialEndsAtMs;
 
   if (company.manualSuspended) {
     return {
@@ -145,7 +126,6 @@ export function getBillingState(
       canScan: false,
       canSync: false,
       canExport: false,
-      inTrial,
       effectiveEndsAtMs,
       cutoffAtMs,
       cutoffDateYmd,
@@ -157,18 +137,17 @@ export function getBillingState(
 
   if (effectiveEndsAtMs <= 0) {
     return {
-      state: 'EXPORT_LOCKED',
+      state: 'GRACE',
       isSuspended: false,
       canScan: true,
       canSync: true,
-      canExport: false,
-      inTrial: false,
+      canExport: true,
       effectiveEndsAtMs: 0,
       cutoffAtMs,
       cutoffDateYmd,
       graceEndsAtMs,
       daysUntilCutoff: 0,
-      daysOverdue: 4,
+      daysOverdue: 1,
     };
   }
 
@@ -181,7 +160,6 @@ export function getBillingState(
       canScan: true,
       canSync: true,
       canExport: true,
-      inTrial,
       effectiveEndsAtMs,
       cutoffAtMs,
       cutoffDateYmd,
@@ -191,35 +169,17 @@ export function getBillingState(
     };
   }
 
-  if (safeNowMs <= graceEndsAtMs) {
-    return {
-      state: 'GRACE',
-      isSuspended: false,
-      canScan: true,
-      canSync: true,
-      canExport: true,
-      inTrial: false,
-      effectiveEndsAtMs,
-      cutoffAtMs,
-      cutoffDateYmd,
-      graceEndsAtMs,
-      daysUntilCutoff,
-      daysOverdue: Math.max(1, daysOverdue),
-    };
-  }
-
   return {
-    state: 'EXPORT_LOCKED',
+    state: 'GRACE',
     isSuspended: false,
     canScan: true,
     canSync: true,
-    canExport: false,
-    inTrial: false,
+    canExport: true,
     effectiveEndsAtMs,
     cutoffAtMs,
     cutoffDateYmd,
     graceEndsAtMs,
     daysUntilCutoff,
-    daysOverdue: Math.max(BILLING_GRACE_DAYS + 1, daysOverdue),
+    daysOverdue: Math.max(1, daysOverdue),
   };
 }

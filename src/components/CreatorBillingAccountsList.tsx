@@ -1,1100 +1,706 @@
 import React, {useMemo, useState} from 'react';
 import {
   AlertTriangle,
-  Ban,
-  CalendarPlus,
-  Check,
+  Building2,
+  Bus,
+  Calendar,
   CheckCircle2,
-  ChevronDown,
   Clock,
   Copy,
-  CreditCard,
+  Edit3,
   Eye,
-  Mail,
+  KeyRound,
   MessageCircle,
-  MessageSquare,
-  Minus,
-  MoreHorizontal,
-  Plus,
+  PauseCircle,
+  PlayCircle,
   Search,
-  ShieldCheck,
-  Trash2,
+  ShieldAlert,
+  X,
 } from 'lucide-react';
 import {
   formatLimaCutoffDateFull,
   getBillingState,
   type BillingStateCode,
-  type BillingStateInfo,
 } from '../services/billingState';
 import {
-  adjustCompanyUnitsAndRenewal,
-  computePackageBillingSummary,
-  computePlanQuotaStatus,
-  deleteClientCompany,
-  deleteDriverLicense,
-  extendCompanyDays,
-  grantDriverLicenseDays,
-  toggleCompanySuspension,
-  toggleDriverLicenseSuspension,
+  activarPlan,
+  updateCompanyBillingByCreator,
 } from '../services/firebaseDb';
+import {
+  reactivateEmpresaAccount,
+  resetEmpresaOwnerPassword,
+  suspendEmpresaAccount,
+} from '../services/accountsApi';
+import {buildWhatsappUrl} from '../utils/appUrls';
 import type {
   BusUnit,
   CompanyLicense,
-  DailyRecord,
-  DriverLicense,
-  PaymentRequest,
-  PendingConfirmation,
   PlatformSettingsConfig,
-  PricingPackage,
 } from '../types';
-import {getPublicShareUrl, getRoleShareUrl} from '../utils/appUrls';
-
-export type UnifiedAccountFilter = 'ALL' | 'COLLECT' | 'WARNING' | 'ACTIVE' | 'SUSPENDED';
-export type UnifiedAccountTypeFilter = 'all' | 'empresa' | 'chofer';
-
-export interface UnifiedBillingAccount {
-  key: string;
-  kind: 'empresa' | 'chofer';
-  company: CompanyLicense | null;
-  driverLicense: DriverLicense | null;
-  title: string;
-  subtitleName: string;
-  email: string;
-  phone: string;
-  ruc: string;
-  planName: string;
-  usedBuses: number;
-  allowedBuses: number;
-  extraPurchased: number;
-  monthlyFeePen: number;
-  billing: BillingStateInfo;
-  cutoffLabel: string;
-  todayScans: number;
-  totalScans: number;
-  payments: PaymentRequest[];
-  pendingPaymentsCount: number;
-  hasRenewalRequest: boolean;
-  renewalNote: string;
-  buyerConfirmed: boolean;
-  activationCode?: string;
-}
-
-export function buildUnifiedBillingAccounts(params: {
-  companies: CompanyLicense[];
-  driverLicenses: DriverLicense[];
-  buses: BusUnit[];
-  records: DailyRecord[];
-  payments: PaymentRequest[];
-  pricingPackages: PricingPackage[];
-  platformSettings: PlatformSettingsConfig;
-  todayStr: string;
-  nowMs?: number;
-}): UnifiedBillingAccount[] {
-  const {
-    companies,
-    driverLicenses,
-    buses,
-    records,
-    payments,
-    pricingPackages,
-    platformSettings,
-    todayStr,
-    nowMs = Date.now(),
-  } = params;
-
-  const companyIdSet = new Set(companies.map((c) => c.id));
-  const companyOwnerEmailSet = new Set(
-    companies.map((c) => (c.ownerEmail || '').trim().toLowerCase()).filter(Boolean)
-  );
-  const accounts: UnifiedBillingAccount[] = [];
-
-  for (const c of companies) {
-    const ownerEmailLower = (c.ownerEmail || '').trim().toLowerCase();
-    const ownerLic =
-      driverLicenses.find(
-        (d) =>
-          (ownerEmailLower && d.email.toLowerCase() === ownerEmailLower) || d.companyId === c.id
-      ) || null;
-
-    const matchedBuses = buses.filter((b) => {
-      if (b.companyId && b.companyId === c.id) return true;
-      if (!ownerEmailLower) return false;
-      return (
-        (b.companyOwnerEmail || '').toLowerCase() === ownerEmailLower ||
-        (b.creatorEmail || '').toLowerCase() === ownerEmailLower ||
-        (b.driverEmail || '').toLowerCase() === ownerEmailLower
-      );
-    });
-
-    const busIds = new Set(matchedBuses.map((b) => b.id));
-    const plates = new Set(matchedBuses.map((b) => b.plate.trim().toUpperCase()).filter(Boolean));
-    const matchedRecords = records.filter((r) => {
-      if (r.companyId && r.companyId === c.id) return true;
-      if (r.busId && busIds.has(r.busId)) return true;
-      if (ownerEmailLower && (r.companyOwnerEmail || '').toLowerCase() === ownerEmailLower) {
-        return true;
-      }
-      return plates.has(r.plate.trim().toUpperCase());
-    });
-
-    const todayScans = matchedRecords.filter((r) => r.date === todayStr).length;
-    const accountPayments = payments.filter(
-      (p) =>
-        p.empresa_id === c.id || (ownerEmailLower && p.usuario_email.toLowerCase() === ownerEmailLower)
-    );
-    const pendingPaymentsCount = accountPayments.filter(
-      (p) => p.estado === 'pendiente' || p.estado === 'pendiente_revision'
-    ).length;
-
-    const billing = getBillingState(
-      {
-        manualSuspended: Boolean(c.manualSuspended || ownerLic?.manualSuspended),
-        trialEndsAtMs: Math.max(Number(c.trialEndsAtMs || 0), Number(ownerLic?.trialEndsAtMs || 0)),
-        subscriptionEndsAtMs: Math.max(
-          Number(c.subscriptionEndsAtMs || 0),
-          Number(ownerLic?.subscriptionEndsAtMs || 0)
-        ),
-      },
-      nowMs
-    );
-
-    const quota = computePlanQuotaStatus({
-      accountType: 'empresa',
-      company: c,
-      driverLicense: ownerLic,
-      packages: pricingPackages,
-      activeBusesCount: matchedBuses.length,
-      activeUsersCount: 1,
-      nowMs,
-    });
-
-    const billingSummary = computePackageBillingSummary({
-      company: c,
-      driverLicense: ownerLic,
-      packages: pricingPackages,
-      platformSettings,
-      activeBusesCount: matchedBuses.length,
-      target: 'empresa',
-    });
-
-    const monthlyFeePen =
-      typeof c.monthlyFeePen === 'number' && !billing.inTrial
-        ? c.monthlyFeePen
-        : billingSummary.totalMonthlyPen;
-
-    accounts.push({
-      key: `comp:${c.id}`,
-      kind: 'empresa',
-      company: c,
-      driverLicense: ownerLic,
-      title: c.companyName || 'Empresa sin nombre',
-      subtitleName: c.ownerName || ownerLic?.displayName || 'Responsable',
-      email: ownerEmailLower,
-      phone: c.ownerPhone || ownerLic?.phone || '',
-      ruc: c.ruc || ownerLic?.ruc || '',
-      planName: billing.inTrial ? 'Prueba gratis 7d' : quota.packageName,
-      usedBuses: matchedBuses.length,
-      allowedBuses: quota.allowedBuses,
-      extraPurchased: Math.max(0, c.extraBusesPurchased ?? 0),
-      monthlyFeePen,
-      billing,
-      cutoffLabel: billing.cutoffDateYmd ? formatLimaCutoffDateFull(billing.cutoffDateYmd) : '—',
-      todayScans,
-      totalScans: matchedRecords.length,
-      payments: accountPayments,
-      pendingPaymentsCount,
-      hasRenewalRequest: Boolean(ownerLic?.renewalRequestedAtMs && ownerLic.renewalRequestedAtMs > 0),
-      renewalNote: ownerLic?.renewalNote || '',
-      buyerConfirmed: c.buyerConfirmed !== false,
-      activationCode: c.activationCode,
-    });
-  }
-
-  for (const lic of driverLicenses) {
-    const emailLower = lic.email.trim().toLowerCase();
-    if (lic.companyId && companyIdSet.has(lic.companyId)) continue;
-    if (emailLower && companyOwnerEmailSet.has(emailLower)) continue;
-
-    const isEnterpriseProfile = lic.accountType === 'empresa';
-    const matchedBuses = buses.filter(
-      (b) =>
-        b.ownerUid === lic.uid ||
-        (b.driverEmail || '').toLowerCase() === emailLower ||
-        (b.creatorEmail || '').toLowerCase() === emailLower
-    );
-    const busIds = new Set(matchedBuses.map((b) => b.id));
-    const matchedRecords = records.filter(
-      (r) =>
-        (r.busId ? busIds.has(r.busId) : false) ||
-        (r.driverEmail || '').toLowerCase() === emailLower
-    );
-    const todayScans = matchedRecords.filter((r) => r.date === todayStr).length;
-    const accountPayments = payments.filter(
-      (p) => p.usuario_id === lic.uid || p.usuario_email.toLowerCase() === emailLower
-    );
-    const pendingPaymentsCount = accountPayments.filter(
-      (p) => p.estado === 'pendiente' || p.estado === 'pendiente_revision'
-    ).length;
-
-    const billing = getBillingState(
-      {
-        manualSuspended: Boolean(lic.manualSuspended),
-        trialEndsAtMs: lic.trialEndsAtMs,
-        subscriptionEndsAtMs: lic.subscriptionEndsAtMs,
-      },
-      nowMs
-    );
-
-    const billingSummary = computePackageBillingSummary({
-      driverLicense: lic,
-      packages: pricingPackages,
-      platformSettings,
-      activeBusesCount: matchedBuses.length,
-      target: isEnterpriseProfile ? 'empresa' : 'conductor',
-    });
-
-    const monthlyFeePen =
-      typeof lic.monthlyFeePen === 'number'
-        ? lic.monthlyFeePen
-        : billingSummary.totalMonthlyPen;
-
-    accounts.push({
-      key: `drv:${lic.uid}`,
-      kind: isEnterpriseProfile ? 'empresa' : 'chofer',
-      company: null,
-      driverLicense: lic,
-      title: isEnterpriseProfile
-        ? lic.companyName || lic.displayName
-        : lic.displayName || 'Conductor',
-      subtitleName: isEnterpriseProfile
-        ? lic.displayName
-        : matchedBuses[0]
-        ? `${matchedBuses[0].clientCompany} (${matchedBuses[0].plate})`
-        : lic.busName || 'Bus propio por configurar',
-      email: emailLower,
-      phone: lic.phone || '',
-      ruc: lic.ruc || '',
-      planName: billing.inTrial
-        ? 'Prueba gratis 7d'
-        : lic.packageName || (isEnterpriseProfile ? 'Plan Empresa' : 'Plan Conductor'),
-      usedBuses: matchedBuses.length,
-      allowedBuses: isEnterpriseProfile ? Math.max(3, (lic.includedBuses ?? 3) + (lic.extraBusesPurchased ?? 0)) : 1,
-      extraPurchased: Math.max(0, lic.extraBusesPurchased ?? 0),
-      monthlyFeePen,
-      billing,
-      cutoffLabel: billing.cutoffDateYmd ? formatLimaCutoffDateFull(billing.cutoffDateYmd) : '—',
-      todayScans,
-      totalScans: matchedRecords.length,
-      payments: accountPayments,
-      pendingPaymentsCount,
-      hasRenewalRequest: Boolean(lic.renewalRequestedAtMs && lic.renewalRequestedAtMs > 0),
-      renewalNote: lic.renewalNote || '',
-      buyerConfirmed: true,
-    });
-  }
-
-  const priorityRank = (acc: UnifiedBillingAccount): number => {
-    if (acc.pendingPaymentsCount > 0 || acc.hasRenewalRequest) return 0;
-    const order: Record<BillingStateCode, number> = {
-      EXPORT_LOCKED: 1,
-      GRACE: 2,
-      WARNING: 3,
-      SUSPENDED: 4,
-      ACTIVE: 5,
-    };
-    return order[acc.billing.state];
-  };
-
-  return accounts.sort((a, b) => {
-    const diff = priorityRank(a) - priorityRank(b);
-    if (diff !== 0) return diff;
-    return a.billing.cutoffAtMs - b.billing.cutoffAtMs;
-  });
-}
-
-function normalizeWaPhone(raw?: string): string {
-  const digits = (raw || '').replace(/\D/g, '');
-  if (!digits) return '';
-  if (digits.length === 9 && digits.startsWith('9')) {
-    return `51${digits}`;
-  }
-  return digits;
-}
-
-function getBillingStatusPresentation(billing: BillingStateInfo): {
-  label: string;
-  toneClass: string;
-  icon: 'ok' | 'warn' | 'alert' | 'ban';
-} {
-  switch (billing.state) {
-    case 'SUSPENDED':
-      return {
-        label: 'Suspendida (escaneo bloqueado)',
-        toneClass: 'text-red-700',
-        icon: 'ban',
-      };
-    case 'EXPORT_LOCKED':
-      return {
-        label: `Exportación pausada · ${billing.daysOverdue}d mora`,
-        toneClass: 'text-amber-800',
-        icon: 'alert',
-      };
-    case 'GRACE':
-      return {
-        label: `En gracia · ${billing.daysOverdue}d vencida`,
-        toneClass: 'text-amber-800',
-        icon: 'warn',
-      };
-    case 'WARNING':
-      return {
-        label:
-          billing.daysUntilCutoff === 0
-            ? 'Vence hoy (23:59 Lima)'
-            : `Por vencer · quedan ${billing.daysUntilCutoff}d`,
-        toneClass: 'text-amber-800',
-        icon: 'warn',
-      };
-    default:
-      return {
-        label: `${billing.inTrial ? 'Prueba gratis' : 'Al día'} · quedan ${billing.daysUntilCutoff}d`,
-        toneClass: 'text-emerald-700',
-        icon: 'ok',
-      };
-  }
-}
 
 interface CreatorBillingAccountsListProps {
-  accounts: UnifiedBillingAccount[];
-  creatorEmail: string;
+  companies: CompanyLicense[];
+  buses: BusUnit[];
   platformSettings: PlatformSettingsConfig;
-  sharedAppUrl?: string;
+  creatorEmail: string;
   isOnline: boolean;
-  filterState: UnifiedAccountFilter;
-  onChangeFilterState: (next: UnifiedAccountFilter) => void;
+  sharedAppUrl?: string;
   onPreviewCompany: (company: CompanyLicense) => void;
-  onRequestConfirm?: (conf: PendingConfirmation) => void;
-  onNotify?: (text: string, tone?: 'ok' | 'err' | 'info') => void;
+  onNotify: (msg: string, tone?: 'ok' | 'err' | 'info') => void;
+}
+
+type FilterState = 'ALL' | BillingStateCode;
+
+function badgeForState(state: BillingStateCode): {label: string; cls: string} {
+  switch (state) {
+    case 'SUSPENDED':
+      return {label: 'Suspendida', cls: 'border-rose-300 bg-rose-100 text-rose-900'};
+    case 'GRACE':
+      return {label: 'En gracia', cls: 'border-amber-400 bg-amber-100 text-amber-950'};
+    case 'WARNING':
+      return {label: 'Por vencer', cls: 'border-amber-300 bg-amber-50 text-amber-900'};
+    case 'ACTIVE':
+    default:
+      return {label: 'Al día', cls: 'border-emerald-300 bg-emerald-50 text-emerald-800'};
+  }
 }
 
 export const CreatorBillingAccountsList: React.FC<CreatorBillingAccountsListProps> = ({
-  accounts,
-  creatorEmail,
+  companies,
+  buses,
   platformSettings,
-  sharedAppUrl,
+  creatorEmail,
   isOnline,
-  filterState,
-  onChangeFilterState,
+  sharedAppUrl,
   onPreviewCompany,
-  onRequestConfirm,
   onNotify,
 }) => {
-  const [search, setSearch] = useState('');
-  const [typeFilter, setTypeFilter] = useState<UnifiedAccountTypeFilter>('all');
-  const [busyKey, setBusyKey] = useState<string | null>(null);
-  const [expandedPaymentsKey, setExpandedPaymentsKey] = useState<string | null>(null);
-  const [expandedMoreKey, setExpandedMoreKey] = useState<string | null>(null);
-  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [searchTerm, setSearchTerm] = useState('');
+  const [filterState, setFilterState] = useState<FilterState>('ALL');
+  const [busyId, setBusyId] = useState<string | null>(null);
 
-  const effectivePublicUrl = getPublicShareUrl(sharedAppUrl, platformSettings.publicAppUrl);
-  const empresaShareUrl = getRoleShareUrl(effectivePublicUrl, 'empresa');
-  const providerName = (platformSettings.providerName || 'Desarrollador KRONOS').trim();
-  const providerYapePhone = (platformSettings.providerWhatsapp || '').trim();
+  // Inline billing editor state
+  const [editingCompanyId, setEditingCompanyId] = useState<string | null>(null);
+  const [editTarifa, setEditTarifa] = useState('');
+  const [editVencimiento, setEditVencimiento] = useState('');
+  const [editBusesBase, setEditBusesBase] = useState('');
+  const [editNote, setEditNote] = useState('');
 
-  const stateCounts = useMemo(() => {
-    let collect = 0;
-    let warning = 0;
-    let active = 0;
-    let suspended = 0;
-    for (const acc of accounts) {
-      if (acc.billing.state === 'GRACE' || acc.billing.state === 'EXPORT_LOCKED') collect += 1;
-      else if (acc.billing.state === 'WARNING') warning += 1;
-      else if (acc.billing.state === 'SUSPENDED') suspended += 1;
-      else active += 1;
-    }
-    return {all: accounts.length, collect, warning, active, suspended};
-  }, [accounts]);
+  // Inline suspend prompt state
+  const [suspendingId, setSuspendingId] = useState<string | null>(null);
+  const [suspendReason, setSuspendReason] = useState('Falta de regularización de pago mensual');
 
-  const typeCounts = useMemo(() => {
-    let empresas = 0;
-    let choferes = 0;
-    for (const acc of accounts) {
-      if (acc.kind === 'empresa') empresas += 1;
-      else choferes += 1;
-    }
-    return {all: accounts.length, empresas, choferes};
-  }, [accounts]);
+  // One-time owner password reset result
+  const [resetResult, setResetResult] = useState<{
+    companyId: string;
+    companyName: string;
+    ownerEmail: string;
+    ownerPhone?: string;
+    tempPassword: string;
+    whatsappMessage: string;
+  } | null>(null);
 
-  const filteredAccounts = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return accounts.filter((acc) => {
-      if (typeFilter !== 'all' && acc.kind !== typeFilter) return false;
-      if (filterState === 'COLLECT') {
-        if (acc.billing.state !== 'GRACE' && acc.billing.state !== 'EXPORT_LOCKED') return false;
-      } else if (filterState === 'WARNING') {
-        if (acc.billing.state !== 'WARNING') return false;
-      } else if (filterState === 'ACTIVE') {
-        if (acc.billing.state !== 'ACTIVE') return false;
-      } else if (filterState === 'SUSPENDED') {
-        if (acc.billing.state !== 'SUSPENDED') return false;
+  const busCountsByCompany = useMemo(() => {
+    const map = new Map<string, {active: number; archived: number}>();
+    for (const b of buses) {
+      if (!b.companyId) continue;
+      const prev = map.get(b.companyId) || {active: 0, archived: 0};
+      if (b.archived) {
+        prev.archived += 1;
+      } else {
+        prev.active += 1;
       }
-      if (q) {
-        const hay = `${acc.title} ${acc.subtitleName} ${acc.email} ${acc.phone} ${acc.ruc} ${acc.planName}`.toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
-      return true;
+      map.set(b.companyId, prev);
+    }
+    return map;
+  }, [buses]);
+
+  const enriched = useMemo(() => {
+    return companies.map((company) => {
+      const billing = getBillingState({
+        manualSuspended: company.manualSuspended,
+        subscriptionEndsAtMs: company.subscriptionEndsAtMs,
+      });
+      const counts = busCountsByCompany.get(company.id) || {active: 0, archived: 0};
+      return {company, billing, counts};
     });
-  }, [accounts, typeFilter, filterState, search]);
+  }, [companies, busCountsByCompany]);
 
-  const handleExtendDays = async (acc: UnifiedBillingAccount, days: number) => {
-    setBusyKey(acc.key);
-    try {
-      if (acc.company) {
-        await extendCompanyDays(acc.company, days);
-      } else if (acc.driverLicense) {
-        await grantDriverLicenseDays(acc.driverLicense, days);
+  const summary = useMemo(() => {
+    let active = 0;
+    let warning = 0;
+    let grace = 0;
+    let suspended = 0;
+    let monthlyProjectedPen = 0;
+    for (const item of enriched) {
+      if (item.billing.state === 'SUSPENDED') suspended += 1;
+      else if (item.billing.state === 'GRACE') grace += 1;
+      else if (item.billing.state === 'WARNING') warning += 1;
+      else active += 1;
+
+      if (!item.company.manualSuspended) {
+        monthlyProjectedPen += Number(item.company.tarifaMensualPen || 0);
       }
-      onNotify?.(`Se agregaron +${days} días a ${acc.title}.`, 'ok');
-    } catch (err) {
-      onNotify?.(err instanceof Error ? err.message : 'No se pudieron agregar días.', 'err');
-    } finally {
-      setBusyKey(null);
     }
-  };
+    return {active, warning, grace, suspended, monthlyProjectedPen};
+  }, [enriched]);
 
-  const handleAdjustBuses = async (acc: UnifiedBillingAccount, delta: number) => {
-    if (!acc.company) return;
-    setBusyKey(acc.key);
-    try {
-      await adjustCompanyUnitsAndRenewal({
-        company: acc.company,
-        creatorEmail,
-        deltaExtraBuses: delta,
-      });
-      onNotify?.(
-        delta > 0
-          ? `Se agregó +1 bus adicional a ${acc.title}.`
-          : `Se quitó 1 bus adicional de ${acc.title}.`,
-        'ok'
+  const filtered = useMemo(() => {
+    const q = searchTerm.trim().toLowerCase();
+    return enriched.filter(({company, billing}) => {
+      if (filterState !== 'ALL' && billing.state !== filterState) return false;
+      if (!q) return true;
+      return (
+        company.companyName.toLowerCase().includes(q) ||
+        (company.ruc || '').toLowerCase().includes(q) ||
+        company.ownerEmail.toLowerCase().includes(q) ||
+        company.ownerName.toLowerCase().includes(q) ||
+        (company.ownerPhone || '').toLowerCase().includes(q)
       );
-    } catch (err) {
-      onNotify?.(err instanceof Error ? err.message : 'No se pudo ajustar el cupo.', 'err');
-    } finally {
-      setBusyKey(null);
-    }
+    });
+  }, [enriched, filterState, searchTerm]);
+
+  const openEditor = (company: CompanyLicense) => {
+    setEditingCompanyId(company.id);
+    setEditTarifa(String(company.tarifaMensualPen || 0));
+    setEditVencimiento(company.fechaVencimiento || '');
+    setEditBusesBase(String(company.busesAlFijarTarifa || 0));
+    setEditNote(company.internalNote || '');
   };
 
-  const handleToggleSuspend = (acc: UnifiedBillingAccount, suspend: boolean) => {
-    const execute = async () => {
-      setBusyKey(acc.key);
-      try {
-        if (acc.company) {
-          await toggleCompanySuspension(
-            acc.company,
-            suspend,
-            suspend ? 'Servicio suspendido manualmente desde Cobranza KRONOS.' : ''
-          );
-        } else if (acc.driverLicense) {
-          await toggleDriverLicenseSuspension(
-            acc.driverLicense,
-            suspend,
-            suspend ? 'Acceso pausado manualmente desde Cobranza KRONOS.' : ''
-          );
-        }
-        onNotify?.(
-          suspend
-            ? `Cuenta suspendida para ${acc.title}. Escaneo y sincronización bloqueados.`
-            : `Cuenta reactivada para ${acc.title}.`,
-          suspend ? 'info' : 'ok'
-        );
-      } catch (err) {
-        onNotify?.(err instanceof Error ? err.message : 'No se pudo actualizar el estado.', 'err');
-      } finally {
-        setBusyKey(null);
-      }
-    };
-
-    if (suspend && onRequestConfirm) {
-      onRequestConfirm({
-        title: `Suspender servicio a ${acc.title}`,
-        description:
-          'Al suspender manualmente, esta cuenta y sus conductores no podrán escanear DNI ni sincronizar hasta que la reactives.',
-        confirmLabel: 'Sí, suspender',
-        destructive: true,
-        onConfirm: execute,
-      });
+  const handleSaveBilling = async (company: CompanyLicense) => {
+    const tarifaNum = Number(editTarifa);
+    if (!Number.isFinite(tarifaNum) || tarifaNum < 0) {
+      onNotify('Ingresa una tarifa mensual válida en soles.', 'err');
       return;
     }
-
-    void execute();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(editVencimiento.trim())) {
+      onNotify('La fecha de vencimiento debe tener formato AAAA-MM-DD.', 'err');
+      return;
+    }
+    setBusyId(company.id);
+    try {
+      await updateCompanyBillingByCreator(
+        company.id,
+        {
+          tarifaMensualPen: tarifaNum,
+          fechaVencimiento: editVencimiento.trim(),
+          busesAlFijarTarifa: Math.max(0, Math.round(Number(editBusesBase || 0))),
+          internalNote: editNote.trim(),
+        },
+        creatorEmail
+      );
+      setEditingCompanyId(null);
+      onNotify(`Cobranza de "${company.companyName}" actualizada.`, 'ok');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'No se pudo actualizar la cobranza.', 'err');
+    } finally {
+      setBusyId(null);
+    }
   };
 
-  const handleDeleteAccount = (acc: UnifiedBillingAccount) => {
-    const execute = async () => {
-      setBusyKey(acc.key);
-      try {
-        if (acc.company) {
-          await deleteClientCompany(acc.company.id, acc.company.activationCode);
-        } else if (acc.driverLicense) {
-          await deleteDriverLicense(acc.driverLicense.uid);
-        }
-        onNotify?.(`Registro eliminado: ${acc.title}.`, 'info');
-      } catch (err) {
-        onNotify?.(err instanceof Error ? err.message : 'No se pudo eliminar.', 'err');
-      } finally {
-        setBusyKey(null);
-      }
-    };
-
-    if (onRequestConfirm) {
-      onRequestConfirm({
-        title: `Eliminar a ${acc.title}`,
-        description: `Se quitará este registro (${acc.email || 'sin correo'}) de tu listado de cobranza.`,
-        confirmLabel: 'Eliminar',
-        destructive: true,
-        onConfirm: execute,
+  const handleExtend30Days = async (company: CompanyLicense) => {
+    if (!isOnline) {
+      onNotify('Conéctate a internet para extender el vencimiento.', 'err');
+      return;
+    }
+    setBusyId(company.id);
+    try {
+      await activarPlan({
+        companyId: company.id,
+        creatorEmail,
+        daysToAdd: 30,
       });
-    } else {
-      void execute();
+      onNotify(`"${company.companyName}" extendida +30 días.`, 'ok');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'No se pudo extender el ciclo.', 'err');
+    } finally {
+      setBusyId(null);
     }
   };
 
-  const buildCollectionMessage = (acc: UnifiedBillingAccount): string => {
-    const amountStr = `S/ ${acc.monthlyFeePen.toFixed(2)}`;
-    const yapeNote = providerYapePhone
-      ? `\n\nPuedes pagar por Yape / Plin al ${providerYapePhone} (${providerName}) o solicitar cuenta por Transferencia, y reportar tu número de operación dentro de KRONOS.`
-      : `\n\nEscríbeme por aquí para enviarte el número de Yape, Plin o Transferencia y activar tu período.`;
+  const handleResetOwnerPassword = async (company: CompanyLicense) => {
+    if (!isOnline) {
+      onNotify('Necesitas conexión para restablecer la contraseña del dueño.', 'err');
+      return;
+    }
+    setBusyId(company.id);
+    try {
+      const res = await resetEmpresaOwnerPassword(company.id);
+      const appUrl = platformSettings.publicAppUrl || sharedAppUrl || window.location.origin;
+      const whatsappMessage = [
+        `Hola ${company.ownerName || company.companyName}, te comparto tu nueva contraseña temporal para KRONOS:`,
+        `Correo: ${res.ownerEmail}`,
+        `Contraseña temporal: ${res.tempPassword}`,
+        `Acceso: ${appUrl}`,
+        `Al ingresar te pedirá crear una contraseña nueva.`,
+      ].join('\n');
+      setResetResult({
+        companyId: company.id,
+        companyName: company.companyName,
+        ownerEmail: res.ownerEmail,
+        ownerPhone: company.ownerPhone,
+        tempPassword: res.tempPassword,
+        whatsappMessage,
+      });
+      onNotify(`Contraseña temporal generada para ${res.ownerEmail}.`, 'ok');
+    } catch (err) {
+      onNotify(
+        err instanceof Error ? err.message : 'No se pudo restablecer la contraseña del dueño.',
+        'err'
+      );
+    } finally {
+      setBusyId(null);
+    }
+  };
 
-    if (acc.billing.state === 'SUSPENDED') {
-      return `Hola ${acc.subtitleName}, te saluda ${providerName} de KRONOS. Tu cuenta "${acc.title}" se encuentra suspendida (Plan ${acc.planName} · ${amountStr}/mes).${yapeNote}`;
+  const handleConfirmSuspend = async (company: CompanyLicense) => {
+    setBusyId(company.id);
+    try {
+      await suspendEmpresaAccount(company.id, suspendReason.trim() || 'Suspensión administrativa');
+      setSuspendingId(null);
+      onNotify(`Empresa "${company.companyName}" suspendida.`, 'info');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'No se pudo suspender la empresa.', 'err');
+    } finally {
+      setBusyId(null);
     }
-    if (acc.billing.state === 'EXPORT_LOCKED') {
-      return `Hola ${acc.subtitleName}, te saluda ${providerName} de KRONOS. Tu plan "${acc.planName}" para ${acc.title} venció el ${acc.cutoffLabel} y la exportación PDF/Excel está pausada (el escaneo en ruta sigue funcionando).\nMonto de renovación: ${amountStr}.${yapeNote}`;
+  };
+
+  const handleReactivate = async (company: CompanyLicense) => {
+    setBusyId(company.id);
+    try {
+      await reactivateEmpresaAccount(company.id);
+      onNotify(`Empresa "${company.companyName}" reactivada.`, 'ok');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'No se pudo reactivar la empresa.', 'err');
+    } finally {
+      setBusyId(null);
     }
-    if (acc.billing.state === 'GRACE') {
-      return `Hola ${acc.subtitleName}, te saluda ${providerName} de KRONOS. Tu cuenta "${acc.title}" venció el ${acc.cutoffLabel} y está en período de gracia (quedan pocos días antes de pausar exportaciones PDF/Excel).\nPlan: ${acc.planName} · Monto: ${amountStr}.${yapeNote}`;
+  };
+
+  const copyText = async (text: string, label: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      onNotify(`${label} copiado.`, 'ok');
+    } catch {
+      onNotify('No se pudo copiar al portapapeles.', 'err');
     }
-    if (acc.billing.state === 'WARNING') {
-      return `Hola ${acc.subtitleName}, te saluda ${providerName} de KRONOS. Te recordamos que tu ${
-        acc.billing.inTrial ? 'prueba gratuita' : `plan (${acc.planName})`
-      } para "${acc.title}" vence el ${acc.cutoffLabel} (23:59 hora Lima).\nMonto mensual: ${amountStr}.${yapeNote}`;
-    }
-    if (!acc.buyerConfirmed && acc.activationCode) {
-      return `Hola ${acc.subtitleName}, ya está lista tu empresa "${acc.title}" en KRONOS.\n\n1. Abre el enlace para Empresas: ${empresaShareUrl}\n2. Inicia sesión con Google${
-        acc.email ? ` (${acc.email})` : ''
-      }.\n3. Ingresa tu código de confirmación: ${acc.activationCode}`;
-    }
-    return `Hola ${acc.subtitleName}, te saluda ${providerName} de KRONOS respecto a tu cuenta "${acc.title}" (Plan ${acc.planName}, vigente hasta ${acc.cutoffLabel}, tarifa ${amountStr}/mes).${yapeNote}`;
   };
 
   return (
-    <section className="space-y-4">
-      {/* Filtros y búsqueda */}
-      <div className="rounded-2xl border border-zinc-200 bg-white p-4 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h2 className="text-base font-extrabold text-zinc-950">Cuentas y Cobranza</h2>
-            <p className="text-xs text-zinc-600">
-              Ordenadas por urgencia de cobro · Corte a las 23:59 hora Lima
-            </p>
-          </div>
-
-          <div className="flex items-center gap-1 rounded-xl border border-zinc-200 bg-zinc-100 p-1">
-            {(
-              [
-                {id: 'all', label: `Todas (${typeCounts.all})`},
-                {id: 'empresa', label: `Empresas (${typeCounts.empresas})`},
-                {id: 'chofer', label: `Choferes (${typeCounts.choferes})`},
-              ] as const
-            ).map((tab) => (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setTypeFilter(tab.id)}
-                className={`min-h-[36px] rounded-lg px-3 py-1.5 text-xs font-bold transition-colors whitespace-nowrap shrink-0 ${
-                  typeFilter === tab.id
-                    ? 'bg-white text-zinc-950 shadow-xs'
-                    : 'text-zinc-600 hover:text-zinc-950'
-                }`}
-              >
-                {tab.label}
-              </button>
-            ))}
-          </div>
+    <div className="space-y-4">
+      {/* KPI Cards */}
+      <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
+        <div className="rounded-2xl border border-zinc-200 bg-white p-3.5 shadow-2xs">
+          <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-500">Al día</div>
+          <div className="mt-1 text-2xl font-black text-emerald-700 tabular-nums">{summary.active}</div>
         </div>
-
-        <div className="flex flex-col sm:flex-row gap-2.5">
-          <div className="relative flex-1">
-            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-400" />
-            <input
-              type="text"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Buscar empresa, dueño, RUC, correo o teléfono..."
-              className="min-h-[44px] w-full rounded-xl border border-zinc-300 bg-white pl-9 pr-3 text-sm text-zinc-900 placeholder:text-zinc-400 focus:border-zinc-900 focus:outline-none"
-            />
-          </div>
-
-          <div className="flex flex-wrap items-center gap-1 rounded-xl border border-zinc-200 bg-zinc-100 p-1">
-            {(
-              [
-                {id: 'ALL', label: `Todos (${stateCounts.all})`},
-                {id: 'COLLECT', label: `Por cobrar (${stateCounts.collect})`},
-                {id: 'WARNING', label: `Por vencer (${stateCounts.warning})`},
-                {id: 'ACTIVE', label: `Al día (${stateCounts.active})`},
-                {id: 'SUSPENDED', label: `Suspendidas (${stateCounts.suspended})`},
-              ] as const
-            ).map((f) => (
-              <button
-                key={f.id}
-                type="button"
-                onClick={() => onChangeFilterState(f.id)}
-                className={`min-h-[36px] rounded-lg px-2.5 py-1 text-xs font-bold transition-colors whitespace-nowrap shrink-0 ${
-                  filterState === f.id
-                    ? 'bg-zinc-950 text-white'
-                    : 'text-zinc-700 hover:bg-white/70'
-                }`}
-              >
-                {f.label}
-              </button>
-            ))}
+        <div className="rounded-2xl border border-zinc-200 bg-white p-3.5 shadow-2xs">
+          <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-500">Por vencer</div>
+          <div className="mt-1 text-2xl font-black text-amber-600 tabular-nums">{summary.warning}</div>
+        </div>
+        <div className="rounded-2xl border border-zinc-200 bg-white p-3.5 shadow-2xs">
+          <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-500">En gracia</div>
+          <div className="mt-1 text-2xl font-black text-orange-600 tabular-nums">{summary.grace}</div>
+        </div>
+        <div className="rounded-2xl border border-zinc-200 bg-white p-3.5 shadow-2xs">
+          <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-500">Suspendidas</div>
+          <div className="mt-1 text-2xl font-black text-rose-700 tabular-nums">{summary.suspended}</div>
+        </div>
+        <div className="col-span-2 sm:col-span-1 rounded-2xl border border-zinc-900 bg-zinc-950 p-3.5 text-white shadow-sm">
+          <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">Mensual</div>
+          <div className="mt-1 text-xl font-black text-emerald-400 tabular-nums">
+            S/ {summary.monthlyProjectedPen.toFixed(0)}
           </div>
         </div>
       </div>
 
-      {/* Lista unificada */}
-      {filteredAccounts.length === 0 ? (
-        <div className="rounded-2xl border border-dashed border-zinc-300 bg-white p-8 text-center space-y-1.5">
-          <p className="text-sm font-bold text-zinc-900">
-            {accounts.length === 0
-              ? 'Aún no hay cuentas registradas en KRONOS'
-              : 'Ninguna cuenta coincide con los filtros actuales'}
-          </p>
-          <p className="text-xs text-zinc-600">
-            Apenas una empresa o conductor inicie sesión o la registres en Nueva Empresa, aparecerá aquí.
-          </p>
+      {/* One-time Reset Owner Password Credential Box */}
+      {resetResult && (
+        <div className="rounded-2xl border-2 border-amber-400 bg-amber-50 p-4 space-y-3 shadow-sm">
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <h4 className="text-sm font-extrabold text-amber-950">
+                Contraseña temporal generada — {resetResult.companyName}
+              </h4>
+              <p className="text-xs text-amber-900">
+                Se muestra una sola vez. Compártela con el dueño; al entrar deberá cambiarla.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setResetResult(null)}
+              className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-lg text-amber-900 hover:bg-amber-200/70"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+          <div className="rounded-xl border border-amber-300 bg-white p-3 font-mono text-xs text-zinc-900 space-y-1">
+            <div>
+              <span className="text-zinc-500">Correo:</span> <strong>{resetResult.ownerEmail}</strong>
+            </div>
+            <div>
+              <span className="text-zinc-500">Clave temporal:</span>{' '}
+              <strong className="text-emerald-700">{resetResult.tempPassword}</strong>
+            </div>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => void copyText(resetResult.whatsappMessage, 'Mensaje de acceso')}
+              className="min-h-[42px] inline-flex items-center gap-1.5 rounded-xl bg-zinc-900 px-3.5 text-xs font-bold text-white hover:bg-zinc-800"
+            >
+              <Copy className="h-3.5 w-3.5" />
+              <span>Copiar mensaje</span>
+            </button>
+            {resetResult.ownerPhone && (
+              <a
+                href={buildWhatsappUrl(resetResult.ownerPhone, resetResult.whatsappMessage)}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="min-h-[42px] inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 text-xs font-bold text-white hover:bg-emerald-700"
+              >
+                <MessageCircle className="h-3.5 w-3.5" />
+                <span>Enviar por WhatsApp</span>
+              </a>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Search & Filters */}
+      <div className="rounded-2xl border border-zinc-200 bg-white p-3.5 shadow-2xs flex flex-col sm:flex-row gap-2.5 sm:items-center sm:justify-between">
+        <div className="relative flex-1">
+          <Search className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-zinc-400" />
+          <input
+            type="text"
+            value={searchTerm}
+            onChange={(e) => setSearchTerm(e.target.value)}
+            placeholder="Buscar empresa, RUC, dueño, correo o WhatsApp..."
+            className="min-h-[44px] w-full rounded-xl border border-zinc-300 bg-zinc-50 pl-9 pr-3 text-sm text-zinc-900 placeholder:text-zinc-400 focus:border-zinc-900 focus:bg-white focus:outline-none"
+          />
+        </div>
+        <div className="flex flex-wrap gap-1.5">
+          {(
+            [
+              {id: 'ALL', label: `Todas (${enriched.length})`},
+              {id: 'ACTIVE', label: 'Al día'},
+              {id: 'WARNING', label: 'Por vencer'},
+              {id: 'GRACE', label: 'Gracia'},
+              {id: 'SUSPENDED', label: 'Suspendidas'},
+            ] as const
+          ).map((f) => (
+            <button
+              key={f.id}
+              type="button"
+              onClick={() => setFilterState(f.id)}
+              className={`min-h-[38px] rounded-xl px-3 text-xs font-bold transition-colors ${
+                filterState === f.id
+                  ? 'bg-zinc-950 text-white'
+                  : 'border border-zinc-300 bg-white text-zinc-700 hover:bg-zinc-100'
+              }`}
+            >
+              {f.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* Company List */}
+      {filtered.length === 0 ? (
+        <div className="rounded-2xl border border-dashed border-zinc-300 bg-white p-8 text-center text-sm text-zinc-500">
+          No hay empresas que coincidan con el filtro actual.
         </div>
       ) : (
         <div className="space-y-3">
-          {filteredAccounts.map((acc) => {
-            const busy = busyKey === acc.key;
-            const statusInfo = getBillingStatusPresentation(acc.billing);
-            const waDigits = normalizeWaPhone(acc.phone);
-            const cleanDigits = acc.phone.replace(/\D/g, '');
-            const msgText = buildCollectionMessage(acc);
-            const waHref = waDigits
-              ? `https://wa.me/${waDigits}?text=${encodeURIComponent(msgText)}`
-              : `https://wa.me/?text=${encodeURIComponent(msgText)}`;
-            const smsHref = cleanDigits
-              ? `sms:${cleanDigits}?body=${encodeURIComponent(msgText)}`
-              : '';
-            const mailHref = acc.email
-              ? `mailto:${encodeURIComponent(acc.email)}?subject=${encodeURIComponent(
-                  `KRONOS - Estado de cuenta (${acc.title})`
-                )}&body=${encodeURIComponent(msgText)}`
-              : '';
-
-            const needsAttention =
-              acc.billing.state === 'GRACE' ||
-              acc.billing.state === 'EXPORT_LOCKED' ||
-              acc.billing.state === 'WARNING';
-            const overQuota = acc.usedBuses > acc.allowedBuses;
-            const showPayments = expandedPaymentsKey === acc.key;
-            const showMore = expandedMoreKey === acc.key;
+          {filtered.map(({company, billing, counts}) => {
+            const badge = badgeForState(billing.state);
+            const isBusy = busyId === company.id;
+            const isEditing = editingCompanyId === company.id;
+            const isSuspending = suspendingId === company.id;
+            const cutoffLabel = formatLimaCutoffDateFull(billing.cutoffDateYmd);
+            const cobroWhatsappMsg = `Hola ${company.ownerName || company.companyName}, te recordamos la mensualidad de KRONOS (${company.companyName}) por S/ ${Number(company.tarifaMensualPen || 0).toFixed(2)}, con fecha de corte ${cutoffLabel}. Puedes pagar por Yape, Plin o transferencia y reportarlo en tu panel.`;
 
             return (
-              <article
-                key={acc.key}
-                className={`rounded-2xl border bg-white p-4 sm:p-5 space-y-3.5 ${
-                  acc.billing.state === 'SUSPENDED'
-                    ? 'border-red-300'
-                    : needsAttention
-                    ? 'border-amber-300'
-                    : 'border-zinc-200'
-                }`}
+              <div
+                key={company.id}
+                className="rounded-2xl border border-zinc-200 bg-white p-4 shadow-2xs space-y-3"
               >
-                {/* Fila superior: identidad y estado explícito sin píldoras */}
-                <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div className="min-w-0 flex-1 space-y-1">
-                    <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-                      <h3 className="font-display text-base sm:text-lg font-extrabold text-zinc-950 truncate">
-                        {acc.title}
+                <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Building2 className="h-4 w-4 text-zinc-700 shrink-0" />
+                      <h3 className="text-base font-extrabold text-zinc-950 truncate">
+                        {company.companyName}
                       </h3>
-                      <span className="text-xs font-semibold text-zinc-500">
-                        {acc.kind === 'empresa' ? 'Empresa' : 'Chofer independiente'}
+                      <span
+                        className={`inline-flex items-center rounded-lg border px-2 py-0.5 text-[11px] font-extrabold ${badge.cls}`}
+                      >
+                        {badge.label}
                       </span>
-                      {acc.ruc && (
-                        <>
-                          <span aria-hidden="true" className="text-zinc-300">
-                            ·
-                          </span>
-                          <span className="font-mono text-xs text-zinc-600">RUC {acc.ruc}</span>
-                        </>
-                      )}
-                      {!acc.buyerConfirmed && (
-                        <>
-                          <span aria-hidden="true" className="text-zinc-300">
-                            ·
-                          </span>
-                          <span className="text-xs font-bold text-amber-800">
-                            Pendiente confirmar código
-                          </span>
-                        </>
+                      {company.mustChangePassword && (
+                        <span className="inline-flex items-center rounded-lg border border-amber-300 bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-800">
+                          Clave temporal pendiente
+                        </span>
                       )}
                     </div>
-
-                    <div className="text-xs sm:text-sm text-zinc-600 flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                      <span className="font-semibold text-zinc-800">{acc.subtitleName}</span>
-                      {acc.email && (
-                        <>
-                          <span aria-hidden="true">·</span>
-                          <span className="font-mono text-xs text-zinc-700">{acc.email}</span>
-                        </>
-                      )}
-                      {acc.phone && (
-                        <>
-                          <span aria-hidden="true">·</span>
-                          <span className="font-mono text-xs text-zinc-700">{acc.phone}</span>
-                        </>
-                      )}
+                    <div className="text-xs text-zinc-600 flex flex-wrap items-center gap-x-3 gap-y-1">
+                      <span>
+                        Dueño: <strong className="text-zinc-900">{company.ownerName}</strong> ({company.ownerEmail})
+                      </span>
+                      {company.ruc && <span className="font-mono">RUC {company.ruc}</span>}
+                      {company.ownerPhone && <span className="font-mono">WhatsApp {company.ownerPhone}</span>}
                     </div>
                   </div>
 
-                  <div className="flex flex-col items-start sm:items-end gap-0.5 shrink-0">
-                    <div
-                      className={`inline-flex items-center gap-1.5 text-xs sm:text-sm font-extrabold ${statusInfo.toneClass}`}
-                    >
-                      {statusInfo.icon === 'ban' ? (
-                        <Ban className="h-4 w-4 shrink-0" />
-                      ) : statusInfo.icon === 'alert' ? (
-                        <AlertTriangle className="h-4 w-4 shrink-0" />
-                      ) : statusInfo.icon === 'warn' ? (
-                        <Clock className="h-4 w-4 shrink-0" />
-                      ) : (
-                        <CheckCircle2 className="h-4 w-4 shrink-0" />
-                      )}
-                      <span>{statusInfo.label}</span>
-                    </div>
-                    {acc.pendingPaymentsCount > 0 && (
-                      <div className="text-xs font-bold text-amber-800">
-                        {acc.pendingPaymentsCount} pago(s) por aprobar arriba
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <div className="rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-1.5 text-right">
+                      <div className="text-[10px] font-bold uppercase text-zinc-500">Tarifa mensual</div>
+                      <div className="text-sm font-black text-zinc-950 tabular-nums">
+                        S/ {Number(company.tarifaMensualPen || 0).toFixed(2)}
                       </div>
-                    )}
-                    {acc.hasRenewalRequest && (
-                      <div className="text-xs font-bold text-amber-800">
-                        Solicitó renovación{acc.renewalNote ? `: ${acc.renewalNote}` : ''}
+                    </div>
+                    <div className="rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-1.5 text-right">
+                      <div className="text-[10px] font-bold uppercase text-zinc-500">Vencimiento</div>
+                      <div className="text-sm font-extrabold text-zinc-900 tabular-nums">
+                        {cutoffLabel}
                       </div>
-                    )}
-                  </div>
-                </div>
-
-                {/* Cuadrícula de métricas reales */}
-                <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 text-xs sm:text-sm">
-                  <div className="rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2">
-                    <div className="text-[11px] font-medium text-zinc-500">Plan actual</div>
-                    <div className="font-bold text-zinc-950 truncate">{acc.planName}</div>
-                  </div>
-
-                  <div className="rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2">
-                    <div className="text-[11px] font-medium text-zinc-500">
-                      Buses usados / permitidos
-                    </div>
-                    <div
-                      className={`font-mono font-extrabold tabular-nums ${
-                        overQuota ? 'text-amber-800' : 'text-zinc-950'
-                      }`}
-                    >
-                      {acc.usedBuses} / {acc.allowedBuses}
-                      {overQuota ? ' (excede cupo)' : ''}
-                    </div>
-                  </div>
-
-                  <div className="rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2">
-                    <div className="text-[11px] font-medium text-zinc-500">
-                      Vencimiento (Lima 23:59)
-                    </div>
-                    <div className="font-mono font-extrabold tabular-nums text-zinc-950">
-                      {acc.cutoffLabel}
-                    </div>
-                  </div>
-
-                  <div className="rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2">
-                    <div className="text-[11px] font-medium text-zinc-500">
-                      Tarifa y uso hoy
-                    </div>
-                    <div className="flex items-baseline justify-between gap-2">
-                      <span className="font-mono font-extrabold tabular-nums text-emerald-700">
-                        S/ {acc.monthlyFeePen.toFixed(2)}
-                      </span>
-                      <span className="font-mono text-xs text-zinc-600 tabular-nums">
-                        {acc.todayScans} hoy
-                      </span>
                     </div>
                   </div>
                 </div>
 
-                {/* Acciones directas del Creador */}
-                <div className="pt-2 border-t border-zinc-100 flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex flex-wrap items-center gap-2">
+                {/* Operational & Tariff Metrics */}
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+                  <div className="rounded-xl bg-zinc-50 border border-zinc-200/80 px-3 py-2">
+                    <span className="text-zinc-500 block text-[11px]">Buses activos</span>
+                    <strong className="text-zinc-900 font-mono">
+                      {counts.active} activos{counts.archived > 0 ? ` · ${counts.archived} arch.` : ''}
+                    </strong>
+                  </div>
+                  <div className="rounded-xl bg-zinc-50 border border-zinc-200/80 px-3 py-2">
+                    <span className="text-zinc-500 block text-[11px]">Pico del ciclo</span>
+                    <strong className="text-zinc-900 font-mono">
+                      {company.picoBusesCiclo || counts.active} buses (base: {company.busesAlFijarTarifa || 0})
+                    </strong>
+                  </div>
+                  <div className="rounded-xl bg-zinc-50 border border-zinc-200/80 px-3 py-2">
+                    <span className="text-zinc-500 block text-[11px]">Estado de ciclo</span>
+                    <strong className="text-zinc-900">
+                      {billing.state === 'SUSPENDED'
+                        ? company.suspensionReason || 'Suspendida manualmente'
+                        : billing.state === 'GRACE'
+                        ? `Venció hace ${billing.daysOverdue} día(s)`
+                        : `Faltan ${billing.daysUntilCutoff} día(s)`}
+                    </strong>
+                  </div>
+                  <div className="rounded-xl bg-zinc-50 border border-zinc-200/80 px-3 py-2">
+                    <span className="text-zinc-500 block text-[11px]">Nota interna</span>
+                    <strong className="text-zinc-900 truncate block">
+                      {company.internalNote || '—'}
+                    </strong>
+                  </div>
+                </div>
+
+                {company.picoBusesCiclo > (company.busesAlFijarTarifa || 0) && (
+                  <div className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-950 flex items-center gap-2">
+                    <Bus className="h-4 w-4 text-amber-700 shrink-0" />
+                    <span>
+                      El pico de este ciclo ({company.picoBusesCiclo} buses) superó la base tarifaria (
+                      {company.busesAlFijarTarifa}). Puedes ajustar la tarifa mensual manualmente si corresponde.
+                    </span>
+                  </div>
+                )}
+
+                {/* Action buttons */}
+                <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-zinc-100">
+                  <button
+                    type="button"
+                    disabled={isBusy}
+                    onClick={() => onPreviewCompany(company)}
+                    className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl bg-zinc-950 px-3 py-1.5 text-xs font-bold text-white hover:bg-zinc-800 disabled:opacity-50"
+                  >
+                    <Eye className="h-3.5 w-3.5" />
+                    <span>Ver resumen (solo lectura)</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={isBusy}
+                    onClick={() => void handleExtend30Days(company)}
+                    className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl border border-emerald-300 bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-900 hover:bg-emerald-100 disabled:opacity-50"
+                  >
+                    <Calendar className="h-3.5 w-3.5" />
+                    <span>+30 días</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={isBusy}
+                    onClick={() => (isEditing ? setEditingCompanyId(null) : openEditor(company))}
+                    className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl border border-zinc-300 bg-white px-3 py-1.5 text-xs font-bold text-zinc-800 hover:bg-zinc-50 disabled:opacity-50"
+                  >
+                    <Edit3 className="h-3.5 w-3.5" />
+                    <span>{isEditing ? 'Cerrar edición' : 'Editar tarifa / fecha'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={isBusy}
+                    onClick={() => void handleResetOwnerPassword(company)}
+                    className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl border border-zinc-300 bg-white px-3 py-1.5 text-xs font-bold text-zinc-800 hover:bg-zinc-50 disabled:opacity-50"
+                  >
+                    <KeyRound className="h-3.5 w-3.5" />
+                    <span>Reset clave dueño</span>
+                  </button>
+
+                  {company.ownerPhone && (
                     <a
-                      href={waHref}
+                      href={buildWhatsappUrl(company.ownerPhone, cobroWhatsappMsg)}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className={`min-h-[44px] inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs sm:text-sm font-extrabold whitespace-nowrap transition-colors ${
-                        needsAttention
-                          ? 'bg-emerald-600 text-white hover:bg-emerald-700'
-                          : 'border border-emerald-300 bg-emerald-50 text-emerald-900 hover:bg-emerald-100'
-                      }`}
+                      className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl border border-emerald-300 bg-white px-3 py-1.5 text-xs font-bold text-emerald-800 hover:bg-emerald-50"
                     >
-                      <MessageCircle className="h-4 w-4 shrink-0" />
-                      <span>{needsAttention ? 'Recordar por WhatsApp' : 'WhatsApp'}</span>
+                      <MessageCircle className="h-3.5 w-3.5" />
+                      <span>WhatsApp</span>
                     </a>
+                  )}
 
+                  {company.manualSuspended ? (
                     <button
                       type="button"
-                      disabled={busy || !isOnline}
-                      onClick={() => void handleExtendDays(acc, 7)}
-                      className="min-h-[44px] inline-flex items-center gap-1 rounded-xl border border-zinc-300 bg-white px-3 py-2 text-xs sm:text-sm font-bold text-zinc-900 hover:bg-zinc-100 disabled:opacity-50 whitespace-nowrap"
+                      disabled={isBusy}
+                      onClick={() => void handleReactivate(company)}
+                      className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
                     >
-                      <CalendarPlus className="h-4 w-4 text-emerald-700 shrink-0" />
-                      <span>+7d</span>
+                      <PlayCircle className="h-3.5 w-3.5" />
+                      <span>Reactivar</span>
                     </button>
-
+                  ) : (
                     <button
                       type="button"
-                      disabled={busy || !isOnline}
-                      onClick={() => void handleExtendDays(acc, 30)}
-                      className="min-h-[44px] inline-flex items-center gap-1 rounded-xl bg-zinc-900 px-3 py-2 text-xs sm:text-sm font-extrabold text-white hover:bg-zinc-800 disabled:opacity-50 whitespace-nowrap"
-                    >
-                      <CalendarPlus className="h-4 w-4 shrink-0" />
-                      <span>+30d</span>
-                    </button>
-
-                    {acc.company && (
-                      <button
-                        type="button"
-                        onClick={() => onPreviewCompany(acc.company!)}
-                        className="min-h-[44px] inline-flex items-center gap-1.5 rounded-xl border border-zinc-300 bg-white px-3 py-2 text-xs sm:text-sm font-bold text-zinc-900 hover:bg-zinc-100 whitespace-nowrap"
-                      >
-                        <Eye className="h-4 w-4 text-zinc-700 shrink-0" />
-                        <span>Ver Resumen</span>
-                      </button>
-                    )}
-
-                    <button
-                      type="button"
+                      disabled={isBusy}
                       onClick={() =>
-                        setExpandedPaymentsKey((prev) => (prev === acc.key ? null : acc.key))
+                        setSuspendingId((prev) => (prev === company.id ? null : company.id))
                       }
-                      className="min-h-[44px] inline-flex items-center gap-1.5 rounded-xl border border-zinc-300 bg-white px-3 py-2 text-xs sm:text-sm font-bold text-zinc-800 hover:bg-zinc-100 whitespace-nowrap"
+                      className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl border border-rose-300 bg-rose-50 px-3 py-1.5 text-xs font-bold text-rose-800 hover:bg-rose-100 disabled:opacity-50"
                     >
-                      <CreditCard className="h-4 w-4 text-zinc-600 shrink-0" />
-                      <span>Pagos ({acc.payments.length})</span>
-                      <ChevronDown
-                        className={`h-3.5 w-3.5 transition-transform ${
-                          showPayments ? 'rotate-180' : ''
-                        }`}
-                      />
+                      <PauseCircle className="h-3.5 w-3.5" />
+                      <span>Suspender</span>
                     </button>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      disabled={busy || !isOnline}
-                      onClick={() => handleToggleSuspend(acc, !acc.billing.isSuspended)}
-                      className={`min-h-[44px] inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs sm:text-sm font-extrabold whitespace-nowrap disabled:opacity-50 ${
-                        acc.billing.isSuspended
-                          ? 'bg-emerald-600 text-white hover:bg-emerald-700'
-                          : 'border border-red-300 bg-red-50 text-red-800 hover:bg-red-100'
-                      }`}
-                    >
-                      {acc.billing.isSuspended ? (
-                        <>
-                          <ShieldCheck className="h-4 w-4 shrink-0" />
-                          <span>Reactivar</span>
-                        </>
-                      ) : (
-                        <>
-                          <Ban className="h-4 w-4 shrink-0" />
-                          <span>Suspender</span>
-                        </>
-                      )}
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setExpandedMoreKey((prev) => (prev === acc.key ? null : acc.key))
-                      }
-                      aria-label={`Más acciones para ${acc.title}`}
-                      className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-xl border border-zinc-300 bg-white px-2.5 text-zinc-700 hover:bg-zinc-100"
-                    >
-                      <MoreHorizontal className="h-4 w-4" />
-                    </button>
-                  </div>
+                  )}
                 </div>
 
-                {/* Acciones secundarias (cupos de bus, invitación SMS/Email/código, +1 año, eliminar) */}
-                {showMore && (
-                  <div className="rounded-xl border border-zinc-200 bg-zinc-50 p-3 flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex flex-wrap items-center gap-2">
-                      {acc.company && (
-                        <>
-                          <button
-                            type="button"
-                            disabled={busy || !isOnline}
-                            onClick={() => void handleAdjustBuses(acc, 1)}
-                            className="min-h-[40px] inline-flex items-center gap-1 rounded-lg border border-zinc-300 bg-white px-3 text-xs font-bold text-zinc-900 hover:bg-zinc-100 disabled:opacity-50"
-                          >
-                            <Plus className="h-3.5 w-3.5 text-emerald-700" />
-                            <span>+1 bus al cupo</span>
-                          </button>
-                          <button
-                            type="button"
-                            disabled={busy || !isOnline || acc.extraPurchased <= 0}
-                            onClick={() => void handleAdjustBuses(acc, -1)}
-                            className="min-h-[40px] inline-flex items-center gap-1 rounded-lg border border-zinc-300 bg-white px-3 text-xs font-bold text-zinc-700 hover:bg-zinc-100 disabled:opacity-40"
-                          >
-                            <Minus className="h-3.5 w-3.5" />
-                            <span>-1 bus extra</span>
-                          </button>
-                        </>
-                      )}
-
-                      <button
-                        type="button"
-                        disabled={busy || !isOnline}
-                        onClick={() => void handleExtendDays(acc, 365)}
-                        className="min-h-[40px] inline-flex items-center gap-1 rounded-lg border border-zinc-300 bg-white px-3 text-xs font-bold text-zinc-800 hover:bg-zinc-100 disabled:opacity-50"
-                      >
-                        <CalendarPlus className="h-3.5 w-3.5" />
-                        <span>+1 año (365d)</span>
-                      </button>
-
-                      {smsHref && (
-                        <a
-                          href={smsHref}
-                          className="min-h-[40px] inline-flex items-center gap-1 rounded-lg border border-zinc-300 bg-white px-3 text-xs font-bold text-zinc-800 hover:bg-zinc-100"
-                        >
-                          <MessageSquare className="h-3.5 w-3.5" />
-                          <span>SMS</span>
-                        </a>
-                      )}
-
-                      {mailHref && (
-                        <a
-                          href={mailHref}
-                          className="min-h-[40px] inline-flex items-center gap-1 rounded-lg border border-zinc-300 bg-white px-3 text-xs font-bold text-zinc-800 hover:bg-zinc-100"
-                        >
-                          <Mail className="h-3.5 w-3.5" />
-                          <span>Correo</span>
-                        </a>
-                      )}
-
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          try {
-                            await navigator.clipboard.writeText(msgText);
-                            setCopiedKey(acc.key);
-                            window.setTimeout(() => setCopiedKey(null), 1800);
-                            onNotify?.(`Mensaje de cobro/invitación copiado para ${acc.title}.`, 'info');
-                          } catch {
-                            // ignore
-                          }
-                        }}
-                        className="min-h-[40px] inline-flex items-center gap-1 rounded-lg border border-zinc-300 bg-white px-3 text-xs font-bold text-zinc-800 hover:bg-zinc-100"
-                      >
-                        {copiedKey === acc.key ? (
-                          <Check className="h-3.5 w-3.5 text-emerald-600" />
-                        ) : (
-                          <Copy className="h-3.5 w-3.5" />
-                        )}
-                        <span>{copiedKey === acc.key ? 'Copiado' : 'Copiar mensaje'}</span>
-                      </button>
-
-                      {acc.activationCode && (
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            try {
-                              await navigator.clipboard.writeText(acc.activationCode || '');
-                              onNotify?.(`Código ${acc.activationCode} copiado.`, 'info');
-                            } catch {
-                              // ignore
-                            }
-                          }}
-                          className="min-h-[40px] inline-flex items-center gap-1 rounded-lg border border-zinc-300 bg-white px-3 font-mono text-xs font-bold text-zinc-900 hover:bg-zinc-100"
-                        >
-                          <span>Cód: {acc.activationCode}</span>
-                        </button>
-                      )}
+                {/* Inline Billing Editor */}
+                {isEditing && (
+                  <div className="rounded-xl border border-zinc-300 bg-zinc-50 p-3.5 space-y-3">
+                    <div className="text-xs font-extrabold text-zinc-900">
+                      Ajustar tarifa, vencimiento y nota interna
                     </div>
-
-                    <button
-                      type="button"
-                      disabled={busy || !isOnline}
-                      onClick={() => handleDeleteAccount(acc)}
-                      className="min-h-[40px] inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-3 text-xs font-bold text-red-700 hover:bg-red-100 disabled:opacity-50"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                      <span>Eliminar cuenta</span>
-                    </button>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                      <label className="block">
+                        <span className="text-[11px] font-bold text-zinc-600">Tarifa mensual (S/)</span>
+                        <input
+                          type="number"
+                          min={0}
+                          step="1"
+                          value={editTarifa}
+                          onChange={(e) => setEditTarifa(e.target.value)}
+                          className="mt-1 min-h-[42px] w-full rounded-lg border border-zinc-300 bg-white px-3 text-sm font-bold text-zinc-900"
+                        />
+                      </label>
+                      <label className="block">
+                        <span className="text-[11px] font-bold text-zinc-600">Vencimiento (Lima)</span>
+                        <input
+                          type="date"
+                          value={editVencimiento}
+                          onChange={(e) => setEditVencimiento(e.target.value)}
+                          className="mt-1 min-h-[42px] w-full rounded-lg border border-zinc-300 bg-white px-3 text-sm font-bold text-zinc-900"
+                        />
+                      </label>
+                      <label className="block">
+                        <span className="text-[11px] font-bold text-zinc-600">Buses base tarifa</span>
+                        <input
+                          type="number"
+                          min={0}
+                          value={editBusesBase}
+                          onChange={(e) => setEditBusesBase(e.target.value)}
+                          className="mt-1 min-h-[42px] w-full rounded-lg border border-zinc-300 bg-white px-3 text-sm font-bold text-zinc-900"
+                        />
+                      </label>
+                    </div>
+                    <label className="block">
+                      <span className="text-[11px] font-bold text-zinc-600">Nota interna del Creador</span>
+                      <input
+                        type="text"
+                        maxLength={300}
+                        value={editNote}
+                        onChange={(e) => setEditNote(e.target.value)}
+                        placeholder="Ej. Paga los días 5 por Yape · flota minera"
+                        className="mt-1 min-h-[42px] w-full rounded-lg border border-zinc-300 bg-white px-3 text-sm text-zinc-900"
+                      />
+                    </label>
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => void handleSaveBilling(company)}
+                        className="min-h-[42px] inline-flex items-center gap-1.5 rounded-xl bg-zinc-950 px-4 text-xs font-extrabold text-white hover:bg-zinc-800 disabled:opacity-50"
+                      >
+                        <CheckCircle2 className="h-3.5 w-3.5" />
+                        <span>Guardar cambios</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setEditingCompanyId(null)}
+                        className="min-h-[42px] rounded-xl border border-zinc-300 bg-white px-4 text-xs font-bold text-zinc-700"
+                      >
+                        Cancelar
+                      </button>
+                    </div>
                   </div>
                 )}
 
-                {/* Historial de pagos de la cuenta */}
-                {showPayments && (
-                  <div className="rounded-xl border border-zinc-200 bg-zinc-50 p-3 space-y-2">
-                    <div className="text-xs font-extrabold text-zinc-800">
-                      Historial de pagos reportados ({acc.payments.length})
+                {/* Inline Suspend Prompt */}
+                {isSuspending && (
+                  <div className="rounded-xl border border-rose-300 bg-rose-50 p-3.5 space-y-2.5">
+                    <div className="flex items-center gap-2 text-xs font-extrabold text-rose-900">
+                      <ShieldAlert className="h-4 w-4 text-rose-600" />
+                      <span>Suspender acceso de {company.companyName} (bloquea dueño y choferes)</span>
                     </div>
-                    {acc.payments.length === 0 ? (
-                      <p className="text-xs text-zinc-500">
-                        Sin pagos reportados en el sistema.
-                      </p>
-                    ) : (
-                      <div className="space-y-1.5">
-                        {acc.payments.map((p) => (
-                          <div
-                            key={p.id}
-                            className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-zinc-200 bg-white px-3 py-2 text-xs"
-                          >
-                            <div className="min-w-0">
-                              <span className="font-bold text-zinc-900">
-                                {p.plan_solicitado_nombre}
-                              </span>{' '}
-                              <span className="font-mono text-zinc-600">
-                                · {p.metodo_pago} Op: {p.codigo_operacion}
-                              </span>
-                            </div>
-                            <div className="flex items-center gap-2 font-mono">
-                              <span className="font-extrabold text-zinc-950 tabular-nums">
-                                S/ {p.monto.toFixed(2)}
-                              </span>
-                              <span
-                                className={`font-bold ${
-                                  p.estado === 'aprobado'
-                                    ? 'text-emerald-700'
-                                    : p.estado === 'rechazado'
-                                    ? 'text-red-700'
-                                    : 'text-amber-800'
-                                }`}
-                              >
-                                · {p.estado === 'pendiente_revision' ? 'En revisión' : p.estado}
-                              </span>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    )}
+                    <input
+                      type="text"
+                      maxLength={180}
+                      value={suspendReason}
+                      onChange={(e) => setSuspendReason(e.target.value)}
+                      placeholder="Motivo visible para la empresa"
+                      className="min-h-[42px] w-full rounded-lg border border-rose-300 bg-white px-3 text-sm text-zinc-900"
+                    />
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => void handleConfirmSuspend(company)}
+                        className="min-h-[42px] inline-flex items-center gap-1.5 rounded-xl bg-rose-600 px-4 text-xs font-extrabold text-white hover:bg-rose-700 disabled:opacity-50"
+                      >
+                        <AlertTriangle className="h-3.5 w-3.5" />
+                        <span>Confirmar suspensión</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setSuspendingId(null)}
+                        className="min-h-[42px] rounded-xl border border-zinc-300 bg-white px-4 text-xs font-bold text-zinc-700"
+                      >
+                        Cancelar
+                      </button>
+                    </div>
                   </div>
                 )}
-              </article>
+              </div>
             );
           })}
         </div>
       )}
-    </section>
+    </div>
   );
 };

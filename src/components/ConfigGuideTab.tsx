@@ -1,100 +1,49 @@
-import React, {useEffect, useMemo, useState} from 'react';
+import React, {useEffect, useState} from 'react';
 import type {User} from 'firebase/auth';
 import {
-  ArrowUpRight,
   Building2,
   Bus,
-  Check,
-  Edit3,
-  Layers,
-  Lock,
+  Cloud,
   LogOut,
-  Package,
-  Plus,
+  MessageCircle,
+  Save,
   ShieldCheck,
-  SlidersHorizontal,
-  Trash2,
 } from 'lucide-react';
-import {
-  DEFAULT_PLATFORM_SETTINGS,
-  DEFAULT_PRICING_PACKAGES,
-  computePackageBillingSummary,
-  updateCompanyOwnerProfile,
-} from '../services/firebaseDb';
-import {readGaritaAlertHour, writeGaritaAlertHour} from '../utils/operationalDate';
+import {updateCompanyOwnerProfile} from '../services/firebaseDb';
 import type {
   AccessGrant,
   BusUnit,
   CompanyLicense,
-  DriverInvite,
-  DriverLicense,
-  LicenseStatusInfo,
-  MakeIntegrationStatus,
-  OwnerDesignation,
-  PaymentRequest,
   PendingConfirmation,
   PlatformSettingsConfig,
-  PlanQuotaStatus,
-  PricingPackage,
   SheetConfig,
   UserRole,
 } from '../types';
-import {
-  apiUrl,
-  getPublicShareUrl,
-  getRoleShareUrl,
-  isPrivateDevPreview,
-} from '../utils/appUrls';
-import {AccessControlSection} from './AccessControlSection';
-import {ConfigAutomationSection} from './ConfigAutomationSection';
-import {ConfigEmpresaPlansSection} from './ConfigEmpresaPlansSection';
 import {ConfigFleetSecuritySection} from './ConfigFleetSecuritySection';
-import {ConfigPricingCatalogSection} from './ConfigPricingCatalogSection';
 import {ConfigSystemSection} from './ConfigSystemSection';
-
-type SettingsSection = 'flota' | 'paquetes' | 'sistema';
+import {EmpresaDriversSection} from './EmpresaDriversSection';
+import {EmpresaFleetSection} from './EmpresaFleetSection';
+import {ProviderContactCard} from './ProviderContactCard';
 
 interface ConfigGuideTabProps {
   role: UserRole;
-  canSwitchRole: boolean;
-  onChangeRole: (role: UserRole) => void;
   user: User | null;
-  isAdmin: boolean;
   isCreator: boolean;
-  isEmpresaOwner?: boolean;
-  isCreatorOrOwner: boolean;
-  adminEmail: string;
-  ownerDesignation: OwnerDesignation | null;
-  onSaveOwnerDesignation: (ownerEmail: string, ownerName: string) => Promise<void>;
-  onClearOwnerDesignation: () => Promise<void>;
+  isEmpresaOwner: boolean;
   canManageBuses: boolean;
-  canCreateBus?: boolean;
-  canEditBus?: (bus: BusUnit) => boolean;
-  isSingleBusScoped?: boolean;
-  unlockedPinLevel?: 'none' | 'chofer' | 'admin';
-  onPinUnlockChange?: (level: 'none' | 'chofer' | 'admin') => void;
+  canEditBus: (bus: BusUnit) => boolean;
   accessGrants: AccessGrant[];
-  driverInvites?: DriverInvite[];
-  myGrant: AccessGrant | null;
-  onSaveGrant: (grant: Omit<AccessGrant, 'id' | 'ownerUid'>) => Promise<void>;
-  onDeleteGrant: (grant: AccessGrant) => void;
-  onCreateDriverInvite?: (
-    bus: BusUnit,
-    driverName: string,
-    expectedEmail?: string
-  ) => Promise<DriverInvite>;
-  onDeleteDriverInvite?: (inviteCode: string) => Promise<void>;
   isOnline: boolean;
-  onGoogleSignIn: () => Promise<void>;
   onGoogleSignOut: () => Promise<void>;
   buses: BusUnit[];
   activeBus: BusUnit;
   onSelectBus: (busId: string) => void;
   onOpenNewBus: () => void;
   onOpenEditBus: (bus: BusUnit) => void;
-  onDeleteBus: (bus: BusUnit) => void;
+  onArchiveBus: (bus: BusUnit) => void;
+  onRestoreBus: (bus: BusUnit) => void;
   sheetConfig: SheetConfig;
-  onUpdateSheetConfig: (next: SheetConfig) => void;
+  onUpdateSheetConfig: (next: SheetConfig) => Promise<void>;
   onActivateOnlineTransfer: () => Promise<void>;
   onExportOfflineBackup: () => Promise<void>;
   onImportOfflineBackup: (file: File) => Promise<void>;
@@ -102,74 +51,30 @@ interface ConfigGuideTabProps {
   cachedDniCount: number;
   pendingSyncCount: number;
   totalRecordsCount: number;
-  companies?: CompanyLicense[];
-  activeCompany?: CompanyLicense | null;
-  driverLicenses?: DriverLicense[];
-  myDriverLicense?: DriverLicense | null;
-  myPayments?: PaymentRequest[];
-  quotaStatus?: PlanQuotaStatus;
-  pricingPackages?: PricingPackage[];
-  initialSection?: SettingsSection;
-  licenseStatus?: LicenseStatusInfo;
-  platformSettings?: PlatformSettingsConfig;
-  makeStatus?: MakeIntegrationStatus | null;
-  requestingRenewal?: boolean;
-  onRequestPlanRenewal?: () => Promise<void>;
-  onOpenMakeTab?: () => void;
-  onOpenCreatorTab?: () => void;
-  onSaveMakeConfig?: (cfg: {
-    makeWebhookUrl: string;
-    makeSecret?: string;
-    clearSecret?: boolean;
-    autoSendScan: boolean;
-    autoSendCritical: boolean;
-    autoSendGarita: boolean;
-    autoSendBilling?: boolean;
-  }) => Promise<void>;
-  onDispatchAutomation?: (
-    event: string,
-    payload: Record<string, unknown>,
-    silentIfUnconfigured?: boolean
-  ) => Promise<{delivered: boolean; error?: string; httpStatus?: number}>;
-  onRequestConfirm?: (confirm: PendingConfirmation) => void;
-  onNotify?: (text: string, tone?: 'ok' | 'err' | 'info') => void;
+  activeCompany: CompanyLicense | null;
+  platformSettings: PlatformSettingsConfig;
+  initialSection?: 'flota' | 'sistema';
+  onRequestConfirm?: (conf: PendingConfirmation) => void;
+  onNotify: (msg: string, tone?: 'ok' | 'err' | 'info') => void;
 }
 
 export const ConfigGuideTab: React.FC<ConfigGuideTabProps> = ({
   role,
-  canSwitchRole,
-  onChangeRole,
   user,
-  isAdmin,
   isCreator,
-  isEmpresaOwner = false,
-  isCreatorOrOwner,
-  adminEmail,
-  ownerDesignation,
-  onSaveOwnerDesignation,
-  onClearOwnerDesignation,
+  isEmpresaOwner,
   canManageBuses,
-  canCreateBus = canManageBuses,
   canEditBus,
-  isSingleBusScoped = false,
-  unlockedPinLevel = 'none',
-  onPinUnlockChange,
   accessGrants,
-  driverInvites = [],
-  myGrant,
-  onSaveGrant,
-  onDeleteGrant,
-  onCreateDriverInvite,
-  onDeleteDriverInvite,
   isOnline,
-  onGoogleSignIn,
   onGoogleSignOut,
   buses,
   activeBus,
   onSelectBus,
   onOpenNewBus,
   onOpenEditBus,
-  onDeleteBus,
+  onArchiveBus,
+  onRestoreBus,
   sheetConfig,
   onUpdateSheetConfig,
   onActivateOnlineTransfer,
@@ -179,854 +84,354 @@ export const ConfigGuideTab: React.FC<ConfigGuideTabProps> = ({
   cachedDniCount,
   pendingSyncCount,
   totalRecordsCount,
-  companies = [],
-  activeCompany = null,
-  driverLicenses = [],
-  myDriverLicense = null,
-  myPayments = [],
-  quotaStatus,
-  pricingPackages = [],
+  activeCompany,
+  platformSettings,
   initialSection = 'flota',
-  licenseStatus,
-  platformSettings = DEFAULT_PLATFORM_SETTINGS,
-  makeStatus = null,
-  requestingRenewal = false,
-  onRequestPlanRenewal,
-  onOpenMakeTab,
-  onOpenCreatorTab,
-  onSaveMakeConfig,
-  onDispatchAutomation,
   onRequestConfirm,
   onNotify,
 }) => {
-  const [section, setSection] = useState<SettingsSection>(initialSection);
+  const [section, setSection] = useState<'flota' | 'sistema'>(initialSection);
 
   useEffect(() => {
     setSection(initialSection);
   }, [initialSection]);
 
-  // Estados de sesión, salud API y enlaces compartibles
-  const [apisperuConfigured, setApisPeruConfigured] = useState<boolean | null>(null);
-  const [loggingIn, setLoggingIn] = useState(false);
-  const [authError, setAuthError] = useState<string | null>(null);
-  const [detectedSharedUrl, setDetectedSharedUrl] = useState('');
-  const [detectedCustomUrl, setDetectedCustomUrl] = useState('');
-  const [twaConfigured, setTwaConfigured] = useState<boolean | null>(null);
-  const [twaPackage, setTwaPackage] = useState('com.kronos.flotas');
+  // Company profile editor
+  const [companyName, setCompanyName] = useState(activeCompany?.companyName || '');
+  const [companyRuc, setCompanyRuc] = useState(activeCompany?.ruc || '');
+  const [ownerPhone, setOwnerPhone] = useState(activeCompany?.ownerPhone || '');
+  const [garitaAlertHour, setGaritaAlertHour] = useState(activeCompany?.garitaAlertHour || '21:00');
+  const [savingCompany, setSavingCompany] = useState(false);
 
-  // Filtro de flota para Creador
-  const [fleetFilterOwner, setFleetFilterOwner] = useState<string>('ALL');
-  const [fleetSearch, setFleetSearch] = useState('');
-
-  // Datos de empresa y garita para el dueño
-  const [companyNameInput, setCompanyNameInput] = useState(
-    activeCompany?.companyName || activeBus?.clientCompany || ''
-  );
-  const [companyRucInput, setCompanyRucInput] = useState(
-    activeCompany?.ruc || activeBus?.companyRuc || ''
-  );
-  const [ownerNameInput, setOwnerNameInput] = useState(
-    activeCompany?.ownerName || user?.displayName || ''
-  );
-  const [ownerPhoneInput, setOwnerPhoneInput] = useState(
-    activeCompany?.ownerPhone || sheetConfig.whatsappOwnerPhone || ''
-  );
-  const [garitaPhoneInput, setGaritaPhoneInput] = useState(
-    sheetConfig.whatsappGaritaPhone || ''
-  );
-  const [garitaAlertHourInput, setGaritaAlertHourInput] = useState(() =>
-    readGaritaAlertHour(activeCompany?.id)
-  );
-  const [savingCompanyProfile, setSavingCompanyProfile] = useState(false);
-  const [companyProfileSaved, setCompanyProfileSaved] = useState<string | null>(null);
+  // WhatsApp notification phones
+  const [waOwnerPhone, setWaOwnerPhone] = useState(sheetConfig.whatsappOwnerPhone || '');
+  const [waAdminPhone, setWaAdminPhone] = useState(sheetConfig.whatsappAdminPhone || '');
+  const [waGaritaPhone, setWaGaritaPhone] = useState(sheetConfig.whatsappGaritaPhone || '');
+  const [savingWa, setSavingWa] = useState(false);
 
   useEffect(() => {
-    setCompanyNameInput(activeCompany?.companyName || activeBus?.clientCompany || '');
-    setCompanyRucInput(activeCompany?.ruc || activeBus?.companyRuc || '');
-    setOwnerNameInput(activeCompany?.ownerName || user?.displayName || '');
-    setOwnerPhoneInput(activeCompany?.ownerPhone || sheetConfig.whatsappOwnerPhone || '');
-  }, [
-    activeCompany?.id,
-    activeCompany?.companyName,
-    activeCompany?.ruc,
-    activeCompany?.ownerName,
-    activeCompany?.ownerPhone,
-    activeBus?.clientCompany,
-    activeBus?.companyRuc,
-    user?.displayName,
-    sheetConfig.whatsappOwnerPhone,
-  ]);
+    setCompanyName(activeCompany?.companyName || '');
+    setCompanyRuc(activeCompany?.ruc || '');
+    setOwnerPhone(activeCompany?.ownerPhone || '');
+    setGaritaAlertHour(activeCompany?.garitaAlertHour || '21:00');
+  }, [activeCompany]);
 
   useEffect(() => {
-    setGaritaPhoneInput(sheetConfig.whatsappGaritaPhone || '');
-  }, [sheetConfig.whatsappGaritaPhone]);
+    setWaOwnerPhone(sheetConfig.whatsappOwnerPhone || '');
+    setWaAdminPhone(sheetConfig.whatsappAdminPhone || '');
+    setWaGaritaPhone(sheetConfig.whatsappGaritaPhone || '');
+  }, [sheetConfig]);
 
-  useEffect(() => {
-    setGaritaAlertHourInput(readGaritaAlertHour(activeCompany?.id));
-  }, [activeCompany?.id]);
-
-  const handleSaveCompanyAndGarita = async (e: React.FormEvent) => {
+  const handleSaveCompanyProfile = async (e: React.FormEvent) => {
     e.preventDefault();
-    const cleanCompany = companyNameInput.trim();
-    const cleanOwner = ownerNameInput.trim();
-    const cleanRuc = companyRucInput.replace(/[^0-9A-Za-z-]/g, '').slice(0, 20);
-    const cleanOwnerPhone = ownerPhoneInput.trim().slice(0, 24);
-    const cleanGaritaPhone = garitaPhoneInput.trim().slice(0, 24);
-
-    if (cleanCompany.length < 2) {
-      onNotify?.('Ingresa el nombre de tu empresa (mínimo 2 caracteres).', 'err');
+    if (!activeCompany) return;
+    if (!isOnline) {
+      onNotify('Necesitas conexión a internet para actualizar los datos de la empresa.', 'err');
       return;
     }
-    if (!cleanOwner) {
-      onNotify?.('Ingresa el nombre del responsable o dueño.', 'err');
-      return;
-    }
-
-    setSavingCompanyProfile(true);
-    setCompanyProfileSaved(null);
+    setSavingCompany(true);
     try {
-      const normalizedHour = writeGaritaAlertHour(activeCompany?.id, garitaAlertHourInput);
-      setGaritaAlertHourInput(normalizedHour);
-
-      onUpdateSheetConfig({
-        ...sheetConfig,
-        whatsappOwnerPhone: cleanOwnerPhone,
-        whatsappGaritaPhone: cleanGaritaPhone,
+      await updateCompanyOwnerProfile(activeCompany.id, {
+        companyName: companyName.trim(),
+        ruc: companyRuc.replace(/\D/g, '').slice(0, 11),
+        ownerPhone: ownerPhone.trim(),
+        garitaAlertHour: garitaAlertHour.trim() || '21:00',
       });
-
-      if (activeCompany && isOnline) {
-        await updateCompanyOwnerProfile({
-          company: activeCompany,
-          companyName: cleanCompany,
-          ruc: cleanRuc,
-          ownerName: cleanOwner,
-          ownerPhone: cleanOwnerPhone,
-        });
-      }
-
-      const msg =
-        activeCompany && !isOnline
-          ? 'Datos de garita guardados localmente. Conéctate para sincronizar el nombre/RUC en la nube.'
-          : 'Datos de empresa y garita guardados correctamente.';
-      setCompanyProfileSaved(msg);
-      onNotify?.(msg, 'ok');
+      onNotify('Datos de empresa actualizados.', 'ok');
     } catch (err) {
-      onNotify?.(
-        err instanceof Error ? err.message : 'No se pudieron guardar los datos de empresa.',
+      onNotify(
+        err instanceof Error ? err.message : 'No se pudieron actualizar los datos.',
         'err'
       );
     } finally {
-      setSavingCompanyProfile(false);
+      setSavingCompany(false);
     }
   };
 
-  const activeCatalog = useMemo(
-    () => (pricingPackages.length > 0 ? pricingPackages : DEFAULT_PRICING_PACKAGES),
-    [pricingPackages]
-  );
-
-  useEffect(() => {
-    fetch(apiUrl('/api/health'))
-      .then((r) => r.json())
-      .then(
-        (d: {
-          apisperuConfigured?: boolean;
-          sharedAppUrl?: string;
-          customPublicUrl?: string;
-          twaConfigured?: boolean;
-          twaPackage?: string;
-        }) => {
-          setApisPeruConfigured(Boolean(d.apisperuConfigured));
-          if (d.sharedAppUrl) setDetectedSharedUrl(d.sharedAppUrl);
-          if (d.customPublicUrl) setDetectedCustomUrl(d.customPublicUrl);
-          if (typeof d.twaConfigured === 'boolean') setTwaConfigured(d.twaConfigured);
-          if (d.twaPackage) setTwaPackage(d.twaPackage);
-        }
-      )
-      .catch(() => setApisPeruConfigured(null));
-  }, []);
-
-  const appOriginUrl = getPublicShareUrl(
-    sharedAppUrl || detectedSharedUrl,
-    platformSettings.publicAppUrl || detectedCustomUrl
-  );
-  const choferShareUrl = getRoleShareUrl(appOriginUrl, 'chofer');
-  const empresaShareUrl = getRoleShareUrl(appOriginUrl, 'empresa');
-  const onPrivatePreview = isPrivateDevPreview();
-
-  const tierLevel = isCreator ? 1 : isEmpresaOwner ? 2 : 3;
-  const effectiveDriverScoped = !isCreator && !isEmpresaOwner && isSingleBusScoped;
-  const isCompanyAssignedDriver =
-    !isCreator &&
-    !isEmpresaOwner &&
-    Boolean(myGrant?.companyId || myDriverLicense?.companyId || activeCompany?.id);
-
-  useEffect(() => {
-    if (isCompanyAssignedDriver && section === 'paquetes') {
-      setSection('flota');
-    }
-  }, [isCompanyAssignedDriver, section]);
-
-  const displayedBuses = useMemo(() => {
-    if (effectiveDriverScoped) {
-      return buses.slice(0, 1);
-    }
-    let list = buses;
-    if (isCreator && fleetFilterOwner !== 'ALL') {
-      list = list.filter(
-        (b) =>
-          b.companyId === fleetFilterOwner ||
-          (b.companyOwnerEmail || '').toLowerCase() === fleetFilterOwner ||
-          (b.driverEmail || '').toLowerCase() === fleetFilterOwner
-      );
-    }
-    if (fleetSearch.trim()) {
-      const q = fleetSearch.trim().toLowerCase();
-      list = list.filter(
-        (b) =>
-          b.plate.toLowerCase().includes(q) ||
-          b.clientCompany.toLowerCase().includes(q) ||
-          b.driverName.toLowerCase().includes(q) ||
-          b.route.toLowerCase().includes(q)
-      );
-    }
-    return list;
-  }, [buses, effectiveDriverScoped, isCreator, fleetFilterOwner, fleetSearch]);
-
-  const myBillingSummary = useMemo(
-    () =>
-      computePackageBillingSummary({
-        company: activeCompany,
-        driverLicense: myDriverLicense,
-        packages: activeCatalog,
-        platformSettings,
-        activeBusesCount: effectiveDriverScoped ? 1 : buses.length,
-        target: isEmpresaOwner ? 'empresa' : 'conductor',
-      }),
-    [
-      activeCompany,
-      myDriverLicense,
-      activeCatalog,
-      platformSettings,
-      effectiveDriverScoped,
-      buses.length,
-      isEmpresaOwner,
-    ]
-  );
-
-  const directDriverLicenses = useMemo(
-    () => driverLicenses.filter((d) => d.accountType !== 'empresa' && !d.companyId),
-    [driverLicenses]
-  );
-
-  const creatorFleetFilters = useMemo(() => {
-    const map = new Map<string, string>();
-    for (const c of companies) {
-      map.set(c.id, `${c.companyName} (Empresa)`);
-    }
-    for (const b of buses) {
-      if (b.companyId && map.has(b.companyId)) continue;
-      const emailKey = (b.companyOwnerEmail || b.driverEmail || '').toLowerCase();
-      if (emailKey && !map.has(emailKey)) {
-        map.set(emailKey, `${b.clientCompany} · ${emailKey}`);
-      }
-    }
-    return [...map.entries()].map(([id, label]) => ({id, label}));
-  }, [companies, buses]);
-
-  const handleSignIn = async () => {
-    setLoggingIn(true);
-    setAuthError(null);
+  const handleSaveWhatsappPhones = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingWa(true);
     try {
-      await onGoogleSignIn();
-    } catch (err) {
-      setAuthError(err instanceof Error ? err.message : 'Error al iniciar sesión.');
+      await onUpdateSheetConfig({
+        ...sheetConfig,
+        whatsappOwnerPhone: waOwnerPhone.trim(),
+        whatsappAdminPhone: waAdminPhone.trim(),
+        whatsappGaritaPhone: waGaritaPhone.trim(),
+      });
+      onNotify('Teléfonos de reportes WhatsApp guardados.', 'ok');
     } finally {
-      setLoggingIn(false);
+      setSavingWa(false);
     }
   };
 
   return (
-    <div className="space-y-4 min-w-0">
-      {/* Cabecera Clara con Navegador de Secciones */}
-      <div className="rounded-2xl border border-zinc-800 bg-zinc-950 p-4 sm:p-5 text-white space-y-4">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="flex items-start gap-3 min-w-0">
-            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-zinc-700 bg-zinc-900 text-emerald-400">
-              {tierLevel === 1 ? (
-                <ShieldCheck className="h-5 w-5" />
-              ) : tierLevel === 2 ? (
-                <Building2 className="h-5 w-5" />
-              ) : (
-                <Bus className="h-5 w-5 text-amber-400" />
-              )}
-            </div>
-            <div className="min-w-0">
-              <div className="text-xs font-bold uppercase tracking-wider text-zinc-400">
-                {tierLevel === 1
-                  ? 'Creador (Control Total)'
-                  : tierLevel === 2
-                  ? 'Empresa (Tu Flota)'
-                  : 'Conductor (1 Unidad)'}
-              </div>
-              <h1 className="font-display text-lg sm:text-xl font-extrabold tracking-tight text-white">
-                Ajustes KRONOS
-              </h1>
-              <p className="text-sm text-zinc-300 mt-0.5">
-                {tierLevel === 1
-                  ? 'Administra flotas, precios, paquetes y enlaces del sistema.'
-                  : tierLevel === 2
-                  ? 'Administra buses, conductores, datos de empresa y garita.'
-                  : `Acceso exclusivo para tu unidad ${activeBus.plate}.`}
-              </p>
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
-            {isCreator && onOpenCreatorTab && (
-              <button
-                type="button"
-                onClick={onOpenCreatorTab}
-                className="min-h-[48px] inline-flex items-center gap-1.5 rounded-xl border border-zinc-700 bg-zinc-900 px-3.5 py-2 text-sm font-bold text-zinc-100 hover:bg-zinc-800"
-              >
-                <Building2 className="h-4 w-4 text-emerald-400" />
-                <span>Panel Creador</span>
-                <ArrowUpRight className="h-4 w-4 text-zinc-400" />
-              </button>
-            )}
-            <div className="rounded-xl border border-zinc-800 bg-zinc-900 px-3.5 py-2 text-right">
-              <div className="text-xs font-bold uppercase text-zinc-400">
-                {isCreator ? 'Flota Global' : isEmpresaOwner ? 'Tu Flota' : 'Unidad'}
-              </div>
-              <div className="font-mono text-base font-extrabold tabular-nums text-white">
-                {displayedBuses.length} {displayedBuses.length === 1 ? 'bus' : 'buses'}
-              </div>
-            </div>
-          </div>
+    <div className="space-y-4">
+      {/* Header + 2 sections */}
+      <div className="rounded-2xl border border-zinc-200 bg-white p-4 shadow-2xs flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+        <div>
+          <h2 className="text-lg font-black text-zinc-950">Ajustes</h2>
+          <p className="text-xs text-zinc-500">
+            {isCreator
+              ? 'Configuración de dispositivo, PWA y respaldos locales.'
+              : 'Gestiona tu flota, cuentas de choferes, WhatsApp y aplicación.'}
+          </p>
         </div>
 
-        {/* Navegador de Secciones de Ajustes (>=48px tap targets) */}
-        <div
-          className={`grid ${
-            isCompanyAssignedDriver ? 'grid-cols-2' : 'grid-cols-3'
-          } gap-1.5 rounded-xl border border-zinc-800 bg-zinc-900 p-1`}
-        >
+        <div className="flex flex-wrap gap-1.5">
           <button
             type="button"
             onClick={() => setSection('flota')}
-            className={`min-h-[48px] inline-flex items-center justify-center gap-2 rounded-lg px-2 py-2 text-sm font-extrabold transition-colors ${
+            className={`min-h-[42px] inline-flex items-center gap-1.5 rounded-xl px-4 text-xs font-extrabold transition-colors ${
               section === 'flota'
-                ? 'bg-white text-zinc-950'
-                : 'text-zinc-300 hover:bg-zinc-800 hover:text-white'
+                ? 'bg-zinc-950 text-white'
+                : 'border border-zinc-300 bg-white text-zinc-700 hover:bg-zinc-50'
             }`}
           >
-            <Layers className="h-4 w-4 shrink-0" />
-            <span className="truncate">Flota</span>
+            <Bus className="h-4 w-4" />
+            <span>Flota y Choferes</span>
           </button>
-          {!isCompanyAssignedDriver && (
-            <button
-              type="button"
-              onClick={() => setSection('paquetes')}
-              className={`min-h-[48px] inline-flex items-center justify-center gap-2 rounded-lg px-2 py-2 text-sm font-extrabold transition-colors ${
-                section === 'paquetes'
-                  ? 'bg-emerald-500 text-zinc-950'
-                  : 'text-zinc-300 hover:bg-zinc-800 hover:text-white'
-              }`}
-            >
-              <Package className="h-4 w-4 shrink-0" />
-              <span className="truncate">Planes</span>
-            </button>
-          )}
           <button
             type="button"
             onClick={() => setSection('sistema')}
-            className={`min-h-[48px] inline-flex items-center justify-center gap-2 rounded-lg px-2 py-2 text-sm font-extrabold transition-colors ${
+            className={`min-h-[42px] inline-flex items-center gap-1.5 rounded-xl px-4 text-xs font-extrabold transition-colors ${
               section === 'sistema'
-                ? 'bg-amber-400 text-zinc-950'
-                : 'text-zinc-300 hover:bg-zinc-800 hover:text-white'
+                ? 'bg-zinc-950 text-white'
+                : 'border border-zinc-300 bg-white text-zinc-700 hover:bg-zinc-50'
             }`}
           >
-            <SlidersHorizontal className="h-4 w-4 shrink-0" />
-            <span className="truncate">{isCreator ? 'Sistema' : 'App y Nube'}</span>
+            <Cloud className="h-4 w-4" />
+            <span>App y Nube</span>
           </button>
         </div>
       </div>
 
-      {/* ============================================================
-          SECCIÓN 1: FLOTA Y ACCESOS
-         ============================================================ */}
-      {section === 'flota' && (
+      {section === 'flota' ? (
         <div className="space-y-4">
-          <div className="rounded-2xl border border-zinc-200 bg-white p-4 sm:p-5 space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-3 min-w-0">
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-zinc-900 text-white">
-                  <Bus className="h-5 w-5" />
-                </div>
-                <div className="min-w-0">
-                  <h2 className="text-base font-extrabold text-zinc-950">
-                    {effectiveDriverScoped
-                      ? 'Mi Unidad Asignada'
-                      : isEmpresaOwner
-                      ? `Flota Propia (${buses.length})`
-                      : `Todas las Flotas (${buses.length})`}
-                  </h2>
-                  <p className="text-sm text-zinc-600">
-                    {effectiveDriverScoped
-                      ? 'Solo tienes acceso a este bus.'
-                      : isEmpresaOwner
-                      ? `Incluye ${myBillingSummary.includedBuses} buses · Adicional: S/ ${myBillingSummary.extraBusFeePen.toFixed(2)}/mes.`
-                      : 'Filtra y administra buses de cualquier empresa o conductor.'}
-                  </p>
-                </div>
-              </div>
-
-              {canCreateBus && !effectiveDriverScoped && (
-                <button
-                  type="button"
-                  onClick={onOpenNewBus}
-                  className="min-h-[48px] inline-flex items-center gap-2 rounded-xl bg-zinc-900 px-4 py-2 text-sm font-extrabold text-white hover:bg-zinc-800 whitespace-nowrap"
-                >
-                  <Plus className="h-4 w-4" />
-                  <span>{isEmpresaOwner ? 'Agregar Nuevo Bus' : 'Nuevo Bus'}</span>
-                </button>
-              )}
-            </div>
-
-            {isEmpresaOwner && (
-              <div className="rounded-xl border border-zinc-200 bg-zinc-50 px-3.5 py-3 flex flex-wrap items-center justify-between gap-2 text-sm text-zinc-700">
-                <div className="space-y-0.5">
-                  <div>
-                    Plan:{' '}
-                    <strong className="text-zinc-950">
-                      {quotaStatus?.packageName || myBillingSummary.packageName}
-                    </strong>
-                    {' · '}
-                    Buses:{' '}
-                    <strong className="font-mono tabular-nums text-zinc-950">
-                      {quotaStatus?.activeBuses ?? myBillingSummary.activeBuses}/
-                      {quotaStatus?.allowedBuses ?? myBillingSummary.includedBuses}
-                    </strong>
-                    {' · '}
-                    Usuarios:{' '}
-                    <strong className="font-mono tabular-nums text-zinc-950">
-                      {quotaStatus?.activeUsers ?? 1 + myBillingSummary.activeBuses}/
-                      {quotaStatus?.allowedUsers ?? myBillingSummary.includedBuses + 1}
-                    </strong>
-                  </div>
-                  {quotaStatus && !quotaStatus.canAddBus && (
-                    <div className="text-xs font-bold text-amber-800">
-                      {quotaStatus.isExpired
-                        ? 'Plan o prueba vencida: renueva para agregar nuevas unidades.'
-                        : 'Cupo lleno: agrega más unidades o mejora tu plan.'}
-                    </div>
-                  )}
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setSection('paquetes')}
-                  className="min-h-[44px] rounded-xl px-3 text-sm font-bold text-emerald-700 hover:bg-emerald-50 hover:text-emerald-900 underline underline-offset-2"
-                >
-                  {quotaStatus && !quotaStatus.canAddBus ? 'Ampliar plan' : 'Ver mi plan'}
-                </button>
-              </div>
-            )}
-
-            {isCreator && buses.length > 1 && (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                <select
-                  value={fleetFilterOwner}
-                  onChange={(e) => setFleetFilterOwner(e.target.value)}
-                  className="min-h-[44px] rounded-xl border border-zinc-300 bg-white px-3 text-sm font-semibold text-zinc-900 focus:border-zinc-900 focus:outline-none"
-                >
-                  <option value="ALL">Todas las empresas ({buses.length} buses)</option>
-                  {creatorFleetFilters.map((f) => (
-                    <option key={f.id} value={f.id}>
-                      {f.label}
-                    </option>
-                  ))}
-                </select>
-                <input
-                  type="search"
-                  value={fleetSearch}
-                  onChange={(e) => setFleetSearch(e.target.value)}
-                  placeholder="Buscar por placa, empresa o conductor..."
-                  className="min-h-[44px] rounded-xl border border-zinc-300 bg-white px-3 text-sm text-zinc-900 focus:border-zinc-900 focus:outline-none"
-                />
-              </div>
-            )}
-
-            <div className="divide-y divide-zinc-200 rounded-xl border border-zinc-200 bg-white overflow-hidden">
-              {displayedBuses.length === 0 ? (
-                <div className="p-6 text-center text-sm text-zinc-500">
-                  No se encontraron unidades con el filtro actual.
-                </div>
-              ) : (
-                displayedBuses.map((bus) => {
-                  const isActive = bus.id === activeBus.id;
-                  const userCanEditThisBus = canEditBus
-                    ? canEditBus(bus)
-                    : canManageBuses || (effectiveDriverScoped && isActive);
-                  return (
-                    <div
-                      key={bus.id}
-                      className={`p-3.5 flex flex-wrap items-center justify-between gap-3 ${
-                        isActive ? 'bg-zinc-50' : ''
-                      }`}
-                    >
-                      <div className="min-w-0 flex-1 space-y-0.5">
-                        <div className="flex flex-wrap items-center gap-2 text-sm">
-                          <span className="font-mono font-extrabold text-zinc-950">
-                            {bus.plate}
-                          </span>
-                          <span className="text-zinc-400">·</span>
-                          <span className="font-bold text-zinc-900 truncate">
-                            {bus.clientCompany}
-                          </span>
-                          {isActive && (
-                            <span className="text-xs font-extrabold text-emerald-700">
-                              · ACTIVO
-                            </span>
-                          )}
-                        </div>
-                        <div className="text-sm text-zinc-600 truncate">
-                          Conductor: <strong className="text-zinc-900">{bus.driverName}</strong> ·{' '}
-                          {bus.route} · Turno {bus.shift}
-                        </div>
-                      </div>
-
-                      <div className="flex flex-wrap items-center gap-2 shrink-0">
-                        {!isActive && !effectiveDriverScoped && (
-                          <button
-                            type="button"
-                            onClick={() => onSelectBus(bus.id)}
-                            className="min-h-[44px] rounded-xl bg-zinc-900 px-3.5 py-2 text-sm font-bold text-white hover:bg-zinc-800"
-                          >
-                            Usar Bus
-                          </button>
-                        )}
-                        {userCanEditThisBus && (
-                          <button
-                            type="button"
-                            onClick={() => onOpenEditBus(bus)}
-                            className="min-h-[44px] inline-flex items-center gap-1.5 rounded-xl border border-zinc-300 bg-white px-3.5 py-2 text-sm font-bold text-zinc-800 hover:bg-zinc-100"
-                          >
-                            <Edit3 className="h-4 w-4" />
-                            <span>Editar</span>
-                          </button>
-                        )}
-                        {isCreatorOrOwner && !effectiveDriverScoped && buses.length > 1 && (
-                          <button
-                            type="button"
-                            onClick={() => onDeleteBus(bus)}
-                            className="min-h-[44px] inline-flex items-center gap-1.5 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm font-bold text-red-700 hover:bg-red-100"
-                            title="Quitar bus de la flota"
-                          >
-                            <Trash2 className="h-4 w-4" />
-                            <span>Quitar</span>
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })
-              )}
-            </div>
-          </div>
-
-          {/* Datos de Empresa y Garita (Dueño) */}
-          {isEmpresaOwner && (
+          {isEmpresaOwner && activeCompany && (
             <form
-              onSubmit={handleSaveCompanyAndGarita}
-              className="rounded-2xl border border-zinc-200 bg-white p-4 sm:p-5 space-y-4"
+              onSubmit={handleSaveCompanyProfile}
+              className="rounded-2xl border border-zinc-200 bg-white p-4 sm:p-5 shadow-2xs space-y-3"
             >
-              <div className="flex items-start gap-3">
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-zinc-900 text-emerald-400">
-                  <Building2 className="h-5 w-5" />
-                </div>
-                <div className="min-w-0">
-                  <h2 className="text-base font-extrabold text-zinc-950">
-                    Datos de Empresa y Garita
-                  </h2>
-                  <p className="text-sm text-zinc-600">
-                    Actualiza los datos fiscales de tu empresa, teléfonos de WhatsApp y hora límite
-                    para alertas de garita en Resumen.
+              <div className="flex items-center gap-2">
+                <Building2 className="h-5 w-5 text-zinc-800" />
+                <div>
+                  <h3 className="text-base font-extrabold text-zinc-950">Datos de la Empresa</h3>
+                  <p className="text-xs text-zinc-500">
+                    Información visible en manifiestos de garita y reportes.
                   </p>
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                <label className="block">
-                  <span className="text-xs font-bold text-zinc-700">Nombre de Empresa</span>
+              <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+                <label className="block sm:col-span-2">
+                  <span className="text-xs font-bold text-zinc-700">Nombre de empresa</span>
                   <input
                     type="text"
                     required
-                    minLength={2}
                     maxLength={120}
-                    value={companyNameInput}
-                    onChange={(e) => setCompanyNameInput(e.target.value)}
-                    placeholder="Ej. Transportes Los Andes S.A.C."
-                    className="mt-1 min-h-[44px] w-full rounded-xl border border-zinc-300 bg-white px-3 text-sm text-zinc-950 focus:border-zinc-900 focus:outline-none"
+                    value={companyName}
+                    onChange={(e) => setCompanyName(e.target.value)}
+                    className="mt-1 min-h-[44px] w-full rounded-xl border border-zinc-300 px-3 text-sm"
                   />
                 </label>
-
                 <label className="block">
-                  <span className="text-xs font-bold text-zinc-700">RUC (Opcional)</span>
+                  <span className="text-xs font-bold text-zinc-700">RUC</span>
                   <input
                     type="text"
-                    maxLength={20}
-                    value={companyRucInput}
-                    onChange={(e) => setCompanyRucInput(e.target.value)}
-                    placeholder="20XXXXXXXXX"
-                    className="mt-1 min-h-[44px] w-full rounded-xl border border-zinc-300 bg-white px-3 font-mono text-sm text-zinc-950 focus:border-zinc-900 focus:outline-none"
+                    maxLength={11}
+                    value={companyRuc}
+                    onChange={(e) => setCompanyRuc(e.target.value.replace(/\D/g, ''))}
+                    placeholder="20..."
+                    className="mt-1 min-h-[44px] w-full rounded-xl border border-zinc-300 px-3 text-sm font-mono"
                   />
                 </label>
-
                 <label className="block">
-                  <span className="text-xs font-bold text-zinc-700">Nombre del Dueño</span>
-                  <input
-                    type="text"
-                    required
-                    minLength={1}
-                    maxLength={80}
-                    value={ownerNameInput}
-                    onChange={(e) => setOwnerNameInput(e.target.value)}
-                    placeholder="Nombre del responsable"
-                    className="mt-1 min-h-[44px] w-full rounded-xl border border-zinc-300 bg-white px-3 text-sm text-zinc-950 focus:border-zinc-900 focus:outline-none"
-                  />
-                </label>
-
-                <label className="block">
-                  <span className="text-xs font-bold text-zinc-700">
-                    WhatsApp Dueño / Alertas
-                  </span>
-                  <input
-                    type="tel"
-                    maxLength={24}
-                    value={ownerPhoneInput}
-                    onChange={(e) => setOwnerPhoneInput(e.target.value)}
-                    placeholder="9XXXXXXXX"
-                    className="mt-1 min-h-[44px] w-full rounded-xl border border-zinc-300 bg-white px-3 font-mono text-sm text-zinc-950 focus:border-zinc-900 focus:outline-none"
-                  />
-                </label>
-
-                <label className="block">
-                  <span className="text-xs font-bold text-zinc-700">
-                    WhatsApp Control de Garita
-                  </span>
-                  <input
-                    type="tel"
-                    maxLength={24}
-                    value={garitaPhoneInput}
-                    onChange={(e) => setGaritaPhoneInput(e.target.value)}
-                    placeholder="9XXXXXXXX"
-                    className="mt-1 min-h-[44px] w-full rounded-xl border border-zinc-300 bg-white px-3 font-mono text-sm text-zinc-950 focus:border-zinc-900 focus:outline-none"
-                  />
-                </label>
-
-                <label className="block">
-                  <span className="text-xs font-bold text-zinc-700">
-                    Alerta garita sin firmar desde (Lima)
-                  </span>
+                  <span className="text-xs font-bold text-zinc-700">Hora alerta garita</span>
                   <input
                     type="time"
-                    value={garitaAlertHourInput}
-                    onChange={(e) => setGaritaAlertHourInput(e.target.value)}
-                    className="mt-1 min-h-[44px] w-full rounded-xl border border-zinc-300 bg-white px-3 font-mono text-sm font-bold text-zinc-950 focus:border-zinc-900 focus:outline-none"
+                    value={garitaAlertHour}
+                    onChange={(e) => setGaritaAlertHour(e.target.value)}
+                    className="mt-1 min-h-[44px] w-full rounded-xl border border-zinc-300 px-3 text-sm"
                   />
                 </label>
               </div>
 
-              {companyProfileSaved && (
-                <div className="flex items-center gap-2 text-xs sm:text-sm font-semibold text-emerald-700">
-                  <Check className="h-4 w-4 shrink-0" />
-                  <span>{companyProfileSaved}</span>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
+                <label className="block">
+                  <span className="text-xs font-bold text-zinc-700">WhatsApp del responsable</span>
+                  <input
+                    type="text"
+                    maxLength={24}
+                    value={ownerPhone}
+                    onChange={(e) => setOwnerPhone(e.target.value)}
+                    placeholder="999888777"
+                    className="mt-1 min-h-[44px] w-full rounded-xl border border-zinc-300 px-3 text-sm font-mono"
+                  />
+                </label>
+                <div>
+                  <button
+                    type="submit"
+                    disabled={savingCompany || !isOnline}
+                    className="min-h-[44px] inline-flex items-center gap-1.5 rounded-xl bg-zinc-950 px-4 text-xs font-extrabold text-white hover:bg-zinc-800 disabled:opacity-50"
+                  >
+                    <Save className="h-4 w-4" />
+                    <span>{savingCompany ? 'Guardando...' : 'Guardar datos de empresa'}</span>
+                  </button>
                 </div>
-              )}
-
-              <div className="flex flex-wrap items-center justify-end gap-2">
-                <button
-                  type="submit"
-                  disabled={savingCompanyProfile}
-                  className="min-h-[48px] w-full sm:w-auto inline-flex items-center justify-center gap-2 rounded-xl bg-zinc-900 px-5 py-2 text-sm font-extrabold text-white hover:bg-zinc-800 disabled:opacity-50"
-                >
-                  <span>
-                    {savingCompanyProfile ? 'Guardando...' : 'Guardar Datos de Empresa y Garita'}
-                  </span>
-                </button>
               </div>
             </form>
           )}
 
-          {/* Control de Conductores y Accesos (Solo Creador o Empresa) */}
-          {(isCreator || isEmpresaOwner) && (
-            <AccessControlSection
-              grants={accessGrants}
-              driverInvites={driverInvites}
-              buses={buses}
-              adminEmail={adminEmail}
-              isCreator={isCreator}
-              activeCompany={activeCompany}
-              sharedAppUrl={appOriginUrl}
-              customPublicUrl={platformSettings.publicAppUrl}
-              ownerDesignation={ownerDesignation}
-              onSaveOwnerDesignation={onSaveOwnerDesignation}
-              onClearOwnerDesignation={onClearOwnerDesignation}
-              onSaveGrant={onSaveGrant}
-              onDeleteGrant={onDeleteGrant}
-              onCreateDriverInvite={onCreateDriverInvite}
-              onDeleteDriverInvite={onDeleteDriverInvite}
-            />
-          )}
+          <EmpresaFleetSection
+            role={role}
+            isCreator={isCreator}
+            isEmpresaOwner={isEmpresaOwner}
+            canManageBuses={canManageBuses}
+            canEditBus={canEditBus}
+            buses={buses}
+            activeBus={activeBus}
+            accessGrants={accessGrants}
+            onSelectBus={onSelectBus}
+            onOpenNewBus={onOpenNewBus}
+            onOpenEditBus={onOpenEditBus}
+            onArchiveBus={onArchiveBus}
+            onRestoreBus={onRestoreBus}
+          />
 
-          {/* Sesión Activa */}
-          <div className="rounded-2xl border border-zinc-200 bg-white p-4 sm:p-5 space-y-3">
-            <div className="flex items-center gap-2.5">
-              <ShieldCheck className="h-5 w-5 text-emerald-600 shrink-0" />
+          <EmpresaDriversSection
+            isEmpresaOwner={isEmpresaOwner}
+            isOnline={isOnline}
+            buses={buses}
+            accessGrants={accessGrants}
+            maxChoferesPorBus={activeCompany?.maxChoferesPorBus || 2}
+            sharedAppUrl={sharedAppUrl}
+            onRequestConfirm={onRequestConfirm}
+            onNotify={onNotify}
+          />
+
+          <ConfigFleetSecuritySection
+            isEmpresaOwner={isEmpresaOwner}
+            maxChoferesPorBus={activeCompany?.maxChoferesPorBus || 2}
+            onUpdateMaxChoferesPorBus={
+              activeCompany
+                ? async (nextMax) => {
+                    await updateCompanyOwnerProfile(activeCompany.id, {
+                      maxChoferesPorBus: nextMax,
+                    });
+                  }
+                : undefined
+            }
+            onNotify={onNotify}
+          />
+
+          <form
+            onSubmit={handleSaveWhatsappPhones}
+            className="rounded-2xl border border-zinc-200 bg-white p-4 sm:p-5 shadow-2xs space-y-3"
+          >
+            <div className="flex items-center gap-2">
+              <MessageCircle className="h-5 w-5 text-emerald-600" />
               <div>
-                <h3 className="text-base font-extrabold text-zinc-950">Sesión en la Nube</h3>
-                <p className="text-sm text-zinc-600">
-                  Tu cuenta guarda y sincroniza los registros automáticamente.
+                <h3 className="text-base font-extrabold text-zinc-950">
+                  Números para Reportes por WhatsApp
+                </h3>
+                <p className="text-xs text-zinc-500">
+                  Destinatarios rápidos en alertas y hojas de garita.
                 </p>
               </div>
             </div>
-
-            {!user ? (
-              <button
-                type="button"
-                onClick={handleSignIn}
-                disabled={loggingIn}
-                className="min-h-[48px] inline-flex items-center gap-2 rounded-xl border border-zinc-300 bg-white px-4 py-2 text-sm font-bold text-zinc-800 hover:bg-zinc-50"
-              >
-                <span>{loggingIn ? 'Conectando...' : 'Iniciar Sesión con Google'}</span>
-              </button>
-            ) : (
-              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-zinc-200 bg-zinc-50 px-3.5 py-3">
-                <div className="min-w-0">
-                  <div className="text-sm font-bold text-zinc-950 truncate">
-                    {user.displayName || user.email}
-                  </div>
-                  <div className="font-mono text-xs text-zinc-600 truncate">
-                    {user.email} · {isCreator ? 'Creador' : isEmpresaOwner ? 'Empresa' : 'Conductor'}
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={onGoogleSignOut}
-                  className="min-h-[44px] inline-flex items-center gap-1.5 rounded-xl border border-zinc-300 bg-white px-3.5 py-2 text-sm font-bold text-zinc-800 hover:bg-zinc-100"
-                >
-                  <LogOut className="h-4 w-4" />
-                  <span>Cerrar Sesión</span>
-                </button>
-              </div>
-            )}
-            {authError && <p className="text-sm font-semibold text-red-600">{authError}</p>}
-
-            {myGrant && !isCreator && !isEmpresaOwner && (
-              <div className="rounded-xl border border-zinc-200 bg-zinc-50 px-3.5 py-2.5 text-sm text-zinc-700">
-                <Lock className="inline h-4 w-4 mr-1.5 text-zinc-500" />
-                Unidad vinculada:{' '}
-                <strong className="font-mono text-zinc-950">{activeBus.plate}</strong>
-              </div>
-            )}
-          </div>
-
-          {/* Acordeón Más Opciones: Claves PIN y Modo de Escáner */}
-          <ConfigFleetSecuritySection
-            role={role}
-            canSwitchRole={canSwitchRole}
-            onChangeRole={onChangeRole}
-            isAdmin={isAdmin}
-            isCreator={isCreator}
-            isCreatorOrOwner={isCreatorOrOwner}
-            isOnline={isOnline}
-            unlockedPinLevel={unlockedPinLevel}
-            onPinUnlockChange={onPinUnlockChange}
-            buses={buses}
-            activeBus={activeBus}
-            onNotify={onNotify}
-          />
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <label className="block">
+                <span className="text-xs font-bold text-zinc-700">WhatsApp Gerencia / Dueño</span>
+                <input
+                  type="text"
+                  maxLength={24}
+                  value={waOwnerPhone}
+                  onChange={(e) => setWaOwnerPhone(e.target.value)}
+                  placeholder="999888777"
+                  className="mt-1 min-h-[42px] w-full rounded-xl border border-zinc-300 px-3 text-sm font-mono"
+                />
+              </label>
+              <label className="block">
+                <span className="text-xs font-bold text-zinc-700">WhatsApp Administración</span>
+                <input
+                  type="text"
+                  maxLength={24}
+                  value={waAdminPhone}
+                  onChange={(e) => setWaAdminPhone(e.target.value)}
+                  placeholder="999888777"
+                  className="mt-1 min-h-[42px] w-full rounded-xl border border-zinc-300 px-3 text-sm font-mono"
+                />
+              </label>
+              <label className="block">
+                <span className="text-xs font-bold text-zinc-700">WhatsApp Garita</span>
+                <input
+                  type="text"
+                  maxLength={24}
+                  value={waGaritaPhone}
+                  onChange={(e) => setWaGaritaPhone(e.target.value)}
+                  placeholder="999888777"
+                  className="mt-1 min-h-[42px] w-full rounded-xl border border-zinc-300 px-3 text-sm font-mono"
+                />
+              </label>
+            </div>
+            <button
+              type="submit"
+              disabled={savingWa}
+              className="min-h-[42px] inline-flex items-center gap-1.5 rounded-xl border border-zinc-300 bg-white px-4 text-xs font-extrabold text-zinc-900 hover:bg-zinc-50"
+            >
+              <Save className="h-3.5 w-3.5" />
+              <span>{savingWa ? 'Guardando...' : 'Guardar números WhatsApp'}</span>
+            </button>
+          </form>
         </div>
-      )}
-
-      {/* ============================================================
-          SECCIÓN 2: PAQUETES Y TARIFAS POR BUS
-         ============================================================ */}
-      {section === 'paquetes' && !isCompanyAssignedDriver && (
+      ) : (
         <div className="space-y-4">
-          {isCreator ? (
-            <ConfigPricingCatalogSection
-              adminEmail={adminEmail}
-              isOnline={isOnline}
-              activeCatalog={activeCatalog}
-              platformSettings={platformSettings}
-              companies={companies}
-              directDriverLicenses={directDriverLicenses}
-              buses={buses}
-              onDispatchAutomation={onDispatchAutomation}
-              onRequestConfirm={onRequestConfirm}
-              onNotify={onNotify}
-            />
-          ) : (
-            <ConfigEmpresaPlansSection
-              user={user}
-              isOnline={isOnline}
-              activeBus={activeBus}
-              activeBusesCount={buses.length}
-              activeCompany={activeCompany}
-              myDriverLicense={myDriverLicense}
-              myPayments={myPayments}
-              quotaStatus={quotaStatus}
-              licenseStatus={licenseStatus}
-              activeCatalog={activeCatalog}
-              platformSettings={platformSettings}
-              myBillingSummary={myBillingSummary}
-              requestingRenewal={requestingRenewal}
-              onRequestPlanRenewal={onRequestPlanRenewal}
-              onNotify={onNotify}
-            />
-          )}
-        </div>
-      )}
-
-      {/* ============================================================
-          SECCIÓN 3: SISTEMA, PWA Y NUBE
-         ============================================================ */}
-      {section === 'sistema' && (
-        <div className="space-y-4">
-          {isCreator && (
-            <ConfigAutomationSection
-              adminEmail={adminEmail}
-              isOnline={isOnline}
-              cachedDniCount={cachedDniCount}
-              apisperuConfigured={apisperuConfigured}
-              platformSettings={platformSettings}
-              onOpenMakeTab={onOpenMakeTab}
-              onNotify={onNotify}
-            />
-          )}
-
           <ConfigSystemSection
-            isCreator={isCreator}
-            isEmpresaOwner={isEmpresaOwner}
             isOnline={isOnline}
+            sheetConfig={sheetConfig}
+            cachedDniCount={cachedDniCount}
             pendingSyncCount={pendingSyncCount}
             totalRecordsCount={totalRecordsCount}
-            cachedDniCount={cachedDniCount}
-            appOriginUrl={appOriginUrl}
-            customPublicUrl={platformSettings.publicAppUrl || detectedCustomUrl}
-            choferShareUrl={choferShareUrl}
-            empresaShareUrl={empresaShareUrl}
-            onPrivatePreview={onPrivatePreview}
-            twaConfigured={twaConfigured}
-            twaPackage={twaPackage}
-            sheetConfig={sheetConfig}
+            sharedAppUrl={sharedAppUrl}
+            customPublicUrl={platformSettings.publicAppUrl}
             onUpdateSheetConfig={onUpdateSheetConfig}
             onActivateOnlineTransfer={onActivateOnlineTransfer}
             onExportOfflineBackup={onExportOfflineBackup}
             onImportOfflineBackup={onImportOfflineBackup}
+            onNotify={onNotify}
           />
+
+          {!isCreator && (
+            <ProviderContactCard
+              platformSettings={platformSettings}
+              companyName={activeCompany?.companyName}
+              userEmail={user?.email || ''}
+            />
+          )}
         </div>
+      )}
+
+      {/* Session Card */}
+      {user && (
+        <section className="rounded-2xl border border-zinc-200 bg-white p-4 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <ShieldCheck className="h-5 w-5 text-emerald-600 shrink-0" />
+            <div className="min-w-0 text-xs">
+              <div className="font-extrabold text-zinc-950 truncate">{user.email}</div>
+              <div className="text-zinc-500">
+                Rol: {isCreator ? 'Creador' : isEmpresaOwner ? 'Empresa' : 'Chofer'}
+              </div>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => void onGoogleSignOut()}
+            className="min-h-[42px] inline-flex items-center gap-1.5 rounded-xl border border-rose-300 bg-rose-50 px-4 text-xs font-bold text-rose-800 hover:bg-rose-100"
+          >
+            <LogOut className="h-4 w-4" />
+            <span>Cerrar sesión</span>
+          </button>
+        </section>
       )}
     </div>
   );

@@ -3,20 +3,23 @@ import {CheckCircle2, Clock, XCircle} from 'lucide-react';
 import {formatLimaCutoffDateFull, getLimaYmd} from '../services/billingState';
 import type {PaymentRequest} from '../types';
 
-export const PaymentHistoryList: React.FC<{payments: PaymentRequest[]}> = ({payments}) => {
+export const PaymentHistoryList: React.FC<{
+  payments: PaymentRequest[];
+  title?: string;
+}> = ({payments, title = 'Historial de pagos reportados'}) => {
   if (payments.length === 0) return null;
 
   return (
     <div className="space-y-2.5">
-      <p className="text-sm font-extrabold text-slate-900">Historial de pagos reportados</p>
+      <p className="text-sm font-extrabold text-slate-900">{title}</p>
       <div className="space-y-2">
-        {payments.slice(0, 8).map((p) => {
+        {payments.slice(0, 12).map((p) => {
           const isApproved = p.estado === 'aprobado';
           const isRejected = p.estado === 'rechazado';
           const isReview = p.estado === 'pendiente_revision';
           const periodoLabel =
             p.inicio_periodo_ms && p.fin_periodo_ms
-              ? `${formatLimaCutoffDateFull(getLimaYmd(p.inicio_periodo_ms))} - ${formatLimaCutoffDateFull(
+              ? `${formatLimaCutoffDateFull(getLimaYmd(p.inicio_periodo_ms))} → ${formatLimaCutoffDateFull(
                   getLimaYmd(p.fin_periodo_ms)
                 )}`
               : '';
@@ -35,17 +38,11 @@ export const PaymentHistoryList: React.FC<{payments: PaymentRequest[]}> = ({paym
             >
               <div className="space-y-0.5 min-w-0">
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-slate-800">
-                  <span className="font-extrabold text-slate-950">{p.plan_solicitado_nombre}</span>
+                  <span className="font-extrabold text-slate-950 tabular-nums">
+                    S/ {p.monto.toFixed(2)}
+                  </span>
                   <span aria-hidden="true">·</span>
-                  <span className="font-bold tabular-nums">S/ {p.monto.toFixed(2)}</span>
-                  <span aria-hidden="true">·</span>
-                  <span>{p.metodo_pago}</span>
-                  {p.ciclo && p.ciclo !== 'mensual' && (
-                    <>
-                      <span aria-hidden="true">·</span>
-                      <span className="capitalize font-semibold">{p.ciclo}</span>
-                    </>
-                  )}
+                  <span className="font-semibold">{p.metodo_pago}</span>
                   <span aria-hidden="true">·</span>
                   <span className="font-mono text-xs text-slate-700">Op. {p.codigo_operacion}</span>
                 </div>
@@ -60,9 +57,6 @@ export const PaymentHistoryList: React.FC<{payments: PaymentRequest[]}> = ({paym
                         minute: '2-digit',
                       })
                     : 'Reciente'}
-                  {p.tipo_operacion === 'buses_extra' || p.buses_adicionales > 0
-                    ? ` · +${p.buses_adicionales} bus(es) extra`
-                    : ''}
                   {periodoLabel ? ` · Periodo: ${periodoLabel}` : ''}
                 </p>
                 {isRejected && p.motivo_rechazo && (

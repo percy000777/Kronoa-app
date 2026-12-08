@@ -1,18 +1,17 @@
 import {initializeApp} from 'firebase/app';
 import {
-  createUserWithEmailAndPassword,
-  fetchSignInMethodsForEmail,
   getAuth,
   GoogleAuthProvider,
   onAuthStateChanged,
   sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signInWithPopup,
-  updateProfile,
+  updatePassword,
   type User,
 } from 'firebase/auth';
 import firebaseConfig from '../../firebase-applet-config.json';
 import {isNativeCapacitorApp} from '../utils/appUrls';
+import type {KronosClaimRole} from '../types';
 
 export const app = initializeApp(firebaseConfig);
 export const auth = getAuth(app);
@@ -22,10 +21,10 @@ googleProvider.setCustomParameters({prompt: 'select_account'});
 
 let isSigningIn = false;
 
-export type EmailAccountDetection =
-  | {status: 'password'; methods: string[]}
-  | {status: 'google_only'; methods: string[]}
-  | {status: 'new_or_unknown'; methods: string[]};
+export interface ResolvedClaims {
+  role: KronosClaimRole | null;
+  companyId: string | null;
+}
 
 export function formatFirebaseAuthError(error: unknown, fallback?: string): string {
   const code = (error as {code?: string})?.code || '';
@@ -39,13 +38,15 @@ export function formatFirebaseAuthError(error: unknown, fallback?: string): stri
   switch (code) {
     case 'auth/invalid-credential':
     case 'auth/wrong-password':
-      return 'La contraseña no coincide. Revisa e intenta de nuevo.';
+      return 'La contraseña o usuario no coincide. Revisa e intenta de nuevo.';
     case 'auth/user-not-found':
-      return 'No existe una cuenta con ese correo. Puedes crear una nueva.';
-    case 'auth/email-already-in-use':
-      return 'Este correo ya tiene cuenta. Ingresa tu contraseña para entrar.';
+      return 'Cuenta no activada. Escríbenos por WhatsApp para habilitar tu acceso.';
+    case 'auth/user-disabled':
+      return 'Tu cuenta fue desactivada por tu administrador.';
     case 'auth/weak-password':
-      return 'La contraseña debe tener al menos 6 caracteres.';
+      return 'La contraseña debe tener al menos 8 caracteres.';
+    case 'auth/requires-recent-login':
+      return 'Por seguridad, vuelve a iniciar sesión antes de cambiar tu contraseña.';
     case 'auth/invalid-email':
       return 'Escribe un correo válido (por ejemplo: nombre@gmail.com).';
     case 'auth/too-many-requests':
@@ -109,28 +110,33 @@ export const initAuth = (
   };
 };
 
-export const checkEmailAccountStatus = async (
-  email: string
-): Promise<EmailAccountDetection> => {
-  const cleanEmail = email.trim().toLowerCase();
+export const readCurrentUserClaims = async (
+  user: User,
+  forceRefresh = false
+): Promise<ResolvedClaims> => {
+  const tokenResult = await user.getIdTokenResult(forceRefresh);
+  const rawRole = tokenResult.claims?.role;
+  const role: KronosClaimRole | null =
+    rawRole === 'creador' || rawRole === 'empresa' || rawRole === 'chofer' ? rawRole : null;
+  const companyId =
+    typeof tokenResult.claims?.companyId === 'string' && tokenResult.claims.companyId.trim()
+      ? tokenResult.claims.companyId.trim()
+      : null;
+  return {role, companyId};
+};
+
+export const updateCurrentUserPassword = async (newPassword: string): Promise<void> => {
+  const current = auth.currentUser;
+  if (!current) {
+    throw new Error('No hay sesión activa para cambiar la contraseña.');
+  }
+  if (newPassword.trim().length < 8) {
+    throw new Error('La nueva contraseña debe tener al menos 8 caracteres.');
+  }
   try {
-    const methods = await fetchSignInMethodsForEmail(auth, cleanEmail);
-    if (methods.includes('password')) {
-      return {status: 'password', methods};
-    }
-    if (methods.includes('google.com')) {
-      return {status: 'google_only', methods};
-    }
-    return {status: 'new_or_unknown', methods};
+    await updatePassword(current, newPassword.trim());
   } catch (error: unknown) {
-    const code = (error as {code?: string})?.code || '';
-    if (code === 'auth/invalid-email') {
-      throw new Error('Escribe un correo válido (por ejemplo: nombre@gmail.com).');
-    }
-    if (code === 'auth/network-request-failed') {
-      throw new Error('Sin internet para verificar tu correo. Revisa tu señal.');
-    }
-    return {status: 'new_or_unknown', methods: []};
+    throw new Error(formatFirebaseAuthError(error, 'No se pudo actualizar tu contraseña.'));
   }
 };
 
@@ -150,20 +156,12 @@ export const sendPasswordReset = async (email: string): Promise<void> => {
 
 export const emailSignIn = async (
   email: string,
-  password: string,
-  isRegister = false,
-  displayName?: string
+  password: string
 ): Promise<{user: User}> => {
   try {
     isSigningIn = true;
     const cleanEmail = email.trim().toLowerCase();
-    const result = isRegister
-      ? await createUserWithEmailAndPassword(auth, cleanEmail, password)
-      : await signInWithEmailAndPassword(auth, cleanEmail, password);
-    const cleanName = (displayName || '').replace(/\s+/g, ' ').trim();
-    if (isRegister && cleanName) {
-      await updateProfile(result.user, {displayName: cleanName}).catch(() => {});
-    }
+    const result = await signInWithEmailAndPassword(auth, cleanEmail, password);
     return {user: result.user};
   } catch (error: unknown) {
     const wrapped = new Error(formatFirebaseAuthError(error)) as Error & {code?: string};
@@ -176,9 +174,7 @@ export const emailSignIn = async (
 
 export const googleSignIn = async (): Promise<{user: User}> => {
   if (isNativeCapacitorApp()) {
-    throw new Error(
-      'En la App Android instalada, entra con tu Correo y Contraseña o usa tu Código.'
-    );
+    throw new Error('En la App instalada, entra con tu Correo y Contraseña.');
   }
   try {
     isSigningIn = true;

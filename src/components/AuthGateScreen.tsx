@@ -1,7 +1,6 @@
-import React, {useEffect, useState} from 'react';
+import React, {useState} from 'react';
 import {
-  ArrowLeft,
-  ArrowRight,
+  AlertCircle,
   Building2,
   Bus,
   CheckCircle2,
@@ -10,807 +9,531 @@ import {
   KeyRound,
   Lock,
   Mail,
-  ShieldCheck,
+  MessageCircle,
   User,
 } from 'lucide-react';
-import type {AccountType} from '../types';
-import {
-  checkEmailAccountStatus,
-  sendPasswordReset,
-} from '../services/googleAuth';
+import {emailSignIn, googleSignIn, sendPasswordReset} from '../services/googleAuth';
+import {buildWhatsappUrl} from '../utils/appUrls';
 import {KronosLogoMark} from './KronosLogoMark';
 import {PWAInstallButton} from './PWAInstallButton';
 
-export interface AuthSignupPayload {
-  email: string;
-  password: string;
-  isRegister: boolean;
-  accountType: AccountType;
-  displayName?: string;
-  plate?: string;
-  companyName?: string;
-  inviteCode?: string;
-}
-
 interface AuthGateScreenProps {
-  initialInviteCode?: string;
-  initialAccountType?: AccountType;
-  isOnline: boolean;
-  isStandalone: boolean;
-  isNativeApp: boolean;
-  isInAppBrowser: boolean;
-  signingInGate: boolean;
-  authGateError: string | null;
-  apkDownloadUrl?: string;
   sharedAppUrl?: string;
-  effectiveCustomDomain?: string;
-  onClearError: () => void;
-  onGoogleLogin: (opts: {accountType: AccountType; inviteCode?: string}) => Promise<void>;
-  onEmailAuthSubmit: (payload: AuthSignupPayload) => Promise<{code?: string} | void>;
+  customPublicUrl?: string;
+  choferEmailDomain?: string;
+  providerWhatsapp?: string;
+  externalNotice?: string | null;
+  mustChangePasswordUserEmail?: string | null;
+  onCompleteForcedPasswordChange?: (newPassword: string) => Promise<void>;
+  onCancelForcedPasswordChange?: () => Promise<void>;
+  onSuccessToast: (msg: string) => void;
+  onAuthenticated?: () => void;
 }
-
-type AuthStep =
-  | 'home'
-  | 'invite'
-  | 'email_check'
-  | 'email_login'
-  | 'signup_role'
-  | 'signup_details';
-
-const SHOW_INDEPENDENT_DRIVER_OPTION = false;
 
 export const AuthGateScreen: React.FC<AuthGateScreenProps> = ({
-  initialInviteCode = '',
-  initialAccountType = 'empresa',
-  isOnline,
-  isStandalone,
-  isNativeApp,
-  isInAppBrowser,
-  signingInGate,
-  authGateError,
-  apkDownloadUrl,
   sharedAppUrl,
-  effectiveCustomDomain,
-  onClearError,
-  onGoogleLogin,
-  onEmailAuthSubmit,
+  customPublicUrl,
+  choferEmailDomain = 'chofer.kronos.invalid',
+  providerWhatsapp,
+  externalNotice,
+  mustChangePasswordUserEmail,
+  onCompleteForcedPasswordChange,
+  onCancelForcedPasswordChange,
+  onSuccessToast,
+  onAuthenticated,
 }) => {
-  const [step, setStep] = useState<AuthStep>(() =>
-    initialInviteCode ? 'invite' : 'home'
-  );
-  const [inviteCode, setInviteCode] = useState(initialInviteCode);
+  const [roleTab, setRoleTab] = useState<'empresa' | 'chofer'>('empresa');
+
+  // Empresa state
   const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-  const [showPassword, setShowPassword] = useState(false);
-  const [accountType, setAccountType] = useState<AccountType>(
-    initialInviteCode.startsWith('KR')
-      ? 'empresa'
-      : initialInviteCode.startsWith('DR')
-      ? 'conductor'
-      : initialAccountType
-  );
-  const [displayName, setDisplayName] = useState('');
-  const [busPlate, setBusPlate] = useState('');
-  const [companyName, setCompanyName] = useState('');
-  const [localError, setLocalError] = useState<string | null>(null);
-  const [infoMsg, setInfoMsg] = useState<string | null>(null);
-  const [checkingEmail, setCheckingEmail] = useState(false);
-  const [sendingReset, setSendingReset] = useState(false);
-  const [googleHintOnly, setGoogleHintOnly] = useState(false);
+  const [empresaPassword, setEmpresaPassword] = useState('');
+  const [showEmpresaPass, setShowEmpresaPass] = useState(false);
 
-  useEffect(() => {
-    if (initialInviteCode) {
-      setInviteCode(initialInviteCode);
-      setStep('invite');
-      if (initialInviteCode.startsWith('KR')) {
-        setAccountType('empresa');
-      }
-    }
-  }, [initialInviteCode]);
+  // Chofer state
+  const [choferUsername, setChoferUsername] = useState('');
+  const [choferPassword, setChoferPassword] = useState('');
+  const [showChoferPass, setShowChoferPass] = useState(false);
 
-  const activeError = localError || authGateError;
+  // Forced password change state
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [showNewPass, setShowNewPass] = useState(false);
+  const [savingNewPass, setSavingNewPass] = useState(false);
 
-  const resetMessages = () => {
-    setLocalError(null);
-    setInfoMsg(null);
-    onClearError();
-  };
+  const [authLoading, setAuthLoading] = useState(false);
+  const [resetSentMsg, setResetSentMsg] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  const cleanInvite = inviteCode.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
+  const whatsappActivationHref = providerWhatsapp
+    ? buildWhatsappUrl(
+        providerWhatsapp,
+        'Hola, necesito activar mi cuenta de empresa en KRONOS.'
+      )
+    : '';
 
-  const handleCheckEmailContinue = async (e: React.FormEvent) => {
+  const handleForcedPasswordSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    resetMessages();
-    setGoogleHintOnly(false);
-    const trimmed = email.trim().toLowerCase();
-    if (!trimmed || !trimmed.includes('@')) {
-      setLocalError('Escribe un correo válido (ejemplo: tu.nombre@gmail.com).');
+    setErrorMsg(null);
+    if (newPassword.trim().length < 8) {
+      setErrorMsg('Tu nueva contraseña debe tener al menos 8 caracteres.');
       return;
     }
-    if (!isOnline) {
-      setLocalError('Necesitas internet la primera vez para verificar tu correo.');
+    if (newPassword.trim() !== confirmPassword.trim()) {
+      setErrorMsg('Las contraseñas no coinciden.');
       return;
     }
-    setCheckingEmail(true);
+    if (!onCompleteForcedPasswordChange) return;
+    setSavingNewPass(true);
     try {
-      const detection = await checkEmailAccountStatus(trimmed);
-      if (detection.status === 'google_only') {
-        setGoogleHintOnly(true);
-        setInfoMsg('Este correo entra con Google. Toca el botón de Google para entrar rápido.');
-        return;
-      }
-      if (detection.status === 'password') {
-        setStep('email_login');
-        return;
-      }
-      if (cleanInvite) {
-        setAccountType(cleanInvite.startsWith('KR') ? 'empresa' : 'conductor');
-        setStep('signup_details');
-      } else if (!SHOW_INDEPENDENT_DRIVER_OPTION) {
-        setAccountType('empresa');
-        setStep('signup_details');
-      } else {
-        setStep('signup_role');
-      }
-    } catch (err) {
-      setLocalError(
-        err instanceof Error ? err.message : 'No se pudo revisar el correo.'
-      );
+      await onCompleteForcedPasswordChange(newPassword.trim());
+      setNewPassword('');
+      setConfirmPassword('');
+      onSuccessToast('Contraseña actualizada. Bienvenido a KRONOS.');
+    } catch (err: unknown) {
+      setErrorMsg(err instanceof Error ? err.message : 'No se pudo guardar tu nueva contraseña.');
     } finally {
-      setCheckingEmail(false);
+      setSavingNewPass(false);
     }
   };
 
-  const handleForgotPassword = async () => {
-    resetMessages();
-    if (!isOnline) {
-      setLocalError('Necesitas internet para enviarte el enlace de recuperación.');
+  if (mustChangePasswordUserEmail) {
+    return (
+      <div className="min-h-screen bg-zinc-950 text-zinc-100 flex flex-col justify-center p-4 sm:p-6">
+        <div className="mx-auto w-full max-w-md rounded-2xl border border-zinc-800 bg-zinc-900/90 p-5 sm:p-6 shadow-2xl space-y-5">
+          <div className="flex items-center gap-3">
+            <KronosLogoMark className="h-11 w-11 rounded-xl border border-zinc-700" />
+            <div className="min-w-0">
+              <h1 className="text-lg font-extrabold text-white">Crea tu nueva contraseña</h1>
+              <p className="text-xs text-zinc-400 truncate">{mustChangePasswordUserEmail}</p>
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-xs sm:text-sm text-amber-200 leading-relaxed">
+            Por seguridad, debes reemplazar la contraseña temporal antes de ingresar a tu panel.
+          </div>
+
+          <form onSubmit={handleForcedPasswordSubmit} className="space-y-3.5">
+            <label className="block">
+              <span className="text-xs font-bold text-zinc-300">Nueva contraseña (mín. 8 caracteres)</span>
+              <div className="relative mt-1">
+                <Lock className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-zinc-400" />
+                <input
+                  type={showNewPass ? 'text' : 'password'}
+                  required
+                  minLength={8}
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  placeholder="••••••••"
+                  className="min-h-[48px] w-full rounded-xl border border-zinc-700 bg-zinc-950 pl-9 pr-11 text-sm text-white focus:border-emerald-500 focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowNewPass((v) => !v)}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 min-h-[40px] min-w-[40px] inline-flex items-center justify-center text-zinc-400 hover:text-white"
+                  aria-label="Mostrar u ocultar contraseña"
+                >
+                  {showNewPass ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                </button>
+              </div>
+            </label>
+
+            <label className="block">
+              <span className="text-xs font-bold text-zinc-300">Confirmar nueva contraseña</span>
+              <div className="relative mt-1">
+                <Lock className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-zinc-400" />
+                <input
+                  type={showNewPass ? 'text' : 'password'}
+                  required
+                  minLength={8}
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                  placeholder="••••••••"
+                  className="min-h-[48px] w-full rounded-xl border border-zinc-700 bg-zinc-950 pl-9 pr-3 text-sm text-white focus:border-emerald-500 focus:outline-none"
+                />
+              </div>
+            </label>
+
+            {errorMsg && (
+              <div className="rounded-xl border border-red-500/40 bg-red-500/10 p-3 text-xs sm:text-sm text-red-200 flex items-start gap-2">
+                <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+                <span>{errorMsg}</span>
+              </div>
+            )}
+
+            <button
+              type="submit"
+              disabled={savingNewPass}
+              className="min-h-[48px] w-full rounded-xl bg-emerald-500 px-4 text-sm font-extrabold text-zinc-950 hover:bg-emerald-400 disabled:opacity-60 transition-colors"
+            >
+              {savingNewPass ? 'Guardando contraseña...' : 'Guardar contraseña y entrar'}
+            </button>
+
+            {onCancelForcedPasswordChange && (
+              <button
+                type="button"
+                onClick={() => void onCancelForcedPasswordChange()}
+                className="min-h-[44px] w-full rounded-xl border border-zinc-700 bg-zinc-950 px-4 text-xs font-bold text-zinc-300 hover:bg-zinc-800"
+              >
+                Cerrar sesión
+              </button>
+            )}
+          </form>
+        </div>
+      </div>
+    );
+  }
+
+  const handleEmpresaSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMsg(null);
+    setResetSentMsg(null);
+    const cleanEmail = email.trim().toLowerCase();
+    if (!cleanEmail || !cleanEmail.includes('@')) {
+      setErrorMsg('Ingresa un correo electrónico válido.');
       return;
     }
-    setSendingReset(true);
+    if (!empresaPassword) {
+      setErrorMsg('Ingresa tu contraseña.');
+      return;
+    }
+    setAuthLoading(true);
     try {
-      await sendPasswordReset(email);
-      setInfoMsg(
-        `Te enviamos un correo a ${email.trim().toLowerCase()} para cambiar tu contraseña. Revisa tu bandeja o carpeta de spam.`
-      );
-    } catch (err) {
-      setLocalError(
-        err instanceof Error ? err.message : 'No pudimos enviar el correo de recuperación.'
-      );
+      await emailSignIn(cleanEmail, empresaPassword);
+      onAuthenticated?.();
+    } catch (err: unknown) {
+      setErrorMsg(err instanceof Error ? err.message : 'No se pudo iniciar sesión.');
     } finally {
-      setSendingReset(false);
+      setAuthLoading(false);
     }
   };
 
-  const handleLoginSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    resetMessages();
-    if (!password || password.length < 6) {
-      setLocalError('Ingresa tu contraseña (mínimo 6 caracteres).');
-      return;
+  const handleGoogleEmpresaSignIn = async () => {
+    setErrorMsg(null);
+    setResetSentMsg(null);
+    setAuthLoading(true);
+    try {
+      await googleSignIn();
+      onAuthenticated?.();
+    } catch (err: unknown) {
+      setErrorMsg(err instanceof Error ? err.message : 'No se pudo iniciar con Google.');
+    } finally {
+      setAuthLoading(false);
     }
-    await onEmailAuthSubmit({
-      email,
-      password,
-      isRegister: false,
-      accountType: cleanInvite.startsWith('KR') ? 'empresa' : accountType,
-      inviteCode: cleanInvite || undefined,
-    });
   };
 
-  const handleSignupSubmit = async (e: React.FormEvent) => {
+  const handlePasswordReset = async () => {
+    setErrorMsg(null);
+    setResetSentMsg(null);
+    const cleanEmail = email.trim().toLowerCase();
+    if (!cleanEmail || !cleanEmail.includes('@')) {
+      setErrorMsg('Escribe primero tu correo en el campo de arriba para enviarte el enlace.');
+      return;
+    }
+    setAuthLoading(true);
+    try {
+      await sendPasswordReset(cleanEmail);
+      setResetSentMsg(`Te enviamos un enlace de recuperación a ${cleanEmail}. Revisa también Spam.`);
+    } catch (err: unknown) {
+      setErrorMsg(err instanceof Error ? err.message : 'No se pudo enviar la recuperación.');
+    } finally {
+      setAuthLoading(false);
+    }
+  };
+
+  const handleChoferSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    resetMessages();
-    if (!displayName.trim()) {
-      setLocalError('Escribe tu nombre completo.');
+    setErrorMsg(null);
+    setResetSentMsg(null);
+    const cleanUsername = choferUsername.trim().toLowerCase().replace(/\s+/g, '');
+    if (!cleanUsername || !cleanUsername.includes('-')) {
+      setErrorMsg('Ingresa tu usuario asignado (ejemplo: translima-juan1).');
       return;
     }
-    if (!cleanInvite && accountType === 'conductor' && !busPlate.trim()) {
-      setLocalError('Escribe la placa de tu bus (ejemplo: ABC-123).');
+    if (!choferPassword) {
+      setErrorMsg('Ingresa tu contraseña.');
       return;
     }
-    if (!cleanInvite && accountType === 'empresa' && !companyName.trim()) {
-      setLocalError('Escribe el nombre de tu empresa.');
-      return;
-    }
-    if (!password || password.length < 6) {
-      setLocalError('Crea una contraseña de al menos 6 caracteres.');
-      return;
-    }
-    const result = await onEmailAuthSubmit({
-      email,
-      password,
-      isRegister: true,
-      accountType: cleanInvite.startsWith('KR') ? 'empresa' : accountType,
-      displayName: displayName.trim(),
-      plate: busPlate.trim().toUpperCase() || undefined,
-      companyName: companyName.trim() || undefined,
-      inviteCode: cleanInvite || undefined,
-    });
-    if (result?.code === 'auth/email-already-in-use') {
-      setStep('email_login');
-      setInfoMsg('Este correo ya tiene cuenta. Ingresa tu contraseña para entrar.');
-      setLocalError(null);
-      onClearError();
+    const syntheticEmail = cleanUsername.includes('@')
+      ? cleanUsername
+      : `${cleanUsername}@${choferEmailDomain}`;
+    setAuthLoading(true);
+    try {
+      await emailSignIn(syntheticEmail, choferPassword);
+      onAuthenticated?.();
+    } catch (err: unknown) {
+      setErrorMsg(err instanceof Error ? err.message : 'Usuario o contraseña incorrectos.');
+    } finally {
+      setAuthLoading(false);
     }
   };
 
   return (
-    <div className="mx-auto max-w-md rounded-3xl border border-amber-500/45 bg-gradient-to-b from-[#1a150b] to-zinc-950 p-5 sm:p-7 text-white shadow-2xl space-y-5 mt-4 sm:mt-6">
-      <div className="text-center space-y-2">
-        <KronosLogoMark className="mx-auto h-20 w-20 rounded-2xl border border-amber-500/60 shadow-lg" />
-        <h1 className="font-display text-2xl font-extrabold tracking-tight text-white">
-          KRONOS · Control de Flotas
-        </h1>
-        <p className="text-sm leading-relaxed text-zinc-300">
-          {step === 'home' && 'Control de pasajeros y garita. 7 días de prueba gratis.'}
-          {step === 'invite' && 'Ingresa el código que te envió tu empresa o el administrador.'}
-          {step === 'email_check' && 'Escribe tu correo para entrar o crear tu cuenta.'}
-          {step === 'email_login' && 'Ingresa tu contraseña para entrar a KRONOS.'}
-          {step === 'signup_role' && 'Cuenta nueva: elige cómo usarás KRONOS.'}
-          {step === 'signup_details' &&
-            (cleanInvite
-              ? 'Completa tus datos para activar tu código.'
-              : accountType === 'empresa'
-              ? 'Completa los datos de tu empresa (7 días gratis).'
-              : 'Completa los datos de tu bus (7 días gratis).')}
-        </p>
+    <div className="min-h-screen bg-zinc-950 text-zinc-100 flex flex-col justify-between p-4 sm:p-6">
+      <div className="mx-auto w-full max-w-md my-auto space-y-4">
+        <div className="text-center space-y-2">
+          <div className="inline-flex items-center justify-center rounded-2xl border border-zinc-800 bg-zinc-900 p-2 shadow-lg">
+            <KronosLogoMark className="h-12 w-12 rounded-xl" />
+          </div>
+          <div>
+            <h1 className="text-2xl font-black tracking-tight text-white">KRONOS</h1>
+            <p className="text-xs sm:text-sm text-zinc-400">
+              Control de embarque y flotas en tiempo real
+            </p>
+          </div>
+        </div>
+
+        <PWAInstallButton
+          variant="discreet"
+          sharedAppUrl={sharedAppUrl}
+          customPublicUrl={customPublicUrl}
+        />
+
+        {externalNotice && (
+          <div className="rounded-2xl border border-amber-500/50 bg-amber-500/10 p-4 space-y-2.5 text-sm text-amber-100">
+            <div className="flex items-start gap-2 font-bold">
+              <AlertCircle className="h-5 w-5 text-amber-400 shrink-0 mt-0.5" />
+              <span>{externalNotice}</span>
+            </div>
+            {whatsappActivationHref && (
+              <a
+                href={whatsappActivationHref}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="min-h-[44px] w-full inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-500 px-4 text-sm font-extrabold text-zinc-950 hover:bg-emerald-400"
+              >
+                <MessageCircle className="h-4 w-4" />
+                <span>Escribir por WhatsApp</span>
+              </a>
+            )}
+          </div>
+        )}
+
+        <div className="rounded-2xl border border-zinc-800 bg-zinc-900/85 p-4 sm:p-5 shadow-2xl space-y-4">
+          {/* Selector de 2 pestañas únicamente */}
+          <div className="grid grid-cols-2 gap-1.5 rounded-xl bg-zinc-950 p-1 border border-zinc-800">
+            <button
+              type="button"
+              onClick={() => {
+                setRoleTab('empresa');
+                setErrorMsg(null);
+                setResetSentMsg(null);
+              }}
+              className={`min-h-[46px] inline-flex items-center justify-center gap-2 rounded-lg text-sm font-extrabold transition-colors ${
+                roleTab === 'empresa'
+                  ? 'bg-white text-zinc-950 shadow-sm'
+                  : 'text-zinc-400 hover:text-zinc-200'
+              }`}
+            >
+              <Building2 className="h-4 w-4" />
+              <span>Soy empresa</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setRoleTab('chofer');
+                setErrorMsg(null);
+                setResetSentMsg(null);
+              }}
+              className={`min-h-[46px] inline-flex items-center justify-center gap-2 rounded-lg text-sm font-extrabold transition-colors ${
+                roleTab === 'chofer'
+                  ? 'bg-emerald-500 text-zinc-950 shadow-sm'
+                  : 'text-zinc-400 hover:text-zinc-200'
+              }`}
+            >
+              <Bus className="h-4 w-4" />
+              <span>Soy chofer</span>
+            </button>
+          </div>
+
+          {roleTab === 'empresa' ? (
+            <div className="space-y-4">
+              <form onSubmit={handleEmpresaSubmit} className="space-y-3">
+                <label className="block">
+                  <span className="text-xs font-bold text-zinc-300">Correo electrónico</span>
+                  <div className="relative mt-1">
+                    <Mail className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-zinc-400" />
+                    <input
+                      type="email"
+                      required
+                      autoComplete="email"
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      placeholder="gerencia@tuempresa.com"
+                      className="min-h-[48px] w-full rounded-xl border border-zinc-700 bg-zinc-950 pl-9 pr-3 text-sm text-white placeholder:text-zinc-500 focus:border-white focus:outline-none"
+                    />
+                  </div>
+                </label>
+
+                <label className="block">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-zinc-300">Contraseña</span>
+                    <button
+                      type="button"
+                      onClick={() => void handlePasswordReset()}
+                      className="text-xs font-semibold text-emerald-400 hover:text-emerald-300"
+                    >
+                      ¿Olvidaste tu contraseña?
+                    </button>
+                  </div>
+                  <div className="relative mt-1">
+                    <KeyRound className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-zinc-400" />
+                    <input
+                      type={showEmpresaPass ? 'text' : 'password'}
+                      required
+                      autoComplete="current-password"
+                      value={empresaPassword}
+                      onChange={(e) => setEmpresaPassword(e.target.value)}
+                      placeholder="••••••••"
+                      className="min-h-[48px] w-full rounded-xl border border-zinc-700 bg-zinc-950 pl-9 pr-11 text-sm text-white placeholder:text-zinc-500 focus:border-white focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowEmpresaPass((v) => !v)}
+                      className="absolute right-2 top-1/2 -translate-y-1/2 min-h-[40px] min-w-[40px] inline-flex items-center justify-center text-zinc-400 hover:text-white"
+                      aria-label="Mostrar u ocultar contraseña"
+                    >
+                      {showEmpresaPass ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                    </button>
+                  </div>
+                </label>
+
+                {errorMsg && (
+                  <div className="rounded-xl border border-red-500/40 bg-red-500/10 p-3 text-xs sm:text-sm text-red-200 flex items-start gap-2">
+                    <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+                    <span>{errorMsg}</span>
+                  </div>
+                )}
+
+                {resetSentMsg && (
+                  <div className="rounded-xl border border-emerald-500/40 bg-emerald-500/10 p-3 text-xs sm:text-sm text-emerald-200 flex items-start gap-2">
+                    <CheckCircle2 className="h-4 w-4 shrink-0 mt-0.5" />
+                    <span>{resetSentMsg}</span>
+                  </div>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={authLoading}
+                  className="min-h-[48px] w-full rounded-xl bg-white px-4 text-sm font-extrabold text-zinc-950 hover:bg-zinc-200 disabled:opacity-60 transition-colors"
+                >
+                  {authLoading ? 'Verificando...' : 'Ingresar como Empresa'}
+                </button>
+              </form>
+
+              <div className="relative flex items-center py-1">
+                <div className="flex-grow border-t border-zinc-800" />
+                <span className="mx-3 text-[11px] font-bold uppercase tracking-wider text-zinc-500">
+                  o cuenta activada con Google
+                </span>
+                <div className="flex-grow border-t border-zinc-800" />
+              </div>
+
+              <button
+                type="button"
+                disabled={authLoading}
+                onClick={() => void handleGoogleEmpresaSignIn()}
+                className="min-h-[48px] w-full inline-flex items-center justify-center gap-2.5 rounded-xl border border-zinc-700 bg-zinc-950 px-4 text-sm font-bold text-zinc-100 hover:bg-zinc-800 disabled:opacity-60 transition-colors"
+              >
+                <svg className="h-4 w-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                  <path
+                    fill="#EA4335"
+                    d="M12 10.2v3.9h5.5c-.2 1.3-1.5 3.9-5.5 3.9-3.3 0-6-2.7-6-6s2.7-6 6-6c1.9 0 3.1.8 3.9 1.5l2.7-2.6C16.9 3.3 14.7 2.4 12 2.4 6.7 2.4 2.4 6.7 2.4 12S6.7 21.6 12 21.6c6.9 0 9.6-4.8 9.6-7.3 0-.5-.1-.9-.1-1.3H12z"
+                  />
+                </svg>
+                <span>Entrar con Google</span>
+              </button>
+
+              {whatsappActivationHref && (
+                <p className="text-center text-xs text-zinc-400">
+                  ¿Tu empresa aún no tiene acceso?{' '}
+                  <a
+                    href={whatsappActivationHref}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="font-bold text-emerald-400 hover:text-emerald-300 underline"
+                  >
+                    Escríbenos por WhatsApp
+                  </a>
+                </p>
+              )}
+            </div>
+          ) : (
+            <form onSubmit={handleChoferSubmit} className="space-y-3">
+              <label className="block">
+                <span className="text-xs font-bold text-zinc-300">Usuario de chofer</span>
+                <div className="relative mt-1">
+                  <User className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-zinc-400" />
+                  <input
+                    type="text"
+                    required
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    autoComplete="username"
+                    value={choferUsername}
+                    onChange={(e) => setChoferUsername(e.target.value)}
+                    placeholder="ej. translima-juan1"
+                    className="min-h-[48px] w-full rounded-xl border border-zinc-700 bg-zinc-950 pl-9 pr-3 font-mono text-sm text-white placeholder:text-zinc-500 focus:border-emerald-500 focus:outline-none"
+                  />
+                </div>
+              </label>
+
+              <label className="block">
+                <span className="text-xs font-bold text-zinc-300">Contraseña</span>
+                <div className="relative mt-1">
+                  <KeyRound className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-zinc-400" />
+                  <input
+                    type={showChoferPass ? 'text' : 'password'}
+                    required
+                    autoComplete="current-password"
+                    value={choferPassword}
+                    onChange={(e) => setChoferPassword(e.target.value)}
+                    placeholder="••••••••"
+                    className="min-h-[48px] w-full rounded-xl border border-zinc-700 bg-zinc-950 pl-9 pr-11 text-sm text-white placeholder:text-zinc-500 focus:border-emerald-500 focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowChoferPass((v) => !v)}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 min-h-[40px] min-w-[40px] inline-flex items-center justify-center text-zinc-400 hover:text-white"
+                    aria-label="Mostrar u ocultar contraseña"
+                  >
+                    {showChoferPass ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                  </button>
+                </div>
+              </label>
+
+              {errorMsg && (
+                <div className="rounded-xl border border-red-500/40 bg-red-500/10 p-3 text-xs sm:text-sm text-red-200 flex items-start gap-2">
+                  <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+                  <span>{errorMsg}</span>
+                </div>
+              )}
+
+              <button
+                type="submit"
+                disabled={authLoading}
+                className="min-h-[48px] w-full rounded-xl bg-emerald-500 px-4 text-sm font-extrabold text-zinc-950 hover:bg-emerald-400 disabled:opacity-60 transition-colors"
+              >
+                {authLoading ? 'Ingresando...' : 'Ingresar al Bus'}
+              </button>
+
+              <div className="rounded-xl border border-zinc-800 bg-zinc-950/70 p-3 text-xs text-zinc-400 text-center leading-relaxed">
+                ¿Olvidaste tu clave? Pídele a tu administrador que restablezca tu contraseña.
+              </div>
+            </form>
+          )}
+        </div>
       </div>
 
-      {cleanInvite && step !== 'home' && step !== 'invite' && (
-        <div className="flex items-center justify-between gap-2 rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-3.5 py-2 text-sm">
-          <span className="text-emerald-200 font-semibold">
-            Código listo: <strong className="font-mono text-white">{cleanInvite}</strong>
-          </span>
-          <button
-            type="button"
-            onClick={() => {
-              resetMessages();
-              setStep('invite');
-            }}
-            className="min-h-[44px] inline-flex items-center px-2.5 text-xs sm:text-sm font-bold text-emerald-300 underline shrink-0"
-          >
-            Cambiar
-          </button>
-        </div>
-      )}
-
-      {isInAppBrowser && (
-        <div className="rounded-xl border border-amber-400/50 bg-amber-500/15 px-3.5 py-2.5 text-left text-sm text-amber-200">
-          <strong>Abre en Chrome o Safari:</strong> toca el menú <strong>⋮</strong> o{' '}
-          <strong>Compartir</strong> y elige <strong>Abrir en navegador</strong>.
-        </div>
-      )}
-
-      {infoMsg && (
-        <div className="flex items-start gap-2 rounded-xl border border-emerald-400/50 bg-emerald-500/15 px-3.5 py-3 text-left text-sm text-emerald-100">
-          <CheckCircle2 className="h-5 w-5 text-emerald-400 shrink-0 mt-0.5" />
-          <span>{infoMsg}</span>
-        </div>
-      )}
-
-      {activeError && (
-        <div className="rounded-xl border border-red-400/60 bg-red-500/15 px-3.5 py-3 text-left text-sm font-medium text-red-100 space-y-2">
-          <div>{activeError}</div>
-          {(activeError.toLowerCase().includes('caché') ||
-            activeError.toLowerCase().includes('api-key-not-valid')) && (
-            <button
-              type="button"
-              onClick={() => {
-                const win = window as unknown as {__kronosRecoverApp?: () => void};
-                if (typeof win.__kronosRecoverApp === 'function') {
-                  win.__kronosRecoverApp();
-                } else {
-                  window.location.reload();
-                }
-              }}
-              className="min-h-[40px] w-full rounded-xl bg-amber-400 px-3 py-2 text-xs font-extrabold text-zinc-950 hover:bg-amber-300"
-            >
-              Limpiar caché y recargar KRONOS
-            </button>
-          )}
-        </div>
-      )}
-
-      {step === 'home' && (
-        <div className="space-y-3">
-          <button
-            type="button"
-            disabled={signingInGate || !isOnline}
-            onClick={() => {
-              resetMessages();
-              void onGoogleLogin({accountType: initialAccountType});
-            }}
-            className="min-h-[52px] w-full inline-flex items-center justify-center gap-2.5 rounded-2xl bg-amber-400 px-5 py-3 text-base font-extrabold text-zinc-950 shadow-lg hover:bg-amber-300 disabled:opacity-50 transition-all active:scale-[0.98]"
-          >
-            <ShieldCheck className="h-5 w-5 shrink-0" />
-            <span>{signingInGate ? 'Conectando...' : 'Continuar con Google'}</span>
-          </button>
-
-          <button
-            type="button"
-            disabled={signingInGate}
-            onClick={() => {
-              resetMessages();
-              setStep('invite');
-            }}
-            className="min-h-[48px] w-full inline-flex items-center justify-center gap-2.5 rounded-2xl border border-zinc-700 bg-zinc-900 px-4 py-3 text-sm font-bold text-white hover:bg-zinc-800 transition-colors"
-          >
-            <KeyRound className="h-5 w-5 text-emerald-400 shrink-0" />
-            <span>Tengo código de empresa / conductor</span>
-          </button>
-
-          <button
-            type="button"
-            disabled={signingInGate}
-            onClick={() => {
-              resetMessages();
-              setStep('email_check');
-            }}
-            className="min-h-[48px] w-full inline-flex items-center justify-center gap-2.5 rounded-2xl border border-zinc-800 bg-zinc-950 px-4 py-3 text-sm font-bold text-zinc-200 hover:bg-zinc-900 transition-colors"
-          >
-            <Mail className="h-5 w-5 text-zinc-400 shrink-0" />
-            <span>Entrar con correo</span>
-          </button>
-
-          {!isStandalone && !isNativeApp && (
-            <div className="pt-1">
-              <PWAInstallButton
-                variant="discreet"
-                alwaysShowInBrowser
-                apkDownloadUrl={apkDownloadUrl}
-                sharedAppUrl={sharedAppUrl}
-                customPublicUrl={effectiveCustomDomain}
-              />
-            </div>
-          )}
-        </div>
-      )}
-
-      {step === 'invite' && (
-        <div className="space-y-4">
-          <div className="text-left space-y-1.5">
-            <label className="block text-sm font-bold text-zinc-200">
-              Código de invitación
-            </label>
-            <div className="relative">
-              <KeyRound className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 h-5 w-5 text-amber-400" />
-              <input
-                type="text"
-                autoFocus
-                value={inviteCode}
-                onChange={(e) => {
-                  resetMessages();
-                  const val = e.target.value.toUpperCase().trim();
-                  setInviteCode(val);
-                  if (val.startsWith('KR')) setAccountType('empresa');
-                  else if (val.startsWith('DR')) setAccountType('conductor');
-                }}
-                placeholder="Ej. DR8K4P o KR9M2X"
-                className="w-full min-h-[50px] rounded-2xl border border-zinc-700 bg-zinc-900 pl-11 pr-4 py-2 font-mono text-base font-bold uppercase tracking-wider text-white placeholder-zinc-500 focus:border-amber-400 focus:outline-none"
-              />
-            </div>
-          </div>
-
-          <button
-            type="button"
-            disabled={signingInGate || !isOnline}
-            onClick={() => {
-              resetMessages();
-              if (cleanInvite.length < 6) {
-                setLocalError('Escribe el código completo (al menos 6 caracteres).');
-                return;
-              }
-              void onGoogleLogin({
-                accountType: cleanInvite.startsWith('KR') ? 'empresa' : 'conductor',
-                inviteCode: cleanInvite,
-              });
-            }}
-            className="min-h-[50px] w-full inline-flex items-center justify-center gap-2 rounded-2xl bg-amber-400 px-4 py-3 text-base font-extrabold text-zinc-950 hover:bg-amber-300 disabled:opacity-50"
-          >
-            <ShieldCheck className="h-5 w-5 shrink-0" />
-            <span>{signingInGate ? 'Conectando...' : 'Validar código con Google'}</span>
-          </button>
-
-          <button
-            type="button"
-            disabled={signingInGate}
-            onClick={() => {
-              resetMessages();
-              if (cleanInvite.length < 6) {
-                setLocalError('Escribe el código completo (al menos 6 caracteres).');
-                return;
-              }
-              setStep('email_check');
-            }}
-            className="min-h-[48px] w-full inline-flex items-center justify-center gap-2 rounded-2xl border border-zinc-700 bg-zinc-900 px-4 py-2.5 text-sm font-bold text-white hover:bg-zinc-800"
-          >
-            <Mail className="h-4 w-4 text-zinc-300 shrink-0" />
-            <span>Validar código con mi correo</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              resetMessages();
-              setStep('home');
-            }}
-            className="min-h-[44px] w-full inline-flex items-center justify-center gap-1.5 text-sm font-bold text-zinc-400 hover:text-white"
-          >
-            <ArrowLeft className="h-4 w-4" />
-            <span>Volver al inicio</span>
-          </button>
-        </div>
-      )}
-
-      {step === 'email_check' && (
-        <form onSubmit={handleCheckEmailContinue} className="space-y-4 text-left">
-          <div className="space-y-1.5">
-            <label className="block text-sm font-bold text-zinc-200">
-              Correo electrónico
-            </label>
-            <div className="relative">
-              <Mail className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 h-5 w-5 text-zinc-400" />
-              <input
-                type="email"
-                autoFocus
-                required
-                value={email}
-                onChange={(e) => {
-                  resetMessages();
-                  setGoogleHintOnly(false);
-                  setEmail(e.target.value);
-                }}
-                placeholder="nombre@gmail.com"
-                className="w-full min-h-[50px] rounded-2xl border border-zinc-700 bg-zinc-900 pl-11 pr-4 py-2 text-base text-white placeholder-zinc-500 focus:border-amber-400 focus:outline-none"
-              />
-            </div>
-          </div>
-
-          {googleHintOnly ? (
-            <button
-              type="button"
-              disabled={signingInGate || !isOnline}
-              onClick={() => {
-                resetMessages();
-                void onGoogleLogin({accountType, inviteCode: cleanInvite || undefined});
-              }}
-              className="min-h-[50px] w-full inline-flex items-center justify-center gap-2 rounded-2xl bg-amber-400 px-4 py-3 text-base font-extrabold text-zinc-950 hover:bg-amber-300 disabled:opacity-50"
-            >
-              <ShieldCheck className="h-5 w-5" />
-              <span>Continuar con Google</span>
-            </button>
-          ) : (
-            <button
-              type="submit"
-              disabled={checkingEmail || !isOnline}
-              className="min-h-[50px] w-full inline-flex items-center justify-center gap-2 rounded-2xl bg-emerald-500 px-4 py-3 text-base font-extrabold text-zinc-950 hover:bg-emerald-400 disabled:opacity-50"
-            >
-              <span>{checkingEmail ? 'Verificando...' : 'Continuar'}</span>
-              <ArrowRight className="h-5 w-5" />
-            </button>
-          )}
-
-          <button
-            type="button"
-            onClick={() => {
-              resetMessages();
-              setStep(cleanInvite ? 'invite' : 'home');
-            }}
-            className="min-h-[44px] w-full inline-flex items-center justify-center gap-1.5 text-sm font-bold text-zinc-400 hover:text-white"
-          >
-            <ArrowLeft className="h-4 w-4" />
-            <span>Volver</span>
-          </button>
-        </form>
-      )}
-
-      {step === 'email_login' && (
-        <form onSubmit={handleLoginSubmit} className="space-y-4 text-left">
-          <div className="flex items-center justify-between gap-2 rounded-xl border border-zinc-800 bg-zinc-900/90 px-3.5 py-2.5 text-sm">
-            <span className="truncate font-semibold text-zinc-200">{email.trim().toLowerCase()}</span>
-            <button
-              type="button"
-              onClick={() => {
-                resetMessages();
-                setStep('email_check');
-              }}
-              className="min-h-[44px] inline-flex items-center px-2.5 text-xs sm:text-sm font-bold text-amber-400 hover:underline shrink-0"
-            >
-              Cambiar
-            </button>
-          </div>
-
-          <div className="space-y-1.5">
-            <label className="block text-sm font-bold text-zinc-200">
-              Contraseña
-            </label>
-            <div className="relative">
-              <Lock className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 h-5 w-5 text-zinc-400" />
-              <input
-                type={showPassword ? 'text' : 'password'}
-                autoFocus
-                required
-                value={password}
-                onChange={(e) => {
-                  resetMessages();
-                  setPassword(e.target.value);
-                }}
-                placeholder="Tu contraseña"
-                className="w-full min-h-[50px] rounded-2xl border border-zinc-700 bg-zinc-900 pl-11 pr-12 py-2 text-base text-white placeholder-zinc-500 focus:border-amber-400 focus:outline-none"
-              />
-              <button
-                type="button"
-                onClick={() => setShowPassword((prev) => !prev)}
-                aria-label={showPassword ? 'Ocultar contraseña' : 'Ver contraseña'}
-                className="absolute right-1 top-1/2 -translate-y-1/2 min-h-[44px] min-w-[44px] inline-flex items-center justify-center text-zinc-400 hover:text-white"
-              >
-                {showPassword ? <EyeOff className="h-5 w-5" /> : <Eye className="h-5 w-5" />}
-              </button>
-            </div>
-          </div>
-
-          <button
-            type="submit"
-            disabled={signingInGate || !isOnline}
-            className="min-h-[50px] w-full rounded-2xl bg-emerald-500 px-4 py-3 text-base font-extrabold text-zinc-950 hover:bg-emerald-400 disabled:opacity-50"
-          >
-            {signingInGate ? 'Entrando...' : 'Entrar a KRONOS'}
-          </button>
-
-          <div className="flex flex-col sm:flex-row items-center justify-between gap-2 pt-1">
-            <button
-              type="button"
-              disabled={sendingReset || !isOnline}
-              onClick={handleForgotPassword}
-              className="min-h-[44px] text-sm font-bold text-amber-300 hover:text-amber-200 disabled:opacity-50"
-            >
-              {sendingReset ? 'Enviando correo...' : '¿Olvidaste tu contraseña?'}
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                resetMessages();
-                if (cleanInvite || !SHOW_INDEPENDENT_DRIVER_OPTION) {
-                  if (!cleanInvite) setAccountType('empresa');
-                  setStep('signup_details');
-                } else {
-                  setStep('signup_role');
-                }
-              }}
-              className="min-h-[44px] text-sm font-bold text-zinc-300 hover:text-white"
-            >
-              Crear cuenta nueva
-            </button>
-          </div>
-        </form>
-      )}
-
-      {step === 'signup_role' && (
-        <div className="space-y-3 text-left">
-          {SHOW_INDEPENDENT_DRIVER_OPTION && (
-            <button
-              type="button"
-              onClick={() => {
-                resetMessages();
-                setAccountType('conductor');
-                setStep('signup_details');
-              }}
-              className="w-full min-h-[88px] flex items-center gap-3.5 rounded-2xl border border-amber-400/50 bg-zinc-900 p-4 text-left hover:bg-zinc-800/90 transition-colors"
-            >
-              <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-amber-400 text-zinc-950">
-                <Bus className="h-6 w-6" />
-              </div>
-              <div className="min-w-0">
-                <div className="text-base font-extrabold text-white">Chofer / Bus propio</div>
-                <div className="text-sm text-zinc-300">
-                  Escanea DNI, lleva tu control diario y hoja de garita.
-                </div>
-              </div>
-            </button>
-          )}
-
-          <button
-            type="button"
-            onClick={() => {
-              resetMessages();
-              setAccountType('empresa');
-              setStep('signup_details');
-            }}
-            className="w-full min-h-[88px] flex items-center gap-3.5 rounded-2xl border border-emerald-400/50 bg-zinc-900 p-4 text-left hover:bg-zinc-800/90 transition-colors"
-          >
-            <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-emerald-500 text-zinc-950">
-              <Building2 className="h-6 w-6" />
-            </div>
-            <div className="min-w-0">
-              <div className="text-base font-extrabold text-white">
-                Empresa / Dueño de bus (desde 1 bus)
-              </div>
-              <div className="text-sm text-zinc-300">
-                ¿Tienes 1 bus o varios? Inicia con el Plan Inicial, invita choferes y descarga reportes.
-              </div>
-            </div>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              resetMessages();
-              setStep('email_login');
-            }}
-            className="min-h-[44px] w-full text-center text-sm font-bold text-amber-300 hover:text-amber-200"
-          >
-            ¿Ya tienes cuenta? Inicia sesión aquí
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              resetMessages();
-              setStep('email_check');
-            }}
-            className="min-h-[44px] w-full inline-flex items-center justify-center gap-1.5 text-sm font-bold text-zinc-400 hover:text-white"
-          >
-            <ArrowLeft className="h-4 w-4" />
-            <span>Cambiar correo</span>
-          </button>
-        </div>
-      )}
-
-      {step === 'signup_details' && (
-        <form onSubmit={handleSignupSubmit} className="space-y-3.5 text-left">
-          <div className="flex items-center justify-between gap-2 rounded-xl border border-zinc-800 bg-zinc-900/90 px-3.5 py-2 text-sm">
-            <span className="truncate text-zinc-200 font-semibold">{email.trim().toLowerCase()}</span>
-            <button
-              type="button"
-              onClick={() => {
-                resetMessages();
-                setStep(
-                  cleanInvite || !SHOW_INDEPENDENT_DRIVER_OPTION ? 'email_check' : 'signup_role'
-                );
-              }}
-              className="min-h-[44px] inline-flex items-center px-2.5 text-xs sm:text-sm font-bold text-amber-400 hover:underline shrink-0"
-            >
-              Cambiar
-            </button>
-          </div>
-
-          {/* Campo 1: Nombre */}
-          <div>
-            <label className="block text-sm font-bold text-zinc-200 mb-1">
-              Tu nombre completo
-            </label>
-            <div className="relative">
-              <User className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 h-5 w-5 text-zinc-400" />
-              <input
-                type="text"
-                autoFocus
-                required
-                value={displayName}
-                onChange={(e) => {
-                  resetMessages();
-                  setDisplayName(e.target.value);
-                }}
-                placeholder={accountType === 'empresa' ? 'Ej. Carlos Mendoza' : 'Ej. Juan Pérez'}
-                className="w-full min-h-[48px] rounded-2xl border border-zinc-700 bg-zinc-900 pl-11 pr-4 py-2 text-base text-white placeholder-zinc-500 focus:border-emerald-400 focus:outline-none"
-              />
-            </div>
-          </div>
-
-          {/* Campo 2 (solo si no viene con código): Placa o Empresa */}
-          {!cleanInvite && accountType === 'conductor' && (
-            <div>
-              <label className="block text-sm font-bold text-zinc-200 mb-1">
-                Placa de tu bus
-              </label>
-              <div className="relative">
-                <Bus className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 h-5 w-5 text-amber-400" />
-                <input
-                  type="text"
-                  required
-                  value={busPlate}
-                  onChange={(e) => {
-                    resetMessages();
-                    setBusPlate(e.target.value.toUpperCase());
-                  }}
-                  placeholder="Ej. ABC-123"
-                  className="w-full min-h-[48px] rounded-2xl border border-zinc-700 bg-zinc-900 pl-11 pr-4 py-2 font-mono text-base uppercase text-white placeholder-zinc-500 focus:border-amber-400 focus:outline-none"
-                />
-              </div>
-            </div>
-          )}
-
-          {!cleanInvite && accountType === 'empresa' && (
-            <div>
-              <label className="block text-sm font-bold text-zinc-200 mb-1">
-                Nombre de tu empresa o contratista (desde 1 bus)
-              </label>
-              <div className="relative">
-                <Building2 className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 h-5 w-5 text-emerald-400" />
-                <input
-                  type="text"
-                  required
-                  value={companyName}
-                  onChange={(e) => {
-                    resetMessages();
-                    setCompanyName(e.target.value);
-                  }}
-                  placeholder="Ej. Transportes Horizonte S.A.C."
-                  className="w-full min-h-[48px] rounded-2xl border border-zinc-700 bg-zinc-900 pl-11 pr-4 py-2 text-base text-white placeholder-zinc-500 focus:border-emerald-400 focus:outline-none"
-                />
-              </div>
-            </div>
-          )}
-
-          {/* Campo 3: Contraseña con ver/ocultar */}
-          <div>
-            <label className="block text-sm font-bold text-zinc-200 mb-1">
-              Crea una contraseña (mínimo 6 letras o números)
-            </label>
-            <div className="relative">
-              <Lock className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 h-5 w-5 text-zinc-400" />
-              <input
-                type={showPassword ? 'text' : 'password'}
-                required
-                minLength={6}
-                value={password}
-                onChange={(e) => {
-                  resetMessages();
-                  setPassword(e.target.value);
-                }}
-                placeholder="Mínimo 6 caracteres"
-                className="w-full min-h-[48px] rounded-2xl border border-zinc-700 bg-zinc-900 pl-11 pr-12 py-2 text-base text-white placeholder-zinc-500 focus:border-emerald-400 focus:outline-none"
-              />
-              <button
-                type="button"
-                onClick={() => setShowPassword((prev) => !prev)}
-                aria-label={showPassword ? 'Ocultar contraseña' : 'Ver contraseña'}
-                className="absolute right-1 top-1/2 -translate-y-1/2 min-h-[44px] min-w-[44px] inline-flex items-center justify-center text-zinc-400 hover:text-white"
-              >
-                {showPassword ? <EyeOff className="h-5 w-5" /> : <Eye className="h-5 w-5" />}
-              </button>
-            </div>
-          </div>
-
-          <button
-            type="submit"
-            disabled={signingInGate || !isOnline}
-            className="min-h-[52px] w-full rounded-2xl bg-emerald-500 px-4 py-3 text-base font-extrabold text-zinc-950 hover:bg-emerald-400 disabled:opacity-50"
-          >
-            {signingInGate ? 'Creando cuenta...' : 'Crear cuenta y empezar'}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              resetMessages();
-              setStep('email_login');
-            }}
-            className="min-h-[44px] w-full text-center text-sm font-bold text-amber-300 hover:text-amber-200"
-          >
-            ¿Ya tienes cuenta? Ingresa aquí
-          </button>
-        </form>
-      )}
-
-      {!isOnline && (
-        <div className="rounded-xl border border-amber-400/50 bg-amber-500/15 px-3.5 py-2.5 text-left text-sm text-amber-200">
-          <strong>Sin internet:</strong> solo el primer ingreso necesita señal. Luego podrás abrir y escanear sin conexión.
-        </div>
-      )}
-
-      <p className="text-center text-xs text-zinc-400 pt-1">
-        Protección de datos bajo{' '}
-        <a
-          href="/privacidad"
-          target="_blank"
-          rel="noopener noreferrer"
-          className="font-semibold text-zinc-200 underline underline-offset-2 hover:text-white"
-        >
-          Ley N° 29733 (Política de Privacidad)
+      <footer className="mx-auto w-full max-w-md pt-4 text-center text-[11px] text-zinc-500 flex items-center justify-center gap-3">
+        <a href="/privacidad" target="_blank" rel="noopener noreferrer" className="hover:text-zinc-300">
+          Privacidad
         </a>
-        .
-      </p>
+        <span aria-hidden="true">·</span>
+        <a href="/terminos" target="_blank" rel="noopener noreferrer" className="hover:text-zinc-300">
+          Términos
+        </a>
+      </footer>
     </div>
   );
 };

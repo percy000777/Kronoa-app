@@ -8,7 +8,6 @@ import {
   Lock,
   Printer,
   SlidersHorizontal,
-  Webhook,
 } from 'lucide-react';
 import type {
   BusUnit,
@@ -53,7 +52,6 @@ interface GaritaTabProps {
   tripLabels?: Record<number, string>;
   onSelectTrip: (trip: number) => void;
   currentUserKey?: string;
-  makeConfigured?: boolean;
   canEditBusDetails?: boolean;
   isDriverSimple?: boolean;
   onUpdateGaritaPhone: (phone: string) => void;
@@ -67,12 +65,9 @@ interface GaritaTabProps {
     receipt: GaritaReturnReceipt | undefined,
     meta?: {garitaControlTime?: string; manualDepartureTime?: string}
   ) => Promise<void>;
-  onSendGaritaToMake?: () => Promise<void>;
   onNotify?: (msg: string, tone?: 'ok' | 'err' | 'info') => void;
   archiveSignatures?: GaritaSignatures[];
   buses?: BusUnit[];
-  exportLocked?: boolean;
-  onBlockedExport?: () => void;
 }
 
 interface GaritaDriverReference {
@@ -186,22 +181,17 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
   tripLabels = {},
   onSelectTrip,
   currentUserKey = 'local',
-  makeConfigured = false,
   canEditBusDetails = true,
   isDriverSimple = false,
   onUpdateGaritaPhone,
   onUpdateBusDetails,
   onSaveSignature,
   onSaveReturnReceipt,
-  onSendGaritaToMake,
   onNotify,
   archiveSignatures = [],
   buses = [],
-  exportLocked = false,
-  onBlockedExport,
 }) => {
   const [signingParty, setSigningParty] = useState<'driver' | 'garita' | null>(null);
-  const [sendingMake, setSendingMake] = useState(false);
   const [showMetaEditor, setShowMetaEditor] = useState(false);
   const [showMoreOptions, setShowMoreOptions] = useState(false);
   const [viewAllDay, setViewAllDay] = useState(false);
@@ -750,10 +740,6 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
   };
 
   const handleExportPdf = () => {
-    if (exportLocked) {
-      onBlockedExport?.();
-      return;
-    }
     try {
       exportGaritaToPdf(garitaRows, trip, todayStr, signatures);
       onNotify?.('PDF de Garita descargado correctamente.', 'ok');
@@ -766,10 +752,6 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
   };
 
   const handleExportExcel = async () => {
-    if (exportLocked) {
-      onBlockedExport?.();
-      return;
-    }
     try {
       await exportGaritaToExcel(garitaRows, trip, todayStr, signatures);
       onNotify?.('Hoja Excel de Garita descargada correctamente.', 'ok');
@@ -782,10 +764,6 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
   };
 
   const handleSendSingleFileWhatsApp = async (target: 'pdf' | 'excel') => {
-    if (exportLocked) {
-      onBlockedExport?.();
-      return;
-    }
     setSendingWaTarget(target);
     try {
       const isPdf = target === 'pdf';
@@ -874,21 +852,7 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
     }
   };
 
-  const handleTriggerMake = async () => {
-    if (!onSendGaritaToMake) return;
-    setSendingMake(true);
-    try {
-      await onSendGaritaToMake();
-    } finally {
-      setSendingMake(false);
-    }
-  };
-
   const handlePrint = () => {
-    if (exportLocked) {
-      onBlockedExport?.();
-      return;
-    }
     const isCapacitorNative =
       typeof window !== 'undefined' &&
       Boolean(
@@ -966,17 +930,9 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
             <button
               type="button"
               onClick={handleExportPdf}
-              className={`min-h-[48px] inline-flex items-center justify-center gap-1.5 rounded-xl px-3 sm:px-4 py-2 text-xs sm:text-sm font-extrabold transition-colors whitespace-nowrap shadow-xs ${
-                exportLocked
-                  ? 'border border-white/20 bg-white/10 text-zinc-300 hover:bg-white/15'
-                  : 'bg-emerald-500 text-zinc-950 hover:bg-emerald-400'
-              }`}
+              className="min-h-[48px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-500 px-3 sm:px-4 py-2 text-xs sm:text-sm font-extrabold text-zinc-950 hover:bg-emerald-400 transition-colors whitespace-nowrap shadow-xs"
             >
-              {exportLocked ? (
-                <Lock className="h-4 w-4 shrink-0" />
-              ) : (
-                <FileDown className="h-4 w-4 shrink-0" />
-              )}
+              <FileDown className="h-4 w-4 shrink-0" />
               <span>Exportar PDF</span>
             </button>
 
@@ -985,30 +941,18 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
               onClick={() => {
                 void handleExportExcel();
               }}
-              className={`min-h-[48px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-white/25 bg-white/10 px-3 sm:px-4 py-2 text-xs sm:text-sm font-bold hover:bg-white/20 transition-colors whitespace-nowrap ${
-                exportLocked ? 'text-zinc-300' : 'text-white'
-              }`}
+              className="min-h-[48px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-white/25 bg-white/10 px-3 sm:px-4 py-2 text-xs sm:text-sm font-bold text-white hover:bg-white/20 transition-colors whitespace-nowrap"
             >
-              {exportLocked ? (
-                <Lock className="h-4 w-4 shrink-0" />
-              ) : (
-                <FileSpreadsheet className="h-4 w-4 text-teal-300 shrink-0" />
-              )}
+              <FileSpreadsheet className="h-4 w-4 text-teal-300 shrink-0" />
               <span>Hoja Excel</span>
             </button>
 
             <button
               type="button"
               onClick={handlePrint}
-              className={`min-h-[48px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-white/25 bg-white/10 px-3 sm:px-4 py-2 text-xs sm:text-sm font-bold hover:bg-white/20 transition-colors whitespace-nowrap ${
-                exportLocked ? 'text-zinc-300' : 'text-white'
-              }`}
+              className="min-h-[48px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-white/25 bg-white/10 px-3 sm:px-4 py-2 text-xs sm:text-sm font-bold text-white hover:bg-white/20 transition-colors whitespace-nowrap"
             >
-              {exportLocked ? (
-                <Lock className="h-4 w-4 shrink-0" />
-              ) : (
-                <Printer className="h-4 w-4 text-slate-200 shrink-0" />
-              )}
+              <Printer className="h-4 w-4 text-slate-200 shrink-0" />
               <span>Imprimir</span>
             </button>
           </div>
@@ -1112,18 +1056,6 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
                   </span>
                 )}
               </button>
-
-              {!isDriverSimple && onSendGaritaToMake && makeConfigured && (
-                <button
-                  type="button"
-                  onClick={handleTriggerMake}
-                  disabled={sendingMake || !isOnline}
-                  className="min-h-[44px] inline-flex items-center gap-1.5 rounded-xl border border-blue-200 bg-blue-50 px-3.5 py-1.5 text-sm font-bold text-blue-900 hover:bg-blue-100 disabled:opacity-50"
-                >
-                  <Webhook className="h-4 w-4 shrink-0" />
-                  <span>{sendingMake ? 'Enviando...' : 'Enviar a Make'}</span>
-                </button>
-              )}
             </div>
           )}
 
@@ -1134,8 +1066,6 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
                 buses={buses.length > 0 ? buses : [activeBus]}
                 records={records}
                 todayStr={todayStr}
-                exportLocked={exportLocked}
-                onBlockedExport={onBlockedExport}
                 title="Históricos de Garita (Respaldo PDF y Excel)"
                 subtitle="PDFs y hojas Excel (.xlsx) guardados para reenviar o entregar cuando los necesites."
               />

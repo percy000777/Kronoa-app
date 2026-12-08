@@ -20,7 +20,6 @@ export const LegalModal: React.FC<LegalModalProps> = ({tab, onChangeTab, onClose
       aria-label={tab === 'privacidad' ? 'Política de Privacidad KRONOS' : 'Términos y Condiciones KRONOS'}
     >
       <div className="w-full max-w-2xl rounded-2xl border border-zinc-300 bg-white shadow-2xl overflow-hidden max-h-[90vh] flex flex-col">
-        {/* Header */}
         <div className="flex items-center justify-between gap-3 border-b border-zinc-200 bg-zinc-950 px-5 py-4 text-white shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
             {tab === 'privacidad' ? (
@@ -49,7 +48,6 @@ export const LegalModal: React.FC<LegalModalProps> = ({tab, onChangeTab, onClose
           </button>
         </div>
 
-        {/* Tab switcher */}
         <div className="flex border-b border-zinc-200 bg-zinc-50 px-5 pt-2 gap-2 shrink-0">
           <button
             type="button"
@@ -75,7 +73,6 @@ export const LegalModal: React.FC<LegalModalProps> = ({tab, onChangeTab, onClose
           </button>
         </div>
 
-        {/* Scrollable body */}
         <div className="p-5 overflow-y-auto text-sm leading-relaxed text-zinc-700 space-y-4">
           {tab === 'privacidad' ? (
             <>
@@ -97,29 +94,24 @@ export const LegalModal: React.FC<LegalModalProps> = ({tab, onChangeTab, onClose
                 </h3>
                 <ul className="list-disc pl-5 space-y-1.5">
                   <li>
-                    <strong>Cuenta de acceso:</strong> correo electrónico y nombre de perfil
-                    (Firebase Authentication) para identificar su rol (Creador, Empresa o Conductor).
+                    <strong>Cuenta de acceso:</strong> correo electrónico o usuario asignado (Firebase
+                    Authentication) para identificar su rol (Creador, Empresa o Chofer).
                   </li>
                   <li>
-                    <strong>Registro de pasajeros y trabajadores:</strong> número de DNI (8 dígitos),
-                    apellidos y nombres del padrón o consulta única a RENIEC, estado operativo
-                    (Trabajando, Nuevo, Cesado) y hora/bus de embarque.
+                    <strong>Registro de pasajeros y trabajadores:</strong> número de DNI u otros
+                    documentos válidos, apellidos y nombres del padrón o consulta única a RENIEC,
+                    estado operativo (Trabajando, Nuevo, Cesado) y hora/bus de embarque.
                   </li>
                   <li>
                     <strong>Seguridad al escanear (sin fotos ni texto bruto):</strong> KRONOS{' '}
                     <strong>no almacena fotografías del DNI ni el texto bruto del código PDF417/QR</strong>.
                     Solo calcula en el dispositivo una <strong>huella criptográfica SHA-256</strong>{' '}
-                    irreversible para respaldar la autenticidad de la lectura y guarda el canal de
-                    captura (cámara, Bluetooth o ingreso manual).
+                    irreversible para respaldar la autenticidad de la lectura.
                   </li>
                   <li>
-                    <strong>Auditoría inmutable de correcciones:</strong> cada registro, cambio de
-                    estado, edición o eliminación genera un evento de auditoría inmutable con
-                    fecha/hora y usuario responsable para transparencia de la empresa contratante.
-                  </li>
-                  <li>
-                    <strong>Dictado por voz (opcional):</strong> si usa micrófono para dictar un DNI,
-                    el navegador transcribe localmente los dígitos sin almacenar audio.
+                    <strong>Auditoría inmutable:</strong> cada creación, edición, acceso de soporte en
+                    solo lectura o gestión administrativa queda registrado con fecha y responsable, sin
+                    almacenar datos personales sensibles en los registros de auditoría del sistema.
                   </li>
                 </ul>
               </section>
@@ -129,20 +121,19 @@ export const LegalModal: React.FC<LegalModalProps> = ({tab, onChangeTab, onClose
                   3. Aislamiento Multi-Empresa y Confidencialidad
                 </h3>
                 <p>
-                  Cada Empresa accede únicamente a los buses, conductores, registros y reportes
-                  (WhatsApp, PDF y Excel) de su propia flota. Cada Conductor solo visualiza la unidad
-                  asignada. KRONOS <strong>no vende ni cede datos personales a terceros</strong>.
+                  Cada Empresa accede únicamente a los buses, choferes, registros y manifiestos de su
+                  propia flota. Cada Chofer solo opera los buses asignados por su empresa. KRONOS{' '}
+                  <strong>no vende ni cede datos personales a terceros</strong>.
                 </p>
               </section>
 
               <section className="space-y-1.5">
                 <h3 className="text-base font-extrabold text-zinc-950">
-                  4. Derechos ARCO (Acceso, Rectificación, Cancelación y Oposición)
+                  4. Derechos ARCO
                 </h3>
                 <p>
                   Conforme a la Ley N° 29733, el titular o representante de empresa puede ejercer sus{' '}
-                  <strong>derechos ARCO</strong> (solicitar acceso, rectificación, cancelación o
-                  eliminación definitiva de datos) escribiendo a{' '}
+                  <strong>derechos ARCO</strong> escribiendo al correo{' '}
                   <strong className="text-zinc-950">acunaalachep@gmail.com</strong>. Versión web
                   pública en <code className="font-mono bg-zinc-100 px-1 rounded">/privacidad</code>.
                 </p>
@@ -155,46 +146,38 @@ export const LegalModal: React.FC<LegalModalProps> = ({tab, onChangeTab, onClose
                   1. Objeto del Servicio y Roles Autorizados
                 </h3>
                 <p>
-                  El acceso a KRONOS está restringido a usuarios previamente autorizados mediante código de
-                  activación de Empresa (<code className="font-mono bg-zinc-100 px-1 rounded">KRXXXXXX</code>) o
-                  clave individual de Conductor (<code className="font-mono bg-zinc-100 px-1 rounded">DRXXXXXX</code>).
-                  Está prohibido compartir enlaces con terceros no autorizados o utilizar las consultas de
-                  DNI para fines distintos al control de transporte y garita de la empresa contratante.
+                  El acceso a KRONOS está habilitado exclusivamente para empresas de transporte
+                  registradas por el administrador del servicio y para los choferes dados de alta por
+                  cada empresa dentro de su flota. Está prohibido compartir credenciales con terceros o
+                  utilizar las consultas de DNI para fines distintos al control de transporte y garita.
                 </p>
               </section>
 
               <section className="space-y-1.5">
                 <h3 className="text-sm font-extrabold text-zinc-950">
-                  2. Prueba Gratuita, Gracia y Control de Licencias
+                  2. Tarifa Mensual, Gracia y Cobranza Manual
                 </h3>
                 <ul className="list-disc pl-5 space-y-1">
                   <li>
-                    Cada empresa o cuenta autorizada inicia con 7 días calendario de prueba gratuita,
-                    con corte a las 23:59 hora Lima del último día vigente.
+                    El servicio se contrata con tarifa mensual acordada por empresa y cobro manual
+                    mediante Yape, Plin o Transferencia Bancaria.
                   </li>
                   <li>
-                    Tras vencer el período contratado o la prueba, existe una ventana de gracia de 3 días.
-                    Si continúa vencida, se pausan únicamente las descargas PDF y Excel hasta reportar y
-                    confirmar el pago manual por Yape, Plin o Transferencia Bancaria, manteniendo operativo
-                    el escaneo en campo.
-                  </li>
-                  <li>
-                    Los conductores asignados a una flota no visualizan ni gestionan cobros de empresa.
-                    La falta de pago prolongada o uso indebido faculta al administrador a suspender
-                    manualmente el acceso hasta su regularización.
+                    Los choferes no visualizan ni gestionan cobros de empresa. Ante falta de pago
+                    prolongada o uso indebido, el administrador puede suspender temporalmente el acceso
+                    hasta su regularización.
                   </li>
                 </ul>
               </section>
 
               <section className="space-y-1.5">
                 <h3 className="text-sm font-extrabold text-zinc-950">
-                  3. Operación Offline, Reportes y Responsabilidad
+                  3. Operación Offline y Reportes
                 </h3>
                 <p>
                   KRONOS guarda en caché local los escaneos cuando no existe cobertura móvil y los
-                  sincroniza al recuperar conexión. Es responsabilidad de la empresa verificar que el
-                  personal en campo cuente con conexión periódica para consolidar sus reportes en tiempo
-                  real (WhatsApp, PDF y Excel).
+                  sincroniza automáticamente al recuperar conexión, permitiendo emitir manifiestos de
+                  garita y reportes operativos en campo.
                 </p>
               </section>
 
@@ -203,16 +186,14 @@ export const LegalModal: React.FC<LegalModalProps> = ({tab, onChangeTab, onClose
                   4. Soporte Técnico y Contacto
                 </h3>
                 <p>
-                  Para consultas comerciales, activaciones de flota o soporte técnico comuníquese con la
-                  administración de KRONOS al correo <strong className="text-zinc-950">acunaalachep@gmail.com</strong>.
-                  Versión web pública disponible en <code className="font-mono bg-zinc-100 px-1 rounded">/terminos</code>.
+                  Para consultas comerciales o soporte técnico comuníquese con la administración de
+                  KRONOS al correo <strong className="text-zinc-950">acunaalachep@gmail.com</strong>.
                 </p>
               </section>
             </>
           )}
         </div>
 
-        {/* Footer */}
         <div className="border-t border-zinc-200 bg-zinc-50 px-5 py-3 flex items-center justify-end gap-2 shrink-0">
           <button
             type="button"

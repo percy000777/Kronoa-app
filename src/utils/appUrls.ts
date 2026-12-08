@@ -174,3 +174,10 @@ export function remoteFallbackApiUrl(path: string): string {
   return `${base}${cleanPath}`;
 }
 
+export function buildWhatsappUrl(phone: string, text?: string): string {
+  const digits = String(phone || '').replace(/\D/g, '');
+  const normalized =
+    digits.length === 9 && digits.startsWith('9') ? `51${digits}` : digits;
+  const query = text && text.trim() ? `?text=${encodeURIComponent(text.trim())}` : '';
+  return normalized ? `https://wa.me/${normalized}${query}` : `https://wa.me/${query}`;
+}

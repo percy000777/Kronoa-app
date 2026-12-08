@@ -3,17 +3,14 @@ import {
   Check,
   Download,
   ExternalLink,
-  Monitor,
   MoreVertical,
   RefreshCw,
   Share2,
-  Smartphone,
   X,
 } from 'lucide-react';
 import {usePWAInstall} from '../hooks/usePWAInstall';
 import {
   getPublicShareUrl,
-  getRemoteApiFallbackUrl,
   isEmbeddedInAppBrowser,
   isPrivateDevPreview,
 } from '../utils/appUrls';
@@ -22,7 +19,6 @@ import {KronosLogoMark} from './KronosLogoMark';
 interface PWAInstallButtonProps {
   sharedAppUrl?: string;
   customPublicUrl?: string;
-  apkDownloadUrl?: string;
   compactMobile?: boolean;
   fullWidth?: boolean;
   label?: string;
@@ -46,7 +42,6 @@ function buildAndroidChromeIntentUrl(rawUrl: string): string {
 export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
   sharedAppUrl,
   customPublicUrl,
-  apkDownloadUrl,
   compactMobile = false,
   fullWidth = false,
   label,
@@ -65,7 +60,6 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
     install,
   } = usePWAInstall();
   const [showGuide, setShowGuide] = useState(false);
-  const [apkDownloadStarted, setApkDownloadStarted] = useState(false);
   const [copiedUrl, setCopiedUrl] = useState(false);
   const [installingNow, setInstallingNow] = useState(false);
   const [dismissed, setDismissed] = useState(() => {
@@ -77,7 +71,6 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
     }
   });
 
-  // Hide permanently once opened inside the installed icon (standalone PWA or native APK)
   const isActuallyRunningInstalled = isNativeApp || isStandalone;
   const shouldHide = alwaysShowInBrowser
     ? isActuallyRunningInstalled
@@ -111,23 +104,13 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
       canonicalOrigin !== currentOrigin
   );
 
-  const directApkHref = isNativeApp
-    ? `${getRemoteApiFallbackUrl()}/download/KRONOS-Android.apk`
-    : apkDownloadUrl && (apkDownloadUrl.startsWith('/download/') || apkDownloadUrl.includes('/download/'))
-    ? apkDownloadUrl.trim()
-    : '/download/KRONOS-Android.apk';
-
-  const directExeHref = isNativeApp
-    ? `${getRemoteApiFallbackUrl()}/download/KRONOS-Windows-Setup.exe`
-    : '/download/KRONOS-Windows-Setup.exe';
-
   const handleShareWebLink = async () => {
     if (!publicUrl) return;
     try {
       if (typeof navigator !== 'undefined' && navigator.share) {
         await navigator.share({
           title: 'KRONOS · Control de Flotas',
-          text: 'Abre en Chrome o Safari y toca "Instalar app" para crear el único ícono de KRONOS:',
+          text: 'Abre en Chrome o Safari y toca "Instalar app" para crear el ícono de KRONOS:',
           url: publicUrl,
         });
         return;
@@ -163,7 +146,6 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
         setInstallingNow(false);
       }
     }
-    setApkDownloadStarted(false);
     setShowGuide(true);
   };
 
@@ -190,9 +172,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
           <div className="flex items-center gap-2.5 min-w-0">
             <KronosLogoMark className="h-9 w-9 rounded-lg border border-zinc-700/80" />
             <div className="min-w-0">
-              <div className="text-sm font-bold text-zinc-100 truncate">
-                Instalar app KRONOS
-              </div>
+              <div className="text-sm font-bold text-zinc-100 truncate">Instalar app KRONOS</div>
               <p className="text-xs text-zinc-300 truncate">
                 {readyDirectInstall
                   ? '1 ícono en tu celular · Auto-actualizable'
@@ -216,9 +196,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
             <div className="flex items-center gap-2.5 min-w-0">
               <KronosLogoMark className="h-10 w-10 rounded-xl border border-zinc-700" />
               <div className="min-w-0">
-                <div className="text-sm font-extrabold text-white truncate">
-                  Instalar app KRONOS
-                </div>
+                <div className="text-sm font-extrabold text-white truncate">Instalar app KRONOS</div>
                 <p className="text-xs text-zinc-300 truncate">
                   {readyDirectInstall
                     ? '1 toque · Crea un solo ícono auto-actualizable'
@@ -284,9 +262,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
               <div className="flex items-center gap-3">
                 <KronosLogoMark className="h-12 w-12 rounded-xl border border-zinc-200 shadow-xs" />
                 <div>
-                  <h3 className="text-base font-extrabold text-zinc-950">
-                    Instalar App KRONOS
-                  </h3>
+                  <h3 className="text-base font-extrabold text-zinc-950">Instalar App KRONOS</h3>
                   <p className="text-sm text-emerald-800 font-semibold flex items-center gap-1">
                     <RefreshCw className="h-3.5 w-3.5 shrink-0" />
                     <span>1 solo ícono · Actualización automática</span>
@@ -305,8 +281,8 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
 
             {hasPriorInstallHint && !needsExternalOpen && (
               <div className="rounded-xl border border-sky-300 bg-sky-50 p-3 text-sm text-sky-950 leading-snug">
-                <strong>¿Ya la instalaste antes?</strong> Abre el ícono de{' '}
-                <strong>KRONOS</strong> que ya está en tu pantalla de inicio para no crear un segundo ícono.
+                <strong>¿Ya la instalaste antes?</strong> Abre el ícono de <strong>KRONOS</strong>{' '}
+                que ya está en tu pantalla de inicio.
               </div>
             )}
 
@@ -317,7 +293,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
                     ? 'Abriste el enlace dentro de WhatsApp / Messenger.'
                     : onPrivateDev
                     ? 'Estás en una vista previa privada.'
-                    : 'Para evitar 2 íconos distintos, instala solo desde el enlace oficial.'}{' '}
+                    : 'Instala desde el enlace oficial.'}{' '}
                   Ábrelo en <strong>Chrome o Safari</strong> para crear el ícono único:
                 </p>
                 <a
@@ -340,67 +316,25 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
                   <li>
                     Toca <strong>“Agregar a inicio”</strong>.
                   </li>
-                  <li>
-                    Se crea <strong>1 solo ícono</strong> de KRONOS que funciona incluso sin señal.
-                  </li>
+                  <li>Se crea 1 ícono de KRONOS que funciona incluso sin señal.</li>
                 </ol>
               </div>
             ) : isMobileDevice ? (
-              <div className="space-y-3">
-                <div className="rounded-xl border border-emerald-300 bg-emerald-50 p-3.5 text-sm text-emerald-950 space-y-1.5">
-                  <div className="font-extrabold flex items-center gap-1.5">
-                    <MoreVertical className="h-4 w-4 text-emerald-700 shrink-0" />
-                    <span>Opción 1 (Recomendada · 1 solo ícono):</span>
-                  </div>
-                  <p className="text-sm text-emerald-900 leading-relaxed">
-                    En Chrome toca el menú <strong>⋮</strong> arriba a la derecha →{' '}
-                    <strong>“Instalar aplicación”</strong>. Crea el ícono al instante y se actualiza solo.
-                  </p>
+              <div className="rounded-xl border border-emerald-300 bg-emerald-50 p-3.5 text-sm text-emerald-950 space-y-1.5">
+                <div className="font-extrabold flex items-center gap-1.5">
+                  <MoreVertical className="h-4 w-4 text-emerald-700 shrink-0" />
+                  <span>Instalar desde Chrome:</span>
                 </div>
-
-                <div className="rounded-xl border border-zinc-200 bg-zinc-50 p-3.5 space-y-2.5">
-                  <div className="text-sm font-extrabold text-zinc-900">
-                    Opción 2: Instalador Android directo (.apk)
-                  </div>
-                  <a
-                    href={directApkHref}
-                    download="KRONOS-Android.apk"
-                    onClick={() => setApkDownloadStarted(true)}
-                    className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-zinc-900 px-4 py-2.5 text-sm font-extrabold text-white hover:bg-zinc-800 transition-colors"
-                  >
-                    <Smartphone className="h-4 w-4 shrink-0" />
-                    <span>
-                      {apkDownloadStarted
-                        ? 'Volver a descargar KRONOS-Android.apk'
-                        : 'Descargar APK (.apk)'}
-                    </span>
-                  </a>
-                  {apkDownloadStarted ? (
-                    <div className="rounded-lg border border-emerald-300 bg-emerald-50 p-2.5 text-sm text-emerald-950 leading-snug">
-                      <strong>Descarga en curso:</strong> al terminar, toca <strong>“Abrir”</strong> y luego{' '}
-                      <strong>“Instalar”</strong>.
-                    </div>
-                  ) : (
-                    <p className="text-xs text-zinc-600 leading-snug">
-                      Si ya instalaste la Opción 1 desde Chrome, no descargues el APK para no duplicar el ícono.
-                    </p>
-                  )}
-                </div>
+                <p className="text-sm text-emerald-900 leading-relaxed">
+                  Toca el menú <strong>⋮</strong> arriba a la derecha →{' '}
+                  <strong>“Instalar aplicación”</strong> o <strong>“Agregar a la pantalla principal”</strong>.
+                </p>
               </div>
             ) : (
-              <div className="space-y-3">
-                <div className="rounded-xl border border-emerald-300 bg-emerald-50 p-3.5 text-sm text-emerald-950 leading-relaxed">
-                  <strong>En Chrome o Edge (PC):</strong> haz clic en el ícono de{' '}
-                  <strong>Instalar</strong> en la barra de direcciones (arriba a la derecha) para crear 1 acceso directo auto-actualizable.
-                </div>
-                <a
-                  href={directExeHref}
-                  download="KRONOS-Windows-Setup.exe"
-                  className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-zinc-900 px-4 py-2.5 text-sm font-extrabold text-white hover:bg-zinc-800 transition-colors"
-                >
-                  <Monitor className="h-4 w-4 shrink-0" />
-                  <span>O descargar Windows (.exe)</span>
-                </a>
+              <div className="rounded-xl border border-emerald-300 bg-emerald-50 p-3.5 text-sm text-emerald-950 leading-relaxed">
+                <strong>En Chrome o Edge (PC):</strong> haz clic en el ícono de{' '}
+                <strong>Instalar</strong> en la barra de direcciones (arriba a la derecha) para crear
+                1 acceso directo auto-actualizable.
               </div>
             )}
 

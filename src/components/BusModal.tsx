@@ -1,18 +1,19 @@
 import React, {useEffect, useState} from 'react';
-import {Bus, ChevronDown, ChevronUp, Trash2, X} from 'lucide-react';
+import {Archive, Bus, Loader2, Search, X} from 'lucide-react';
+import {resolveRucThreeTier} from '../services/dniResolver';
 import type {BusUnit} from '../types';
 
 interface BusModalProps {
   open: boolean;
   editingBus: BusUnit | null;
+  isDriverSimple?: boolean;
+  defaultDriverName?: string;
+  canArchive?: boolean;
+  onArchive?: (bus: BusUnit) => void;
   currentUserEmail?: string;
   defaultCompanyName?: string;
   defaultCompanyRuc?: string;
-  defaultDriverName?: string;
-  isDriverSimple?: boolean;
-  canDelete?: boolean;
-  quotaNotice?: string;
-  onDelete?: (bus: BusUnit) => void;
+  isOnline?: boolean;
   onClose: () => void;
   onSave: (
     data: {
@@ -22,6 +23,7 @@ interface BusModalProps {
       serviceRuc?: string;
       plate: string;
       vehicleType?: string;
+      capacity?: number;
       driverName: string;
       driverDni?: string;
       driverLicense?: string;
@@ -38,14 +40,14 @@ interface BusModalProps {
 export const BusModal: React.FC<BusModalProps> = ({
   open,
   editingBus,
+  isDriverSimple = false,
+  defaultDriverName = '',
+  canArchive = false,
+  onArchive,
   currentUserEmail = '',
   defaultCompanyName = '',
   defaultCompanyRuc = '',
-  defaultDriverName = '',
-  isDriverSimple = false,
-  canDelete = false,
-  quotaNotice,
-  onDelete,
+  isOnline = true,
   onClose,
   onSave,
 }) => {
@@ -54,7 +56,8 @@ export const BusModal: React.FC<BusModalProps> = ({
   const [serviceCompany, setServiceCompany] = useState('KRONOS Flotas');
   const [serviceRuc, setServiceRuc] = useState('');
   const [plate, setPlate] = useState('');
-  const [vehicleType, setVehicleType] = useState('');
+  const [vehicleType, setVehicleType] = useState('Bus Interprovincial');
+  const [capacity, setCapacity] = useState('45');
   const [driverName, setDriverName] = useState('');
   const [driverDni, setDriverDni] = useState('');
   const [driverLicense, setDriverLicense] = useState('');
@@ -63,107 +66,107 @@ export const BusModal: React.FC<BusModalProps> = ({
   const [garitaCheckpoint, setGaritaCheckpoint] = useState('');
   const [garitaDepartureTime, setGaritaDepartureTime] = useState('');
   const [shift, setShift] = useState<BusUnit['shift']>('MAÑANA');
-  const [showOptionalExtras, setShowOptionalExtras] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
+  const [lookingUpRuc, setLookingUpRuc] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!open) return;
+    setError(null);
     if (editingBus) {
-      setClientCompany(editingBus.clientCompany);
-      setCompanyRuc(editingBus.companyRuc || '');
+      setClientCompany(editingBus.clientCompany || defaultCompanyName || '');
+      setCompanyRuc(editingBus.companyRuc || defaultCompanyRuc || '');
       setServiceCompany(editingBus.serviceCompany || 'KRONOS Flotas');
       setServiceRuc(editingBus.serviceRuc || '');
-      setPlate(editingBus.plate);
-      setVehicleType(editingBus.vehicleType || '');
-      setDriverName(editingBus.driverName);
+      setPlate(editingBus.plate || '');
+      setVehicleType(editingBus.vehicleType || 'Bus');
+      setCapacity(editingBus.capacity ? String(editingBus.capacity) : '45');
+      setDriverName(editingBus.driverName || defaultDriverName || '');
       setDriverDni(editingBus.driverDni || '');
       setDriverLicense(editingBus.driverLicense || '');
       setDriverEmail(editingBus.driverEmail || currentUserEmail || '');
-      setRoute(editingBus.route);
+      setRoute(editingBus.route || '');
       setGaritaCheckpoint(editingBus.garitaCheckpoint || '');
       setGaritaDepartureTime(editingBus.garitaDepartureTime || '');
-      setShift(editingBus.shift);
+      setShift(editingBus.shift || 'MAÑANA');
     } else {
       setClientCompany(defaultCompanyName || '');
       setCompanyRuc(defaultCompanyRuc || '');
       setServiceCompany('KRONOS Flotas');
       setServiceRuc('');
       setPlate('');
-      setVehicleType('');
+      setVehicleType('Bus');
+      setCapacity('45');
       setDriverName(defaultDriverName || '');
       setDriverDni('');
       setDriverLicense('');
-      setDriverEmail(isDriverSimple ? currentUserEmail : '');
+      setDriverEmail(currentUserEmail || '');
       setRoute('');
       setGaritaCheckpoint('');
       setGaritaDepartureTime('');
       setShift('MAÑANA');
     }
-    setShowOptionalExtras(false);
-    setErr(null);
-  }, [
-    open,
-    editingBus,
-    currentUserEmail,
-    defaultCompanyName,
-    defaultCompanyRuc,
-    defaultDriverName,
-    isDriverSimple,
-  ]);
+  }, [open, editingBus, defaultDriverName, currentUserEmail, defaultCompanyName, defaultCompanyRuc]);
 
   if (!open) return null;
 
+  const handleLookupCompanyRuc = async () => {
+    const clean = companyRuc.replace(/\D/g, '');
+    if (clean.length !== 11) {
+      setError('El RUC debe tener 11 dígitos.');
+      return;
+    }
+    setError(null);
+    setLookingUpRuc(true);
+    try {
+      const res = await resolveRucThreeTier(clean, isOnline);
+      if (res.found && res.razonSocial) {
+        setClientCompany(res.razonSocial);
+      } else {
+        setError(res.error || 'No se encontró razón social para ese RUC.');
+      }
+    } finally {
+      setLookingUpRuc(false);
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (
-      clientCompany.trim().length < 2 ||
-      plate.trim().length < 2 ||
-      driverName.trim().length < 2 ||
-      route.trim().length < 2
-    ) {
-      setErr('Completa el Nombre del Bus, Placa, Conductor y Ruta (mínimo 2 caracteres).');
+    setError(null);
+    const cleanPlate = plate.trim().toUpperCase();
+    const cleanCompany = clientCompany.trim();
+    const cleanRoute = route.trim();
+    const cleanDriver = driverName.trim();
+    if (cleanPlate.length < 3 || cleanCompany.length < 2 || cleanRoute.length < 2 || cleanDriver.length < 2) {
+      setError('Completa placa, empresa, ruta y conductor principal.');
       return;
     }
     setSaving(true);
-    setErr(null);
     try {
-      const cleanedDriverEmail = (
-        isDriverSimple ? editingBus?.driverEmail || currentUserEmail : driverEmail
-      )
-        .trim()
-        .toLowerCase();
-      if (
-        !isDriverSimple &&
-        cleanedDriverEmail &&
-        (!cleanedDriverEmail.includes('@') || cleanedDriverEmail.length < 5)
-      ) {
-        setErr('El correo del conductor no es válido.');
-        setSaving(false);
-        return;
-      }
+      const capNum = Number(capacity);
       await onSave(
         {
-          clientCompany: clientCompany.trim(),
-          companyRuc: companyRuc.trim(),
-          serviceCompany: serviceCompany.trim() || 'KRONOS Flotas',
-          serviceRuc: serviceRuc.trim(),
-          plate: plate.trim().toUpperCase(),
-          vehicleType: vehicleType.trim(),
-          driverName: driverName.trim(),
-          driverDni: driverDni.trim(),
-          driverLicense: driverLicense.trim().toUpperCase(),
-          driverEmail: cleanedDriverEmail,
-          route: route.trim(),
-          garitaCheckpoint: garitaCheckpoint.trim(),
-          garitaDepartureTime: garitaDepartureTime.trim(),
+          clientCompany: cleanCompany,
+          companyRuc: companyRuc.replace(/\D/g, '').slice(0, 11) || undefined,
+          serviceCompany: serviceCompany.trim() || undefined,
+          serviceRuc: serviceRuc.replace(/\D/g, '').slice(0, 11) || undefined,
+          plate: cleanPlate,
+          vehicleType: vehicleType.trim() || undefined,
+          capacity: Number.isFinite(capNum) && capNum > 0 ? Math.round(capNum) : undefined,
+          driverName: cleanDriver,
+          driverDni: driverDni.replace(/\D/g, '').slice(0, 8) || undefined,
+          driverLicense: driverLicense.trim().toUpperCase() || undefined,
+          driverEmail: driverEmail.trim().toLowerCase(),
+          route: cleanRoute,
+          garitaCheckpoint: garitaCheckpoint.trim() || undefined,
+          garitaDepartureTime: garitaDepartureTime.trim() || undefined,
           shift,
         },
         editingBus?.id
       );
       onClose();
-    } catch (error) {
-      setErr(error instanceof Error ? error.message : 'No se pudo guardar el bus.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'No se pudo guardar el bus.');
     } finally {
       setSaving(false);
     }
@@ -171,295 +174,239 @@ export const BusModal: React.FC<BusModalProps> = ({
 
   return (
     <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-zinc-950/70 p-3 sm:p-4 backdrop-blur-xs"
       role="dialog"
       aria-modal="true"
-      aria-label={editingBus ? 'Editar datos del bus' : 'Agregar nuevo bus'}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-zinc-950/60 p-4 backdrop-blur-xs"
+      aria-label={editingBus ? `Editar Bus ${editingBus.plate}` : 'Nuevo Bus'}
     >
-      <div className="w-full max-w-lg rounded-2xl border border-zinc-300 bg-white p-5 sm:p-6 shadow-2xl max-h-[92vh] overflow-y-auto">
-        <div className="flex items-start justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-zinc-900 text-white">
-              <Bus className="h-5 w-5" />
-            </div>
-            <div className="min-w-0">
-              <h3 className="text-base font-bold text-zinc-900">
-                {editingBus
-                  ? isDriverSimple
-                    ? 'Configurar Nombre y Datos de tu Bus'
-                    : 'Editar Bus y Servicio'
-                  : isDriverSimple
-                  ? 'Agregar Nuevo Bus'
-                  : 'Registrar Bus y Ruta'}
-              </h3>
-              <p className="text-xs sm:text-sm text-zinc-600">
-                {isDriverSimple
-                  ? 'Ponle el nombre que prefieras a tu bus para tus registros y hoja de garita.'
-                  : 'Ingresa los datos de la unidad para habilitar el escáner y reportes.'}
-              </p>
-            </div>
+      <div className="w-full max-w-xl rounded-2xl border border-zinc-300 bg-white shadow-2xl overflow-hidden max-h-[92vh] flex flex-col">
+        <div className="flex items-center justify-between gap-3 bg-zinc-950 px-5 py-4 text-white shrink-0">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <Bus className="h-5 w-5 text-emerald-400 shrink-0" />
+            <h2 className="text-base font-extrabold truncate">
+              {editingBus ? `Editar Bus · ${editingBus.plate}` : 'Registrar nuevo bus'}
+            </h2>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-xl text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900 shrink-0"
+            className="min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-xl text-zinc-300 hover:bg-zinc-800 hover:text-white"
             aria-label="Cerrar"
           >
             <X className="h-5 w-5" />
           </button>
         </div>
 
-        {!editingBus && quotaNotice && (
-          <div className="mt-3 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-xs sm:text-sm font-semibold text-amber-950">
-            {quotaNotice}
-          </div>
-        )}
-
-        <form onSubmit={handleSubmit} className="mt-4 space-y-3.5">
-          <div className={isDriverSimple ? 'block' : 'grid grid-cols-1 gap-3 sm:grid-cols-3'}>
-            <label className={isDriverSimple ? 'block' : 'sm:col-span-2 block'}>
-              <span className="text-xs sm:text-sm font-bold text-zinc-700">
-                {isDriverSimple ? 'Nombre de la Unidad o Empresa' : 'Empresa Cliente'}
-              </span>
-              <input
-                type="text"
-                required
-                minLength={2}
-                placeholder={isDriverSimple ? 'Ej. Bus 01 · Turismo Norte' : 'Ej. Agroindustrial Beta'}
-                value={clientCompany}
-                onChange={(e) => setClientCompany(e.target.value)}
-                className="mt-1 min-h-[48px] w-full rounded-xl border border-zinc-300 px-3 py-2 text-sm text-zinc-900 focus:border-zinc-900 focus:outline-none"
-              />
-            </label>
-            {!isDriverSimple && (
-              <label className="block">
-                <span className="text-xs sm:text-sm font-bold text-zinc-700">RUC Cliente</span>
-                <input
-                  type="text"
-                  inputMode="numeric"
-                  maxLength={15}
-                  placeholder="20XXXXXXXXX"
-                  value={companyRuc}
-                  onChange={(e) => setCompanyRuc(e.target.value.replace(/\D/g, '').slice(0, 15))}
-                  className="mt-1 min-h-[48px] w-full rounded-xl border border-zinc-300 px-3 py-2 font-mono text-sm text-zinc-900 focus:border-zinc-900 focus:outline-none"
-                />
-              </label>
-            )}
-          </div>
-
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <form onSubmit={handleSubmit} className="p-5 overflow-y-auto space-y-3.5 text-sm">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <label className="block">
-              <span className="text-xs sm:text-sm font-bold text-zinc-700">Placa del Bus</span>
+              <span className="text-xs font-bold text-zinc-700">Placa *</span>
               <input
                 type="text"
                 required
-                minLength={2}
-                placeholder="Ej. C4D-890"
+                maxLength={15}
                 value={plate}
                 onChange={(e) => setPlate(e.target.value.toUpperCase())}
-                className="mt-1 min-h-[48px] w-full rounded-xl border border-zinc-300 px-3 py-2 font-mono text-sm uppercase text-zinc-900 focus:border-zinc-900 focus:outline-none"
+                placeholder="ABC-123"
+                className="mt-1 min-h-[44px] w-full rounded-xl border border-zinc-300 px-3 font-mono font-bold uppercase"
               />
             </label>
-            <label className="block">
-              <span className="text-xs sm:text-sm font-bold text-zinc-700">
-                {isDriverSimple ? 'Tu Nombre (Conductor)' : 'Conductor Asignado'}
-              </span>
-              <input
-                type="text"
-                required
-                minLength={2}
-                placeholder="Nombre del conductor"
-                value={driverName}
-                onChange={(e) => setDriverName(e.target.value)}
-                className="mt-1 min-h-[48px] w-full rounded-xl border border-zinc-300 px-3 py-2 text-sm text-zinc-900 focus:border-zinc-900 focus:outline-none"
-              />
-            </label>
-          </div>
 
-          {!isDriverSimple && (
             <label className="block">
-              <span className="text-xs sm:text-sm font-bold text-zinc-700">
-                Correo del Conductor (Opcional)
-              </span>
-              <input
-                type="email"
-                placeholder="conductor@gmail.com"
-                value={driverEmail}
-                onChange={(e) => setDriverEmail(e.target.value)}
-                className="mt-1 min-h-[48px] w-full rounded-xl border border-zinc-300 px-3 py-2 text-sm text-zinc-900 focus:border-zinc-900 focus:outline-none"
-              />
-            </label>
-          )}
-
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-12">
-            <label className="sm:col-span-5 block">
-              <span className="text-xs sm:text-sm font-bold text-zinc-700">Ruta</span>
-              <input
-                type="text"
-                required
-                minLength={2}
-                placeholder="Ej. Piura - Fundo Norte"
-                value={route}
-                onChange={(e) => setRoute(e.target.value)}
-                className="mt-1 min-h-[48px] w-full rounded-xl border border-zinc-300 px-3 py-2 text-sm text-zinc-900 focus:border-zinc-900 focus:outline-none"
-              />
-            </label>
-            <label className="sm:col-span-4 block">
-              <span className="text-xs sm:text-sm font-bold text-zinc-700">Capacidad / Tipo</span>
-              <input
-                type="text"
-                placeholder="Ej. Bus 45 pax"
-                value={vehicleType}
-                onChange={(e) => setVehicleType(e.target.value)}
-                className="mt-1 min-h-[48px] w-full rounded-xl border border-zinc-300 px-3 py-2 text-sm text-zinc-900 focus:border-zinc-900 focus:outline-none"
-              />
-            </label>
-            <label className="sm:col-span-3 block">
-              <span className="text-xs sm:text-sm font-bold text-zinc-700">Turno</span>
+              <span className="text-xs font-bold text-zinc-700">Turno</span>
               <select
                 value={shift}
                 onChange={(e) => setShift(e.target.value as BusUnit['shift'])}
-                className="mt-1 min-h-[48px] w-full rounded-xl border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900 focus:border-zinc-900 focus:outline-none"
+                className="mt-1 min-h-[44px] w-full rounded-xl border border-zinc-300 px-3 font-semibold"
               >
                 <option value="MAÑANA">MAÑANA</option>
                 <option value="TARDE">TARDE</option>
                 <option value="NOCHE">NOCHE</option>
               </select>
             </label>
+
+            <label className="block">
+              <span className="text-xs font-bold text-zinc-700">Capacidad (asientos)</span>
+              <input
+                type="number"
+                min={1}
+                max={120}
+                value={capacity}
+                onChange={(e) => setCapacity(e.target.value)}
+                className="mt-1 min-h-[44px] w-full rounded-xl border border-zinc-300 px-3 font-bold"
+              />
+            </label>
           </div>
 
-          <div className="rounded-xl border border-zinc-200 bg-zinc-50 overflow-hidden">
-            <button
-              type="button"
-              onClick={() => setShowOptionalExtras((v) => !v)}
-              className="min-h-[48px] w-full px-3.5 py-2.5 flex items-center justify-between text-xs sm:text-sm font-bold text-zinc-800 hover:bg-zinc-100 transition-colors text-left"
-            >
-              <span>Más opciones (DNI, Licencia, Puerta de Garita)</span>
-              {showOptionalExtras ? (
-                <ChevronUp className="h-4 w-4 text-zinc-500 shrink-0" />
-              ) : (
-                <ChevronDown className="h-4 w-4 text-zinc-500 shrink-0" />
-              )}
-            </button>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <label className="block">
+              <span className="text-xs font-bold text-zinc-700">Ruta *</span>
+              <input
+                type="text"
+                required
+                maxLength={100}
+                value={route}
+                onChange={(e) => setRoute(e.target.value)}
+                placeholder="Lima - Mina / Ruta Norte"
+                className="mt-1 min-h-[44px] w-full rounded-xl border border-zinc-300 px-3"
+              />
+            </label>
 
-            {showOptionalExtras && (
-              <div className="border-t border-zinc-200 p-3 space-y-2.5">
-                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                  <label className="block">
-                    <span className="text-xs font-semibold text-zinc-600">DNI Conductor</span>
-                    <input
-                      type="text"
-                      inputMode="numeric"
-                      maxLength={12}
-                      placeholder="8 dígitos"
-                      value={driverDni}
-                      onChange={(e) => setDriverDni(e.target.value.replace(/\D/g, '').slice(0, 12))}
-                      className="mt-1 min-h-[44px] w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 font-mono text-sm text-zinc-900 focus:border-zinc-900 focus:outline-none"
-                    />
-                  </label>
-                  <label className="block">
-                    <span className="text-xs font-semibold text-zinc-600">Licencia / Brevete</span>
-                    <input
-                      type="text"
-                      placeholder="Ej. Q44556677"
-                      value={driverLicense}
-                      onChange={(e) => setDriverLicense(e.target.value.toUpperCase())}
-                      className="mt-1 min-h-[44px] w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 font-mono text-sm text-zinc-900 focus:border-zinc-900 focus:outline-none"
-                    />
-                  </label>
-                </div>
-
-                {!isDriverSimple && (
-                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                    <label className="block">
-                      <span className="text-xs font-semibold text-zinc-600">Empresa Transportista</span>
-                      <input
-                        type="text"
-                        placeholder="Ej. KRONOS Flotas"
-                        value={serviceCompany}
-                        onChange={(e) => setServiceCompany(e.target.value)}
-                        className="mt-1 min-h-[44px] w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900 focus:border-zinc-900 focus:outline-none"
-                      />
-                    </label>
-                    <label className="block">
-                      <span className="text-xs font-semibold text-zinc-600">RUC Transportista</span>
-                      <input
-                        type="text"
-                        inputMode="numeric"
-                        maxLength={15}
-                        placeholder="20XXXXXXXXX"
-                        value={serviceRuc}
-                        onChange={(e) => setServiceRuc(e.target.value.replace(/\D/g, '').slice(0, 15))}
-                        className="mt-1 min-h-[44px] w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 font-mono text-sm text-zinc-900 focus:border-zinc-900 focus:outline-none"
-                      />
-                    </label>
-                  </div>
-                )}
-
-                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                  <label className="block">
-                    <span className="text-xs font-semibold text-zinc-600">Puerta / Garita</span>
-                    <input
-                      type="text"
-                      placeholder="Ej. Garita Principal"
-                      value={garitaCheckpoint}
-                      onChange={(e) => setGaritaCheckpoint(e.target.value)}
-                      className="mt-1 min-h-[44px] w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900 focus:border-zinc-900 focus:outline-none"
-                    />
-                  </label>
-                  <label className="block">
-                    <span className="text-xs font-semibold text-zinc-600">Hora Habitual</span>
-                    <input
-                      type="time"
-                      value={garitaDepartureTime}
-                      onChange={(e) => setGaritaDepartureTime(e.target.value)}
-                      className="mt-1 min-h-[44px] w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 font-mono text-sm text-zinc-900 focus:border-zinc-900 focus:outline-none"
-                    />
-                  </label>
-                </div>
-              </div>
-            )}
+            <label className="block">
+              <span className="text-xs font-bold text-zinc-700">Tipo de unidad</span>
+              <input
+                type="text"
+                maxLength={60}
+                value={vehicleType}
+                onChange={(e) => setVehicleType(e.target.value)}
+                placeholder="Bus / Minibús / Sprinter"
+                className="mt-1 min-h-[44px] w-full rounded-xl border border-zinc-300 px-3"
+              />
+            </label>
           </div>
 
-          {err && (
-            <p className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs sm:text-sm font-semibold text-red-700">
-              {err}
-            </p>
-          )}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <label className="block sm:col-span-2">
+              <span className="text-xs font-bold text-zinc-700">Empresa contratante / Cliente *</span>
+              <input
+                type="text"
+                required
+                maxLength={120}
+                value={clientCompany}
+                onChange={(e) => setClientCompany(e.target.value)}
+                placeholder="Razón social o empresa"
+                className="mt-1 min-h-[44px] w-full rounded-xl border border-zinc-300 px-3"
+              />
+            </label>
 
-          <div className="flex flex-wrap items-center justify-between gap-2.5 pt-2">
-            <div>
-              {editingBus && canDelete && onDelete && (
+            <div className="block">
+              <span className="text-xs font-bold text-zinc-700">RUC cliente</span>
+              <div className="mt-1 flex gap-1.5">
+                <input
+                  type="text"
+                  maxLength={11}
+                  value={companyRuc}
+                  onChange={(e) => setCompanyRuc(e.target.value.replace(/\D/g, ''))}
+                  placeholder="20..."
+                  className="min-h-[44px] w-full rounded-xl border border-zinc-300 px-2.5 font-mono text-xs"
+                />
                 <button
                   type="button"
-                  disabled={saving}
-                  onClick={() => {
-                    const target = editingBus;
-                    onClose();
-                    onDelete(target);
-                  }}
-                  className="min-h-[44px] inline-flex items-center gap-1.5 rounded-xl border border-red-300 bg-red-50 px-3.5 py-2 text-xs sm:text-sm font-extrabold text-red-700 hover:bg-red-100 disabled:opacity-50"
+                  disabled={lookingUpRuc || !isOnline}
+                  onClick={() => void handleLookupCompanyRuc()}
+                  title="Buscar razón social por RUC"
+                  className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-xl border border-zinc-300 bg-zinc-50 hover:bg-zinc-100 disabled:opacity-50"
                 >
-                  <Trash2 className="h-4 w-4" />
-                  <span>Eliminar Bus</span>
+                  {lookingUpRuc ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Search className="h-4 w-4" />
+                  )}
                 </button>
-              )}
+              </div>
             </div>
-            <div className="flex items-center gap-2.5 ml-auto">
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <label className="block">
+              <span className="text-xs font-bold text-zinc-700">Conductor principal *</span>
+              <input
+                type="text"
+                required
+                maxLength={80}
+                value={driverName}
+                onChange={(e) => setDriverName(e.target.value)}
+                placeholder="Nombre completo"
+                className="mt-1 min-h-[44px] w-full rounded-xl border border-zinc-300 px-3"
+              />
+            </label>
+            <label className="block">
+              <span className="text-xs font-bold text-zinc-700">DNI conductor</span>
+              <input
+                type="text"
+                maxLength={8}
+                value={driverDni}
+                onChange={(e) => setDriverDni(e.target.value.replace(/\D/g, ''))}
+                placeholder="8 dígitos"
+                className="mt-1 min-h-[44px] w-full rounded-xl border border-zinc-300 px-3 font-mono"
+              />
+            </label>
+            <label className="block">
+              <span className="text-xs font-bold text-zinc-700">Licencia</span>
+              <input
+                type="text"
+                maxLength={20}
+                value={driverLicense}
+                onChange={(e) => setDriverLicense(e.target.value.toUpperCase())}
+                placeholder="Q12345678"
+                className="mt-1 min-h-[44px] w-full rounded-xl border border-zinc-300 px-3 font-mono uppercase"
+              />
+            </label>
+          </div>
+
+          {!isDriverSimple && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <label className="block">
+                <span className="text-xs font-bold text-zinc-700">Garita / Punto de control</span>
+                <input
+                  type="text"
+                  maxLength={80}
+                  value={garitaCheckpoint}
+                  onChange={(e) => setGaritaCheckpoint(e.target.value)}
+                  placeholder="Garita Principal"
+                  className="mt-1 min-h-[44px] w-full rounded-xl border border-zinc-300 px-3"
+                />
+              </label>
+
+              <label className="block">
+                <span className="text-xs font-bold text-zinc-700">Hora programada de salida</span>
+                <input
+                  type="time"
+                  value={garitaDepartureTime}
+                  onChange={(e) => setGaritaDepartureTime(e.target.value)}
+                  className="mt-1 min-h-[44px] w-full rounded-xl border border-zinc-300 px-3"
+                />
+              </label>
+            </div>
+          )}
+
+          {error && (
+            <div className="rounded-xl border border-rose-300 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-900">
+              {error}
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-zinc-200">
+            {canArchive && editingBus && onArchive ? (
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onArchive(editingBus);
+                }}
+                className="min-h-[44px] inline-flex items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-3.5 text-xs font-bold text-amber-900 hover:bg-amber-100"
+              >
+                <Archive className="h-4 w-4" />
+                <span>Archivar bus</span>
+              </button>
+            ) : (
+              <span />
+            )}
+
+            <div className="flex items-center gap-2">
               <button
                 type="button"
                 onClick={onClose}
-                disabled={saving}
-                className="min-h-[48px] rounded-xl border border-zinc-300 bg-white px-4 py-2 text-sm font-semibold text-zinc-700 hover:bg-zinc-50"
+                className="min-h-[44px] rounded-xl border border-zinc-300 bg-white px-4 text-xs font-bold text-zinc-700"
               >
                 Cancelar
               </button>
               <button
                 type="submit"
                 disabled={saving}
-                className="min-h-[48px] rounded-xl bg-zinc-900 px-5 py-2 text-sm font-bold text-white hover:bg-zinc-800 disabled:opacity-60"
+                className="min-h-[44px] rounded-xl bg-zinc-950 px-5 text-xs font-extrabold text-white hover:bg-zinc-800 disabled:opacity-50"
               >
-                {saving ? 'Guardando...' : editingBus ? 'Guardar Cambios' : 'Guardar Bus'}
+                {saving ? 'Guardando...' : editingBus ? 'Guardar cambios' : 'Crear bus'}
               </button>
             </div>
           </div>

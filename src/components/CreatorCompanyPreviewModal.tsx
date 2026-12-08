@@ -1,212 +1,174 @@
-import React, {useMemo} from 'react';
-import type {User} from 'firebase/auth';
-import {Eye, X} from 'lucide-react';
-import {computeCompanyLicenseStatus} from '../services/firebaseDb';
+import React, {useEffect, useMemo, useRef} from 'react';
+import {Building2, Eye, X} from 'lucide-react';
+import {recordCreatorViewAudit} from '../services/accountsApi';
+import {auth} from '../services/googleAuth';
 import type {
   AccessGrant,
+  AuditLogEntry,
   BusUnit,
   CompanyLicense,
   DailyRecord,
-  DriverInvite,
-  DriverLicense,
   GaritaSignatures,
   PaymentRequest,
   PlatformSettingsConfig,
-  PricingPackage,
 } from '../types';
 import {EmpresaDashboardTab} from './EmpresaDashboardTab';
 
 interface CreatorCompanyPreviewModalProps {
-  company: CompanyLicense | null;
-  driverLicenses: DriverLicense[];
+  company: CompanyLicense;
   platformSettings: PlatformSettingsConfig;
-  pricingPackages: PricingPackage[];
   buses: BusUnit[];
   records: DailyRecord[];
-  garitaSignatures: GaritaSignatures[];
-  driverInvites: DriverInvite[];
+  signatures: GaritaSignatures[];
   accessGrants: AccessGrant[];
+  auditLogs: AuditLogEntry[];
   payments: PaymentRequest[];
   todayStr: string;
   isOnline: boolean;
   onClose: () => void;
-  onNotify?: (text: string, tone?: 'ok' | 'err' | 'info') => void;
+  onNotify: (msg: string, tone?: 'ok' | 'err' | 'info') => void;
 }
 
 export const CreatorCompanyPreviewModal: React.FC<CreatorCompanyPreviewModalProps> = ({
   company,
-  driverLicenses,
   platformSettings,
-  pricingPackages,
   buses,
   records,
-  garitaSignatures,
-  driverInvites,
+  signatures,
   accessGrants,
+  auditLogs,
   payments,
   todayStr,
   isOnline,
   onClose,
   onNotify,
 }) => {
-  const previewData = useMemo(() => {
-    if (!company) return null;
+  const loggedCompanyRef = useRef<string | null>(null);
 
-    const ownerEmailLower = (company.ownerEmail || '').trim().toLowerCase();
-    const ownerLic =
-      driverLicenses.find(
-        (d) =>
-          (ownerEmailLower && d.email.toLowerCase() === ownerEmailLower) ||
-          d.companyId === company.id
-      ) || null;
+  useEffect(() => {
+    if (!isOnline || loggedCompanyRef.current === company.id) return;
+    loggedCompanyRef.current = company.id;
+    void recordCreatorViewAudit(company.id, 'Resumen Empresa').catch(() => {});
+  }, [company.id, isOnline]);
 
-    const companyBuses = buses.filter((b) => {
-      if (b.companyId && b.companyId === company.id) return true;
-      if (!ownerEmailLower) return false;
-      return (
-        (b.companyOwnerEmail || '').toLowerCase() === ownerEmailLower ||
-        (b.creatorEmail || '').toLowerCase() === ownerEmailLower ||
-        (b.driverEmail || '').toLowerCase() === ownerEmailLower
-      );
-    });
+  const ownerEmailLower = (company.ownerEmail || '').trim().toLowerCase();
 
-    const busIdSet = new Set(companyBuses.map((b) => b.id));
-    const plateSet = new Set(
-      companyBuses.map((b) => b.plate.trim().toUpperCase()).filter(Boolean)
-    );
+  const companyBuses = useMemo(
+    () =>
+      buses.filter(
+        (b) =>
+          b.companyId === company.id ||
+          (ownerEmailLower && (b.companyOwnerEmail || '').toLowerCase() === ownerEmailLower)
+      ),
+    [buses, company.id, ownerEmailLower]
+  );
 
-    const companyRecords = records.filter((r) => {
-      if (r.companyId && r.companyId === company.id) return true;
-      if (r.busId && busIdSet.has(r.busId)) return true;
-      if (ownerEmailLower && (r.companyOwnerEmail || '').toLowerCase() === ownerEmailLower) {
-        return true;
-      }
-      return plateSet.has(r.plate.trim().toUpperCase());
-    });
+  const busIds = useMemo(() => new Set(companyBuses.map((b) => b.id)), [companyBuses]);
 
-    const companySignatures = garitaSignatures.filter((s) => {
-      if (s.companyId && s.companyId === company.id) return true;
-      if (s.busId && busIdSet.has(s.busId)) return true;
-      return Boolean(s.plate && plateSet.has(s.plate.trim().toUpperCase()));
-    });
+  const companyRecords = useMemo(
+    () =>
+      records.filter(
+        (r) =>
+          r.companyId === company.id ||
+          (r.busId && busIds.has(r.busId)) ||
+          (ownerEmailLower && (r.companyOwnerEmail || '').toLowerCase() === ownerEmailLower)
+      ),
+    [records, company.id, busIds, ownerEmailLower]
+  );
 
-    const companyInvites = driverInvites.filter(
-      (inv) =>
-        inv.companyId === company.id ||
-        (ownerEmailLower && (inv.companyOwnerEmail || '').toLowerCase() === ownerEmailLower)
-    );
+  const companySignatures = useMemo(
+    () =>
+      signatures.filter(
+        (s) =>
+          s.companyId === company.id ||
+          busIds.has(s.busId) ||
+          (ownerEmailLower && (s.companyOwnerEmail || '').toLowerCase() === ownerEmailLower)
+      ),
+    [signatures, company.id, busIds, ownerEmailLower]
+  );
 
-    const companyGrants = accessGrants.filter(
-      (g) =>
-        g.companyId === company.id ||
-        (ownerEmailLower && (g.companyOwnerEmail || '').toLowerCase() === ownerEmailLower)
-    );
+  const companyGrants = useMemo(
+    () =>
+      accessGrants.filter(
+        (g) =>
+          g.companyId === company.id ||
+          (ownerEmailLower && (g.companyOwnerEmail || '').toLowerCase() === ownerEmailLower)
+      ),
+    [accessGrants, company.id, ownerEmailLower]
+  );
 
-    const companyPayments = payments.filter(
-      (p) =>
-        p.empresa_id === company.id ||
-        (ownerEmailLower && p.usuario_email.toLowerCase() === ownerEmailLower)
-    );
+  const companyPayments = useMemo(
+    () =>
+      payments.filter(
+        (p) =>
+          p.empresa_id === company.id ||
+          (ownerEmailLower && (p.usuario_email || '').toLowerCase() === ownerEmailLower)
+      ),
+    [payments, company.id, ownerEmailLower]
+  );
 
-    const fallbackBus: BusUnit = companyBuses[0] || {
-      id: `preview_bus_${company.id}`,
-      clientCompany: company.companyName,
-      companyRuc: company.ruc || '',
-      companyId: company.id,
-      companyOwnerEmail: ownerEmailLower || undefined,
-      plate: '---',
-      route: 'Sin ruta asignada',
-      shift: 'Mañana',
-      driverName: company.ownerName || 'Por asignar',
-      driverDni: '',
-      driverLicenseNumber: '',
-      driverPhone: company.ownerPhone || '',
-      updatedAtMs: Date.now(),
-    };
+  const activeBus = companyBuses[0] || {
+    id: 'preview_empty',
+    plate: 'SIN-BUS',
+    driverName: company.ownerName || 'Empresa',
+    route: 'Flota',
+    clientCompany: company.companyName,
+    shift: 'MAÑANA' as const,
+    spreadsheetId: '',
+    spreadsheetTitle: '',
+    createdAt: new Date().toISOString(),
+  };
 
-    const syntheticUser = {
-      uid: ownerLic?.uid || `preview_${company.id}`,
-      email: company.ownerEmail || ownerLic?.email || null,
-      displayName: company.ownerName || company.companyName,
-    } as User;
-
-    const licenseStatus = computeCompanyLicenseStatus(company);
-
-    return {
-      ownerLic,
-      companyBuses,
-      fallbackBus,
-      companyRecords,
-      companySignatures,
-      companyInvites,
-      companyGrants,
-      companyPayments,
-      syntheticUser,
-      licenseStatus,
-    };
-  }, [
-    company,
-    driverLicenses,
-    buses,
-    records,
-    garitaSignatures,
-    driverInvites,
-    accessGrants,
-    payments,
-  ]);
-
-  if (!company || !previewData) return null;
+  if (!auth.currentUser) return null;
 
   return (
     <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-zinc-950/75 p-2 sm:p-4 backdrop-blur-xs"
       role="dialog"
       aria-modal="true"
       aria-label={`Vista previa de ${company.companyName}`}
-      className="fixed inset-0 z-50 bg-zinc-950/75 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4"
     >
-      <div className="w-full max-w-5xl max-h-[92vh] rounded-2xl border border-zinc-300 bg-zinc-100 shadow-2xl flex flex-col overflow-hidden">
-        <div className="bg-zinc-950 px-4 sm:px-5 py-3.5 text-white flex items-center justify-between gap-3 shrink-0 border-b border-zinc-800">
+      <div className="w-full max-w-5xl rounded-2xl border border-zinc-700 bg-zinc-100 shadow-2xl overflow-hidden max-h-[92vh] flex flex-col">
+        <div className="flex items-center justify-between gap-3 bg-zinc-950 px-4 sm:px-5 py-3.5 text-white shrink-0 border-b border-zinc-800">
           <div className="flex items-center gap-2.5 min-w-0">
-            <Eye className="h-4 w-4 text-emerald-400 shrink-0" />
+            <span className="inline-flex items-center gap-1 rounded-lg bg-sky-400 px-2 py-0.5 text-[11px] font-extrabold text-zinc-950 shrink-0">
+              <Eye className="h-3.5 w-3.5" />
+              <span>Solo lectura</span>
+            </span>
+            <Building2 className="h-4 w-4 text-emerald-400 shrink-0" />
             <div className="min-w-0">
-              <div className="text-sm sm:text-base font-extrabold truncate">
-                Resumen de {company.companyName}
-              </div>
-              <div className="text-xs text-zinc-400 truncate">
-                Vista previa en vivo (solo lectura)
-                {company.ownerEmail ? ` · ${company.ownerEmail}` : ''}
-              </div>
+              <h2 className="text-sm sm:text-base font-extrabold truncate">{company.companyName}</h2>
+              <p className="text-[11px] text-zinc-400 truncate">
+                Dueño: {company.ownerName} ({company.ownerEmail})
+              </p>
             </div>
           </div>
-
           <button
             type="button"
             onClick={onClose}
-            className="min-h-[44px] inline-flex items-center gap-1.5 rounded-xl border border-zinc-700 bg-zinc-900 px-3.5 text-xs sm:text-sm font-bold text-white hover:bg-zinc-800 shrink-0"
+            className="min-h-[42px] min-w-[42px] inline-flex items-center justify-center rounded-xl text-zinc-300 hover:bg-zinc-800 hover:text-white shrink-0"
+            aria-label="Cerrar vista previa"
           >
-            <X className="h-4 w-4" />
-            <span>Cerrar</span>
+            <X className="h-5 w-5" />
           </button>
         </div>
 
-        <div className="flex-1 overflow-y-auto p-3 sm:p-5">
+        <div className="p-3 sm:p-5 overflow-y-auto">
           <EmpresaDashboardTab
-            user={previewData.syntheticUser}
+            user={auth.currentUser}
             company={company}
-            driverLicense={previewData.ownerLic}
-            licenseStatus={previewData.licenseStatus}
             platformSettings={platformSettings}
-            buses={previewData.companyBuses}
-            activeBus={previewData.fallbackBus}
-            records={previewData.companyRecords}
-            signatures={previewData.companySignatures}
-            driverInvites={previewData.companyInvites}
-            accessGrants={previewData.companyGrants}
-            myPayments={previewData.companyPayments}
+            buses={companyBuses}
+            activeBus={activeBus}
+            records={companyRecords}
+            signatures={companySignatures}
+            accessGrants={companyGrants}
+            auditLogs={auditLogs}
+            myPayments={companyPayments}
             todayStr={todayStr}
             isOnline={isOnline}
-            pricingPackages={pricingPackages}
-            readOnlyPreview={true}
+            readOnlyPreview
+            onSelectBus={() => {}}
             onNotify={onNotify}
           />
         </div>

@@ -188,7 +188,7 @@ export default defineConfig(({command}) => {
       },
     },
     server: {
-      hmr: process.env.DISABLE_HMR !== 'true',
+      hmr: process.env.ENABLE_HMR === 'true',
       watch: {
         ignored: ['**/node_modules/**', '**/dist/**'],
       },

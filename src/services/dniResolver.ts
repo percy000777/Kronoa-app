@@ -3,20 +3,15 @@ import type {
   ApisPeruQuotaInfo,
   CachedDniRecord,
   CachedRucRecord,
-  DeviceSyncSummary,
   RosterMember,
 } from '../types';
 import {apiUrl, remoteFallbackApiUrl} from '../utils/appUrls';
 import {auth} from './googleAuth';
 import {
-  bulkPutCachedDnisLocal,
-  bulkPutCachedRucsLocal,
   getCachedDniLocal,
   getCachedRucLocal,
-  getMeta,
   putCachedDniLocal,
   putCachedRucLocal,
-  setMeta,
 } from './offlineDb';
 
 function looksLikeCalendarYyyymmdd(digits: string): boolean {
@@ -30,12 +25,10 @@ export function extractDniWithConfidence(raw: string): {
   const cleaned = raw.trim();
   if (!cleaned) return {dni: null, highConfidence: false};
 
-  // 1. Entrada exacta de 8 dígitos (teclado o lector USB/Bluetooth limpio)
   if (/^\d{8}$/.test(cleaned)) {
     return {dni: cleaned, highConfidence: true};
   }
 
-  // 2. QR / JSON / URL con etiqueta explícita de DNI
   const labeledMatch = cleaned.match(
     /(?:["']?(?:dni|nro_?doc|num_?doc|documento)["']?\s*[:=]\s*["']?)(\d{8})(?:["'\s,&}]|$)/i
   );
@@ -43,7 +36,6 @@ export function extractDniWithConfidence(raw: string): {
     return {dni: labeledMatch[1], highConfidence: true};
   }
 
-  // 3. MRZ de DNIe peruano (líneas con < e identificador IDPER)
   if (cleaned.includes('IDPER') || cleaned.includes('<<')) {
     const mrzLines = cleaned
       .split(/[\r\n]+/)
@@ -61,7 +53,6 @@ export function extractDniWithConfidence(raw: string): {
     }
   }
 
-  // 4. Código PDF417 / estructurado del DNI peruano (delimitado por |, saltos, tabs o ^)
   if (/[|\r\n\t^;]/.test(cleaned)) {
     const tokens = cleaned
       .split(/[|\r\n\t^;]+/)
@@ -85,7 +76,6 @@ export function extractDniWithConfidence(raw: string): {
     });
 
     if (exactEightTokens.length > 0) {
-      // En PDF417 RENIEC el DNI aparece antes de los nombres o no coincide con fechas YYYYMMDD posteriores
       const beforeNames =
         firstAlphaNameIdx > 0
           ? exactEightTokens.find((c) => c.index < firstAlphaNameIdx)
@@ -101,7 +91,6 @@ export function extractDniWithConfidence(raw: string): {
     }
   }
 
-  // 5. Fallback general sobre lecturas sucias/parciales (requiere doble confirmación en cámara)
   const allMatches: string[] = [];
   const globalRe = /(?:^|\D)(\d{8})(?=\D|$)/g;
   let m: RegExpExecArray | null;
@@ -219,7 +208,6 @@ export async function resolveDniZeroToken(
   roster: RosterMember[],
   isOnline: boolean
 ): Promise<DniLookupResult> {
-  // 1. Verificar Padrón Local (0 tokens, instantáneo)
   const inRoster = roster.find((m) => m.dni === dni);
   if (inRoster && inRoster.fullName && !inRoster.fullName.startsWith('PENDIENTE')) {
     return {
@@ -234,7 +222,6 @@ export async function resolveDniZeroToken(
     };
   }
 
-  // 2. Verificar Caché IndexedDB del dispositivo (0 tokens, funciona Offline)
   const localCached = await getCachedDniLocal(dni);
   if (localCached && localCached.fullName && !localCached.fullName.startsWith('PENDIENTE')) {
     return {
@@ -249,7 +236,6 @@ export async function resolveDniZeroToken(
     };
   }
 
-  // 3. Si no hay conexión, no se puede consultar servidor
   if (!isOnline) {
     return {
       found: false,
@@ -264,22 +250,33 @@ export async function resolveDniZeroToken(
     };
   }
 
-  // 4. Consultar servidor (/api/dni/:dni): cache_dni central primero -> APISPERU solo si es nuevo
   const result = await fetchAuthedJson<{
-    found?: boolean;
-    cached?: boolean;
-    tokenSpent?: boolean;
-    needsToken?: boolean;
-    limitReached?: boolean;
-    code?: string;
+    success?: boolean;
+    source?: string;
+    dni?: string;
+    nombres?: string;
+    apellidoPaterno?: string;
+    apellidoMaterno?: string;
+    fullName?: string;
+    codVerifica?: string;
+    cachedAt?: string;
     quota?: ApisPeruQuotaInfo;
-    error?: string;
-    record?: CachedDniRecord;
-  }>(`/api/dni/${dni}`);
+    message?: string;
+  }>(`/api/apisperu/dni/${dni}`);
 
-  if (result.ok && result.data?.found && result.data.record) {
-    const rec = result.data.record;
+  if (result.ok && result.data?.success && result.data.fullName) {
+    const rec: CachedDniRecord = {
+      dni,
+      nombres: result.data.nombres || '',
+      apellidoPaterno: result.data.apellidoPaterno || '',
+      apellidoMaterno: result.data.apellidoMaterno || '',
+      fullName: result.data.fullName,
+      codVerifica: result.data.codVerifica,
+      source: 'apisperu',
+      cachedAt: result.data.cachedAt || new Date().toISOString().slice(0, 10),
+    };
     await putCachedDniLocal(rec);
+    const isCacheHit = result.data.source === 'shared_cache';
     return {
       found: true,
       dni,
@@ -287,27 +284,9 @@ export async function resolveDniZeroToken(
       nombres: rec.nombres,
       apellidoPaterno: rec.apellidoPaterno,
       apellidoMaterno: rec.apellidoMaterno,
-      source: result.data.cached ? 'server_cache' : 'apisperu',
-      tokenSpent: Boolean(result.data.tokenSpent),
+      source: isCacheHit ? 'server_cache' : 'apisperu',
+      tokenSpent: !isCacheHit,
       quota: result.data.quota,
-    };
-  }
-
-  if (result.data) {
-    return {
-      found: false,
-      dni,
-      fullName: '',
-      nombres: '',
-      apellidoPaterno: '',
-      apellidoMaterno: '',
-      source: 'not_found',
-      tokenSpent: Boolean(result.data.tokenSpent),
-      needsToken: Boolean(result.data.needsToken),
-      limitReached: Boolean(result.data.limitReached),
-      code: result.data.code,
-      quota: result.data.quota,
-      error: result.data.error || 'No se pudo obtener datos del DNI.',
     };
   }
 
@@ -320,7 +299,9 @@ export async function resolveDniZeroToken(
     apellidoMaterno: '',
     source: 'not_found',
     tokenSpent: false,
-    error: 'Sin respuesta rápida de red. Regístralo manualmente o guarda en cola offline.',
+    limitReached: result.status === 429,
+    quota: result.data?.quota,
+    error: result.data?.message || 'No se pudo obtener datos del DNI.',
   };
 }
 
@@ -340,7 +321,6 @@ export async function resolveRucThreeTier(
     };
   }
 
-  // Nivel 1: IndexedDB local
   const local = await getCachedRucLocal(ruc);
   if (local && local.razonSocial) {
     return {
@@ -367,20 +347,39 @@ export async function resolveRucThreeTier(
     };
   }
 
-  // Nivel 2 y 3: Servidor (/api/ruc/:ruc -> cache_ruc central -> APISPERU)
   const result = await fetchAuthedJson<{
-    found?: boolean;
-    cached?: boolean;
-    tokenSpent?: boolean;
-    limitReached?: boolean;
+    success?: boolean;
+    source?: string;
+    ruc?: string;
+    razonSocial?: string;
+    nombreComercial?: string;
+    estado?: string;
+    condicion?: string;
+    direccion?: string;
+    departamento?: string;
+    provincia?: string;
+    distrito?: string;
+    cachedAt?: string;
     quota?: ApisPeruQuotaInfo;
-    error?: string;
-    record?: CachedRucRecord;
-  }>(`/api/ruc/${ruc}`);
+    message?: string;
+  }>(`/api/apisperu/ruc/${ruc}`);
 
-  if (result.ok && result.data?.found && result.data.record) {
-    const rec = result.data.record;
+  if (result.ok && result.data?.success && result.data.razonSocial) {
+    const rec: CachedRucRecord = {
+      ruc,
+      razonSocial: result.data.razonSocial,
+      nombreComercial: result.data.nombreComercial,
+      estado: result.data.estado,
+      condicion: result.data.condicion,
+      direccion: result.data.direccion,
+      departamento: result.data.departamento,
+      provincia: result.data.provincia,
+      distrito: result.data.distrito,
+      source: 'apisperu',
+      cachedAt: result.data.cachedAt || new Date().toISOString().slice(0, 10),
+    };
     await putCachedRucLocal(rec);
+    const isCacheHit = result.data.source === 'shared_cache';
     return {
       found: true,
       ruc,
@@ -389,8 +388,8 @@ export async function resolveRucThreeTier(
       estado: rec.estado,
       condicion: rec.condicion,
       direccion: rec.direccion,
-      source: result.data.cached ? 'server_cache' : 'apisperu',
-      tokenSpent: Boolean(result.data.tokenSpent),
+      source: isCacheHit ? 'server_cache' : 'apisperu',
+      tokenSpent: !isCacheHit,
       quota: result.data.quota,
     };
   }
@@ -400,60 +399,29 @@ export async function resolveRucThreeTier(
     ruc,
     razonSocial: '',
     source: 'not_found',
-    tokenSpent: Boolean(result.data?.tokenSpent),
-    limitReached: Boolean(result.data?.limitReached),
+    tokenSpent: false,
+    limitReached: result.status === 429,
     quota: result.data?.quota,
-    error: result.data?.error || 'No se encontró razón social para ese RUC.',
+    error: result.data?.message || 'No se encontró razón social para ese RUC.',
   };
 }
 
 export async function saveDniEverywhere(record: CachedDniRecord, isOnline: boolean) {
   await putCachedDniLocal(record);
   if (!isOnline) return;
-  await fetchAuthedJson('/api/cache/dni', {
-    method: 'POST',
-    headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({record}),
-  }, 6000).catch(() => {});
+  await fetchAuthedJson(
+    '/api/cache/dni',
+    {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(record),
+    },
+    6000
+  ).catch(() => {});
 }
 
 export async function saveRucEverywhere(record: CachedRucRecord, isOnline: boolean) {
   await putCachedRucLocal(record);
-  if (!isOnline) return;
-  await fetchAuthedJson('/api/cache/ruc', {
-    method: 'POST',
-    headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({record}),
-  }, 6000).catch(() => {});
-}
-
-export async function syncCentralCacheIncremental(): Promise<{
-  syncedDnis: number;
-  syncedRucs: number;
-}> {
-  try {
-    const lastSince = await getMeta<string>('last_cache_sync_iso', '');
-    const qs = lastSince ? `?since=${encodeURIComponent(lastSince)}` : '';
-    const res = await fetchAuthedJson<{
-      ok?: boolean;
-      serverTimestamp?: string;
-      dnis?: CachedDniRecord[];
-      rucs?: CachedRucRecord[];
-    }>(`/api/cache/sync${qs}`, {}, 12000);
-    if (!res.ok || !res.data?.ok) {
-      return {syncedDnis: 0, syncedRucs: 0};
-    }
-    const dnis = Array.isArray(res.data.dnis) ? res.data.dnis : [];
-    const rucs = Array.isArray(res.data.rucs) ? res.data.rucs : [];
-    if (dnis.length > 0) await bulkPutCachedDnisLocal(dnis);
-    if (rucs.length > 0) await bulkPutCachedRucsLocal(rucs);
-    if (res.data.serverTimestamp) {
-      await setMeta('last_cache_sync_iso', res.data.serverTimestamp);
-    }
-    return {syncedDnis: dnis.length, syncedRucs: rucs.length};
-  } catch {
-    return {syncedDnis: 0, syncedRucs: 0};
-  }
 }
 
 export async function fetchMyApisPeruQuota(): Promise<ApisPeruQuotaInfo | null> {
@@ -462,24 +430,20 @@ export async function fetchMyApisPeruQuota(): Promise<ApisPeruQuotaInfo | null> 
 }
 
 export async function fetchApisPeruAdminTelemetry(): Promise<ApisPeruAdminTelemetry | null> {
-  const res = await fetchAuthedJson<ApisPeruAdminTelemetry>('/api/apisperu/admin', {}, 10000);
+  const res = await fetchAuthedJson<ApisPeruAdminTelemetry>(
+    '/api/apisperu/admin/telemetry',
+    {},
+    10000
+  );
   return res.ok ? res.data : null;
 }
 
-export async function postApisPeruAdminAction(payload: {
-  action: 'update_token' | 'clear_token' | 'update_limits' | 'reset_counter';
-  token?: string;
-  monthlyLimit?: number;
-  trialUserLimit?: number;
-  paidUserLimit?: number;
-  perMinuteUserLimit?: number;
-}): Promise<{ok: boolean; telemetry?: ApisPeruAdminTelemetry; error?: string}> {
-  const res = await fetchAuthedJson<{
-    ok?: boolean;
-    telemetry?: ApisPeruAdminTelemetry;
-    error?: string;
-  }>(
-    '/api/apisperu/admin',
+export async function updateApisPeruAdminSettings(payload: {
+  monthLimit?: number;
+  resetMonthCounter?: boolean;
+}): Promise<{ok: boolean; error?: string}> {
+  const res = await fetchAuthedJson<{ok?: boolean; error?: string}>(
+    '/api/apisperu/admin/update-settings',
     {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
@@ -489,50 +453,18 @@ export async function postApisPeruAdminAction(payload: {
   );
   return {
     ok: Boolean(res.ok && res.data?.ok),
-    telemetry: res.data?.telemetry,
     error: res.data?.error || (!res.ok ? 'No se pudo actualizar APISPERU.' : undefined),
   };
 }
 
-export async function postDeviceSyncHeartbeat(payload: {
-  deviceId: string;
-  displayName?: string;
-  role?: string;
-  plate?: string;
-  pendingSyncCount: number;
-  pendingLookupCount: number;
-  isOnline: boolean;
-}): Promise<{forceResyncRequestedAt: string | null}> {
-  const res = await fetchAuthedJson<{ok?: boolean; forceResyncRequestedAt?: string | null}>(
-    '/api/sync/devices',
+export async function postDeviceSyncHeartbeat(): Promise<void> {
+  await fetchAuthedJson(
+    '/api/sync/heartbeat',
     {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify(payload),
+      body: JSON.stringify({}),
     },
     6000
-  );
-  return {forceResyncRequestedAt: res.data?.forceResyncRequestedAt || null};
-}
-
-export async function fetchDevicesSyncStatus(): Promise<DeviceSyncSummary[]> {
-  const res = await fetchAuthedJson<{ok?: boolean; devices?: DeviceSyncSummary[]}>(
-    '/api/sync/devices',
-    {},
-    9000
-  );
-  return res.ok && Array.isArray(res.data?.devices) ? res.data.devices : [];
-}
-
-export async function triggerForceDeviceResync(deviceId?: string): Promise<boolean> {
-  const res = await fetchAuthedJson<{ok?: boolean}>(
-    '/api/sync/force',
-    {
-      method: 'POST',
-      headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify(deviceId ? {deviceId} : {}),
-    },
-    9000
-  );
-  return Boolean(res.ok && res.data?.ok);
+  ).catch(() => {});
 }

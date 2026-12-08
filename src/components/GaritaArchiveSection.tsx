@@ -6,7 +6,6 @@ import {
   FileSpreadsheet,
   FileText,
   Image as ImageIcon,
-  Lock,
   Search,
   ShieldAlert,
   Stamp,
@@ -33,8 +32,6 @@ interface GaritaArchiveSectionProps {
   todayStr: string;
   title?: string;
   subtitle?: string;
-  exportLocked?: boolean;
-  onBlockedExport?: () => void;
 }
 
 function addDaysYmd(ymd: string, deltaDays: number): string {
@@ -52,8 +49,6 @@ export const GaritaArchiveSection: React.FC<GaritaArchiveSectionProps> = ({
   todayStr,
   title = 'Reportes de Garita Firmados y Sellados (Últimos 6 Meses)',
   subtitle = 'Historial de hojas de garita con firma del Conductor, V°B° Garita y sello fotográfico (180 días).',
-  exportLocked = false,
-  onBlockedExport,
 }) => {
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<
@@ -359,37 +354,21 @@ export const GaritaArchiveSection: React.FC<GaritaArchiveSectionProps> = ({
                   <button
                     type="button"
                     onClick={() => {
-                      if (exportLocked) {
-                        onBlockedExport?.();
-                        return;
-                      }
                       exportGaritaToPdf(meta.rows, meta.trip, sig.date, sig);
                     }}
-                    className={`min-h-[36px] inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-bold ${
-                      exportLocked
-                        ? 'bg-zinc-200 text-zinc-700 hover:bg-zinc-300'
-                        : 'bg-zinc-900 text-white hover:bg-zinc-800'
-                    }`}
+                    className="min-h-[36px] inline-flex items-center gap-1 rounded-lg bg-zinc-900 px-2.5 py-1.5 text-xs font-bold text-white hover:bg-zinc-800"
                   >
-                    {exportLocked ? <Lock className="h-3.5 w-3.5" /> : <FileText className="h-3.5 w-3.5" />}
+                    <FileText className="h-3.5 w-3.5" />
                     <span>PDF</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => {
-                      if (exportLocked) {
-                        onBlockedExport?.();
-                        return;
-                      }
                       void exportGaritaToExcel(meta.rows, meta.trip, sig.date, sig);
                     }}
-                    className={`min-h-[36px] inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-bold ${
-                      exportLocked
-                        ? 'bg-zinc-200 text-zinc-700 hover:bg-zinc-300'
-                        : 'bg-emerald-600 text-white hover:bg-emerald-700'
-                    }`}
+                    className="min-h-[36px] inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1.5 text-xs font-bold text-white hover:bg-emerald-700"
                   >
-                    {exportLocked ? <Lock className="h-3.5 w-3.5" /> : <FileSpreadsheet className="h-3.5 w-3.5" />}
+                    <FileSpreadsheet className="h-3.5 w-3.5" />
                     <span>Excel</span>
                   </button>
                 </div>
@@ -547,10 +526,6 @@ export const GaritaArchiveSection: React.FC<GaritaArchiveSectionProps> = ({
               <button
                 type="button"
                 onClick={() => {
-                  if (exportLocked) {
-                    onBlockedExport?.();
-                    return;
-                  }
                   exportGaritaToPdf(
                     selectedMeta.rows,
                     selectedMeta.trip,
@@ -558,22 +533,14 @@ export const GaritaArchiveSection: React.FC<GaritaArchiveSectionProps> = ({
                     selectedSig
                   );
                 }}
-                className={`min-h-[40px] inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-extrabold ${
-                  exportLocked
-                    ? 'bg-zinc-200 text-zinc-700 hover:bg-zinc-300'
-                    : 'bg-zinc-900 text-white hover:bg-zinc-800'
-                }`}
+                className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl bg-zinc-900 px-4 py-2 text-xs font-extrabold text-white hover:bg-zinc-800"
               >
-                {exportLocked ? <Lock className="h-4 w-4" /> : <FileText className="h-4 w-4" />}
+                <FileText className="h-4 w-4" />
                 <span>Descargar PDF</span>
               </button>
               <button
                 type="button"
                 onClick={() => {
-                  if (exportLocked) {
-                    onBlockedExport?.();
-                    return;
-                  }
                   void exportGaritaToExcel(
                     selectedMeta.rows,
                     selectedMeta.trip,
@@ -581,13 +548,9 @@ export const GaritaArchiveSection: React.FC<GaritaArchiveSectionProps> = ({
                     selectedSig
                   );
                 }}
-                className={`min-h-[40px] inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-extrabold ${
-                  exportLocked
-                    ? 'bg-zinc-200 text-zinc-700 hover:bg-zinc-300'
-                    : 'bg-emerald-600 text-white hover:bg-emerald-700'
-                }`}
+                className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-extrabold text-white hover:bg-emerald-700"
               >
-                {exportLocked ? <Lock className="h-4 w-4" /> : <FileSpreadsheet className="h-4 w-4" />}
+                <FileSpreadsheet className="h-4 w-4" />
                 <span>Descargar Excel</span>
               </button>
               <button

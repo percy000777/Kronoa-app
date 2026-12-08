@@ -1,20 +1,12 @@
 import React from 'react';
 import {CheckCircle2, X} from 'lucide-react';
-import {calcularNuevoVencimiento, getBillingDaysForCycle, roundMoney} from '../services/billingMath';
 import {formatLimaCutoffDateFull, getLimaYmd} from '../services/billingState';
-import type {
-  CompanyLicense,
-  DriverLicense,
-  PaymentRequest,
-  PlatformSettingsConfig,
-} from '../types';
+import type {CompanyLicense, PaymentRequest} from '../types';
 
 interface CreatorPaymentReviewModalProps {
   pendingApprovalPago: PaymentRequest | null;
   previewComprobante: {title: string; value: string} | null;
   companies: CompanyLicense[];
-  driverLicenses: DriverLicense[];
-  platformSettings: PlatformSettingsConfig;
   busyPaymentId: string | null;
   isOnline: boolean;
   onCloseApproval: () => void;
@@ -26,8 +18,6 @@ export const CreatorPaymentReviewModal: React.FC<CreatorPaymentReviewModalProps>
   pendingApprovalPago,
   previewComprobante,
   companies,
-  driverLicenses,
-  platformSettings,
   busyPaymentId,
   isOnline,
   onCloseApproval,
@@ -47,9 +37,9 @@ export const CreatorPaymentReviewModal: React.FC<CreatorPaymentReviewModalProps>
               <div className="flex items-center gap-2.5">
                 <CheckCircle2 className="h-5 w-5 text-emerald-400 shrink-0" />
                 <div>
-                  <h3 className="text-base font-extrabold">Confirmar aprobación y activación</h3>
+                  <h3 className="text-base font-extrabold">Aprobar pago manual (+30 días)</h3>
                   <p className="text-xs text-zinc-400">
-                    Verifica monto, cupo de buses y vigencia hora Lima antes de activar
+                    Verifica el abono en Yape, Plin o banco antes de extender la vigencia.
                   </p>
                 </div>
               </div>
@@ -70,86 +60,40 @@ export const CreatorPaymentReviewModal: React.FC<CreatorPaymentReviewModalProps>
                   c.id === p.empresa_id ||
                   (c.ownerEmail || '').toLowerCase() === p.usuario_email.toLowerCase()
               );
-              const drv = driverLicenses.find(
-                (d) =>
-                  d.uid === p.usuario_id ||
-                  d.email.toLowerCase() === p.usuario_email.toLowerCase()
-              );
-              const curEnds = Math.max(
-                comp?.subscriptionEndsAtMs || 0,
-                comp?.trialEndsAtMs || 0,
-                drv?.subscriptionEndsAtMs || 0,
-                drv?.trialEndsAtMs || 0
-              );
-              const daysToAdd = getBillingDaysForCycle(
-                p.ciclo || 'mensual',
-                platformSettings.billingPeriodDays || 30
-              );
-              const dates = calcularNuevoVencimiento({
-                currentEndsAtMs: curEnds,
-                operationType: p.tipo_operacion || 'renovacion',
-                daysToAdd,
-              });
-              const comm =
-                typeof p.comision === 'number'
-                  ? p.comision
-                  : p.metodo_pago === 'Pasarela'
-                  ? roundMoney(p.monto * ((platformSettings.financeCommissionPct ?? 3.5) / 100))
-                  : 0;
-              const net = roundMoney(p.monto_neto ?? p.monto - comm);
-              const prevBuses =
-                p.tipo === 'chofer'
-                  ? 1
-                  : (comp?.includedBuses || 3) + (comp?.extraBusesPurchased || 0);
-              const nextBuses =
-                p.tipo === 'chofer' ? 1 : p.buses_plan + p.buses_adicionales;
-              const nextUsers = p.tipo === 'chofer' ? 1 : nextBuses + 1;
-              const startLima = formatLimaCutoffDateFull(getLimaYmd(dates.inicioMs));
-              const endLima = formatLimaCutoffDateFull(getLimaYmd(dates.finMs));
+              const nowMs = Date.now();
+              const baseMs = Math.max(nowMs, comp?.subscriptionEndsAtMs || 0);
+              const newEndYmd = getLimaYmd(baseMs + 30 * 24 * 60 * 60 * 1000);
 
               return (
                 <div className="p-5 space-y-4 text-sm">
                   <div className="rounded-xl border border-zinc-200 bg-zinc-50 p-3.5 space-y-2 text-xs sm:text-sm">
                     <div className="flex justify-between gap-2">
-                      <span className="text-zinc-600">Cliente</span>
+                      <span className="text-zinc-600">Empresa</span>
                       <span className="font-extrabold text-zinc-950 text-right">
-                        {p.usuario_nombre} ({p.usuario_email})
+                        {comp?.companyName || p.usuario_nombre}
                       </span>
                     </div>
                     <div className="flex justify-between gap-2">
-                      <span className="text-zinc-600">Operación y ciclo</span>
-                      <span className="font-bold text-zinc-900">
-                        {(p.tipo_operacion || 'renovacion').replace('_', ' ')} · {p.ciclo || 'mensual'}
-                      </span>
+                      <span className="text-zinc-600">Reportado por</span>
+                      <span className="font-mono text-zinc-800">{p.usuario_email}</span>
                     </div>
                     <div className="flex justify-between gap-2">
-                      <span className="text-zinc-600">Plan solicitado</span>
-                      <span className="font-bold text-zinc-900">{p.plan_solicitado_nombre}</span>
-                    </div>
-                    <div className="flex justify-between gap-2">
-                      <span className="text-zinc-600">Método y código</span>
+                      <span className="text-zinc-600">Método y operación</span>
                       <span className="font-mono font-bold text-zinc-900">
                         {p.metodo_pago} · {p.codigo_operacion}
                       </span>
                     </div>
                     <div className="flex justify-between gap-2">
-                      <span className="text-zinc-600">Buses / Usuarios</span>
-                      <span className="font-mono font-bold tabular-nums text-zinc-900">
-                        {prevBuses}b → {nextBuses}b ({nextUsers} usuarios)
-                      </span>
-                    </div>
-                    <div className="flex justify-between gap-2">
-                      <span className="text-zinc-600">Vigencia (Lima 23:59)</span>
+                      <span className="text-zinc-600">Nueva vigencia (Lima)</span>
                       <span className="font-mono font-bold tabular-nums text-emerald-700">
-                        {startLima} → {endLima}
+                        {formatLimaCutoffDateFull(getLimaYmd(baseMs))} →{' '}
+                        {formatLimaCutoffDateFull(newEndYmd)}
                       </span>
                     </div>
                     <div className="pt-2 border-t border-zinc-200 flex justify-between gap-2 text-sm">
-                      <span className="font-bold text-zinc-800">
-                        Monto recibido{comm > 0 ? ` (desc. S/ ${comm.toFixed(2)})` : ''}
-                      </span>
+                      <span className="font-bold text-zinc-800">Monto reportado</span>
                       <span className="font-mono font-extrabold tabular-nums text-emerald-700">
-                        S/ {net.toFixed(2)}
+                        S/ {p.monto.toFixed(2)}
                       </span>
                     </div>
                   </div>
@@ -169,9 +113,7 @@ export const CreatorPaymentReviewModal: React.FC<CreatorPaymentReviewModalProps>
                       className="min-h-[48px] inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 text-sm font-extrabold text-white hover:bg-emerald-700 disabled:opacity-50"
                     >
                       <CheckCircle2 className="h-4 w-4" />
-                      <span>
-                        {busyPaymentId === p.id ? 'Activando...' : 'Confirmar y activar plan'}
-                      </span>
+                      <span>{busyPaymentId === p.id ? 'Aprobando...' : 'Aprobar (+30 días)'}</span>
                     </button>
                   </div>
                 </div>

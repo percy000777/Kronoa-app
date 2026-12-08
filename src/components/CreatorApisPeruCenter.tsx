@@ -1,28 +1,18 @@
 import React from 'react';
-import {ChevronDown, ChevronUp, Cpu, KeyRound, RefreshCw, Wifi} from 'lucide-react';
-import {postApisPeruAdminAction, triggerForceDeviceResync} from '../services/dniResolver';
+import {ChevronDown, ChevronUp, Cpu, RefreshCw} from 'lucide-react';
+import {updateApisPeruAdminSettings} from '../services/dniResolver';
 import {auth} from '../services/googleAuth';
-import type {ApisPeruAdminTelemetry, DeviceSyncSummary} from '../types';
+import type {ApisPeruAdminTelemetry} from '../types';
 import {apiUrl} from '../utils/appUrls';
 
 interface CreatorApisPeruCenterProps {
   open: boolean;
   onToggle: () => void;
   apisperuTelemetry: ApisPeruAdminTelemetry | null;
-  onSetTelemetry: (t: ApisPeruAdminTelemetry) => void;
-  devicesSync: DeviceSyncSummary[];
   loadingApisAdmin: boolean;
   isOnline: boolean;
-  newApisToken: string;
-  onChangeNewApisToken: (val: string) => void;
   editMonthlyLimit: string;
   onChangeEditMonthlyLimit: (val: string) => void;
-  editTrialUserLimit: string;
-  onChangeEditTrialUserLimit: (val: string) => void;
-  editPaidUserLimit: string;
-  onChangeEditPaidUserLimit: (val: string) => void;
-  editPerMinLimit: string;
-  onChangeEditPerMinLimit: (val: string) => void;
   savingApisAdmin: boolean;
   onSetSavingApisAdmin: (val: boolean) => void;
   testRucInput: string;
@@ -31,8 +21,6 @@ interface CreatorApisPeruCenterProps {
   onSetTestingRuc: (val: boolean) => void;
   testRucMsg: {ok: boolean; text: string} | null;
   onSetTestRucMsg: (val: {ok: boolean; text: string} | null) => void;
-  forcingSyncId: string | null;
-  onSetForcingSyncId: (val: string | null) => void;
   onReload: () => Promise<void>;
   onNotify?: (text: string, tone?: 'ok' | 'err' | 'info') => void;
 }
@@ -41,20 +29,10 @@ export const CreatorApisPeruCenter: React.FC<CreatorApisPeruCenterProps> = ({
   open,
   onToggle,
   apisperuTelemetry,
-  onSetTelemetry,
-  devicesSync,
   loadingApisAdmin,
   isOnline,
-  newApisToken,
-  onChangeNewApisToken,
   editMonthlyLimit,
   onChangeEditMonthlyLimit,
-  editTrialUserLimit,
-  onChangeEditTrialUserLimit,
-  editPaidUserLimit,
-  onChangeEditPaidUserLimit,
-  editPerMinLimit,
-  onChangeEditPerMinLimit,
   savingApisAdmin,
   onSetSavingApisAdmin,
   testRucInput,
@@ -63,8 +41,6 @@ export const CreatorApisPeruCenter: React.FC<CreatorApisPeruCenterProps> = ({
   onSetTestingRuc,
   testRucMsg,
   onSetTestRucMsg,
-  forcingSyncId,
-  onSetForcingSyncId,
   onReload,
   onNotify,
 }) => {
@@ -81,12 +57,12 @@ export const CreatorApisPeruCenter: React.FC<CreatorApisPeruCenterProps> = ({
           </span>
           <span className="min-w-0">
             <span className="block text-sm font-extrabold text-zinc-950 truncate">
-              APISPERU, Caché Global y Dispositivos Offline
+              APISPERU y Caché Centralizada (Servidor Único)
             </span>
             <span className="block text-xs text-zinc-500">
               {apisperuTelemetry
-                ? `Créditos: ${apisperuTelemetry.monthUsed} de ${apisperuTelemetry.monthLimit} (${apisperuTelemetry.percentUsed}%) · Ahorro caché: ${apisperuTelemetry.cacheHitsSaved}`
-                : 'Token servidor, cuotas de consulta y monitoreo de sincronización'}
+                ? `Créditos mes: ${apisperuTelemetry.monthUsed} / ${apisperuTelemetry.monthLimit} (${apisperuTelemetry.percentUsed}%) · Ahorro caché: ${apisperuTelemetry.cacheHitsSaved}`
+                : 'Token APISPERU_TOKEN del servidor y consumo global'}
             </span>
           </span>
         </span>
@@ -121,11 +97,14 @@ export const CreatorApisPeruCenter: React.FC<CreatorApisPeruCenterProps> = ({
           <div className="border-t border-zinc-200 p-4 space-y-4 bg-zinc-50/70">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="text-xs font-bold text-zinc-700">
-                Token actual:{' '}
-                <span className="font-mono text-zinc-950">
-                  {apisperuTelemetry?.tokenMask || 'Sin configurar'}
-                </span>{' '}
-                ({apisperuTelemetry?.tokenSource || 'none'})
+                Estado variable <code className="font-mono">APISPERU_TOKEN</code>:{' '}
+                <span
+                  className={
+                    apisperuTelemetry?.configured ? 'text-emerald-700' : 'text-red-600'
+                  }
+                >
+                  {apisperuTelemetry?.configured ? 'Configurado en servidor' : 'No configurado'}
+                </span>
               </div>
               <button
                 type="button"
@@ -134,7 +113,7 @@ export const CreatorApisPeruCenter: React.FC<CreatorApisPeruCenterProps> = ({
                 className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl border border-zinc-300 bg-white px-3 text-xs font-bold text-zinc-800 hover:bg-zinc-100 disabled:opacity-50"
               >
                 <RefreshCw className={`h-3.5 w-3.5 ${loadingApisAdmin ? 'animate-spin' : ''}`} />
-                <span>Actualizar telemetría</span>
+                <span>Actualizar</span>
               </button>
             </div>
 
@@ -142,7 +121,7 @@ export const CreatorApisPeruCenter: React.FC<CreatorApisPeruCenterProps> = ({
               <div className="rounded-xl border border-zinc-200 bg-white p-3 space-y-2">
                 <div className="flex items-center justify-between text-xs font-bold">
                   <span>
-                    Créditos usados este mes: {apisperuTelemetry.monthUsed} de{' '}
+                    Consultas reales este mes: {apisperuTelemetry.monthUsed} de{' '}
                     {apisperuTelemetry.monthLimit}
                   </span>
                   <span className="font-mono">{apisperuTelemetry.percentUsed}%</span>
@@ -196,74 +175,15 @@ export const CreatorApisPeruCenter: React.FC<CreatorApisPeruCenterProps> = ({
 
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
               <div className="rounded-xl border border-zinc-200 bg-white p-3.5 space-y-2.5 text-xs">
-                <div className="font-extrabold text-zinc-950 inline-flex items-center gap-1.5">
-                  <KeyRound className="h-4 w-4 text-emerald-700" />
-                  <span>Token APISPERU Único del Servidor</span>
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  <input
-                    type="password"
-                    value={newApisToken}
-                    onChange={(e) => onChangeNewApisToken(e.target.value)}
-                    placeholder="Pega nuevo token APISPERU..."
-                    className="min-h-[42px] flex-1 rounded-xl border border-zinc-300 px-3 font-mono text-xs"
-                  />
-                  <button
-                    type="button"
-                    disabled={savingApisAdmin || !newApisToken.trim() || !isOnline}
-                    onClick={async () => {
-                      onSetSavingApisAdmin(true);
-                      try {
-                        const res = await postApisPeruAdminAction({
-                          action: 'update_token',
-                          token: newApisToken.trim(),
-                        });
-                        if (res.ok && res.telemetry) {
-                          onSetTelemetry(res.telemetry);
-                          onChangeNewApisToken('');
-                          onNotify?.('Token APISPERU guardado en servidor.', 'ok');
-                        } else {
-                          onNotify?.(res.error || 'No se pudo guardar token.', 'err');
-                        }
-                      } finally {
-                        onSetSavingApisAdmin(false);
-                      }
-                    }}
-                    className="min-h-[42px] rounded-xl bg-zinc-900 px-3.5 font-bold text-white disabled:opacity-50"
-                  >
-                    Guardar token
-                  </button>
-                  {apisperuTelemetry?.hasCustomToken && (
-                    <button
-                      type="button"
-                      disabled={savingApisAdmin || !isOnline}
-                      onClick={async () => {
-                        onSetSavingApisAdmin(true);
-                        try {
-                          const res = await postApisPeruAdminAction({action: 'clear_token'});
-                          if (res.ok && res.telemetry) {
-                            onSetTelemetry(res.telemetry);
-                            onNotify?.('Token personalizado removido.', 'info');
-                          }
-                        } finally {
-                          onSetSavingApisAdmin(false);
-                        }
-                      }}
-                      className="min-h-[42px] rounded-xl border border-red-200 bg-red-50 px-3 font-bold text-red-700"
-                    >
-                      Quitar
-                    </button>
-                  )}
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-zinc-100">
+                <div className="font-extrabold text-zinc-950">Probar consulta RUC en vivo</div>
+                <div className="flex flex-wrap items-center gap-2">
                   <input
                     type="text"
                     inputMode="numeric"
                     maxLength={11}
                     value={testRucInput}
                     onChange={(e) => onChangeTestRucInput(e.target.value.replace(/\D/g, ''))}
-                    placeholder="Probar RUC 11 dígitos"
+                    placeholder="Ingresa RUC (11 dígitos)"
                     className="min-h-[40px] flex-1 rounded-lg border border-zinc-300 px-3 font-mono text-xs"
                   />
                   <button
@@ -276,18 +196,19 @@ export const CreatorApisPeruCenter: React.FC<CreatorApisPeruCenterProps> = ({
                         const idToken = await auth.currentUser?.getIdToken().catch(() => '');
                         const headers: Record<string, string> = {};
                         if (idToken) headers.Authorization = `Bearer ${idToken}`;
-                        const r = await fetch(apiUrl(`/api/ruc/${testRucInput}?refresh=1`), {
+                        const r = await fetch(apiUrl(`/api/apisperu/ruc/${testRucInput}`), {
                           headers,
                         });
                         const d = (await r.json()) as {
-                          found?: boolean;
-                          error?: string;
-                          record?: {razonSocial?: string};
+                          success?: boolean;
+                          razonSocial?: string;
+                          message?: string;
                         };
-                        if (r.ok && d.found && d.record?.razonSocial) {
-                          onSetTestRucMsg({ok: true, text: `RUC OK: ${d.record.razonSocial}`});
+                        if (r.ok && d.success && d.razonSocial) {
+                          onSetTestRucMsg({ok: true, text: `RUC OK: ${d.razonSocial}`});
+                          await onReload();
                         } else {
-                          onSetTestRucMsg({ok: false, text: d.error || 'No encontrado.'});
+                          onSetTestRucMsg({ok: false, text: d.message || 'No encontrado.'});
                         }
                       } catch {
                         onSetTestRucMsg({ok: false, text: 'Error consultando servidor.'});
@@ -312,60 +233,30 @@ export const CreatorApisPeruCenter: React.FC<CreatorApisPeruCenterProps> = ({
               </div>
 
               <div className="rounded-xl border border-zinc-200 bg-white p-3.5 space-y-2.5 text-xs">
-                <div className="font-extrabold text-zinc-950">Cuotas y Protección Anti-Abuso</div>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                  <label className="block">
-                    <span className="text-[11px] font-bold text-zinc-600">Tope Mes</span>
+                <div className="font-extrabold text-zinc-950">Tope Mensual Global</div>
+                <div className="flex flex-wrap items-end gap-2">
+                  <label className="flex-1 min-w-[140px] block">
+                    <span className="text-[11px] font-bold text-zinc-600">Límite mensual</span>
                     <input
                       type="number"
-                      min="1"
+                      min="100"
                       value={editMonthlyLimit}
                       onChange={(e) => onChangeEditMonthlyLimit(e.target.value)}
-                      className="mt-1 min-h-[40px] w-full rounded-lg border border-zinc-300 px-2 font-mono font-bold"
+                      className="mt-1 min-h-[40px] w-full rounded-lg border border-zinc-300 px-3 font-mono font-bold"
                     />
                   </label>
-                  <label className="block">
-                    <span className="text-[11px] font-bold text-zinc-600">Prueba/Usr</span>
-                    <input
-                      type="number"
-                      min="1"
-                      value={editTrialUserLimit}
-                      onChange={(e) => onChangeEditTrialUserLimit(e.target.value)}
-                      className="mt-1 min-h-[40px] w-full rounded-lg border border-zinc-300 px-2 font-mono font-bold"
-                    />
-                  </label>
-                  <label className="block">
-                    <span className="text-[11px] font-bold text-zinc-600">Pago/Usr</span>
-                    <input
-                      type="number"
-                      min="1"
-                      value={editPaidUserLimit}
-                      onChange={(e) => onChangeEditPaidUserLimit(e.target.value)}
-                      className="mt-1 min-h-[40px] w-full rounded-lg border border-zinc-300 px-2 font-mono font-bold"
-                    />
-                  </label>
-                  <label className="block">
-                    <span className="text-[11px] font-bold text-zinc-600">Por Minuto</span>
-                    <input
-                      type="number"
-                      min="1"
-                      value={editPerMinLimit}
-                      onChange={(e) => onChangeEditPerMinLimit(e.target.value)}
-                      className="mt-1 min-h-[40px] w-full rounded-lg border border-zinc-300 px-2 font-mono font-bold"
-                    />
-                  </label>
-                </div>
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                   <button
                     type="button"
                     disabled={savingApisAdmin || !isOnline}
                     onClick={async () => {
                       onSetSavingApisAdmin(true);
                       try {
-                        const res = await postApisPeruAdminAction({action: 'reset_counter'});
-                        if (res.ok && res.telemetry) {
-                          onSetTelemetry(res.telemetry);
+                        const res = await updateApisPeruAdminSettings({resetMonthCounter: true});
+                        if (res.ok) {
                           onNotify?.('Contador mensual APISPERU reiniciado.', 'info');
+                          await onReload();
+                        } else {
+                          onNotify?.(res.error || 'Error reiniciando contador.', 'err');
                         }
                       } finally {
                         onSetSavingApisAdmin(false);
@@ -373,7 +264,7 @@ export const CreatorApisPeruCenter: React.FC<CreatorApisPeruCenterProps> = ({
                     }}
                     className="min-h-[40px] rounded-xl border border-amber-300 bg-amber-50 px-3 font-bold text-amber-950"
                   >
-                    Resetear contador
+                    Resetear mes
                   </button>
                   <button
                     type="button"
@@ -381,16 +272,14 @@ export const CreatorApisPeruCenter: React.FC<CreatorApisPeruCenterProps> = ({
                     onClick={async () => {
                       onSetSavingApisAdmin(true);
                       try {
-                        const res = await postApisPeruAdminAction({
-                          action: 'update_limits',
-                          monthlyLimit: Math.max(1, Number(editMonthlyLimit) || 1000),
-                          trialUserLimit: Math.max(1, Number(editTrialUserLimit) || 50),
-                          paidUserLimit: Math.max(1, Number(editPaidUserLimit) || 500),
-                          perMinuteUserLimit: Math.max(1, Number(editPerMinLimit) || 15),
+                        const res = await updateApisPeruAdminSettings({
+                          monthLimit: Math.max(100, Number(editMonthlyLimit) || 10000),
                         });
-                        if (res.ok && res.telemetry) {
-                          onSetTelemetry(res.telemetry);
-                          onNotify?.('Límites APISPERU actualizados.', 'ok');
+                        if (res.ok) {
+                          onNotify?.('Tope mensual APISPERU guardado.', 'ok');
+                          await onReload();
+                        } else {
+                          onNotify?.(res.error || 'Error guardando tope.', 'err');
                         }
                       } finally {
                         onSetSavingApisAdmin(false);
@@ -398,7 +287,7 @@ export const CreatorApisPeruCenter: React.FC<CreatorApisPeruCenterProps> = ({
                     }}
                     className="min-h-[40px] rounded-xl bg-emerald-600 px-4 font-extrabold text-white"
                   >
-                    Guardar límites
+                    Guardar tope
                   </button>
                 </div>
               </div>
@@ -426,81 +315,6 @@ export const CreatorApisPeruCenter: React.FC<CreatorApisPeruCenterProps> = ({
                 </div>
               </div>
             )}
-
-            <div className="rounded-xl border border-zinc-200 bg-white p-3.5 space-y-2.5 text-xs">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="font-extrabold text-zinc-950 inline-flex items-center gap-1.5">
-                  <Wifi className="h-4 w-4 text-emerald-700" />
-                  <span>Dispositivos Conectados y Cola Offline ({devicesSync.length})</span>
-                </span>
-                <button
-                  type="button"
-                  disabled={forcingSyncId !== null || !isOnline}
-                  onClick={async () => {
-                    onSetForcingSyncId('ALL');
-                    try {
-                      const ok = await triggerForceDeviceResync();
-                      onNotify?.(
-                        ok
-                          ? 'Resincronización general solicitada a todos los dispositivos.'
-                          : 'No se pudo solicitar resincronización.',
-                        ok ? 'ok' : 'err'
-                      );
-                      await onReload();
-                    } finally {
-                      onSetForcingSyncId(null);
-                    }
-                  }}
-                  className="min-h-[40px] rounded-xl bg-zinc-900 px-3.5 text-xs font-bold text-white disabled:opacity-50"
-                >
-                  {forcingSyncId === 'ALL' ? 'Enviando...' : 'Forzar resincronización'}
-                </button>
-              </div>
-
-              {devicesSync.length === 0 ? (
-                <p className="text-zinc-500">No hay dispositivos reportados recientemente.</p>
-              ) : (
-                <div className="divide-y divide-zinc-100">
-                  {devicesSync.map((dev) => (
-                    <div
-                      key={dev.deviceId}
-                      className="py-2 flex flex-wrap items-center justify-between gap-2"
-                    >
-                      <div>
-                        <div className="font-bold text-zinc-950">
-                          {dev.displayName || dev.userEmail} {dev.plate ? `(${dev.plate})` : ''}
-                        </div>
-                        <div className="text-[11px] text-zinc-500 font-mono">
-                          {dev.deviceId} · {dev.role} · {dev.isOnline ? 'En línea' : 'Sin conexión'} ·
-                          Pend: {dev.pendingSyncCount} sync / {dev.pendingLookupCount} datos
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        disabled={forcingSyncId !== null || !isOnline}
-                        onClick={async () => {
-                          onSetForcingSyncId(dev.deviceId);
-                          try {
-                            const ok = await triggerForceDeviceResync(dev.deviceId);
-                            onNotify?.(
-                              ok
-                                ? `Resincronización enviada a ${dev.displayName || dev.userEmail}.`
-                                : 'Error enviando solicitud.',
-                              ok ? 'ok' : 'err'
-                            );
-                          } finally {
-                            onSetForcingSyncId(null);
-                          }
-                        }}
-                        className="min-h-[38px] rounded-xl border border-zinc-300 bg-zinc-50 px-3 text-xs font-bold text-zinc-800 hover:bg-zinc-100"
-                      >
-                        {forcingSyncId === dev.deviceId ? '...' : 'Forzar sync'}
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
           </div>
         </div>
       </div>

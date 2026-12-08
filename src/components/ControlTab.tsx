@@ -4,7 +4,6 @@ import {
   Check,
   Edit3,
   History,
-  KeyRound,
   Lock,
   Search,
   SlidersHorizontal,
@@ -31,7 +30,6 @@ import type {
   ScanAuditEvent,
   UserRole,
 } from '../types';
-import {apiUrl} from '../utils/appUrls';
 import {computeScanPayloadHash} from '../utils/scanCrypto';
 
 interface ControlTabProps {
@@ -39,8 +37,6 @@ interface ControlTabProps {
   canEditRoster?: boolean;
   canEditRecords?: boolean;
   isSingleBusScoped?: boolean;
-  unlockedPinLevel?: 'none' | 'chofer' | 'admin';
-  onPinUnlockChange?: (level: 'none' | 'chofer' | 'admin') => void;
   buses: BusUnit[];
   activeBus: BusUnit;
   records: DailyRecord[];
@@ -68,8 +64,6 @@ interface ControlTabProps {
   onDeleteRosterMember: (dni: string) => Promise<void>;
   onRequestConfirm: (conf: PendingConfirmation) => void;
   isAuthenticatedDriver?: boolean;
-  exportLocked?: boolean;
-  onBlockedExport?: () => void;
 }
 
 type HistoryPreset = '15d' | '30d' | '90d' | '180d' | '365d' | 'custom';
@@ -133,8 +127,6 @@ export const ControlTab: React.FC<ControlTabProps> = ({
   canEditRoster = true,
   canEditRecords,
   isSingleBusScoped = false,
-  unlockedPinLevel = 'none',
-  onPinUnlockChange,
   buses,
   activeBus,
   records,
@@ -150,8 +142,6 @@ export const ControlTab: React.FC<ControlTabProps> = ({
   onDeleteRosterMember,
   onRequestConfirm,
   isAuthenticatedDriver = false,
-  exportLocked = false,
-  onBlockedExport,
 }) => {
   const [subTab, setSubTab] = useState<'diario' | 'historico' | 'padron'>('diario');
   const [showMoreOptions, setShowMoreOptions] = useState(false);
@@ -183,29 +173,11 @@ export const ControlTab: React.FC<ControlTabProps> = ({
     }
   }, [todayStr]);
 
-  // Claves de acceso: Chofer (solo su bus) vs Dueña/Supervisor (acceso a todo)
-  const [pinInput, setPinInput] = useState('');
-  const [pinError, setPinError] = useState<string | null>(null);
-  const [verifyingPin, setVerifyingPin] = useState(false);
-  const [adminPinConfigured, setAdminPinConfigured] = useState<boolean | null>(null);
-
-  useEffect(() => {
-    fetch(apiUrl('/api/pin/meta'))
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d: {adminPinConfigured?: boolean} | null) => {
-        if (d && typeof d.adminPinConfigured === 'boolean') {
-          setAdminPinConfigured(d.adminPinConfigured);
-        }
-      })
-      .catch(() => {});
-  }, []);
-
-  const hasAdminPinUnlock = unlockedPinLevel === 'admin';
-  const isPadronUnlocked = Boolean(canEditRoster || hasAdminPinUnlock);
-  const canEditDailyRecords = Boolean(canEditRecords ?? (canEditRoster || hasAdminPinUnlock));
+  const isPadronUnlocked = Boolean(canEditRoster);
+  const canEditDailyRecords = Boolean(canEditRecords ?? canEditRoster);
   const effectiveFleetScope: 'active' | 'all' = isSingleBusScoped ? 'active' : fleetScope;
   const effectiveSubTab: 'diario' | 'historico' | 'padron' =
-    subTab === 'padron' && !(canEditRoster || isPadronUnlocked) ? 'diario' : subTab;
+    subTab === 'padron' && !isPadronUnlocked ? 'diario' : subTab;
 
   // Agregar pasajero manualmente al bus desde Control
   const [showAddPassenger, setShowAddPassenger] = useState(false);
@@ -479,10 +451,6 @@ export const ControlTab: React.FC<ControlTabProps> = ({
   };
 
   const handleExportHistoryExcel = async () => {
-    if (exportLocked) {
-      onBlockedExport?.();
-      return;
-    }
     if (filteredHistoryRecords.length === 0) return;
     const scopeLabel = effectiveFleetScope === 'active' ? activeBus.plate : 'FLOTA';
     const [{exportHistoryToExcel}, auditEvents] = await Promise.all([
@@ -499,10 +467,6 @@ export const ControlTab: React.FC<ControlTabProps> = ({
   };
 
   const handleShareHistoryExcel = async () => {
-    if (exportLocked) {
-      onBlockedExport?.();
-      return;
-    }
     if (filteredHistoryRecords.length === 0) return;
     const scopeLabel = effectiveFleetScope === 'active' ? activeBus.plate : 'FLOTA';
     const [{EXCEL_MIME_TYPE, exportHistoryToExcel, getHistoryExcelFilename}, auditEvents] =
@@ -560,50 +524,6 @@ export const ControlTab: React.FC<ControlTabProps> = ({
         return true;
       });
   }, [roster, search, statusFilter]);
-
-  const handleVerifyPin = async (e: React.FormEvent, requiredLevel: 'any' | 'admin') => {
-    e.preventDefault();
-    setPinError(null);
-    setVerifyingPin(true);
-    try {
-      const res = await fetch(apiUrl('/api/pin/verify'), {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({
-          pin: pinInput,
-          requiredLevel,
-          busId: activeBus.id,
-        }),
-      });
-      const data = (await res.json()) as {
-        valid?: boolean;
-        accessLevel?: 'none' | 'chofer' | 'admin';
-        pinNotConfigured?: boolean;
-        error?: string;
-      };
-      if (data.valid && data.accessLevel && data.accessLevel !== 'none') {
-        onPinUnlockChange?.(data.accessLevel);
-        setPinInput('');
-      } else if (data.pinNotConfigured) {
-        setPinError(
-          data.error ||
-            'El PIN maestro no está configurado en el servidor (KRONOS_SHEET_EDIT_PIN). Inicia sesión con tu cuenta autorizada.'
-        );
-      } else {
-        setPinError(
-          requiredLevel === 'admin'
-            ? 'Clave incorrecta. Se requiere la Clave Maestra de Dueña / Supervisor.'
-            : `Clave incorrecta. Usa la Clave de Conductor de ${activeBus.plate} o la Clave de Dueña / Supervisor.`
-        );
-      }
-    } catch {
-      setPinError(
-        'Sin conexión para validar la clave con el servidor. Conéctate a internet o inicia sesión con tu cuenta.'
-      );
-    } finally {
-      setVerifyingPin(false);
-    }
-  };
 
   const handleAddPaxDniChange = async (raw: string) => {
     const clean = raw.replace(/\D/g, '').slice(0, 8);
@@ -1231,54 +1151,7 @@ export const ControlTab: React.FC<ControlTabProps> = ({
               </div>
             </form>
           )}
-          {/* Barra de Clave Matriz (visible dentro de Más opciones para vistas sin sesión) */}
-          {showMoreOptions && !isAuthenticatedDriver && (isSingleBusScoped ? (
-            unlockedPinLevel === 'none' ? (
-              <form
-                onSubmit={(e) => handleVerifyPin(e, 'any')}
-                className="rounded-2xl border border-amber-200 bg-amber-50/80 px-4 py-3 flex flex-wrap items-center justify-between gap-3"
-              >
-                <div className="flex items-center gap-2.5 text-sm text-amber-950">
-                  <KeyRound className="h-4 w-4 shrink-0 text-amber-700" />
-                  <span>
-                    <strong>Modo Conductor ({activeBus.plate} · Solo Lectura):</strong> desbloquea edición con clave de Dueño.
-                  </span>
-                </div>
-                <div className="flex items-center gap-2">
-                  <input
-                    type="password"
-                    value={pinInput}
-                    onChange={(e) => setPinInput(e.target.value)}
-                    placeholder="Clave..."
-                    className="min-h-[48px] w-32 rounded-xl border border-amber-300 bg-white px-3 text-center font-mono text-sm focus:border-blue-600 focus:outline-none"
-                  />
-                  <button
-                    type="submit"
-                    disabled={verifyingPin || !pinInput.trim()}
-                    className="min-h-[48px] rounded-xl bg-slate-900 px-4 text-sm font-bold text-white hover:bg-slate-800 disabled:opacity-50"
-                  >
-                    {verifyingPin ? '...' : 'Desbloquear'}
-                  </button>
-                </div>
-                {pinError && <p className="w-full text-sm font-semibold text-red-600">{pinError}</p>}
-              </form>
-            ) : (
-              <div className="rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-sm">
-                <span className="font-bold text-emerald-900">
-                  {unlockedPinLevel === 'admin'
-                    ? `Edición Desbloqueada (Dueño / Supervisor): bus ${activeBus.plate}`
-                    : `Solo Lectura · Conductor: bus ${activeBus.plate}`}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => onPinUnlockChange?.('none')}
-                  className="min-h-[44px] rounded-xl border border-emerald-300 bg-white px-3.5 py-2 font-bold text-emerald-900 hover:bg-emerald-100"
-                >
-                  Bloquear Clave
-                </button>
-              </div>
-            )
-          ) : (
+          {showMoreOptions && !isAuthenticatedDriver && (
             <div className="rounded-2xl border border-slate-200 bg-slate-50 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-sm">
               <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                 <span className="font-extrabold text-emerald-700">
@@ -1290,7 +1163,7 @@ export const ControlTab: React.FC<ControlTabProps> = ({
                 </span>
               </div>
             </div>
-          ))}
+          )}
 
           <div className="rounded-2xl border border-slate-200 bg-white overflow-hidden">
             {filteredRecords.length === 0 ? (
@@ -1587,7 +1460,6 @@ export const ControlTab: React.FC<ControlTabProps> = ({
           canEditDailyRecords={canEditDailyRecords}
           onExportHistoryExcel={handleExportHistoryExcel}
           onShareHistoryExcel={handleShareHistoryExcel}
-          exportLocked={exportLocked}
           onApplyPreset={applyHistoryPreset}
           onClearSpotlight={() => setSpotlightDate(null)}
           onSelectSpotlight={(date) => setSpotlightDate((prev) => (prev === date ? null : date))}
@@ -1613,19 +1485,11 @@ export const ControlTab: React.FC<ControlTabProps> = ({
         <ControlRosterPanel
           role={role}
           isPadronUnlocked={isPadronUnlocked}
-          canLockPadron={hasAdminPinUnlock}
-          adminPinConfigured={adminPinConfigured}
-          pinInput={pinInput}
-          pinError={pinError}
-          verifyingPin={verifyingPin}
           filteredRoster={filteredRoster}
           newDni={newDni}
           newName={newName}
           newStatus={newStatus}
           newRoute={newRoute}
-          onChangePinInput={setPinInput}
-          onVerifyPin={(e) => handleVerifyPin(e, 'admin')}
-          onLockPadron={() => onPinUnlockChange?.('none')}
           onChangeNewDni={setNewDni}
           onChangeNewName={setNewName}
           onChangeNewStatus={setNewStatus}

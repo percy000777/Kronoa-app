@@ -1,424 +1,625 @@
-import React from 'react';
-import type {User} from 'firebase/auth';
+import React, {useMemo, useState} from 'react';
 import {
-  Check,
-  ChevronDown,
+  AlertCircle,
+  Bus,
+  CheckCircle2,
   Copy,
   KeyRound,
-  Lock,
-  MessageCircle,
+  PauseCircle,
+  PlayCircle,
+  RefreshCw,
   Trash2,
+  UserMinus,
   UserPlus,
   Users,
+  X,
 } from 'lucide-react';
-import {deleteDriverInvite, removeAccessGrant} from '../services/firebaseDb';
-import type {
-  AccessGrant,
-  BusUnit,
-  CompanyLicense,
-  DriverInvite,
-  PaymentOperationType,
-  PlanQuotaStatus,
-  PricingPackage,
-} from '../types';
-import {getRoleShareUrl} from '../utils/appUrls';
+import {
+  changeChoferPassword,
+  createChoferAccount,
+  decommissionChoferAccount,
+  deleteChoferAccount,
+  disableChoferAccount,
+  reactivateChoferAccount,
+  reassignChoferBus,
+  resetChoferPassword,
+} from '../services/accountsApi';
+import type {AccessGrant, BusUnit, PendingConfirmation} from '../types';
 
 interface EmpresaDriversSectionProps {
-  user: User;
-  effectiveCompany: CompanyLicense;
-  companyName: string;
-  buses: BusUnit[];
-  driverInvites: DriverInvite[];
-  companyConductoresGrants: AccessGrant[];
-  accessGrants: AccessGrant[];
-  activeDriverSeats: number;
-  quotaStatus: PlanQuotaStatus;
+  isEmpresaOwner: boolean;
   isOnline: boolean;
-  baseAppUrl: string;
-  open: boolean;
-  onToggleOpen: () => void;
-  driverName: string;
-  driverEmail: string;
-  driverDni: string;
-  driverLicenseNo: string;
-  driverPhone: string;
-  selectedBusId: string;
-  savingDriver: boolean;
-  copiedCode: string | null;
-  onChangeDriverName: (val: string) => void;
-  onChangeDriverEmail: (val: string) => void;
-  onChangeDriverDni: (val: string) => void;
-  onChangeDriverLicenseNo: (val: string) => void;
-  onChangeDriverPhone: (val: string) => void;
-  onChangeSelectedBusId: (val: string) => void;
-  onSubmitDriver: (e: React.FormEvent) => void;
-  onCopyInvite: (invite: DriverInvite) => void;
-  onOpenReportPayment: (
-    extraBuses?: number,
-    opType?: PaymentOperationType,
-    initialPkg?: PricingPackage | null
-  ) => void;
-  onOpenPackagesSettings?: () => void;
+  buses: BusUnit[];
+  accessGrants: AccessGrant[];
+  maxChoferesPorBus: number;
+  sharedAppUrl?: string;
+  onRequestConfirm?: (conf: PendingConfirmation) => void;
+  onNotify: (msg: string, tone?: 'ok' | 'err' | 'info') => void;
 }
 
 export const EmpresaDriversSection: React.FC<EmpresaDriversSectionProps> = ({
-  user,
-  effectiveCompany,
-  companyName,
-  buses,
-  driverInvites,
-  companyConductoresGrants,
-  accessGrants,
-  activeDriverSeats,
-  quotaStatus,
+  isEmpresaOwner,
   isOnline,
-  baseAppUrl,
-  open,
-  onToggleOpen,
-  driverName,
-  driverEmail,
-  driverDni,
-  driverLicenseNo,
-  driverPhone,
-  selectedBusId,
-  savingDriver,
-  copiedCode,
-  onChangeDriverName,
-  onChangeDriverEmail,
-  onChangeDriverDni,
-  onChangeDriverLicenseNo,
-  onChangeDriverPhone,
-  onChangeSelectedBusId,
-  onSubmitDriver,
-  onCopyInvite,
-  onOpenReportPayment,
-  onOpenPackagesSettings,
+  buses,
+  accessGrants,
+  maxChoferesPorBus,
+  sharedAppUrl,
+  onRequestConfirm,
+  onNotify,
 }) => {
-  const buildWhatsappHref = (invite: DriverInvite) => {
-    const phoneDigits = (invite.driverPhone || '').replace(/\D/g, '');
-    const waPhone =
-      phoneDigits.length === 9 && phoneDigits.startsWith('9') ? `51${phoneDigits}` : phoneDigits;
-    const directUrl = getRoleShareUrl(baseAppUrl, 'chofer', invite.inviteCode);
-    const msg = encodeURIComponent(
-      `Hola ${invite.driverName}, aquí tienes tu acceso a KRONOS (${companyName}) para el bus ${invite.busPlate}:\n1. Entra aquí (tu código *${invite.inviteCode}* ya va listo): ${directUrl}\n2. Toca "Validar código con Google" o usa tu correo.`
-    );
-    return waPhone ? `https://wa.me/${waPhone}?text=${msg}` : `https://wa.me/?text=${msg}`;
+  const activeBuses = useMemo(() => buses.filter((b) => !b.archived), [buses]);
+  const [selectedBusId, setSelectedBusId] = useState<string>(() => activeBuses[0]?.id || '');
+  const [driverName, setDriverName] = useState('');
+  const [customPassword, setCustomPassword] = useState('');
+  const [creating, setCreating] = useState(false);
+  const [busyUid, setBusyUid] = useState<string | null>(null);
+
+  // One-time credential card after creation or reset
+  const [credentialCard, setCredentialCard] = useState<{
+    title: string;
+    username: string;
+    password: string;
+    plate?: string;
+  } | null>(null);
+
+  // Per-row action editors
+  const [changingPassUid, setChangingPassUid] = useState<string | null>(null);
+  const [newPassValue, setNewPassValue] = useState('');
+  const [reassignUid, setReassignUid] = useState<string | null>(null);
+  const [reassignBusId, setReassignBusId] = useState('');
+
+  const choferGrants = useMemo(
+    () => accessGrants.filter((g) => g.role === 'chofer'),
+    [accessGrants]
+  );
+
+  const effectiveBusId = useMemo(() => {
+    if (activeBuses.some((b) => b.id === selectedBusId)) return selectedBusId;
+    return activeBuses[0]?.id || '';
+  }, [activeBuses, selectedBusId]);
+
+  const activeDriversForSelectedBus = useMemo(
+    () =>
+      choferGrants.filter(
+        (g) => g.active && g.status !== 'BAJA' && g.allowedBusIds.includes(effectiveBusId)
+      ),
+    [choferGrants, effectiveBusId]
+  );
+
+  if (!isEmpresaOwner) {
+    return null;
+  }
+
+  const handleCreateChofer = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!isOnline) {
+      onNotify('Necesitas conexión a internet para crear una cuenta de chofer.', 'err');
+      return;
+    }
+    if (!effectiveBusId) {
+      onNotify('Crea primero al menos 1 bus activo antes de crear choferes.', 'err');
+      return;
+    }
+    if (driverName.trim().length < 2) {
+      onNotify('Escribe el nombre del chofer (mínimo 2 caracteres).', 'err');
+      return;
+    }
+    if (customPassword.trim() && customPassword.trim().length < 8) {
+      onNotify('La contraseña personalizada debe tener al menos 8 caracteres.', 'err');
+      return;
+    }
+    if (activeDriversForSelectedBus.length >= maxChoferesPorBus) {
+      onNotify(
+        `Este bus ya alcanzó el máximo configurado (${maxChoferesPorBus} choferes activos por bus).`,
+        'err'
+      );
+      return;
+    }
+
+    setCreating(true);
+    try {
+      const res = await createChoferAccount({
+        busId: effectiveBusId,
+        nombre: driverName.trim(),
+        customPassword: customPassword.trim() || undefined,
+      });
+      const plate = activeBuses.find((b) => b.id === effectiveBusId)?.plate;
+      setCredentialCard({
+        title: `Chofer creado: ${driverName.trim()}`,
+        username: res.username,
+        password: res.tempPassword,
+        plate,
+      });
+      setDriverName('');
+      setCustomPassword('');
+      onNotify(`Usuario ${res.username} creado correctamente.`, 'ok');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'No se pudo crear el chofer.', 'err');
+    } finally {
+      setCreating(false);
+    }
+  };
+
+  const handleResetPassword = async (grant: AccessGrant) => {
+    const targetUid = grant.uid || grant.id;
+    if (!isOnline) {
+      onNotify('Necesitas conexión para restablecer la contraseña.', 'err');
+      return;
+    }
+    setBusyUid(targetUid);
+    try {
+      const res = await resetChoferPassword(targetUid);
+      const plate = activeBuses.find((b) => grant.allowedBusIds.includes(b.id))?.plate;
+      setCredentialCard({
+        title: `Nueva clave temporal: ${grant.displayName}`,
+        username: grant.username || res.username || grant.email,
+        password: res.tempPassword,
+        plate,
+      });
+      onNotify('Nueva clave temporal generada.', 'ok');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'No se pudo restablecer la clave.', 'err');
+    } finally {
+      setBusyUid(null);
+    }
+  };
+
+  const handleSaveCustomPassword = async (grant: AccessGrant) => {
+    const targetUid = grant.uid || grant.id;
+    if (newPassValue.trim().length < 8) {
+      onNotify('La contraseña debe tener al menos 8 caracteres.', 'err');
+      return;
+    }
+    setBusyUid(targetUid);
+    try {
+      await changeChoferPassword(targetUid, newPassValue.trim());
+      setChangingPassUid(null);
+      setNewPassValue('');
+      onNotify(`Contraseña actualizada para ${grant.displayName}.`, 'ok');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'No se pudo cambiar la contraseña.', 'err');
+    } finally {
+      setBusyUid(null);
+    }
+  };
+
+  const handleSaveReassign = async (grant: AccessGrant) => {
+    const targetUid = grant.uid || grant.id;
+    if (!reassignBusId) return;
+    setBusyUid(targetUid);
+    try {
+      await reassignChoferBus(targetUid, reassignBusId);
+      setReassignUid(null);
+      onNotify(`Chofer ${grant.displayName} reasignado.`, 'ok');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'No se pudo reasignar el bus.', 'err');
+    } finally {
+      setBusyUid(null);
+    }
+  };
+
+  const handleToggleDisabled = async (grant: AccessGrant) => {
+    const targetUid = grant.uid || grant.id;
+    setBusyUid(targetUid);
+    try {
+      if (grant.active) {
+        await disableChoferAccount(targetUid);
+        onNotify(`Cuenta de ${grant.displayName} desactivada.`, 'info');
+      } else {
+        await reactivateChoferAccount(targetUid);
+        onNotify(`Cuenta de ${grant.displayName} reactivada.`, 'ok');
+      }
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'No se pudo actualizar el estado.', 'err');
+    } finally {
+      setBusyUid(null);
+    }
+  };
+
+  const handleDecommission = (grant: AccessGrant) => {
+    const targetUid = grant.uid || grant.id;
+    const exec = async () => {
+      setBusyUid(targetUid);
+      try {
+        await decommissionChoferAccount(targetUid);
+        onNotify(`${grant.displayName} dado de baja (registros preservados).`, 'info');
+      } catch (err) {
+        onNotify(err instanceof Error ? err.message : 'No se pudo dar de baja.', 'err');
+      } finally {
+        setBusyUid(null);
+      }
+    };
+    if (onRequestConfirm) {
+      onRequestConfirm({
+        title: `Dar de baja a ${grant.displayName}`,
+        description:
+          'Se bloqueará su acceso al instante manteniendo el historial de escaneos y garitas intacto.',
+        confirmLabel: 'Dar de baja',
+        destructive: true,
+        onConfirm: exec,
+      });
+    } else {
+      void exec();
+    }
+  };
+
+  const handleDelete = (grant: AccessGrant) => {
+    const targetUid = grant.uid || grant.id;
+    const exec = async () => {
+      setBusyUid(targetUid);
+      try {
+        await deleteChoferAccount(targetUid);
+        onNotify(`Cuenta ${grant.username || grant.displayName} eliminada.`, 'info');
+      } catch (err) {
+        onNotify(err instanceof Error ? err.message : 'No se pudo eliminar.', 'err');
+      } finally {
+        setBusyUid(null);
+      }
+    };
+    if (onRequestConfirm) {
+      onRequestConfirm({
+        title: `Eliminar cuenta de ${grant.displayName}`,
+        description:
+          'Esta acción elimina las credenciales del chofer. Los registros históricos de viajes no se borran.',
+        confirmLabel: 'Eliminar cuenta',
+        destructive: true,
+        onConfirm: exec,
+      });
+    } else {
+      void exec();
+    }
+  };
+
+  const copyCredentials = async () => {
+    if (!credentialCard) return;
+    const appLink = sharedAppUrl || window.location.origin;
+    const msg = [
+      `KRONOS - Acceso Chofer${credentialCard.plate ? ` (Bus ${credentialCard.plate})` : ''}`,
+      `Usuario: ${credentialCard.username}`,
+      `Contraseña: ${credentialCard.password}`,
+      `Ingresa en: ${appLink}`,
+    ].join('\n');
+    try {
+      await navigator.clipboard.writeText(msg);
+      onNotify('Credenciales copiadas al portapapeles.', 'ok');
+    } catch {
+      onNotify('No se pudo copiar al portapapeles.', 'err');
+    }
   };
 
   return (
-    <div className="kronos-surface rounded-2xl border border-zinc-300 overflow-hidden">
-      <button
-        type="button"
-        onClick={onToggleOpen}
-        aria-expanded={open}
-        className="w-full min-h-[64px] p-4 sm:p-5 flex items-center justify-between gap-3 text-left hover:bg-zinc-50/80 transition-colors cursor-pointer"
-      >
-        <div className="flex items-center gap-3 min-w-0">
-          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-zinc-900 text-emerald-400">
-            <UserPlus className="h-5 w-5" />
-          </div>
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2">
-              <h2 className="text-base font-extrabold text-zinc-950">Registrar conductores</h2>
-              <span
-                className={`px-2.5 py-0.5 rounded-md text-xs font-extrabold tabular-nums ${
-                  quotaStatus.activeUsers >= quotaStatus.allowedUsers
-                    ? 'bg-amber-100 text-amber-900'
-                    : 'bg-emerald-100 text-emerald-900'
-                }`}
-              >
-                {activeDriverSeats} de {Math.max(0, quotaStatus.allowedUsers - 1)} choferes ·{' '}
-                {quotaStatus.activeUsers}/{quotaStatus.allowedUsers} usuarios
-              </span>
-            </div>
-            <p className="text-sm text-zinc-600 truncate">
-              1 cuenta dueño + {quotaStatus.allowedBuses} buses permitidos.
-            </p>
-          </div>
+    <section className="rounded-2xl border border-zinc-200 bg-white p-4 sm:p-5 shadow-2xs space-y-4">
+      <div className="flex items-start gap-2.5">
+        <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-600 text-white shrink-0">
+          <Users className="h-5 w-5" />
         </div>
-        <ChevronDown
-          className={`h-5 w-5 text-zinc-600 shrink-0 transition-transform duration-300 ${
-            open ? 'rotate-180' : ''
-          }`}
-        />
-      </button>
+        <div>
+          <h3 className="text-base font-extrabold text-zinc-950">
+            Cuentas de Choferes ({choferGrants.filter((g) => g.status !== 'BAJA').length})
+          </h3>
+          <p className="text-xs text-zinc-500">
+            Crea usuarios de chofer por bus (máximo {maxChoferesPorBus} activos por bus). El chofer entra en la pestaña &quot;Soy chofer&quot; sin correo personal.
+          </p>
+        </div>
+      </div>
 
-      <div
-        className={`grid transition-[grid-template-rows,opacity] duration-300 ease-out ${
-          open ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0'
-        }`}
+      {credentialCard && (
+        <div className="rounded-2xl border-2 border-amber-400 bg-amber-50 p-4 space-y-2.5">
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <h4 className="text-sm font-extrabold text-amber-950">{credentialCard.title}</h4>
+              <p className="text-xs text-amber-900">
+                Copia y entrega estos datos al chofer. La contraseña no vuelve a mostrarse.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setCredentialCard(null)}
+              className="min-h-[34px] min-w-[34px] inline-flex items-center justify-center rounded-lg text-amber-900 hover:bg-amber-200/70"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+          <div className="rounded-xl border border-amber-300 bg-white p-3 font-mono text-xs text-zinc-900 space-y-1">
+            <div>
+              <span className="text-zinc-500">Usuario:</span>{' '}
+              <strong className="text-zinc-950">{credentialCard.username}</strong>
+            </div>
+            <div>
+              <span className="text-zinc-500">Contraseña:</span>{' '}
+              <strong className="text-emerald-700">{credentialCard.password}</strong>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => void copyCredentials()}
+            className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl bg-zinc-950 px-3.5 text-xs font-bold text-white hover:bg-zinc-800"
+          >
+            <Copy className="h-3.5 w-3.5" />
+            <span>Copiar usuario y contraseña</span>
+          </button>
+        </div>
+      )}
+
+      {/* Create Chofer Form */}
+      <form
+        onSubmit={handleCreateChofer}
+        className="rounded-xl border border-zinc-200 bg-zinc-50 p-3.5 space-y-3"
       >
-        <div className="overflow-hidden">
-          <div className="px-4 sm:px-5 pb-5 pt-2 space-y-4 border-t border-zinc-200">
-            {(!quotaStatus.active || !quotaStatus.canAddUser) && (
-              <div className="rounded-xl border border-amber-300 bg-amber-50 p-3.5 flex flex-wrap items-center justify-between gap-3 text-sm text-amber-950">
-                <div className="flex items-start gap-2">
-                  <Lock className="w-4 h-4 text-amber-700 shrink-0 mt-1" />
-                  <div>
-                    <p className="font-extrabold">
-                      {!quotaStatus.active
-                        ? 'Plan vencido: registro de conductores bloqueado.'
-                        : `Límite de usuarios alcanzado (${quotaStatus.activeUsers} de ${quotaStatus.allowedUsers}).`}
-                    </p>
-                    <p className="text-xs text-amber-800 mt-0.5">
-                      Agrega más unidades o mejora tu plan para habilitar más conductores.
-                    </p>
+        <div className="text-xs font-extrabold text-zinc-900 flex items-center gap-1.5">
+          <UserPlus className="h-4 w-4 text-emerald-600" />
+          <span>Nuevo chofer</span>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+          <label className="block">
+            <span className="text-[11px] font-bold text-zinc-600">Bus asignado</span>
+            <select
+              value={effectiveBusId}
+              onChange={(e) => setSelectedBusId(e.target.value)}
+              className="mt-1 min-h-[44px] w-full rounded-xl border border-zinc-300 bg-white px-3 text-sm font-semibold text-zinc-900"
+            >
+              {activeBuses.length === 0 ? (
+                <option value="">Sin buses activos</option>
+              ) : (
+                activeBuses.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {b.plate} · {b.route}
+                  </option>
+                ))
+              )}
+            </select>
+          </label>
+
+          <label className="block">
+            <span className="text-[11px] font-bold text-zinc-600">Nombre del chofer</span>
+            <input
+              type="text"
+              required
+              minLength={2}
+              maxLength={60}
+              value={driverName}
+              onChange={(e) => setDriverName(e.target.value)}
+              placeholder="Ej. Juan Pérez"
+              className="mt-1 min-h-[44px] w-full rounded-xl border border-zinc-300 bg-white px-3 text-sm text-zinc-900"
+            />
+          </label>
+
+          <label className="block">
+            <span className="text-[11px] font-bold text-zinc-600">Contraseña (opcional)</span>
+            <input
+              type="text"
+              minLength={8}
+              maxLength={60}
+              value={customPassword}
+              onChange={(e) => setCustomPassword(e.target.value)}
+              placeholder="Dejar vacío para generar clave"
+              className="mt-1 min-h-[44px] w-full rounded-xl border border-zinc-300 bg-white px-3 text-sm text-zinc-900"
+            />
+          </label>
+        </div>
+
+        {activeDriversForSelectedBus.length >= maxChoferesPorBus && effectiveBusId && (
+          <div className="flex items-center gap-2 text-xs font-semibold text-amber-800">
+            <AlertCircle className="h-4 w-4 shrink-0" />
+            <span>
+              Este bus tiene {activeDriversForSelectedBus.length}/{maxChoferesPorBus} choferes activos.
+              Sube el máximo por bus o da de baja a uno para crear otro.
+            </span>
+          </div>
+        )}
+
+        <button
+          type="submit"
+          disabled={creating || !isOnline || !effectiveBusId}
+          className="min-h-[44px] inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-4 text-xs font-extrabold text-white hover:bg-emerald-700 disabled:opacity-50"
+        >
+          <UserPlus className="h-4 w-4" />
+          <span>{creating ? 'Creando usuario...' : 'Crear usuario chofer'}</span>
+        </button>
+      </form>
+
+      {/* Drivers list */}
+      {choferGrants.length === 0 ? (
+        <p className="text-xs text-zinc-500 text-center py-3">
+          Aún no has creado cuentas de choferes.
+        </p>
+      ) : (
+        <div className="space-y-2.5">
+          {choferGrants.map((grant) => {
+            const targetUid = grant.uid || grant.id;
+            const isBusy = busyUid === targetUid;
+            const assignedBus = buses.find((b) => grant.allowedBusIds.includes(b.id));
+            const statusLabel =
+              grant.status === 'BAJA'
+                ? 'De baja'
+                : grant.active
+                ? 'Activo'
+                : 'Desactivado';
+            const statusCls =
+              grant.status === 'BAJA'
+                ? 'border-zinc-300 bg-zinc-100 text-zinc-600'
+                : grant.active
+                ? 'border-emerald-300 bg-emerald-50 text-emerald-800'
+                : 'border-amber-300 bg-amber-50 text-amber-800';
+
+            return (
+              <div
+                key={grant.id}
+                className="rounded-xl border border-zinc-200 bg-white p-3.5 space-y-2.5"
+              >
+                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-sm font-extrabold text-zinc-950">
+                        {grant.displayName}
+                      </span>
+                      <span
+                        className={`rounded-md border px-2 py-0.5 text-[10px] font-extrabold ${statusCls}`}
+                      >
+                        {statusLabel}
+                      </span>
+                      {assignedBus && (
+                        <span className="inline-flex items-center gap-1 rounded-md bg-zinc-900 px-2 py-0.5 font-mono text-[10px] font-bold text-amber-300">
+                          <Bus className="h-3 w-3" />
+                          <span>{assignedBus.plate}</span>
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-xs text-zinc-600 font-mono mt-0.5">
+                      Usuario: <strong>{grant.username || grant.email.split('@')[0]}</strong>
+                    </div>
                   </div>
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  <button
-                    type="button"
-                    onClick={() => onOpenReportPayment(quotaStatus.extraBuses + 1, 'buses_extra')}
-                    className="min-h-[48px] rounded-xl bg-emerald-600 hover:bg-emerald-700 px-4 text-sm font-extrabold text-white"
-                  >
-                    Agregar más unidades
-                  </button>
-                  {onOpenPackagesSettings && (
+
+                  {grant.status !== 'BAJA' && (
+                    <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => void handleResetPassword(grant)}
+                        className="min-h-[36px] inline-flex items-center gap-1 rounded-lg border border-zinc-300 bg-white px-2.5 text-xs font-bold text-zinc-800 hover:bg-zinc-50 disabled:opacity-50"
+                      >
+                        <RefreshCw className="h-3.5 w-3.5" />
+                        <span>Reset clave</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => {
+                          setChangingPassUid((p) => (p === targetUid ? null : targetUid));
+                          setNewPassValue('');
+                        }}
+                        className="min-h-[36px] inline-flex items-center gap-1 rounded-lg border border-zinc-300 bg-white px-2.5 text-xs font-bold text-zinc-800 hover:bg-zinc-50 disabled:opacity-50"
+                      >
+                        <KeyRound className="h-3.5 w-3.5" />
+                        <span>Cambiar clave</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => {
+                          setReassignUid((p) => (p === targetUid ? null : targetUid));
+                          setReassignBusId(grant.allowedBusIds[0] || activeBuses[0]?.id || '');
+                        }}
+                        className="min-h-[36px] inline-flex items-center gap-1 rounded-lg border border-zinc-300 bg-white px-2.5 text-xs font-bold text-zinc-800 hover:bg-zinc-50 disabled:opacity-50"
+                      >
+                        <Bus className="h-3.5 w-3.5" />
+                        <span>Cambiar bus</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => void handleToggleDisabled(grant)}
+                        className="min-h-[36px] inline-flex items-center gap-1 rounded-lg border border-amber-300 bg-amber-50 px-2.5 text-xs font-bold text-amber-900 hover:bg-amber-100 disabled:opacity-50"
+                      >
+                        {grant.active ? (
+                          <>
+                            <PauseCircle className="h-3.5 w-3.5" />
+                            <span>Desactivar</span>
+                          </>
+                        ) : (
+                          <>
+                            <PlayCircle className="h-3.5 w-3.5" />
+                            <span>Reactivar</span>
+                          </>
+                        )}
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => handleDecommission(grant)}
+                        className="min-h-[36px] inline-flex items-center gap-1 rounded-lg border border-rose-300 bg-rose-50 px-2.5 text-xs font-bold text-rose-800 hover:bg-rose-100 disabled:opacity-50"
+                      >
+                        <UserMinus className="h-3.5 w-3.5" />
+                        <span>Dar de baja</span>
+                      </button>
+                    </div>
+                  )}
+
+                  {grant.status === 'BAJA' && (
                     <button
                       type="button"
-                      onClick={onOpenPackagesSettings}
-                      className="min-h-[48px] rounded-xl border border-amber-400 bg-white hover:bg-amber-100 px-4 text-sm font-extrabold text-amber-950"
+                      disabled={isBusy}
+                      onClick={() => handleDelete(grant)}
+                      className="min-h-[36px] inline-flex items-center gap-1 rounded-lg border border-rose-300 bg-rose-50 px-3 text-xs font-bold text-rose-800 hover:bg-rose-100 disabled:opacity-50"
                     >
-                      Mejorar plan
+                      <Trash2 className="h-3.5 w-3.5" />
+                      <span>Eliminar</span>
                     </button>
                   )}
                 </div>
-              </div>
-            )}
 
-            <form
-              onSubmit={onSubmitDriver}
-              className="grid grid-cols-1 sm:grid-cols-12 gap-3 pt-1"
-            >
-              <label className="sm:col-span-4 block">
-                <span className="text-xs font-bold text-zinc-700">Nombre del Conductor *</span>
-                <input
-                  type="text"
-                  required
-                  value={driverName}
-                  onChange={(e) => onChangeDriverName(e.target.value)}
-                  placeholder="Ej. Juan Pérez Quispe"
-                  className="mt-1 min-h-[48px] w-full rounded-xl border border-zinc-300 bg-white px-3 text-sm text-zinc-900 focus:border-zinc-900 focus:outline-none"
-                />
-              </label>
-
-              <label className="sm:col-span-4 block">
-                <span className="text-xs font-bold text-zinc-700">
-                  Correo de Acceso (Opcional)
-                </span>
-                <input
-                  type="email"
-                  value={driverEmail}
-                  onChange={(e) => onChangeDriverEmail(e.target.value)}
-                  placeholder="conductor@gmail.com"
-                  className="mt-1 min-h-[48px] w-full rounded-xl border border-zinc-300 bg-white px-3 text-sm text-zinc-900 focus:border-zinc-900 focus:outline-none"
-                />
-              </label>
-
-              <label className="sm:col-span-4 block">
-                <span className="text-xs font-bold text-zinc-700">Bus Asignado *</span>
-                <select
-                  value={selectedBusId}
-                  onChange={(e) => onChangeSelectedBusId(e.target.value)}
-                  className="mt-1 min-h-[48px] w-full rounded-xl border border-zinc-300 bg-white px-3 text-sm font-bold text-zinc-900 focus:border-zinc-900 focus:outline-none"
-                >
-                  {buses.map((b) => (
-                    <option key={b.id} value={b.id}>
-                      {b.plate} · {b.route}
-                    </option>
-                  ))}
-                </select>
-              </label>
-
-              <label className="sm:col-span-3 block">
-                <span className="text-xs font-bold text-zinc-700">DNI (Opcional)</span>
-                <input
-                  type="text"
-                  inputMode="numeric"
-                  maxLength={8}
-                  value={driverDni}
-                  onChange={(e) => onChangeDriverDni(e.target.value.replace(/\D/g, '').slice(0, 8))}
-                  placeholder="45678912"
-                  className="mt-1 min-h-[48px] w-full rounded-xl border border-zinc-300 bg-white px-3 font-mono text-sm text-zinc-900 focus:border-zinc-900 focus:outline-none"
-                />
-              </label>
-
-              <label className="sm:col-span-3 block">
-                <span className="text-xs font-bold text-zinc-700">N° Brevete / Lic.</span>
-                <input
-                  type="text"
-                  maxLength={24}
-                  value={driverLicenseNo}
-                  onChange={(e) => onChangeDriverLicenseNo(e.target.value)}
-                  placeholder="Q45678912"
-                  className="mt-1 min-h-[48px] w-full rounded-xl border border-zinc-300 bg-white px-3 font-mono text-sm uppercase text-zinc-900 focus:border-zinc-900 focus:outline-none"
-                />
-              </label>
-
-              <label className="sm:col-span-3 block">
-                <span className="text-xs font-bold text-zinc-700">Celular / WhatsApp</span>
-                <input
-                  type="tel"
-                  maxLength={18}
-                  value={driverPhone}
-                  onChange={(e) => onChangeDriverPhone(e.target.value)}
-                  placeholder="987654321"
-                  className="mt-1 min-h-[48px] w-full rounded-xl border border-zinc-300 bg-white px-3 font-mono text-sm text-zinc-900 focus:border-zinc-900 focus:outline-none"
-                />
-              </label>
-
-              <div className="sm:col-span-3 flex items-end">
-                <button
-                  type="submit"
-                  disabled={savingDriver || !quotaStatus.canAddUser}
-                  className="min-h-[48px] w-full inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-2 text-sm font-extrabold text-white hover:bg-emerald-700 disabled:opacity-50"
-                >
-                  <UserPlus className="h-4 w-4" />
-                  <span>{savingDriver ? 'Registrando...' : 'Registrar Conductor'}</span>
-                </button>
-              </div>
-            </form>
-
-            <div className="space-y-2 pt-2 border-t border-zinc-200">
-              <div className="flex items-center justify-between text-sm font-bold text-zinc-700">
-                <span className="inline-flex items-center gap-1.5">
-                  <Users className="h-4 w-4 text-zinc-500" />
-                  <span>Conductores y Claves Activas ({driverInvites.length})</span>
-                </span>
-              </div>
-
-              {driverInvites.length === 0 && companyConductoresGrants.length === 0 ? (
-                <p className="rounded-xl border border-dashed border-zinc-300 bg-zinc-50 px-4 py-4 text-center text-sm text-zinc-500">
-                  Aún no has registrado conductores. Completa los datos arriba para crear el primero.
-                </p>
-              ) : (
-                <div className="divide-y divide-zinc-200 rounded-xl border border-zinc-200 bg-white overflow-hidden">
-                  {driverInvites.map((inv) => (
-                    <div
-                      key={inv.inviteCode}
-                      className="p-3.5 flex flex-wrap items-center justify-between gap-2.5"
+                {/* Inline change password */}
+                {changingPassUid === targetUid && (
+                  <div className="rounded-xl border border-zinc-300 bg-zinc-50 p-3 flex flex-wrap items-center gap-2">
+                    <input
+                      type="text"
+                      minLength={8}
+                      value={newPassValue}
+                      onChange={(e) => setNewPassValue(e.target.value)}
+                      placeholder="Nueva contraseña (mín. 8 caracteres)"
+                      className="min-h-[38px] flex-1 min-w-[200px] rounded-lg border border-zinc-300 bg-white px-3 text-xs"
+                    />
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => void handleSaveCustomPassword(grant)}
+                      className="min-h-[38px] inline-flex items-center gap-1 rounded-lg bg-zinc-950 px-3 text-xs font-bold text-white"
                     >
-                      <div className="min-w-0 flex-1 space-y-1">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="text-sm font-extrabold text-zinc-950">
-                            {inv.driverName}
-                          </span>
-                          <span className="font-mono rounded bg-zinc-900 px-2 py-0.5 text-xs font-bold text-white">
-                            {inv.busPlate}
-                          </span>
-                          <span className="inline-flex items-center gap-1 font-mono rounded bg-amber-100 px-2 py-0.5 text-xs font-extrabold text-amber-950">
-                            <KeyRound className="h-3 w-3" />
-                            <span>{inv.inviteCode}</span>
-                          </span>
-                          <span
-                            className={`rounded px-2 py-0.5 text-xs font-extrabold ${
-                              inv.status === 'CLAIMED'
-                                ? 'bg-emerald-100 text-emerald-800'
-                                : 'bg-zinc-100 text-zinc-700'
-                            }`}
-                          >
-                            {inv.status === 'CLAIMED' ? 'VINCULADO' : 'PENDIENTE'}
-                          </span>
-                        </div>
-                        <div className="text-xs text-zinc-600 flex flex-wrap gap-x-3">
-                          {inv.claimedByEmail || inv.expectedEmail ? (
-                            <span className="font-mono">
-                              Correo: {inv.claimedByEmail || inv.expectedEmail}
-                            </span>
-                          ) : null}
-                          {inv.driverDni && <span className="font-mono">DNI: {inv.driverDni}</span>}
-                          {inv.driverLicense && (
-                            <span className="font-mono">Lic: {inv.driverLicense}</span>
-                          )}
-                          {inv.driverPhone && (
-                            <span className="font-mono">Tel: {inv.driverPhone}</span>
-                          )}
-                        </div>
-                      </div>
+                      <CheckCircle2 className="h-3.5 w-3.5" />
+                      <span>Guardar</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setChangingPassUid(null)}
+                      className="min-h-[38px] rounded-lg border border-zinc-300 bg-white px-3 text-xs font-bold text-zinc-700"
+                    >
+                      Cancelar
+                    </button>
+                  </div>
+                )}
 
-                      <div className="flex items-center gap-2 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => void onCopyInvite(inv)}
-                          className="min-h-[44px] inline-flex items-center gap-1.5 rounded-xl border border-zinc-300 bg-white px-3 text-xs font-bold text-zinc-800 hover:bg-zinc-100"
-                        >
-                          {copiedCode === inv.inviteCode ? (
-                            <Check className="h-4 w-4 text-emerald-600" />
-                          ) : (
-                            <Copy className="h-4 w-4" />
-                          )}
-                          <span>{copiedCode === inv.inviteCode ? 'Copiado' : 'Copiar'}</span>
-                        </button>
-                        <a
-                          href={buildWhatsappHref(inv)}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="min-h-[44px] inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3 text-xs font-bold text-white hover:bg-emerald-700"
-                        >
-                          <MessageCircle className="h-4 w-4" />
-                          <span>WhatsApp</span>
-                        </a>
-                        {isOnline && (
-                          <button
-                            type="button"
-                            onClick={() => void deleteDriverInvite(inv.inviteCode)}
-                            className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-xl border border-red-200 bg-red-50 px-2.5 text-red-700 hover:bg-red-100"
-                            title="Eliminar invitación"
-                          >
-                            <Trash2 className="h-4 w-4" />
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  ))}
-
-                  {companyConductoresGrants
-                    .filter(
-                      (g) =>
-                        !driverInvites.some(
-                          (i) =>
-                            (i.claimedByEmail || '').toLowerCase() === g.email.toLowerCase() ||
-                            (i.expectedEmail || '').toLowerCase() === g.email.toLowerCase()
-                        )
-                    )
-                    .map((grant) => (
-                      <div
-                        key={grant.id}
-                        className="p-3.5 flex flex-wrap items-center justify-between gap-2.5"
-                      >
-                        <div className="min-w-0">
-                          <div className="text-sm font-extrabold text-zinc-950">
-                            {grant.displayName}
-                          </div>
-                          <div className="font-mono text-xs text-zinc-600">{grant.email}</div>
-                        </div>
-                        {isOnline && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              void removeAccessGrant(
-                                user.uid,
-                                grant.id,
-                                buses,
-                                accessGrants,
-                                undefined,
-                                effectiveCompany
-                              )
-                            }
-                            className="min-h-[44px] inline-flex items-center gap-1.5 rounded-xl border border-red-200 bg-red-50 px-3 text-xs font-bold text-red-700 hover:bg-red-100"
-                          >
-                            <Trash2 className="h-4 w-4" />
-                            <span>Revocar</span>
-                          </button>
-                        )}
-                      </div>
-                    ))}
-                </div>
-              )}
-            </div>
-          </div>
+                {/* Inline reassign bus */}
+                {reassignUid === targetUid && (
+                  <div className="rounded-xl border border-zinc-300 bg-zinc-50 p-3 flex flex-wrap items-center gap-2">
+                    <select
+                      value={reassignBusId}
+                      onChange={(e) => setReassignBusId(e.target.value)}
+                      className="min-h-[38px] flex-1 min-w-[200px] rounded-lg border border-zinc-300 bg-white px-3 text-xs font-semibold"
+                    >
+                      {activeBuses.map((b) => (
+                        <option key={b.id} value={b.id}>
+                          {b.plate} · {b.route}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => void handleSaveReassign(grant)}
+                      className="min-h-[38px] inline-flex items-center gap-1 rounded-lg bg-zinc-950 px-3 text-xs font-bold text-white"
+                    >
+                      <CheckCircle2 className="h-3.5 w-3.5" />
+                      <span>Reasignar bus</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setReassignUid(null)}
+                      className="min-h-[38px] rounded-lg border border-zinc-300 bg-white px-3 text-xs font-bold text-zinc-700"
+                    >
+                      Cancelar
+                    </button>
+                  </div>
+                )}
+              </div>
+            );
+          })}
         </div>
-      </div>
-    </div>
+      )}
+    </section>
   );
 };
