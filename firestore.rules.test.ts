@@ -19,6 +19,9 @@ export const FASE_2_SECURITY_CASES = [
   {name: 'Overdue company (manualSuspended == false) writing daily_records and garita_signatures', expected: 'ALLOW'},
   {name: 'Suspended company reporting manual Yape/Plin/Transferencia payment in /pagos (estado: pendiente_revision)', expected: 'ALLOW'},
   {name: 'Updating or deleting immutable /auditoria, /scan_audit_events, or /bus_audit_events', expected: 'PERMISSION_DENIED'},
+  {name: 'Deactivated chofer (access_grants/{uid}.active == false) writing daily_records with phone open', expected: 'PERMISSION_DENIED'},
+  {name: 'Chofer reading/writing archived bus (buses/{busId}.archived == true) or listing /buses', expected: 'PERMISSION_DENIED'},
+  {name: 'Client SDK reading or writing /system/purge', expected: 'PERMISSION_DENIED'},
 ] as const;
 
 const RULES_PATH = path.resolve(process.cwd(), 'firestore.rules');
@@ -108,4 +111,45 @@ test('firebase-blueprint.json documents only active Fase 2 collections', () => {
     '/scan_audit_events/{eventId}',
     '/system/{docId}',
   ]);
+  assert.ok('SystemPurge' in parsed.entities, 'SystemPurge entity must be documented in blueprint');
+});
+
+test('firestore.rules blocks deactivated choferes and archived buses even when phone session token is active', () => {
+  const rules = fs.readFileSync(RULES_PATH, 'utf-8');
+
+  // isActiveChoferForBus debe verificar tanto grant activo como bus no archivado
+  assert.ok(
+    rules.includes("get(/databases/$(database)/documents/access_grants/$(request.auth.uid)).data.active == true"),
+    'isActiveChoferForBus must enforce grant.active == true'
+  );
+  assert.ok(
+    rules.includes("get(/databases/$(database)/documents/buses/$(busId)).data.archived != true"),
+    'isActiveChoferForBus must block archived buses'
+  );
+
+  // Todas las escrituras operacionales de chofer deben pasar por isActiveChoferForBus
+  const requiredChoferGuards = [
+    'isActiveChoferForBus(existing().companyId, busId)',
+    'isActiveChoferForBus(incoming().companyId, incoming().busId)',
+    'isActiveChoferForBus(existing().companyId, existing().busId)',
+  ];
+  for (const guard of requiredChoferGuards) {
+    assert.ok(rules.includes(guard), `Missing chofer guard: ${guard}`);
+  }
+
+  // Choferes no pueden listar /buses (oculta archivados y otros buses)
+  const busesSectionStart = rules.indexOf('match /buses/{busId}');
+  const dailySectionStart = rules.indexOf('match /daily_records/{recordId}');
+  const busesBlock = rules.slice(busesSectionStart, dailySectionStart);
+  assert.equal(
+    busesBlock.includes('isChoferClaim()'),
+    false,
+    'Choferes must not appear in /buses allow list rule'
+  );
+
+  // /system/purge protegido bajo /system/{docId}
+  assert.ok(
+    rules.includes('match /system/{docId}') && rules.includes('allow read, write: if false;'),
+    '/system/{docId} must deny all client read/write'
+  );
 });

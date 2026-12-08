@@ -11,6 +11,23 @@
       },
       "required": ["creatorUid", "creatorEmail", "lockedAtMs"]
     },
+    "SystemPurge": {
+      "title": "SystemPurge",
+      "description": "Server-only Admin SDK daily bus purge state and idempotency lock (/system/purge, 03:00 America/Lima).",
+      "type": "object",
+      "properties": {
+        "lastRun": { "type": "string", "maxLength": 10 },
+        "lastRunAtMs": { "type": "number" },
+        "lastTrigger": { "type": "string", "enum": ["scheduled", "manual"] },
+        "inProgress": { "type": "boolean" },
+        "startedAtMs": { "type": "number" },
+        "lastPurgedBuses": { "type": "number" },
+        "lastPurgedRecords": { "type": "number" },
+        "lastPurgedSignatures": { "type": "number" },
+        "lastPurgedDrivers": { "type": "number" },
+        "updatedAtMs": { "type": "number" }
+      }
+    },
     "PlatformSettings": {
       "title": "PlatformSettings",
       "description": "Global KRONOS service configuration at /platform_settings/global managed by CREADOR.",
@@ -412,7 +429,7 @@
   "firestore": {
     "/system/{docId}": {
       "schema": { "$ref": "#/entities/SystemSetup" },
-      "description": "Server-only bootstrap lock document."
+      "description": "Server-only system state documents (/system/setup and /system/purge)."
     },
     "/platform_settings/{docId}": {
       "schema": { "$ref": "#/entities/PlatformSettings" },

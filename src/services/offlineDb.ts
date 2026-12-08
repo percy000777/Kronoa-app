@@ -240,6 +240,47 @@ export async function deleteBusLocal(id: string): Promise<void> {
   await txPromise(STORE_BUSES, 'readwrite', (s) => s.delete(id));
 }
 
+export async function deleteBusDataLocal(busId: string, plate?: string): Promise<void> {
+  const db = await openDb();
+  const normalizedPlate = (plate || '').trim().toUpperCase();
+
+  await deleteBusLocal(busId).catch(() => {});
+
+  const deleteMatching = async <T extends {busId?: string; plate?: string}>(
+    storeName: string,
+    keyProp: keyof T
+  ) => {
+    const items = await new Promise<T[]>((resolve) => {
+      const tx = db.transaction(storeName, 'readonly');
+      const req = tx.objectStore(storeName).getAll();
+      req.onsuccess = () => resolve(Array.isArray(req.result) ? req.result : []);
+      req.onerror = () => resolve([]);
+    });
+    const toDelete = items.filter(
+      (item) =>
+        item.busId === busId ||
+        (!item.busId && normalizedPlate && String(item.plate || '').trim().toUpperCase() === normalizedPlate)
+    );
+    if (toDelete.length === 0) return;
+    await new Promise<void>((resolve) => {
+      const tx = db.transaction(storeName, 'readwrite');
+      const store = tx.objectStore(storeName);
+      for (const item of toDelete) {
+        const key = item[keyProp];
+        if (typeof key === 'string' && key) store.delete(key);
+      }
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+    });
+  };
+
+  await Promise.all([
+    deleteMatching<DailyRecord>(STORE_DAILY, 'id'),
+    deleteMatching<GaritaSignatures>(STORE_SIGNATURES, 'key' as keyof GaritaSignatures),
+    deleteMatching<ScanAuditEvent>(STORE_SCAN_AUDIT, 'id'),
+  ]);
+}
+
 // --- MASTER ROSTER (Padrón de Personal KRONOS) ---
 export async function getAllRosterLocal(): Promise<RosterMember[]> {
   return txPromise<RosterMember[]>(STORE_ROSTER, 'readonly', (s) => s.getAll());

@@ -92,6 +92,9 @@ service cloud.firestore {
       return isChoferOf(companyId) &&
         isCompanyNotSuspended(companyId) &&
         isValidId(busId) &&
+        exists(/databases/$(database)/documents/buses/$(busId)) &&
+        get(/databases/$(database)/documents/buses/$(busId)).data.companyId == companyId &&
+        get(/databases/$(database)/documents/buses/$(busId)).data.archived != true &&
         exists(/databases/$(database)/documents/access_grants/$(request.auth.uid)) &&
         get(/databases/$(database)/documents/access_grants/$(request.auth.uid)).data.active == true &&
         get(/databases/$(database)/documents/access_grants/$(request.auth.uid)).data.role == 'chofer' &&
@@ -691,7 +694,7 @@ service cloud.firestore {
       allow get: if isSignedIn();
     }
 
-    // Documento interno /system/setup bloqueado al cliente (solo Firebase Admin SDK)
+    // Documentos internos (/system/setup y /system/purge) bloqueados al cliente (solo Firebase Admin SDK)
     match /system/{docId} {
       allow read, write: if false;
     }
@@ -757,12 +760,12 @@ service cloud.firestore {
       allow create, update, delete: if false;
     }
 
-    // Unidades de flota (/buses/{busId}) - CREADOR es solo lectura
+    // Unidades de flota (/buses/{busId}) - CREADOR es solo lectura; choferes no listan archivados
     match /buses/{busId} {
       allow get: if isValidId(busId) &&
         (isCreator() || isEmpresaOf(existing().companyId) || isActiveChoferForBus(existing().companyId, busId));
       allow list: if isCreator() ||
-        ((isEmpresaClaim() || isChoferClaim()) && resource.data.companyId == request.auth.token.companyId);
+        (isEmpresaClaim() && resource.data.companyId == request.auth.token.companyId);
       allow create: if isValidId(busId) &&
         isValidBus(incoming()) &&
         incoming().id == busId &&

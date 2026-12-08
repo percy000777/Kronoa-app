@@ -51,6 +51,77 @@ export interface ResetChoferPasswordResult {
   tempPassword: string;
 }
 
+export interface ArchiveBusApiResult {
+  ok: boolean;
+  busId: string;
+  plate: string;
+  archivedAtMs: number;
+  purgeAtMs: number;
+  deactivatedDriverUids: string[];
+}
+
+export interface RestoreBusApiResult {
+  ok: boolean;
+  busId: string;
+  plate: string;
+  activeBusCount: number;
+  picoBusesCiclo: number;
+}
+
+export interface PermanentDeleteBusApiResult {
+  ok: boolean;
+  purged: boolean;
+  alreadyGone?: boolean;
+  busId: string;
+  companyId: string;
+  plate: string;
+  deletedRecords: number;
+  deletedSignatures: number;
+  deletedAuditEvents: number;
+  deletedDrivers: number;
+}
+
+export interface PendingPurgeBusSummary {
+  busId: string;
+  plate: string;
+  route: string;
+  companyId: string;
+  companyName: string;
+  archivedAtMs: number;
+  purgeAtMs: number;
+  daysRemaining: number;
+  hoursRemaining: number;
+  expiredNow: boolean;
+}
+
+export interface SystemPurgeStatusOverview {
+  ok: boolean;
+  lastRun: string;
+  lastRunAtMs: number | null;
+  lastTrigger: string | null;
+  inProgress: boolean;
+  lastPurgedBuses: number;
+  lastPurgedRecords: number;
+  limaYmd: string;
+  limaTimeLabel: string;
+  totalArchivedCount: number;
+  expiredCount: number;
+  pendingBuses: PendingPurgeBusSummary[];
+}
+
+export interface SystemPurgeRunResult {
+  ok: boolean;
+  executed: boolean;
+  skippedReason?: string;
+  mode: 'scheduled' | 'manual';
+  limaYmd: string;
+  lastRun: string;
+  purgedBuses: number;
+  totalDeletedRecords: number;
+  totalDeletedSignatures: number;
+  totalDeletedDrivers: number;
+}
+
 async function callAccountApi<T>(
   path: string,
   init: RequestInit = {}
@@ -290,4 +361,60 @@ export async function deleteChoferAccount(choferUid: string): Promise<void> {
   if (!res.ok) {
     throw new Error(res.data?.error || 'No se pudo eliminar al chofer.');
   }
+}
+
+export async function archiveBusAccount(busId: string): Promise<ArchiveBusApiResult> {
+  const res = await callAccountApi<ArchiveBusApiResult>('/api/buses/archivar', {
+    method: 'POST',
+    body: JSON.stringify({busId}),
+  });
+  if (!res.ok) {
+    throw new Error(res.data?.error || 'No se pudo archivar el bus.');
+  }
+  return res.data;
+}
+
+export async function restoreBusAccount(busId: string): Promise<RestoreBusApiResult> {
+  const res = await callAccountApi<RestoreBusApiResult>('/api/buses/restaurar', {
+    method: 'POST',
+    body: JSON.stringify({busId}),
+  });
+  if (!res.ok) {
+    throw new Error(res.data?.error || 'No se pudo restaurar el bus.');
+  }
+  return res.data;
+}
+
+export async function permanentlyDeleteBusAccount(
+  busId: string
+): Promise<PermanentDeleteBusApiResult> {
+  const res = await callAccountApi<PermanentDeleteBusApiResult>('/api/buses/eliminar-definitivo', {
+    method: 'POST',
+    body: JSON.stringify({busId}),
+  });
+  if (!res.ok) {
+    throw new Error(res.data?.error || 'No se pudo eliminar definitivamente el bus.');
+  }
+  return res.data;
+}
+
+export async function fetchSystemPurgeStatus(): Promise<SystemPurgeStatusOverview> {
+  const res = await callAccountApi<SystemPurgeStatusOverview>('/api/system/purge-status', {
+    method: 'GET',
+  });
+  if (!res.ok) {
+    throw new Error(res.data?.error || 'No se pudo consultar el estado de purga.');
+  }
+  return res.data;
+}
+
+export async function triggerManualBusPurge(): Promise<SystemPurgeRunResult> {
+  const res = await callAccountApi<SystemPurgeRunResult>('/api/system/purge-now', {
+    method: 'POST',
+    body: JSON.stringify({}),
+  });
+  if (!res.ok) {
+    throw new Error(res.data?.error || 'No se pudo ejecutar la purga manual.');
+  }
+  return res.data;
 }

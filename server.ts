@@ -21,6 +21,14 @@ import {
   type VerifiedAdminCaller as VerifiedCaller,
 } from './server/firebaseAdmin.ts';
 import {consumeRateLimit, extractClientIp} from './server/rateLimiter.ts';
+import {
+  archiveBusWithDrivers,
+  getBusPurgeStatus,
+  PURGE_CHECK_INTERVAL_MS,
+  purgeSingleBusWithData,
+  restoreBusAndUpdatePeak,
+  runBusPurgeTask,
+} from './server/busPurge.ts';
 
 dotenv.config({path: '.env.local'});
 dotenv.config();
@@ -1691,6 +1699,162 @@ app.post(
 );
 
 // =========================================================================
+// BUSES: ARCHIVADO (28 DÍAS), RESTAURACIÓN Y PURGA DEFINITIVA
+// =========================================================================
+const isValidBusDocId = (id: string) => /^[a-zA-Z0-9_-]{1,128}$/.test(id);
+
+app.post(
+  '/api/buses/archivar',
+  rateLimitIpMiddleware(30, 60_000, 'buses_archivar'),
+  requireAuthedCaller({roles: ['empresa'], requireActiveCompany: true}),
+  async (req: AuthedRequest, res) => {
+    try {
+      const caller = req.caller!;
+      const companyId = caller.companyId!;
+      const busId = String(req.body?.busId || '').trim();
+      if (!isValidBusDocId(busId)) {
+        return res.status(400).json({ok: false, error: 'busId inválido.'});
+      }
+
+      const admin = req.firebaseAdmin || requireFirebaseAdmin(res);
+      if (!admin) return;
+      const result = await archiveBusWithDrivers(
+        {auth: admin.auth, db: admin.db},
+        {
+          companyId,
+          busId,
+          actorUid: caller.uid,
+          actorEmail: caller.email,
+        }
+      );
+      return res.json(result);
+    } catch (err: unknown) {
+      const e = err as {status?: number; code?: string; message?: string};
+      return res.status(e.status || 500).json({
+        ok: false,
+        code: e.code,
+        error: e.message || 'No se pudo archivar el bus.',
+      });
+    }
+  }
+);
+
+app.post(
+  '/api/buses/restaurar',
+  rateLimitIpMiddleware(30, 60_000, 'buses_restaurar'),
+  requireAuthedCaller({roles: ['empresa'], requireActiveCompany: true}),
+  async (req: AuthedRequest, res) => {
+    try {
+      const caller = req.caller!;
+      const companyId = caller.companyId!;
+      const busId = String(req.body?.busId || '').trim();
+      if (!isValidBusDocId(busId)) {
+        return res.status(400).json({ok: false, error: 'busId inválido.'});
+      }
+
+      const admin = req.firebaseAdmin || requireFirebaseAdmin(res);
+      if (!admin) return;
+      const result = await restoreBusAndUpdatePeak(
+        {db: admin.db},
+        {
+          companyId,
+          busId,
+          actorUid: caller.uid,
+          actorEmail: caller.email,
+        }
+      );
+      return res.json(result);
+    } catch (err: unknown) {
+      const e = err as {status?: number; code?: string; message?: string};
+      return res.status(e.status || 500).json({
+        ok: false,
+        code: e.code,
+        error: e.message || 'No se pudo restaurar el bus.',
+      });
+    }
+  }
+);
+
+app.post(
+  '/api/buses/eliminar-definitivo',
+  rateLimitIpMiddleware(20, 60_000, 'buses_eliminar_definitivo'),
+  requireAuthedCaller({roles: ['empresa'], requireActiveCompany: true}),
+  async (req: AuthedRequest, res) => {
+    try {
+      const caller = req.caller!;
+      const companyId = caller.companyId!;
+      const busId = String(req.body?.busId || '').trim();
+      if (!isValidBusDocId(busId)) {
+        return res.status(400).json({ok: false, error: 'busId inválido.'});
+      }
+
+      const admin = req.firebaseAdmin || requireFirebaseAdmin(res);
+      if (!admin) return;
+      const result = await purgeSingleBusWithData(
+        {auth: admin.auth, db: admin.db},
+        {
+          companyId,
+          busId,
+          actorUid: caller.uid,
+          actorEmail: caller.email,
+          actorRole: 'empresa',
+          requireArchived: true,
+        }
+      );
+      return res.json({ok: true, ...result});
+    } catch (err: unknown) {
+      const e = err as {status?: number; code?: string; message?: string};
+      return res.status(e.status || 500).json({
+        ok: false,
+        code: e.code,
+        error: e.message || 'No se pudo eliminar definitivamente el bus.',
+      });
+    }
+  }
+);
+
+app.get(
+  '/api/system/purge-status',
+  rateLimitIpMiddleware(30, 60_000, 'system_purge_status'),
+  requireAuthedCaller({roles: ['creador']}),
+  async (req: AuthedRequest, res) => {
+    try {
+      const admin = req.firebaseAdmin || requireFirebaseAdmin(res);
+      if (!admin) return;
+      const status = await getBusPurgeStatus({db: admin.db});
+      return res.json({ok: true, ...status});
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : 'No se pudo leer el estado de purga.';
+      return res.status(500).json({ok: false, error: message});
+    }
+  }
+);
+
+app.post(
+  '/api/system/purge-now',
+  rateLimitIpMiddleware(10, 60_000, 'system_purge_now'),
+  requireAuthedCaller({roles: ['creador']}),
+  async (req: AuthedRequest, res) => {
+    try {
+      const caller = req.caller!;
+      const admin = req.firebaseAdmin || requireFirebaseAdmin(res);
+      if (!admin) return;
+      const summary = await runBusPurgeTask(
+        {auth: admin.auth, db: admin.db},
+        {
+          mode: 'manual',
+          actor: {uid: caller.uid, email: caller.email, role: 'creador'},
+        }
+      );
+      return res.json({ok: true, ...summary});
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : 'No se pudo ejecutar la purga.';
+      return res.status(500).json({ok: false, error: message});
+    }
+  }
+);
+
+// =========================================================================
 // APISPERU PROXY + CACHE + TELEMETRÍA (AUTH VERIFICADO + RATE LIMITER)
 // =========================================================================
 app.get(
@@ -2129,10 +2293,10 @@ async function startServer() {
         try {
           const transformed = await vite.transformRequest('/@vite/client');
           if (!transformed?.code) return next();
-          const safeCode = transformed.code.replace(
-            'transport.connect(createHMRHandler(handleMessage))',
-            '/* HMR disabled */'
-          );
+          const safeCode = transformed.code
+            .replace('transport.connect(createHMRHandler(handleMessage))', '/* HMR disabled */')
+            .replace('throw new SendBeforeConnectError("send was called before connect")', 'return')
+            .replace('throw new SendBeforeConnectError("invoke was called before connect")', 'return');
           res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
           res.setHeader('Cache-Control', 'no-cache');
           return res.send(safeCode);
@@ -2146,6 +2310,19 @@ async function startServer() {
 
   httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`KRONOS server escuchando en http://0.0.0.0:${PORT}`);
+
+    const adminState = getFirebaseAdminState();
+    if (adminState.configured && adminState.auth && adminState.db) {
+      const runScheduledCheck = () => {
+        const current = getFirebaseAdminState();
+        if (!current.configured || !current.auth || !current.db) return;
+        runBusPurgeTask({auth: current.auth, db: current.db}, {mode: 'scheduled'}).catch((err) => {
+          console.error('Error en tarea programada de purga de buses:', err);
+        });
+      };
+      setTimeout(runScheduledCheck, 15_000).unref?.();
+      setInterval(runScheduledCheck, PURGE_CHECK_INTERVAL_MS).unref?.();
+    }
   });
 }
 

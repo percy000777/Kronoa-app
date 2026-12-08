@@ -47,7 +47,8 @@ export const db = getFirestore(
 );
 
 export const OWNER_ADMIN_EMAIL = 'acunaalachep@gmail.com';
-const BUS_ARCHIVE_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
+export const BUS_ARCHIVE_RETENTION_DAYS = 28;
+const BUS_ARCHIVE_RETENTION_MS = BUS_ARCHIVE_RETENTION_DAYS * 24 * 60 * 60 * 1000;
 
 export enum OperationType {
   CREATE = 'create',
@@ -650,7 +651,7 @@ export async function archiveBusInFirestore(
     companyId: bus.companyId,
     accion: 'BUS_ARCHIVADO',
     objetivo: bus.id,
-    detalle: `Unidad ${bus.plate} archivada (recuperable por 30 días).`,
+    detalle: `Unidad ${bus.plate} archivada (recuperable por ${BUS_ARCHIVE_RETENTION_DAYS} días).`,
   });
 }
 
@@ -659,6 +660,7 @@ export async function restoreBusInFirestore(
   actorUid: string,
   actorEmail: string
 ): Promise<void> {
+  const nowMs = Date.now();
   await setDoc(
     doc(db, 'buses', bus.id),
     {
@@ -666,10 +668,31 @@ export async function restoreBusInFirestore(
       archivedAtMs: null,
       archivedByUid: null,
       purgeAtMs: null,
-      updatedAtMs: Date.now(),
+      updatedAtMs: nowMs,
     },
     {merge: true}
   );
+  if (bus.companyId) {
+    try {
+      const activeSnap = await getDocs(
+        query(collection(db, 'buses'), where('companyId', '==', bus.companyId))
+      );
+      const activeCount = activeSnap.docs.filter((d) => d.data()?.archived !== true).length;
+      const compSnap = await getDoc(doc(db, 'companies', bus.companyId));
+      if (compSnap.exists()) {
+        const prevPeak = Number(compSnap.data()?.picoBusesCiclo || 0);
+        if (activeCount > prevPeak) {
+          await setDoc(
+            doc(db, 'companies', bus.companyId),
+            {picoBusesCiclo: activeCount, updatedAtMs: nowMs},
+            {merge: true}
+          );
+        }
+      }
+    } catch {
+      // non-fatal peak update
+    }
+  }
   await logAuditAction({
     quien: actorEmail.toLowerCase(),
     actorUid,
@@ -700,14 +723,89 @@ export async function deleteBusFromFirestore(busId: string): Promise<void> {
   }
 }
 
+function mapBusDocData(docId: string, d: Record<string, unknown>): BusUnit {
+  return {
+    id: String(d.id || docId),
+    plate: String(d.plate || ''),
+    driverName: String(d.driverName || ''),
+    driverDni: d.driverDni ? String(d.driverDni) : undefined,
+    driverLicense: d.driverLicense ? String(d.driverLicense) : undefined,
+    driverEmail: d.driverEmail ? String(d.driverEmail) : undefined,
+    creatorEmail: d.creatorEmail ? String(d.creatorEmail) : undefined,
+    companyId: d.companyId ? String(d.companyId) : undefined,
+    companyOwnerEmail: d.companyOwnerEmail ? String(d.companyOwnerEmail) : undefined,
+    ownerUid: d.ownerUid ? String(d.ownerUid) : undefined,
+    route: String(d.route || ''),
+    capacity: typeof d.capacity === 'number' ? d.capacity : undefined,
+    clientCompany: String(d.clientCompany || ''),
+    companyRuc: d.companyRuc ? String(d.companyRuc) : undefined,
+    serviceCompany: d.serviceCompany ? String(d.serviceCompany) : undefined,
+    serviceRuc: d.serviceRuc ? String(d.serviceRuc) : undefined,
+    vehicleType: d.vehicleType ? String(d.vehicleType) : undefined,
+    garitaCheckpoint: d.garitaCheckpoint ? String(d.garitaCheckpoint) : undefined,
+    garitaDepartureTime: d.garitaDepartureTime ? String(d.garitaDepartureTime) : undefined,
+    garitaManualDepartureTime: d.garitaManualDepartureTime
+      ? String(d.garitaManualDepartureTime)
+      : undefined,
+    garitaNotes: d.garitaNotes ? String(d.garitaNotes) : undefined,
+    shift: (d.shift as BusUnit['shift']) || 'MAÑANA',
+    spreadsheetId: String(d.spreadsheetId || ''),
+    spreadsheetTitle: String(d.spreadsheetTitle || ''),
+    archived: Boolean(d.archived),
+    archivedAtMs: typeof d.archivedAtMs === 'number' ? d.archivedAtMs : undefined,
+    archivedByUid: typeof d.archivedByUid === 'string' ? d.archivedByUid : undefined,
+    purgeAtMs: typeof d.purgeAtMs === 'number' ? d.purgeAtMs : undefined,
+    createdAt: String(d.createdAt || new Date().toISOString()),
+    updatedAtMs: typeof d.updatedAtMs === 'number' ? d.updatedAtMs : undefined,
+  };
+}
+
 export function subscribeSharedBuses(
   options: {
     userEmail: string;
     isCreator?: boolean;
+    isChofer?: boolean;
+    allowedBusIds?: string[];
     companyId?: string | null;
   },
   onUpdate: (buses: BusUnit[]) => void
 ): Unsubscribe {
+  if (options.isChofer) {
+    const busIds = Array.from(
+      new Set((options.allowedBusIds || []).map((id) => id.trim()).filter((id) => id && id !== '*'))
+    );
+    if (busIds.length === 0) {
+      onUpdate([]);
+      return () => {};
+    }
+    const busMap = new Map<string, BusUnit>();
+    const unsubs = busIds.map((busId) =>
+      onSnapshot(
+        doc(db, 'buses', busId),
+        (docSnap) => {
+          if (!docSnap.exists()) {
+            busMap.delete(busId);
+          } else {
+            const mapped = mapBusDocData(docSnap.id, docSnap.data() as Record<string, unknown>);
+            if (mapped.archived) {
+              busMap.delete(busId);
+            } else {
+              busMap.set(busId, mapped);
+            }
+          }
+          onUpdate(Array.from(busMap.values()));
+        },
+        () => {
+          busMap.delete(busId);
+          onUpdate(Array.from(busMap.values()));
+        }
+      )
+    );
+    return () => {
+      for (const u of unsubs) u();
+    };
+  }
+
   const q = options.isCreator
     ? query(collection(db, 'buses'))
     : options.companyId
@@ -720,43 +818,9 @@ export function subscribeSharedBuses(
   return onSnapshot(
     q,
     (snapshot) => {
-      const list: BusUnit[] = snapshot.docs.map((docSnap) => {
-        const d = docSnap.data();
-        return {
-          id: String(d.id || docSnap.id),
-          plate: String(d.plate || ''),
-          driverName: String(d.driverName || ''),
-          driverDni: d.driverDni ? String(d.driverDni) : undefined,
-          driverLicense: d.driverLicense ? String(d.driverLicense) : undefined,
-          driverEmail: d.driverEmail ? String(d.driverEmail) : undefined,
-          creatorEmail: d.creatorEmail ? String(d.creatorEmail) : undefined,
-          companyId: d.companyId ? String(d.companyId) : undefined,
-          companyOwnerEmail: d.companyOwnerEmail ? String(d.companyOwnerEmail) : undefined,
-          ownerUid: d.ownerUid ? String(d.ownerUid) : undefined,
-          route: String(d.route || ''),
-          capacity: typeof d.capacity === 'number' ? d.capacity : undefined,
-          clientCompany: String(d.clientCompany || ''),
-          companyRuc: d.companyRuc ? String(d.companyRuc) : undefined,
-          serviceCompany: d.serviceCompany ? String(d.serviceCompany) : undefined,
-          serviceRuc: d.serviceRuc ? String(d.serviceRuc) : undefined,
-          vehicleType: d.vehicleType ? String(d.vehicleType) : undefined,
-          garitaCheckpoint: d.garitaCheckpoint ? String(d.garitaCheckpoint) : undefined,
-          garitaDepartureTime: d.garitaDepartureTime ? String(d.garitaDepartureTime) : undefined,
-          garitaManualDepartureTime: d.garitaManualDepartureTime
-            ? String(d.garitaManualDepartureTime)
-            : undefined,
-          garitaNotes: d.garitaNotes ? String(d.garitaNotes) : undefined,
-          shift: (d.shift as BusUnit['shift']) || 'MAÑANA',
-          spreadsheetId: String(d.spreadsheetId || ''),
-          spreadsheetTitle: String(d.spreadsheetTitle || ''),
-          archived: Boolean(d.archived),
-          archivedAtMs: typeof d.archivedAtMs === 'number' ? d.archivedAtMs : undefined,
-          archivedByUid: typeof d.archivedByUid === 'string' ? d.archivedByUid : undefined,
-          purgeAtMs: typeof d.purgeAtMs === 'number' ? d.purgeAtMs : undefined,
-          createdAt: String(d.createdAt || new Date().toISOString()),
-          updatedAtMs: typeof d.updatedAtMs === 'number' ? d.updatedAtMs : undefined,
-        };
-      });
+      const list: BusUnit[] = snapshot.docs.map((docSnap) =>
+        mapBusDocData(docSnap.id, docSnap.data() as Record<string, unknown>)
+      );
       onUpdate(list);
     },
     (error) => {

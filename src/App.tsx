@@ -38,9 +38,12 @@ import {
   type AppUpdateState,
 } from './services/appUpdater';
 import {
+  archiveBusAccount,
   claimCreatorSetup,
   completeForcedPasswordChange,
   fetchBackendHealth,
+  permanentlyDeleteBusAccount,
+  restoreBusAccount,
 } from './services/accountsApi';
 import {
   postDeviceSyncHeartbeat,
@@ -49,13 +52,11 @@ import {
 } from './services/dniResolver';
 import {
   OWNER_ADMIN_EMAIL,
-  archiveBusInFirestore,
   buildRecordAllowedEmails,
   deleteDailyRecordFromFirestore,
   pushDailyRecordToFirestore,
   pushGaritaSignaturesToFirestore,
   recordBusAuditEvent,
-  restoreBusInFirestore,
   sanitizeId,
   subscribeAllAccessGrants,
   subscribeAllPayments,
@@ -84,6 +85,7 @@ import {
   clearSensitiveDataOnLogout,
   clearTenantDataLocal,
   createDefaultBusUnit,
+  deleteBusDataLocal,
   deleteBusLocal,
   deleteDailyRecordLocal,
   deleteRosterMemberLocal,
@@ -109,7 +111,7 @@ import {
   setMeta,
 } from './services/offlineDb';
 import {buildGaritaRows} from './services/garitaRows';
-import {getDeviceHhMm} from './services/pdfExport';
+import {exportHistoryToExcel, getDeviceHhMm} from './services/pdfExport';
 import {isEmbeddedInAppBrowser, setRemoteApiFallbackUrl} from './utils/appUrls';
 import {getLocalYmd, getOperationalDateInfo} from './utils/operationalDate';
 import type {
@@ -1127,36 +1129,58 @@ export default function App() {
       )
     );
 
-    unsubs.push(
-      subscribeSharedBuses(
-        {userEmail: emailLower, isCreator, companyId: effectiveCompanyId},
-        async (cloudBuses) => {
-          const cloudIds = new Set(cloudBuses.map((b) => b.id));
-          const localBuses = await getAllBusesLocal().catch(() => [] as BusUnit[]);
-          for (const lb of localBuses) {
-            if (!cloudIds.has(lb.id)) {
-              await deleteBusLocal(lb.id).catch(() => {});
-            }
-          }
-          for (const b of cloudBuses) {
-            await putBusLocal(b).catch(() => {});
-          }
-          setBuses(cloudBuses);
-          const firstActive = cloudBuses.find((b) => !b.archived) || cloudBuses[0];
-          if (firstActive) {
-            setActiveBusId((prev) =>
-              cloudBuses.some((b) => b.id === prev && !b.archived) ? prev : firstActive.id
-            );
-          }
-          setCloudBusesLoaded(true);
-        }
-      )
-    );
-
     return () => {
       for (const u of unsubs) u();
     };
   }, [user, claimRole, isCreator, effectiveCompanyId, mustChangePassword, isSuspendedBlocked, todayStr]);
+
+  // 2b) Suscripción en tiempo real de buses (choferes solo leen sus buses activos por ID)
+  const allowedBusIdsKey = (myGrant?.allowedBusIds || []).join(',');
+  useEffect(() => {
+    if (!user || !claimRole || mustChangePassword) return;
+    if (!isCreator && isSuspendedBlocked) return;
+    if (claimRole === 'chofer' && !grantLoaded) return;
+
+    const emailLower = (user.email || '').trim().toLowerCase();
+    return subscribeSharedBuses(
+      {
+        userEmail: emailLower,
+        isCreator,
+        isChofer: claimRole === 'chofer',
+        allowedBusIds: myGrant?.allowedBusIds,
+        companyId: effectiveCompanyId,
+      },
+      async (cloudBuses) => {
+        const cloudIds = new Set(cloudBuses.map((b) => b.id));
+        const localBuses = await getAllBusesLocal().catch(() => [] as BusUnit[]);
+        for (const lb of localBuses) {
+          if (!cloudIds.has(lb.id)) {
+            await deleteBusLocal(lb.id).catch(() => {});
+          }
+        }
+        for (const b of cloudBuses) {
+          await putBusLocal(b).catch(() => {});
+        }
+        setBuses(cloudBuses);
+        const firstActive = cloudBuses.find((b) => !b.archived) || cloudBuses[0];
+        if (firstActive) {
+          setActiveBusId((prev) =>
+            cloudBuses.some((b) => b.id === prev && !b.archived) ? prev : firstActive.id
+          );
+        }
+        setCloudBusesLoaded(true);
+      }
+    );
+  }, [
+    user,
+    claimRole,
+    isCreator,
+    effectiveCompanyId,
+    mustChangePassword,
+    isSuspendedBlocked,
+    grantLoaded,
+    allowedBusIdsKey,
+  ]);
 
   // Vaciar cola local de registros pendientes hacia Firestore
   useEffect(() => {
@@ -1437,36 +1461,65 @@ export default function App() {
       showToast('Solo la Empresa puede archivar buses.', 'err');
       return;
     }
-    if (visibleBuses.length <= 1) {
-      showToast('Debe quedar al menos 1 bus activo en tu flota.', 'info');
+    if (!isOnline) {
+      showToast(
+        'Necesitas conexión a internet para archivar el bus y desactivar a sus choferes.',
+        'err'
+      );
       return;
     }
+    const isLastActiveBus = visibleBuses.length <= 1;
     setPendingConfirm({
       title: `Archivar bus ${bus.plate}`,
-      description: `El bus ${bus.plate} pasará a la papelera durante 30 días y conservará todo su historial. Podrás restaurarlo desde Ajustes -> Flota.`,
+      description: `El bus ${bus.plate} pasará a Buses archivados durante 28 días (solo lectura para el dueño, invisible para choferes). Se desactivarán los choferes exclusivos de esta unidad y restaurar el bus NO los reactivará.${
+        isLastActiveBus ? ' Nota: es tu último bus activo actual.' : ''
+      }`,
       confirmLabel: 'Archivar bus',
       destructive: true,
       onConfirm: async () => {
-        if (user && isOnline) {
-          await archiveBusInFirestore(bus, user.uid, user.email || '');
-        }
-        const archivedBus: BusUnit = {
-          ...bus,
-          archived: true,
-          archivedAtMs: Date.now(),
-          archivedByUid: user?.uid,
-          purgeAtMs: Date.now() + 30 * 24 * 60 * 60 * 1000,
-        };
-        await putBusLocal(archivedBus);
-        setBuses((prev) => prev.map((b) => (b.id === bus.id ? archivedBus : b)));
-        if (activeBusId === bus.id) {
-          const next = visibleBuses.find((b) => b.id !== bus.id);
-          if (next) {
-            setActiveBusId(next.id);
-            await setMeta('active_bus_id', next.id);
+        try {
+          const result = await archiveBusAccount(bus.id);
+          const archivedBus: BusUnit = {
+            ...bus,
+            archived: true,
+            archivedAtMs: result.archivedAtMs,
+            archivedByUid: user?.uid,
+            purgeAtMs: result.purgeAtMs,
+          };
+          await putBusLocal(archivedBus);
+          setBuses((prev) => prev.map((b) => (b.id === bus.id ? archivedBus : b)));
+
+          if (result.deactivatedDriverUids.length > 0) {
+            const deactivatedSet = new Set(result.deactivatedDriverUids);
+            setAccessGrants((prev) =>
+              prev.map((g) => {
+                const key = g.uid || g.id;
+                return key && deactivatedSet.has(key)
+                  ? {...g, active: false, status: 'DISABLED'}
+                  : g;
+              })
+            );
           }
+
+          if (activeBusId === bus.id) {
+            const next = visibleBuses.find((b) => b.id !== bus.id);
+            if (next) {
+              setActiveBusId(next.id);
+              await setMeta('active_bus_id', next.id);
+            } else {
+              setActiveBusId('');
+              await setMeta('active_bus_id', '');
+            }
+          }
+
+          const driverInfo =
+            result.deactivatedDriverUids.length > 0
+              ? ` y ${result.deactivatedDriverUids.length} chofer(es) desactivado(s)`
+              : '';
+          showToast(`Bus ${bus.plate} archivado por 28 días${driverInfo}.`, 'info');
+        } catch (err) {
+          showToast(err instanceof Error ? err.message : 'No se pudo archivar el bus.', 'err');
         }
-        showToast(`Bus ${bus.plate} archivado (recuperable por 30 días).`, 'info');
       },
     });
   };
@@ -1476,10 +1529,12 @@ export default function App() {
       showToast('Solo la Empresa puede restaurar buses.', 'err');
       return;
     }
+    if (!isOnline) {
+      showToast('Necesitas conexión a internet para restaurar el bus.', 'err');
+      return;
+    }
     try {
-      if (user && isOnline) {
-        await restoreBusInFirestore(bus, user.uid, user.email || '');
-      }
+      const result = await restoreBusAccount(bus.id);
       const restoredBus: BusUnit = {
         ...bus,
         archived: false,
@@ -1489,9 +1544,99 @@ export default function App() {
       };
       await putBusLocal(restoredBus);
       setBuses((prev) => prev.map((b) => (b.id === bus.id ? restoredBus : b)));
-      showToast(`Bus ${bus.plate} restaurado al servicio activo.`, 'ok');
+      if (bus.companyId) {
+        setCompanies((prev) =>
+          prev.map((c) =>
+            c.id === bus.companyId ? {...c, picoBusesCiclo: result.picoBusesCiclo} : c
+          )
+        );
+      }
+      showToast(
+        `Bus ${bus.plate} restaurado. Los choferes anteriores permanecen desactivados.`,
+        'ok'
+      );
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'No se pudo restaurar el bus.', 'err');
+    }
+  };
+
+  const handlePermanentDeleteBus = (bus: BusUnit) => {
+    if (!isEmpresaOwner || isCreator) {
+      showToast('Solo el dueño de la empresa puede eliminar definitivamente un bus.', 'err');
+      return;
+    }
+    if (!isOnline) {
+      showToast('Necesitas conexión a internet para eliminar definitivamente el bus.', 'err');
+      return;
+    }
+    setPendingConfirm({
+      title: `Eliminar definitivamente bus ${bus.plate}`,
+      description: `Acción irreversible: se eliminarán el bus ${bus.plate}, todos sus registros de embarque, hojas de garita, auditorías de escaneo y las cuentas de chofer exclusivas de esta unidad. Exporta el historial a Excel antes si lo necesitas.`,
+      confirmLabel: 'Sí, eliminar definitivamente',
+      destructive: true,
+      onConfirm: async () => {
+        try {
+          const result = await permanentlyDeleteBusAccount(bus.id);
+          await deleteBusDataLocal(bus.id, bus.plate);
+
+          setBuses((prev) => prev.filter((b) => b.id !== bus.id));
+          setRecords((prev) =>
+            prev.filter((r) =>
+              r.busId ? r.busId !== bus.id : r.plate.toUpperCase() !== bus.plate.toUpperCase()
+            )
+          );
+          setAllGaritaSignatures((prev) => prev.filter((s) => s.busId !== bus.id));
+          setAccessGrants((prev) =>
+            prev
+              .filter((g) => {
+                if (g.role !== 'chofer') return true;
+                const allowed = g.allowedBusIds.filter((id) => id && id !== bus.id);
+                return !(g.allowedBusIds.includes(bus.id) && allowed.length === 0);
+              })
+              .map((g) =>
+                g.role === 'chofer' && g.allowedBusIds.includes(bus.id)
+                  ? {...g, allowedBusIds: g.allowedBusIds.filter((id) => id !== bus.id)}
+                  : g
+              )
+          );
+
+          if (activeBusId === bus.id) {
+            const next = visibleBuses.find((b) => b.id !== bus.id);
+            setActiveBusId(next ? next.id : '');
+            await setMeta('active_bus_id', next ? next.id : '');
+          }
+
+          showToast(
+            `Bus ${bus.plate} eliminado definitivamente (${result.deletedRecords} registro(s), ${result.deletedDrivers} chofer(es)).`,
+            'ok'
+          );
+        } catch (err) {
+          showToast(
+            err instanceof Error ? err.message : 'No se pudo eliminar definitivamente el bus.',
+            'err'
+          );
+        }
+      },
+    });
+  };
+
+  const handleExportArchivedBusExcel = async (bus: BusUnit) => {
+    try {
+      const busRecords = visibleRecords
+        .filter((r) =>
+          r.busId ? r.busId === bus.id : r.plate.toUpperCase() === bus.plate.toUpperCase()
+        )
+        .sort((a, b) => `${a.date} ${a.time}`.localeCompare(`${b.date} ${b.time}`));
+      const dates = busRecords.map((r) => r.date).filter(Boolean).sort();
+      const fromDate = dates[0] || todayStr;
+      const toDate = dates[dates.length - 1] || todayStr;
+      await exportHistoryToExcel(busRecords, `${bus.plate} (Archivado)`, fromDate, toDate);
+      showToast(`Historial Excel del bus ${bus.plate} descargado.`, 'ok');
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : 'No se pudo exportar el historial a Excel.',
+        'err'
+      );
     }
   };
 
@@ -3191,6 +3336,7 @@ export default function App() {
                     onGoogleSignOut={handleGoogleSignOut}
                     buses={companyAllBuses}
                     activeBus={activeBus}
+                    records={visibleRecords}
                     onSelectBus={handleSelectBus}
                     onOpenNewBus={handleRequestNewBus}
                     onOpenEditBus={(bus) => {
@@ -3199,6 +3345,8 @@ export default function App() {
                     }}
                     onArchiveBus={handleArchiveBus}
                     onRestoreBus={handleRestoreBus}
+                    onExportArchivedBusExcel={handleExportArchivedBusExcel}
+                    onPermanentDeleteBus={handlePermanentDeleteBus}
                     sheetConfig={sheetConfig}
                     onUpdateSheetConfig={handleSheetConfigUpdate}
                     onActivateOnlineTransfer={handleActivateOnlineTransfer}
@@ -3299,8 +3447,7 @@ export default function App() {
             effectivePermissions.canManageBuses &&
               isEmpresaOwner &&
               editingBus &&
-              !editingBus.archived &&
-              visibleBuses.length > 1
+              !editingBus.archived
           )}
           onArchive={handleArchiveBus}
           currentUserEmail={user?.email || ''}

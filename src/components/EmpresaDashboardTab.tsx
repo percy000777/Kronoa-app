@@ -172,10 +172,19 @@ export const EmpresaDashboardTab: React.FC<EmpresaDashboardTabProps> = ({
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
           <div className="rounded-xl border border-zinc-800 bg-zinc-900/80 p-3">
             <div className="text-[11px] font-semibold text-zinc-400">Buses activos</div>
-            <div className="mt-1 text-xl font-black text-white tabular-nums">
-              {activeBuses.length}
-              {archivedCount > 0 && (
-                <span className="ml-1.5 text-xs font-medium text-zinc-400">({archivedCount} arch.)</span>
+            <div className="mt-1 flex items-baseline gap-1.5 text-xl font-black text-white tabular-nums">
+              <span>{activeBuses.length}</span>
+              {archivedCount > 0 && !readOnlyPreview && onOpenConfigTab && (
+                <button
+                  type="button"
+                  onClick={onOpenConfigTab}
+                  className="text-xs font-bold text-amber-300 hover:text-amber-200 underline underline-offset-2"
+                >
+                  ({archivedCount} arch.)
+                </button>
+              )}
+              {archivedCount > 0 && (readOnlyPreview || !onOpenConfigTab) && (
+                <span className="text-xs font-medium text-zinc-400">({archivedCount} arch.)</span>
               )}
             </div>
           </div>

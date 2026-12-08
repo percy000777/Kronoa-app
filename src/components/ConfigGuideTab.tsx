@@ -14,6 +14,7 @@ import type {
   AccessGrant,
   BusUnit,
   CompanyLicense,
+  DailyRecord,
   PendingConfirmation,
   PlatformSettingsConfig,
   SheetConfig,
@@ -37,11 +38,14 @@ interface ConfigGuideTabProps {
   onGoogleSignOut: () => Promise<void>;
   buses: BusUnit[];
   activeBus: BusUnit;
+  records: DailyRecord[];
   onSelectBus: (busId: string) => void;
   onOpenNewBus: () => void;
   onOpenEditBus: (bus: BusUnit) => void;
   onArchiveBus: (bus: BusUnit) => void;
   onRestoreBus: (bus: BusUnit) => void;
+  onExportArchivedBusExcel?: (bus: BusUnit) => Promise<void> | void;
+  onPermanentDeleteBus?: (bus: BusUnit) => void;
   sheetConfig: SheetConfig;
   onUpdateSheetConfig: (next: SheetConfig) => Promise<void>;
   onActivateOnlineTransfer: () => Promise<void>;
@@ -70,11 +74,14 @@ export const ConfigGuideTab: React.FC<ConfigGuideTabProps> = ({
   onGoogleSignOut,
   buses,
   activeBus,
+  records,
   onSelectBus,
   onOpenNewBus,
   onOpenEditBus,
   onArchiveBus,
   onRestoreBus,
+  onExportArchivedBusExcel,
+  onPermanentDeleteBus,
   sheetConfig,
   onUpdateSheetConfig,
   onActivateOnlineTransfer,
@@ -291,11 +298,14 @@ export const ConfigGuideTab: React.FC<ConfigGuideTabProps> = ({
             buses={buses}
             activeBus={activeBus}
             accessGrants={accessGrants}
+            records={records}
             onSelectBus={onSelectBus}
             onOpenNewBus={onOpenNewBus}
             onOpenEditBus={onOpenEditBus}
             onArchiveBus={onArchiveBus}
             onRestoreBus={onRestoreBus}
+            onExportArchivedBusExcel={onExportArchivedBusExcel}
+            onPermanentDeleteBus={onPermanentDeleteBus}
           />
 
           <EmpresaDriversSection
