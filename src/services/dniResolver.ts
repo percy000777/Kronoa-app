@@ -262,7 +262,7 @@ export async function resolveDniZeroToken(
     cachedAt?: string;
     quota?: ApisPeruQuotaInfo;
     message?: string;
-  }>(`/api/apisperu/dni/${dni}`);
+  }>(`/api/dni/${dni}`);
 
   if (result.ok && result.data?.success && result.data.fullName) {
     const rec: CachedDniRecord = {

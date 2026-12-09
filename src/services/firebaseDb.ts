@@ -917,6 +917,8 @@ export async function pushDailyRecordToFirestore(
       pendingLookup: Boolean(record.pendingLookup),
       isManual: Boolean(record.isManual),
       voided: Boolean(record.voided),
+      ...(record.voidedAtMs ? {voidedAtMs: record.voidedAtMs} : {voidedAtMs: null}),
+      ...(record.voidedByEmail ? {voidedByEmail: record.voidedByEmail} : {voidedByEmail: null}),
       deviceId: record.deviceId || '',
       scanSource: record.scanSource || 'manual_dni',
       payloadHash: record.payloadHash || '',
@@ -953,12 +955,21 @@ export async function pushDailyRecordToFirestore(
         options.audit.eventId ||
         `aud_${nowMs.toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
       const auditRef = doc(db, 'scan_audit_events', auditId);
-      const {eventId: _ignored, ...restAudit} = options.audit;
+      const {
+        eventId: _ignored,
+        dni: _omitDni,
+        previousName: _omitPrevName,
+        nextName: _omitNextName,
+        ...restAudit
+      } = options.audit as typeof options.audit & {
+        dni?: string;
+        previousName?: string;
+        nextName?: string;
+      };
       batch.set(auditRef, {
         ...restAudit,
         id: auditId,
         recordId: record.id,
-        dni: record.dni,
         busId: record.busId || '',
         plate: record.plate,
         date: record.date,
@@ -1060,6 +1071,8 @@ export function subscribeDailyRecords(
           pendingLookup: Boolean(d.pendingLookup),
           isManual: Boolean(d.isManual),
           voided: Boolean(d.voided),
+          voidedAtMs: typeof d.voidedAtMs === 'number' ? d.voidedAtMs : undefined,
+          voidedByEmail: d.voidedByEmail ? String(d.voidedByEmail) : undefined,
           deviceId: d.deviceId ? String(d.deviceId) : undefined,
           scanSource: d.scanSource as DailyRecord['scanSource'],
           payloadHash: d.payloadHash ? String(d.payloadHash) : undefined,

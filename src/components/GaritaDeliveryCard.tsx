@@ -80,11 +80,11 @@ export const GaritaDeliveryCard: React.FC<GaritaDeliveryCardProps> = ({
         onSubmit={onSaveReturnSubmit}
         className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm space-y-3.5"
       >
-        <div className="grid grid-cols-2 rounded-full border border-slate-200 bg-slate-100 p-1">
+        <div className="grid grid-cols-2 rounded-xl border border-slate-200 bg-slate-100 p-1">
           <button
             type="button"
             onClick={() => onChangeReturnStatus('CONFORME')}
-            className={`min-h-[44px] rounded-full px-3 py-1.5 text-sm font-extrabold tracking-wide transition-all ${
+            className={`min-h-[44px] rounded-xl px-3 py-1.5 text-sm font-extrabold tracking-wide transition-all ${
               returnStatus === 'CONFORME'
                 ? 'bg-[#0d4d3a] text-white shadow-xs'
                 : 'text-slate-600 hover:text-slate-900'
@@ -95,7 +95,7 @@ export const GaritaDeliveryCard: React.FC<GaritaDeliveryCardProps> = ({
           <button
             type="button"
             onClick={() => onChangeReturnStatus('OBSERVADO')}
-            className={`min-h-[44px] rounded-full px-3 py-1.5 text-sm font-extrabold tracking-wide transition-all ${
+            className={`min-h-[44px] rounded-xl px-3 py-1.5 text-sm font-extrabold tracking-wide transition-all ${
               returnStatus === 'OBSERVADO'
                 ? 'bg-amber-500 text-slate-950 shadow-xs'
                 : 'text-slate-600 hover:text-slate-900'
@@ -113,7 +113,7 @@ export const GaritaDeliveryCard: React.FC<GaritaDeliveryCardProps> = ({
             Observaciones
           </label>
           <div
-            className={`min-h-[46px] flex items-center gap-1.5 rounded-full border pl-4 pr-1.5 transition-colors ${
+            className={`min-h-[46px] flex items-center gap-1.5 rounded-xl border pl-4 pr-1.5 transition-colors ${
               returnStatus === 'CONFORME'
                 ? 'border-slate-300 bg-slate-200/85 text-slate-500'
                 : 'border-slate-300 bg-white text-slate-900 focus-within:border-emerald-600'
@@ -166,17 +166,17 @@ export const GaritaDeliveryCard: React.FC<GaritaDeliveryCardProps> = ({
             value={returnedByName}
             onChange={(e) => onChangeReturnedByName(e.target.value)}
             placeholder="Nombre del agente o responsable"
-            className="min-h-[46px] w-full rounded-full border border-slate-300 bg-white px-4 text-sm font-medium text-slate-900 placeholder:text-slate-400 focus:border-emerald-600 focus:outline-none"
+            className="min-h-[46px] w-full rounded-xl border border-slate-300 bg-white px-4 text-sm font-medium text-slate-900 placeholder:text-slate-400 focus:border-emerald-600 focus:outline-none"
           />
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5 text-xs">
           <span className="font-bold text-slate-600">Modalidad:</span>
-          <div className="inline-flex rounded-full border border-slate-200 bg-slate-100 p-0.5 gap-1">
+          <div className="inline-flex rounded-xl border border-slate-200 bg-slate-100 p-0.5 gap-1">
             <button
               type="button"
               onClick={() => onChangeReturnFormat('digital_firmada')}
-              className={`min-h-[36px] rounded-full px-3 py-1 text-xs font-bold transition-colors ${
+              className={`min-h-[36px] rounded-xl px-3 py-1 text-xs font-bold transition-colors ${
                 returnFormat === 'digital_firmada'
                   ? 'bg-slate-900 text-white'
                   : 'text-slate-600 hover:text-slate-900'
@@ -187,7 +187,7 @@ export const GaritaDeliveryCard: React.FC<GaritaDeliveryCardProps> = ({
             <button
               type="button"
               onClick={() => onChangeReturnFormat('impresa_devuelta')}
-              className={`min-h-[36px] rounded-full px-3 py-1 text-xs font-bold transition-colors ${
+              className={`min-h-[36px] rounded-xl px-3 py-1 text-xs font-bold transition-colors ${
                 returnFormat === 'impresa_devuelta'
                   ? 'bg-slate-900 text-white'
                   : 'text-slate-600 hover:text-slate-900'
@@ -202,7 +202,7 @@ export const GaritaDeliveryCard: React.FC<GaritaDeliveryCardProps> = ({
       {/* Columna Derecha: Subir Sello + Guardar Conformidad | WhatsApp Dueño / Garita + Enviar */}
       <div className="space-y-4">
         <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm space-y-3">
-          <label className="min-h-[48px] w-full flex cursor-pointer items-center justify-center gap-2 rounded-full border-2 border-dashed border-slate-300 bg-slate-50/70 px-4 py-2 text-sm font-bold text-slate-800 hover:bg-slate-100 transition-colors">
+          <label className="min-h-[48px] w-full flex cursor-pointer items-center justify-center gap-2 rounded-xl border-2 border-dashed border-slate-300 bg-slate-50/70 px-4 py-2 text-sm font-bold text-slate-800 hover:bg-slate-100 transition-colors">
             <Camera className="h-4 w-4 text-slate-700 shrink-0" />
             <span>{returnPhotoDataUrl ? 'Cambiar Foto de Sello' : 'Subir Foto de Sello'}</span>
             <input
@@ -229,7 +229,7 @@ export const GaritaDeliveryCard: React.FC<GaritaDeliveryCardProps> = ({
               <button
                 type="button"
                 onClick={onRemoveSealPhoto}
-                className="min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-full border border-red-200 bg-white text-red-600 hover:bg-red-50 shrink-0"
+                className="min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-xl border border-red-200 bg-white text-red-600 hover:bg-red-50 shrink-0"
                 title="Quitar sello"
                 aria-label="Quitar foto del sello"
               >
@@ -242,7 +242,7 @@ export const GaritaDeliveryCard: React.FC<GaritaDeliveryCardProps> = ({
             type="submit"
             form="garita-conformity-form"
             disabled={savingReturn}
-            className="min-h-[48px] w-full inline-flex items-center justify-center gap-2 rounded-full bg-[#0d7a56] px-4 py-2.5 text-sm font-extrabold text-white shadow-sm hover:bg-[#0a6345] disabled:opacity-60 transition-colors"
+            className="min-h-[48px] w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[#0d7a56] px-4 py-2.5 text-sm font-extrabold text-white shadow-sm hover:bg-[#0a6345] disabled:opacity-60 transition-colors"
           >
             <CheckCircle2 className="h-4 w-4 shrink-0" />
             <span>
@@ -283,7 +283,7 @@ export const GaritaDeliveryCard: React.FC<GaritaDeliveryCardProps> = ({
               value={waPhone}
               onChange={(e) => onChangeWaPhone(e.target.value)}
               placeholder="Ej. 900362461"
-              className="min-h-[46px] w-full rounded-full border border-slate-300 bg-white px-4 font-mono text-sm font-semibold text-slate-900 placeholder:text-slate-400 focus:border-emerald-600 focus:outline-none"
+              className="min-h-[46px] w-full rounded-xl border border-slate-300 bg-white px-4 font-mono text-sm font-semibold text-slate-900 placeholder:text-slate-400 focus:border-emerald-600 focus:outline-none"
             />
           </div>
 
@@ -294,7 +294,7 @@ export const GaritaDeliveryCard: React.FC<GaritaDeliveryCardProps> = ({
               onClick={() => onSendWhatsApp('pdf')}
               title="Enviar PDF por WhatsApp"
               aria-label="Enviar PDF por WhatsApp"
-              className="min-h-[48px] w-full inline-flex items-center justify-center gap-2 rounded-full bg-[#15803d] px-4 py-2.5 text-sm font-extrabold text-white shadow-sm hover:bg-[#166534] disabled:opacity-60 transition-colors whitespace-nowrap"
+              className="min-h-[48px] w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[#15803d] px-4 py-2.5 text-sm font-extrabold text-white shadow-sm hover:bg-[#166534] disabled:opacity-60 transition-colors whitespace-nowrap"
             >
               <WhatsAppLogoIcon className="h-4 w-4 shrink-0" />
               <span>{sendingWaTarget === 'pdf' ? 'Enviando...' : 'Enviar PDF'}</span>
@@ -306,7 +306,7 @@ export const GaritaDeliveryCard: React.FC<GaritaDeliveryCardProps> = ({
               onClick={() => onSendWhatsApp('excel')}
               title="Enviar Excel por WhatsApp"
               aria-label="Enviar Excel por WhatsApp"
-              className="min-h-[48px] w-full inline-flex items-center justify-center gap-2 rounded-full bg-[#134e4a] px-4 py-2.5 text-sm font-extrabold text-white shadow-sm hover:bg-[#0f3f3c] disabled:opacity-60 transition-colors whitespace-nowrap"
+              className="min-h-[48px] w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[#134e4a] px-4 py-2.5 text-sm font-extrabold text-white shadow-sm hover:bg-[#0f3f3c] disabled:opacity-60 transition-colors whitespace-nowrap"
             >
               <WhatsAppLogoIcon className="h-4 w-4 shrink-0" />
               <span>{sendingWaTarget === 'excel' ? 'Enviando...' : 'Enviar Excel'}</span>
@@ -322,7 +322,7 @@ export const GaritaDeliveryCard: React.FC<GaritaDeliveryCardProps> = ({
                 href={lastWaShare.waHref}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="min-h-[36px] inline-flex items-center gap-1 rounded-full bg-[#15803d] px-3 py-1 text-xs font-extrabold text-white hover:bg-[#166534] shrink-0"
+                className="min-h-[36px] inline-flex items-center gap-1 rounded-xl bg-[#15803d] px-3 py-1 text-xs font-extrabold text-white hover:bg-[#166534] shrink-0"
               >
                 <span>Abrir WhatsApp</span>
                 <ExternalLink className="h-3 w-3 shrink-0" />

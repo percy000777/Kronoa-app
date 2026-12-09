@@ -1,11 +1,12 @@
 import React, {useEffect, useMemo, useState} from 'react';
 import {
+  Check,
+  CheckCircle2,
   ChevronDown,
   ChevronUp,
   FileDown,
   FileSpreadsheet,
   History,
-  Lock,
   Printer,
   SlidersHorizontal,
 } from 'lucide-react';
@@ -15,6 +16,8 @@ import type {
   GaritaPartySignature,
   GaritaReturnReceipt,
   GaritaSignatures,
+  PassengerDocumentType,
+  PendingConfirmation,
   TripConfig,
 } from '../types';
 import {extractDniFromRawScan, resolveRucThreeTier} from '../services/dniResolver';
@@ -29,6 +32,7 @@ import {
   getGaritaPdfFilename,
   getSpanishDayLabel,
   preloadExcelJs,
+  type GaritaPassengerRow,
 } from '../services/pdfExport';
 import {triggerDuplicateFeedback, triggerScanFeedback} from '../services/sound';
 import {formatShortDmy, getLocalYmd} from '../utils/operationalDate';
@@ -38,6 +42,7 @@ import {GaritaDeliveryCard} from './GaritaDeliveryCard';
 import {GaritaMetaEditorSection} from './GaritaMetaEditorSection';
 import {GaritaPrintSheet} from './GaritaPrintSheet';
 import {SignatureModal} from './SignatureModal';
+import {Button, Field, Modal, SelectInput, StatusChip, TextInput} from './ui';
 
 interface GaritaTabProps {
   records: DailyRecord[];
@@ -65,6 +70,26 @@ interface GaritaTabProps {
     receipt: GaritaReturnReceipt | undefined,
     meta?: {garitaControlTime?: string; manualDepartureTime?: string}
   ) => Promise<void>;
+  onUpdateRecord?: (
+    recordId: string,
+    updates: {
+      documentType?: PassengerDocumentType;
+      dni?: string;
+      fullName: string;
+      workerStatus: 'NUEVO' | 'LABORANDO';
+      mode: 'ingreso_manana' | 'salida_bus';
+      supervisorNote?: string;
+    }
+  ) => Promise<void>;
+  onToggleVoidRecord?: (recordId: string, voided: boolean) => Promise<void>;
+  onAddManualPassenger?: (input: {
+    documentType: PassengerDocumentType;
+    dni: string;
+    fullName: string;
+    workerStatus: 'NUEVO' | 'LABORANDO';
+    note?: string;
+  }) => Promise<void>;
+  onRequestConfirm?: (conf: PendingConfirmation) => void;
   onNotify?: (msg: string, tone?: 'ok' | 'err' | 'info') => void;
   archiveSignatures?: GaritaSignatures[];
   buses?: BusUnit[];
@@ -187,6 +212,10 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
   onUpdateBusDetails,
   onSaveSignature,
   onSaveReturnReceipt,
+  onUpdateRecord,
+  onToggleVoidRecord,
+  onAddManualPassenger,
+  onRequestConfirm,
   onNotify,
   archiveSignatures = [],
   buses = [],
@@ -199,6 +228,22 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
   const [savingMeta, setSavingMeta] = useState(false);
   const [highlightedDni, setHighlightedDni] = useState<string | null>(null);
   const [lookingUpRuc, setLookingUpRuc] = useState<'company' | 'service' | null>(null);
+
+  // Edición en línea / agregado manual de filas en Garita
+  const [editingRowRecord, setEditingRowRecord] = useState<DailyRecord | null>(null);
+  const [editRowDocType, setEditRowDocType] = useState<PassengerDocumentType>('DNI');
+  const [editRowDni, setEditRowDni] = useState('');
+  const [editRowName, setEditRowName] = useState('');
+  const [editRowNote, setEditRowNote] = useState('');
+  const [savingRowEdit, setSavingRowEdit] = useState(false);
+
+  const [manualRowModalOpen, setManualRowModalOpen] = useState(false);
+  const [manualRowDocType, setManualRowDocType] = useState<PassengerDocumentType>('DNI');
+  const [manualRowDni, setManualRowDni] = useState('');
+  const [manualRowName, setManualRowName] = useState('');
+  const [manualRowStatus, setManualRowStatus] = useState<'NUEVO' | 'LABORANDO'>('LABORANDO');
+  const [manualRowNote, setManualRowNote] = useState('');
+  const [savingManualRow, setSavingManualRow] = useState(false);
 
   const effectiveTripNumber = viewAllDay ? 0 : activeTripNumber;
   const sealStorageKey = `kronos_seal_name__${activeBus.id}__${todayStr}__${effectiveTripNumber}`;
@@ -278,6 +323,12 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
   );
 
   const isConformitySaved = Boolean(signatures.returnReceipt);
+  const isClosedGarita = Boolean(
+    signatures.driver || signatures.garita || signatures.returnReceipt
+  );
+  const canEditGaritaRows = Boolean(
+    canEditBusDetails && (onUpdateRecord || onToggleVoidRecord || onAddManualPassenger)
+  );
 
   useEffect(() => {
     const ref = readDriverReference(busRefKey) || readDriverReference(lastRefKey) || {};
@@ -907,13 +958,19 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
             <span className="font-bold uppercase tracking-wide text-slate-300 tabular-nums">
               {garitaRows.length} PASAJERO{garitaRows.length === 1 ? '' : 'S'}
             </span>
-            {isConformitySaved && (
+            {(isClosedGarita || signatures.corrected) && (
               <>
                 <span aria-hidden="true" className="text-slate-500">·</span>
-                <span className="inline-flex items-center gap-1 font-extrabold uppercase tracking-wide text-emerald-300">
-                  <Lock className="h-3.5 w-3.5 shrink-0" />
-                  <span>Conformidad Sellada · PDF No Editable</span>
-                </span>
+                {signatures.corrected ? (
+                  <StatusChip tone="amber" className="uppercase">
+                    Garita Corregida
+                  </StatusChip>
+                ) : (
+                  <span className="inline-flex items-center gap-1 font-extrabold uppercase tracking-wide text-emerald-300">
+                    <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                    <span>Cerrada y Firmada</span>
+                  </span>
+                )}
               </>
             )}
             {activeBus.shift === 'NOCHE' && todayStr !== getLocalYmd() && (
@@ -1045,15 +1102,9 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
                 <History className="h-4 w-4 shrink-0" />
                 <span>Históricos de Garita</span>
                 {contingencyArchiveCount > 0 && (
-                  <span
-                    className={`rounded-full px-2 py-0.5 font-mono text-xs font-extrabold leading-none ${
-                      showHistoryContingency
-                        ? 'bg-emerald-400 text-slate-950'
-                        : 'bg-emerald-100 text-emerald-800'
-                    }`}
-                  >
+                  <StatusChip tone={showHistoryContingency ? 'emerald' : 'neutral'}>
                     {contingencyArchiveCount}
-                  </span>
+                  </StatusChip>
                 )}
               </button>
             </div>
@@ -1194,7 +1245,316 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
         highlightedDni={highlightedDni}
         signatures={signatures}
         onStartSigning={setSigningParty}
+        canEditRows={canEditGaritaRows}
+        onAddManualRow={
+          onAddManualPassenger
+            ? () => {
+                setManualRowDocType('DNI');
+                setManualRowDni('');
+                setManualRowName('');
+                setManualRowStatus('LABORANDO');
+                setManualRowNote('');
+                setManualRowModalOpen(true);
+              }
+            : undefined
+        }
+        onEditRow={
+          onUpdateRecord
+            ? (row: GaritaPassengerRow) => {
+                if (!row.recordId) return;
+                const matched = records.find((r) => r.id === row.recordId);
+                if (!matched) return;
+                setEditingRowRecord(matched);
+                setEditRowDocType(matched.documentType || 'DNI');
+                setEditRowDni(matched.dni);
+                setEditRowName(matched.fullName);
+                setEditRowNote(matched.supervisorNote || '');
+              }
+            : undefined
+        }
+        onVoidRow={
+          onToggleVoidRecord
+            ? (row: GaritaPassengerRow) => {
+                if (!row.recordId) return;
+                const recordId = row.recordId;
+                const docLabel =
+                  row.documentType && row.documentType !== 'DNI' ? row.documentType : 'DNI';
+                if (onRequestConfirm) {
+                  onRequestConfirm({
+                    title: 'Anular pasajero de Garita',
+                    description: `¿Anular a ${row.fullName} (${docLabel} ${row.dni}) de esta Hoja de Garita?${
+                      isClosedGarita
+                        ? ' Como la Garita ya está cerrada, quedará marcada como Corregida.'
+                        : ''
+                    } Podrás deshacerlo hoy desde Registrar.`,
+                    confirmLabel: 'Anular pasajero',
+                    destructive: true,
+                    onConfirm: () => onToggleVoidRecord(recordId, true),
+                  });
+                } else {
+                  void onToggleVoidRecord(recordId, true);
+                }
+              }
+            : undefined
+        }
       />
+
+      <Modal
+        open={Boolean(editingRowRecord)}
+        title="Editar fila de Garita"
+        subtitle={
+          isClosedGarita
+            ? 'Al guardar en una garita cerrada, el manifiesto quedará marcado como Corregida.'
+            : undefined
+        }
+        onClose={() => setEditingRowRecord(null)}
+      >
+        {editingRowRecord && (
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (!onUpdateRecord) return;
+              const cleanDoc =
+                editRowDocType === 'DNI'
+                  ? editRowDni.replace(/\D/g, '').slice(0, 8)
+                  : editRowDni.toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 20);
+              if (editRowDocType === 'DNI' && !/^\d{8}$/.test(cleanDoc)) {
+                onNotify?.('El DNI debe tener exactamente 8 dígitos.', 'err');
+                return;
+              }
+              if (editRowDocType !== 'DNI' && cleanDoc.length < 4) {
+                onNotify?.('El documento debe tener entre 4 y 20 caracteres.', 'err');
+                return;
+              }
+              const cleanName = editRowName.replace(/\s+/g, ' ').trim().toUpperCase();
+              if (cleanName.length < 3) {
+                onNotify?.('Ingresa el nombre completo del pasajero.', 'err');
+                return;
+              }
+              setSavingRowEdit(true);
+              try {
+                await onUpdateRecord(editingRowRecord.id, {
+                  documentType: editRowDocType,
+                  dni: cleanDoc,
+                  fullName: cleanName,
+                  workerStatus:
+                    editingRowRecord.workerStatus === 'NUEVO' ? 'NUEVO' : 'LABORANDO',
+                  mode:
+                    editingRowRecord.mode === 'salida_bus' ? 'salida_bus' : 'ingreso_manana',
+                  supervisorNote: editRowNote.trim(),
+                });
+                setEditingRowRecord(null);
+              } finally {
+                setSavingRowEdit(false);
+              }
+            }}
+            className="space-y-4"
+          >
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <Field label="Tipo de documento">
+                <SelectInput
+                  value={editRowDocType}
+                  onChange={(e) => {
+                    const nextType = e.target.value as PassengerDocumentType;
+                    setEditRowDocType(nextType);
+                    if (nextType === 'DNI') {
+                      setEditRowDni((prev) => prev.replace(/\D/g, '').slice(0, 8));
+                    }
+                  }}
+                >
+                  <option value="DNI">DNI</option>
+                  <option value="CE">CE</option>
+                  <option value="PASAPORTE">Pasaporte</option>
+                  <option value="OTRO">Otro</option>
+                </SelectInput>
+              </Field>
+              <Field label="Número de documento">
+                <TextInput
+                  type="text"
+                  required
+                  inputMode={editRowDocType === 'DNI' ? 'numeric' : 'text'}
+                  maxLength={editRowDocType === 'DNI' ? 8 : 20}
+                  value={editRowDni}
+                  onChange={(e) => {
+                    if (editRowDocType === 'DNI') {
+                      setEditRowDni(e.target.value.replace(/\D/g, '').slice(0, 8));
+                    } else {
+                      setEditRowDni(
+                        e.target.value.toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 20)
+                      );
+                    }
+                  }}
+                  className="font-mono uppercase"
+                />
+              </Field>
+            </div>
+            <Field label="Nombres completos">
+              <TextInput
+                type="text"
+                required
+                value={editRowName}
+                onChange={(e) => setEditRowName(e.target.value)}
+                className="uppercase"
+              />
+            </Field>
+            <Field label="Nota / Paradero (opcional)">
+              <TextInput
+                type="text"
+                maxLength={140}
+                value={editRowNote}
+                onChange={(e) => setEditRowNote(e.target.value)}
+              />
+            </Field>
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={() => setEditingRowRecord(null)}
+              >
+                Cancelar
+              </Button>
+              <Button type="submit" disabled={savingRowEdit}>
+                <Check className="h-4 w-4" />
+                <span>{savingRowEdit ? 'Guardando...' : 'Guardar cambios'}</span>
+              </Button>
+            </div>
+          </form>
+        )}
+      </Modal>
+
+      <Modal
+        open={manualRowModalOpen}
+        title="Agregar fila manual a Garita"
+        subtitle={
+          isClosedGarita
+            ? 'Al agregar un pasajero a una garita cerrada, quedará marcada como Corregida.'
+            : `Bus ${activeBus.plate} · Viaje ${activeTripNumber}`
+        }
+        onClose={() => setManualRowModalOpen(false)}
+      >
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (!onAddManualPassenger) return;
+            const cleanDoc =
+              manualRowDocType === 'DNI'
+                ? manualRowDni.replace(/\D/g, '').slice(0, 8)
+                : manualRowDni.toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 20);
+            if (manualRowDocType === 'DNI' && !/^\d{8}$/.test(cleanDoc)) {
+              onNotify?.('Ingresa un DNI válido de 8 dígitos.', 'err');
+              return;
+            }
+            if (manualRowDocType !== 'DNI' && cleanDoc.length < 4) {
+              onNotify?.('El número de documento debe tener entre 4 y 20 caracteres.', 'err');
+              return;
+            }
+            const cleanName = manualRowName.replace(/\s+/g, ' ').trim().toUpperCase();
+            if (cleanName.length < 3) {
+              onNotify?.('Ingresa los apellidos y nombres completos.', 'err');
+              return;
+            }
+            setSavingManualRow(true);
+            try {
+              await onAddManualPassenger({
+                documentType: manualRowDocType,
+                dni: cleanDoc,
+                fullName: cleanName,
+                workerStatus: manualRowStatus,
+                note: manualRowNote.trim() || 'Agregado manualmente en Garita',
+              });
+              setManualRowModalOpen(false);
+            } finally {
+              setSavingManualRow(false);
+            }
+          }}
+          className="space-y-4"
+        >
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <Field label="Tipo de documento">
+              <SelectInput
+                value={manualRowDocType}
+                onChange={(e) => {
+                  const nextType = e.target.value as PassengerDocumentType;
+                  setManualRowDocType(nextType);
+                  if (nextType === 'DNI') {
+                    setManualRowDni((prev) => prev.replace(/\D/g, '').slice(0, 8));
+                  }
+                }}
+              >
+                <option value="DNI">DNI (8 dígitos)</option>
+                <option value="CE">CE</option>
+                <option value="PASAPORTE">Pasaporte</option>
+                <option value="OTRO">Otro</option>
+              </SelectInput>
+            </Field>
+            <Field label="Número de documento">
+              <TextInput
+                type="text"
+                required
+                inputMode={manualRowDocType === 'DNI' ? 'numeric' : 'text'}
+                maxLength={manualRowDocType === 'DNI' ? 8 : 20}
+                value={manualRowDni}
+                onChange={(e) => {
+                  if (manualRowDocType === 'DNI') {
+                    setManualRowDni(e.target.value.replace(/\D/g, '').slice(0, 8));
+                  } else {
+                    setManualRowDni(
+                      e.target.value.toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 20)
+                    );
+                  }
+                }}
+                placeholder={manualRowDocType === 'DNI' ? 'Ej. 71234567' : 'N° documento'}
+                className="font-mono uppercase"
+              />
+            </Field>
+          </div>
+          <Field label="Apellidos y Nombres">
+            <TextInput
+              type="text"
+              required
+              value={manualRowName}
+              onChange={(e) => setManualRowName(e.target.value)}
+              placeholder="Ej. PEREZ GOMEZ JUAN"
+              className="uppercase"
+            />
+          </Field>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <Field label="Estado">
+              <SelectInput
+                value={manualRowStatus}
+                onChange={(e) =>
+                  setManualRowStatus(e.target.value as 'NUEVO' | 'LABORANDO')
+                }
+              >
+                <option value="LABORANDO">Trabajando</option>
+                <option value="NUEVO">Nuevo</option>
+              </SelectInput>
+            </Field>
+            <Field label="Nota (opcional)">
+              <TextInput
+                type="text"
+                maxLength={140}
+                value={manualRowNote}
+                onChange={(e) => setManualRowNote(e.target.value)}
+                placeholder="Paradero o detalle"
+              />
+            </Field>
+          </div>
+          <div className="flex items-center justify-end gap-2 pt-1">
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={() => setManualRowModalOpen(false)}
+            >
+              Cancelar
+            </Button>
+            <Button type="submit" disabled={savingManualRow}>
+              <Check className="h-4 w-4" />
+              <span>{savingManualRow ? 'Guardando...' : 'Agregar a Garita'}</span>
+            </Button>
+          </div>
+        </form>
+      </Modal>
 
       <SignatureModal
         open={signingParty !== null}

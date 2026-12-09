@@ -1,11 +1,12 @@
 import React from 'react';
-import {CheckCircle2, PenTool} from 'lucide-react';
+import {Ban, CheckCircle2, Edit3, PenTool, UserPlus} from 'lucide-react';
 import type {BusUnit, GaritaSignatures, TripConfig} from '../types';
 import {
   formatLocalDateTime,
   formatLocalHhMm,
   type GaritaPassengerRow,
 } from '../services/pdfExport';
+import {StatusChip} from './ui';
 
 interface GaritaPrintSheetProps {
   trip: TripConfig;
@@ -18,6 +19,10 @@ interface GaritaPrintSheetProps {
   highlightedDni: string | null;
   signatures: GaritaSignatures;
   onStartSigning: (party: 'driver' | 'garita') => void;
+  canEditRows?: boolean;
+  onAddManualRow?: () => void;
+  onEditRow?: (row: GaritaPassengerRow) => void;
+  onVoidRow?: (row: GaritaPassengerRow) => void;
 }
 
 export const GaritaPrintSheet: React.FC<GaritaPrintSheetProps> = ({
@@ -31,7 +36,13 @@ export const GaritaPrintSheet: React.FC<GaritaPrintSheetProps> = ({
   highlightedDni,
   signatures,
   onStartSigning,
+  canEditRows = false,
+  onAddManualRow,
+  onEditRow,
+  onVoidRow,
 }) => {
+  const showActionCol = Boolean(canEditRows && (onEditRow || onVoidRow));
+
   return (
     <div className="print-only-sheet rounded-2xl border border-slate-300 bg-white p-4 shadow-xs sm:p-6">
       <div className="border-b-2 border-slate-900 pb-4">
@@ -41,9 +52,16 @@ export const GaritaPrintSheet: React.FC<GaritaPrintSheetProps> = ({
               {trip.serviceCompany || 'KRONOS Flotas'}
               {trip.serviceRuc ? ` · RUC ${trip.serviceRuc}` : ''} — Control para Garita
             </p>
-            <h1 className="mt-0.5 text-lg font-extrabold text-slate-950 sm:text-xl">
-              {trip.company || 'KRONOS'} — Hoja de Garita / Pasajeros
-            </h1>
+            <div className="mt-0.5 flex flex-wrap items-center gap-2">
+              <h1 className="text-lg font-extrabold text-slate-950 sm:text-xl">
+                {trip.company || 'KRONOS'} — Hoja de Garita / Pasajeros
+              </h1>
+              {signatures.corrected && (
+                <StatusChip tone="amber" className="uppercase">
+                  Garita Corregida
+                </StatusChip>
+              )}
+            </div>
           </div>
           <div className="sm:text-right">
             <div className="font-mono text-xs font-bold text-slate-900 sm:text-sm">
@@ -120,27 +138,56 @@ export const GaritaPrintSheet: React.FC<GaritaPrintSheetProps> = ({
         </div>
       </div>
 
+      {canEditRows && onAddManualRow && (
+        <div className="no-print mt-3 flex flex-wrap items-center justify-between gap-2">
+          <span className="text-xs font-semibold text-slate-600">
+            Edición en línea activa: los cambios sobre una garita cerrada se registran como{' '}
+            <strong className="text-amber-800">Corregida</strong>.
+          </span>
+          <button
+            type="button"
+            onClick={onAddManualRow}
+            className="min-h-[44px] inline-flex items-center gap-1.5 rounded-xl border border-emerald-600/35 bg-emerald-50 px-3.5 py-2 text-xs font-extrabold text-emerald-900 hover:bg-emerald-100"
+          >
+            <UserPlus className="h-4 w-4" />
+            <span>Agregar fila manual</span>
+          </button>
+        </div>
+      )}
+
       <div className="mt-4 overflow-x-auto">
         <table className="w-full border-collapse text-left text-sm">
           <thead>
             <tr className="bg-slate-900 text-white text-xs sm:text-sm">
-              <th className="border border-slate-900 px-2 py-2.5 w-10 text-center sm:px-3 sm:w-14">N°</th>
-              <th className="border border-slate-900 px-2 py-2.5 w-24 sm:px-3 sm:w-32">DNI</th>
+              <th className="border border-slate-900 px-2 py-2.5 w-10 text-center sm:px-3 sm:w-14">
+                N°
+              </th>
+              <th className="border border-slate-900 px-2 py-2.5 w-24 sm:px-3 sm:w-36">
+                Documento
+              </th>
               <th className="border border-slate-900 px-2 py-2.5 sm:px-3">Nombres Completos</th>
-              <th className="border border-slate-900 px-2 py-2.5 sm:px-3 sm:w-52">Ruta</th>
+              <th className="border border-slate-900 px-2 py-2.5 sm:px-3 sm:w-48">Ruta</th>
+              {showActionCol && (
+                <th className="no-print border border-slate-900 px-2 py-2.5 text-center w-28 sm:px-3">
+                  Acciones
+                </th>
+              )}
             </tr>
           </thead>
           <tbody>
             {garitaRows.length === 0 ? (
               <tr>
-                <td colSpan={4} className="border border-slate-300 px-4 py-8 text-center text-sm text-slate-500">
+                <td
+                  colSpan={showActionCol ? 5 : 4}
+                  className="border border-slate-300 px-4 py-8 text-center text-sm text-slate-500"
+                >
                   Aún no hay pasajeros registrados hoy para el bus {activeBus.plate} ({activeBus.clientCompany}).
                 </td>
               </tr>
             ) : (
               garitaRows.map((row) => (
                 <tr
-                  key={row.dni}
+                  key={row.recordId || `${row.documentType || 'DNI'}_${row.dni}`}
                   id={`garita-row-${row.dni}`}
                   className={
                     highlightedDni === row.dni
@@ -152,14 +199,59 @@ export const GaritaPrintSheet: React.FC<GaritaPrintSheetProps> = ({
                     {row.index}
                   </td>
                   <td className="border border-slate-300 px-2 py-2 font-mono text-xs sm:text-sm font-bold tabular-nums text-slate-900 sm:px-3">
+                    {row.documentType && row.documentType !== 'DNI' ? (
+                      <span className="block text-[10px] font-sans uppercase text-slate-500">
+                        {row.documentType}
+                      </span>
+                    ) : null}
                     {row.dni}
                   </td>
                   <td className="border border-slate-300 px-2 py-2 font-semibold text-slate-900 sm:px-3">
-                    {row.fullName}
+                    <span>{row.fullName}</span>
+                    {(row.isManual || (row.correctionCount || 0) > 0) && (
+                      <span className="no-print ml-1.5 inline-flex flex-wrap items-center gap-1 align-middle">
+                        {row.isManual && <StatusChip tone="sky">Manual</StatusChip>}
+                        {(row.correctionCount || 0) > 0 && (
+                          <StatusChip tone="amber">Corregido</StatusChip>
+                        )}
+                      </span>
+                    )}
                   </td>
                   <td className="border border-slate-300 px-2 py-2 text-xs sm:text-sm text-slate-700 sm:px-3">
                     {row.route}
                   </td>
+                  {showActionCol && (
+                    <td className="no-print border border-slate-300 px-2 py-1.5 text-center sm:px-2.5">
+                      {row.recordId ? (
+                        <div className="inline-flex items-center gap-1">
+                          {onEditRow && (
+                            <button
+                              type="button"
+                              onClick={() => onEditRow(row)}
+                              title={`Editar a ${row.fullName}`}
+                              aria-label={`Editar fila de ${row.fullName}`}
+                              className="min-h-[38px] min-w-[38px] inline-flex items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-blue-50 hover:text-blue-700"
+                            >
+                              <Edit3 className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                          {onVoidRow && (
+                            <button
+                              type="button"
+                              onClick={() => onVoidRow(row)}
+                              title={`Anular fila de ${row.fullName}`}
+                              aria-label={`Anular fila de ${row.fullName}`}
+                              className="min-h-[38px] min-w-[38px] inline-flex items-center justify-center rounded-lg border border-rose-200 bg-white text-rose-700 hover:bg-rose-50"
+                            >
+                              <Ban className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      ) : (
+                        <span className="text-[11px] text-slate-400">—</span>
+                      )}
+                    </td>
+                  )}
                 </tr>
               ))
             )}

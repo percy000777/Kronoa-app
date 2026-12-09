@@ -16,6 +16,7 @@ import {emailSignIn, googleSignIn, sendPasswordReset} from '../services/googleAu
 import {buildWhatsappUrl} from '../utils/appUrls';
 import {KronosLogoMark} from './KronosLogoMark';
 import {PWAInstallButton} from './PWAInstallButton';
+import {Button, Card, Field, TextInput} from './ui';
 
 interface AuthGateScreenProps {
   sharedAppUrl?: string;
@@ -33,7 +34,7 @@ interface AuthGateScreenProps {
 export const AuthGateScreen: React.FC<AuthGateScreenProps> = ({
   sharedAppUrl,
   customPublicUrl,
-  choferEmailDomain = 'chofer.kronos.invalid',
+  choferEmailDomain = 'chofer.kronos.pe',
   providerWhatsapp,
   externalNotice,
   mustChangePasswordUserEmail,
@@ -98,8 +99,8 @@ export const AuthGateScreen: React.FC<AuthGateScreenProps> = ({
 
   if (mustChangePasswordUserEmail) {
     return (
-      <div className="min-h-screen bg-zinc-950 text-zinc-100 flex flex-col justify-center p-4 sm:p-6">
-        <div className="mx-auto w-full max-w-md rounded-2xl border border-zinc-800 bg-zinc-900/90 p-5 sm:p-6 shadow-2xl space-y-5">
+      <div className="min-h-screen kronos-canvas text-zinc-100 flex flex-col justify-center p-4 sm:p-6">
+        <Card variant="dark" padding="lg" className="mx-auto w-full max-w-md space-y-5">
           <div className="flex items-center gap-3">
             <KronosLogoMark className="h-11 w-11 rounded-xl border border-zinc-700" />
             <div className="min-w-0">
@@ -113,72 +114,66 @@ export const AuthGateScreen: React.FC<AuthGateScreenProps> = ({
           </div>
 
           <form onSubmit={handleForcedPasswordSubmit} className="space-y-3.5">
-            <label className="block">
-              <span className="text-xs font-bold text-zinc-300">Nueva contraseña (mín. 8 caracteres)</span>
-              <div className="relative mt-1">
-                <Lock className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-zinc-400" />
-                <input
-                  type={showNewPass ? 'text' : 'password'}
-                  required
-                  minLength={8}
-                  value={newPassword}
-                  onChange={(e) => setNewPassword(e.target.value)}
-                  placeholder="••••••••"
-                  className="min-h-[48px] w-full rounded-xl border border-zinc-700 bg-zinc-950 pl-9 pr-11 text-sm text-white focus:border-emerald-500 focus:outline-none"
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowNewPass((v) => !v)}
-                  className="absolute right-2 top-1/2 -translate-y-1/2 min-h-[40px] min-w-[40px] inline-flex items-center justify-center text-zinc-400 hover:text-white"
-                  aria-label="Mostrar u ocultar contraseña"
-                >
-                  {showNewPass ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                </button>
-              </div>
-            </label>
+            <Field label="Nueva contraseña (mín. 8 caracteres)" tone="dark">
+              <TextInput
+                tone="dark"
+                type={showNewPass ? 'text' : 'password'}
+                required
+                minLength={8}
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+                placeholder="••••••••"
+                leftIcon={<Lock className="h-4 w-4" />}
+                rightAdornment={
+                  <button
+                    type="button"
+                    onClick={() => setShowNewPass((v) => !v)}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 min-h-[40px] min-w-[40px] inline-flex items-center justify-center text-zinc-400 hover:text-white cursor-pointer"
+                    aria-label="Mostrar u ocultar contraseña"
+                  >
+                    {showNewPass ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                  </button>
+                }
+              />
+            </Field>
 
-            <label className="block">
-              <span className="text-xs font-bold text-zinc-300">Confirmar nueva contraseña</span>
-              <div className="relative mt-1">
-                <Lock className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-zinc-400" />
-                <input
-                  type={showNewPass ? 'text' : 'password'}
-                  required
-                  minLength={8}
-                  value={confirmPassword}
-                  onChange={(e) => setConfirmPassword(e.target.value)}
-                  placeholder="••••••••"
-                  className="min-h-[48px] w-full rounded-xl border border-zinc-700 bg-zinc-950 pl-9 pr-3 text-sm text-white focus:border-emerald-500 focus:outline-none"
-                />
-              </div>
-            </label>
+            <Field label="Confirmar nueva contraseña" tone="dark">
+              <TextInput
+                tone="dark"
+                type={showNewPass ? 'text' : 'password'}
+                required
+                minLength={8}
+                value={confirmPassword}
+                onChange={(e) => setConfirmPassword(e.target.value)}
+                placeholder="••••••••"
+                leftIcon={<Lock className="h-4 w-4" />}
+              />
+            </Field>
 
             {errorMsg && (
-              <div className="rounded-xl border border-red-500/40 bg-red-500/10 p-3 text-xs sm:text-sm text-red-200 flex items-start gap-2">
+              <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 p-3 text-xs sm:text-sm text-rose-200 flex items-start gap-2">
                 <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
                 <span>{errorMsg}</span>
               </div>
             )}
 
-            <button
-              type="submit"
-              disabled={savingNewPass}
-              className="min-h-[48px] w-full rounded-xl bg-emerald-500 px-4 text-sm font-extrabold text-zinc-950 hover:bg-emerald-400 disabled:opacity-60 transition-colors"
-            >
+            <Button type="submit" variant="primary" size="lg" fullWidth disabled={savingNewPass}>
               {savingNewPass ? 'Guardando contraseña...' : 'Guardar contraseña y entrar'}
-            </button>
+            </Button>
 
             {onCancelForcedPasswordChange && (
-              <button
+              <Button
                 type="button"
+                variant="dark"
+                size="md"
+                fullWidth
                 onClick={() => void onCancelForcedPasswordChange()}
-                className="min-h-[44px] w-full rounded-xl border border-zinc-700 bg-zinc-950 px-4 text-xs font-bold text-zinc-300 hover:bg-zinc-800"
               >
                 Cerrar sesión
-              </button>
+              </Button>
             )}
           </form>
-        </div>
+        </Card>
       </div>
     );
   }
@@ -268,19 +263,19 @@ export const AuthGateScreen: React.FC<AuthGateScreenProps> = ({
   };
 
   return (
-    <div className="min-h-screen bg-zinc-950 text-zinc-100 flex flex-col justify-between p-4 sm:p-6">
+    <div className="min-h-screen kronos-canvas text-zinc-100 flex flex-col justify-between p-4 sm:p-6">
       <div className="mx-auto w-full max-w-md my-auto space-y-4">
-        <div className="text-center space-y-2">
-          <div className="inline-flex items-center justify-center rounded-2xl border border-zinc-800 bg-zinc-900 p-2 shadow-lg">
+        <header className="text-center space-y-2.5">
+          <div className="inline-flex items-center justify-center rounded-2xl border border-zinc-800 bg-zinc-900/95 p-2 shadow-lg">
             <KronosLogoMark className="h-12 w-12 rounded-xl" />
           </div>
           <div>
-            <h1 className="text-2xl font-black tracking-tight text-white">KRONOS</h1>
-            <p className="text-xs sm:text-sm text-zinc-400">
-              Control de embarque y flotas en tiempo real
+            <h1 className="font-display text-2xl font-black tracking-tight text-white">KRONOS</h1>
+            <p className="text-xs sm:text-sm text-zinc-300">
+              Control de embarque y garita para flotas
             </p>
           </div>
-        </div>
+        </header>
 
         <PWAInstallButton
           variant="discreet"
@@ -289,9 +284,9 @@ export const AuthGateScreen: React.FC<AuthGateScreenProps> = ({
         />
 
         {externalNotice && (
-          <div className="rounded-2xl border border-amber-500/50 bg-amber-500/10 p-4 space-y-2.5 text-sm text-amber-100">
-            <div className="flex items-start gap-2 font-bold">
-              <AlertCircle className="h-5 w-5 text-amber-400 shrink-0 mt-0.5" />
+          <Card variant="amberTint" padding="md" className="space-y-2.5">
+            <div className="flex items-start gap-2 text-sm font-bold">
+              <AlertCircle className="h-5 w-5 text-amber-700 shrink-0 mt-0.5" />
               <span>{externalNotice}</span>
             </div>
             {whatsappActivationHref && (
@@ -299,107 +294,120 @@ export const AuthGateScreen: React.FC<AuthGateScreenProps> = ({
                 href={whatsappActivationHref}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="min-h-[44px] w-full inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-500 px-4 text-sm font-extrabold text-zinc-950 hover:bg-emerald-400"
+                className="min-h-[44px] w-full inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 text-sm font-extrabold text-white hover:bg-emerald-700"
               >
                 <MessageCircle className="h-4 w-4" />
                 <span>Escribir por WhatsApp</span>
               </a>
             )}
-          </div>
+          </Card>
         )}
 
-        <div className="rounded-2xl border border-zinc-800 bg-zinc-900/85 p-4 sm:p-5 shadow-2xl space-y-4">
-          {/* Selector de 2 pestañas únicamente */}
-          <div className="grid grid-cols-2 gap-1.5 rounded-xl bg-zinc-950 p-1 border border-zinc-800">
+        <Card variant="dark" padding="md" className="space-y-4 border-zinc-800/90 backdrop-blur-md">
+          {/* 2 únicas entradas: Soy empresa / Soy chofer */}
+          <div
+            role="tablist"
+            aria-label="Tipo de acceso"
+            className="grid grid-cols-2 gap-1.5 rounded-xl bg-zinc-950 p-1 border border-zinc-800"
+          >
             <button
               type="button"
+              role="tab"
+              aria-selected={roleTab === 'empresa'}
               onClick={() => {
                 setRoleTab('empresa');
                 setErrorMsg(null);
                 setResetSentMsg(null);
               }}
-              className={`min-h-[46px] inline-flex items-center justify-center gap-2 rounded-lg text-sm font-extrabold transition-colors ${
+              className={`min-h-[50px] flex flex-col items-center justify-center rounded-lg px-2 py-1.5 text-xs font-extrabold transition-colors cursor-pointer ${
                 roleTab === 'empresa'
-                  ? 'bg-white text-zinc-950 shadow-sm'
+                  ? 'bg-white text-zinc-950 shadow-xs'
                   : 'text-zinc-400 hover:text-zinc-200'
               }`}
             >
-              <Building2 className="h-4 w-4" />
-              <span>Soy empresa</span>
+              <span className="inline-flex items-center gap-1.5 text-sm">
+                <Building2 className="h-4 w-4" />
+                <span>Soy empresa</span>
+              </span>
+              <span className="text-[10px] font-medium opacity-75">Dueño o administración</span>
             </button>
 
             <button
               type="button"
+              role="tab"
+              aria-selected={roleTab === 'chofer'}
               onClick={() => {
                 setRoleTab('chofer');
                 setErrorMsg(null);
                 setResetSentMsg(null);
               }}
-              className={`min-h-[46px] inline-flex items-center justify-center gap-2 rounded-lg text-sm font-extrabold transition-colors ${
+              className={`min-h-[50px] flex flex-col items-center justify-center rounded-lg px-2 py-1.5 text-xs font-extrabold transition-colors cursor-pointer ${
                 roleTab === 'chofer'
-                  ? 'bg-emerald-500 text-zinc-950 shadow-sm'
+                  ? 'bg-emerald-500 text-zinc-950 shadow-xs'
                   : 'text-zinc-400 hover:text-zinc-200'
               }`}
             >
-              <Bus className="h-4 w-4" />
-              <span>Soy chofer</span>
+              <span className="inline-flex items-center gap-1.5 text-sm">
+                <Bus className="h-4 w-4" />
+                <span>Soy chofer</span>
+              </span>
+              <span className="text-[10px] font-medium opacity-75">Registro y hoja de garita</span>
             </button>
           </div>
 
           {roleTab === 'empresa' ? (
             <div className="space-y-4">
               <form onSubmit={handleEmpresaSubmit} className="space-y-3">
-                <label className="block">
-                  <span className="text-xs font-bold text-zinc-300">Correo electrónico</span>
-                  <div className="relative mt-1">
-                    <Mail className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-zinc-400" />
-                    <input
-                      type="email"
-                      required
-                      autoComplete="email"
-                      value={email}
-                      onChange={(e) => setEmail(e.target.value)}
-                      placeholder="gerencia@tuempresa.com"
-                      className="min-h-[48px] w-full rounded-xl border border-zinc-700 bg-zinc-950 pl-9 pr-3 text-sm text-white placeholder:text-zinc-500 focus:border-white focus:outline-none"
-                    />
-                  </div>
-                </label>
+                <Field label="Correo electrónico" tone="dark">
+                  <TextInput
+                    tone="dark"
+                    type="email"
+                    required
+                    autoComplete="email"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="gerencia@tuempresa.com"
+                    leftIcon={<Mail className="h-4 w-4" />}
+                  />
+                </Field>
 
-                <label className="block">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-bold text-zinc-300">Contraseña</span>
+                <Field
+                  label="Contraseña"
+                  tone="dark"
+                  rightHeader={
                     <button
                       type="button"
                       onClick={() => void handlePasswordReset()}
-                      className="text-xs font-semibold text-emerald-400 hover:text-emerald-300"
+                      className="text-xs font-semibold text-emerald-400 hover:text-emerald-300 cursor-pointer"
                     >
                       ¿Olvidaste tu contraseña?
                     </button>
-                  </div>
-                  <div className="relative mt-1">
-                    <KeyRound className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-zinc-400" />
-                    <input
-                      type={showEmpresaPass ? 'text' : 'password'}
-                      required
-                      autoComplete="current-password"
-                      value={empresaPassword}
-                      onChange={(e) => setEmpresaPassword(e.target.value)}
-                      placeholder="••••••••"
-                      className="min-h-[48px] w-full rounded-xl border border-zinc-700 bg-zinc-950 pl-9 pr-11 text-sm text-white placeholder:text-zinc-500 focus:border-white focus:outline-none"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowEmpresaPass((v) => !v)}
-                      className="absolute right-2 top-1/2 -translate-y-1/2 min-h-[40px] min-w-[40px] inline-flex items-center justify-center text-zinc-400 hover:text-white"
-                      aria-label="Mostrar u ocultar contraseña"
-                    >
-                      {showEmpresaPass ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                    </button>
-                  </div>
-                </label>
+                  }
+                >
+                  <TextInput
+                    tone="dark"
+                    type={showEmpresaPass ? 'text' : 'password'}
+                    required
+                    autoComplete="current-password"
+                    value={empresaPassword}
+                    onChange={(e) => setEmpresaPassword(e.target.value)}
+                    placeholder="••••••••"
+                    leftIcon={<KeyRound className="h-4 w-4" />}
+                    rightAdornment={
+                      <button
+                        type="button"
+                        onClick={() => setShowEmpresaPass((v) => !v)}
+                        className="absolute right-2 top-1/2 -translate-y-1/2 min-h-[40px] min-w-[40px] inline-flex items-center justify-center text-zinc-400 hover:text-white cursor-pointer"
+                        aria-label="Mostrar u ocultar contraseña"
+                      >
+                        {showEmpresaPass ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                      </button>
+                    }
+                  />
+                </Field>
 
                 {errorMsg && (
-                  <div className="rounded-xl border border-red-500/40 bg-red-500/10 p-3 text-xs sm:text-sm text-red-200 flex items-start gap-2">
+                  <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 p-3 text-xs sm:text-sm text-rose-200 flex items-start gap-2">
                     <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
                     <span>{errorMsg}</span>
                   </div>
@@ -412,28 +420,26 @@ export const AuthGateScreen: React.FC<AuthGateScreenProps> = ({
                   </div>
                 )}
 
-                <button
-                  type="submit"
-                  disabled={authLoading}
-                  className="min-h-[48px] w-full rounded-xl bg-white px-4 text-sm font-extrabold text-zinc-950 hover:bg-zinc-200 disabled:opacity-60 transition-colors"
-                >
+                <Button type="submit" variant="light" size="lg" fullWidth disabled={authLoading}>
                   {authLoading ? 'Verificando...' : 'Ingresar como Empresa'}
-                </button>
+                </Button>
               </form>
 
-              <div className="relative flex items-center py-1">
+              <div className="relative flex items-center py-0.5">
                 <div className="flex-grow border-t border-zinc-800" />
                 <span className="mx-3 text-[11px] font-bold uppercase tracking-wider text-zinc-500">
-                  o cuenta activada con Google
+                  o acceso con Google
                 </span>
                 <div className="flex-grow border-t border-zinc-800" />
               </div>
 
-              <button
+              <Button
                 type="button"
+                variant="dark"
+                size="lg"
+                fullWidth
                 disabled={authLoading}
                 onClick={() => void handleGoogleEmpresaSignIn()}
-                className="min-h-[48px] w-full inline-flex items-center justify-center gap-2.5 rounded-xl border border-zinc-700 bg-zinc-950 px-4 text-sm font-bold text-zinc-100 hover:bg-zinc-800 disabled:opacity-60 transition-colors"
               >
                 <svg className="h-4 w-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
                   <path
@@ -442,7 +448,7 @@ export const AuthGateScreen: React.FC<AuthGateScreenProps> = ({
                   />
                 </svg>
                 <span>Entrar con Google</span>
-              </button>
+              </Button>
 
               {whatsappActivationHref && (
                 <p className="text-center text-xs text-zinc-400">
@@ -460,77 +466,70 @@ export const AuthGateScreen: React.FC<AuthGateScreenProps> = ({
             </div>
           ) : (
             <form onSubmit={handleChoferSubmit} className="space-y-3">
-              <label className="block">
-                <span className="text-xs font-bold text-zinc-300">Usuario de chofer</span>
-                <div className="relative mt-1">
-                  <User className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-zinc-400" />
-                  <input
-                    type="text"
-                    required
-                    autoCapitalize="none"
-                    autoCorrect="off"
-                    autoComplete="username"
-                    value={choferUsername}
-                    onChange={(e) => setChoferUsername(e.target.value)}
-                    placeholder="ej. translima-juan1"
-                    className="min-h-[48px] w-full rounded-xl border border-zinc-700 bg-zinc-950 pl-9 pr-3 font-mono text-sm text-white placeholder:text-zinc-500 focus:border-emerald-500 focus:outline-none"
-                  />
-                </div>
-              </label>
+              <Field label="Usuario de chofer" tone="dark">
+                <TextInput
+                  tone="dark"
+                  type="text"
+                  required
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  autoComplete="username"
+                  value={choferUsername}
+                  onChange={(e) => setChoferUsername(e.target.value)}
+                  placeholder="ej. translima-juan1"
+                  className="font-mono"
+                  leftIcon={<User className="h-4 w-4" />}
+                />
+              </Field>
 
-              <label className="block">
-                <span className="text-xs font-bold text-zinc-300">Contraseña</span>
-                <div className="relative mt-1">
-                  <KeyRound className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-zinc-400" />
-                  <input
-                    type={showChoferPass ? 'text' : 'password'}
-                    required
-                    autoComplete="current-password"
-                    value={choferPassword}
-                    onChange={(e) => setChoferPassword(e.target.value)}
-                    placeholder="••••••••"
-                    className="min-h-[48px] w-full rounded-xl border border-zinc-700 bg-zinc-950 pl-9 pr-11 text-sm text-white placeholder:text-zinc-500 focus:border-emerald-500 focus:outline-none"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowChoferPass((v) => !v)}
-                    className="absolute right-2 top-1/2 -translate-y-1/2 min-h-[40px] min-w-[40px] inline-flex items-center justify-center text-zinc-400 hover:text-white"
-                    aria-label="Mostrar u ocultar contraseña"
-                  >
-                    {showChoferPass ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                  </button>
-                </div>
-              </label>
+              <Field label="Contraseña" tone="dark">
+                <TextInput
+                  tone="dark"
+                  type={showChoferPass ? 'text' : 'password'}
+                  required
+                  autoComplete="current-password"
+                  value={choferPassword}
+                  onChange={(e) => setChoferPassword(e.target.value)}
+                  placeholder="••••••••"
+                  leftIcon={<KeyRound className="h-4 w-4" />}
+                  rightAdornment={
+                    <button
+                      type="button"
+                      onClick={() => setShowChoferPass((v) => !v)}
+                      className="absolute right-2 top-1/2 -translate-y-1/2 min-h-[40px] min-w-[40px] inline-flex items-center justify-center text-zinc-400 hover:text-white cursor-pointer"
+                      aria-label="Mostrar u ocultar contraseña"
+                    >
+                      {showChoferPass ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                    </button>
+                  }
+                />
+              </Field>
 
               {errorMsg && (
-                <div className="rounded-xl border border-red-500/40 bg-red-500/10 p-3 text-xs sm:text-sm text-red-200 flex items-start gap-2">
+                <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 p-3 text-xs sm:text-sm text-rose-200 flex items-start gap-2">
                   <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
                   <span>{errorMsg}</span>
                 </div>
               )}
 
-              <button
-                type="submit"
-                disabled={authLoading}
-                className="min-h-[48px] w-full rounded-xl bg-emerald-500 px-4 text-sm font-extrabold text-zinc-950 hover:bg-emerald-400 disabled:opacity-60 transition-colors"
-              >
-                {authLoading ? 'Ingresando...' : 'Ingresar al Bus'}
-              </button>
+              <Button type="submit" variant="primary" size="lg" fullWidth disabled={authLoading}>
+                {authLoading ? 'Ingresando...' : 'Ingresar a mi bus'}
+              </Button>
 
               <div className="rounded-xl border border-zinc-800 bg-zinc-950/70 p-3 text-xs text-zinc-400 text-center leading-relaxed">
-                ¿Olvidaste tu clave? Pídele a tu administrador que restablezca tu contraseña.
+                ¿Olvidaste tu clave? Pídele a tu empresa que restablezca tu contraseña.
               </div>
             </form>
           )}
-        </div>
+        </Card>
       </div>
 
-      <footer className="mx-auto w-full max-w-md pt-4 text-center text-[11px] text-zinc-500 flex items-center justify-center gap-3">
-        <a href="/privacidad" target="_blank" rel="noopener noreferrer" className="hover:text-zinc-300">
+      <footer className="mx-auto w-full max-w-md pt-4 text-center text-[11px] text-zinc-400 flex items-center justify-center gap-3">
+        <a href="/privacidad" target="_blank" rel="noopener noreferrer" className="hover:text-zinc-200">
           Privacidad
         </a>
         <span aria-hidden="true">·</span>
-        <a href="/terminos" target="_blank" rel="noopener noreferrer" className="hover:text-zinc-300">
+        <a href="/terminos" target="_blank" rel="noopener noreferrer" className="hover:text-zinc-200">
           Términos
         </a>
       </footer>

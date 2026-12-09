@@ -23,6 +23,7 @@ import type {
   BusUnit,
   DailyRecord,
   ManualStatusOverride,
+  PassengerDocumentType,
   PendingConfirmation,
   RosterMember,
   ScanMode,
@@ -87,12 +88,15 @@ interface RegisterTabProps {
   onUpdateRecord?: (
     recordId: string,
     updates: {
+      documentType?: PassengerDocumentType;
+      dni?: string;
       fullName: string;
       workerStatus: 'NUEVO' | 'LABORANDO';
       mode: 'ingreso_manana' | 'salida_bus';
       supervisorNote?: string;
     }
   ) => Promise<void>;
+  onToggleVoidRecord?: (recordId: string, voided: boolean) => Promise<void>;
   onDeleteRecord?: (id: string) => Promise<void>;
   onRequestConfirm?: (conf: PendingConfirmation) => void;
   onNotify?: (msg: string, tone?: 'ok' | 'err' | 'info') => void;
@@ -165,6 +169,7 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
   onRecordAdded,
   onQuickChangeStatus,
   onUpdateRecord,
+  onToggleVoidRecord,
   onDeleteRecord,
   onRequestConfirm,
   onNotify,
@@ -175,6 +180,7 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
   isSyncing = false,
   onSyncNow,
 }) => {
+  const isDriverView = role === 'chofer';
   const [mode, setMode] = useState<'ingreso_manana' | 'salida_bus'>('ingreso_manana');
   const [statusOverride, setStatusOverride] = useState<ManualStatusOverride>('AUTO');
   const [showScanOptions, setShowScanOptions] = useState(false);
@@ -246,7 +252,7 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
   }, []);
 
   useEffect(() => {
-    if (!isOnline) return;
+    if (!isOnline || isDriverView) return;
     let cancelled = false;
     fetchMyApisPeruQuota()
       .then((q) => {
@@ -256,7 +262,7 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [isOnline]);
+  }, [isOnline, isDriverView]);
 
   const toggleRecentScansAccordion = () => {
     setRecentScansOpen((prev) => {
@@ -278,13 +284,16 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
   const [manualFullName, setManualFullName] = useState('');
   const [manualStatus, setManualStatus] = useState<'NUEVO' | 'LABORANDO'>('NUEVO');
 
-  // Panel directo de "Agregar Pasajero Manual" y edición rápida de últimos escaneos
+  // Panel directo de "Agregar Pasajero Manual" y edición rápida de Lista de hoy
   const [showDirectManualForm, setShowDirectManualForm] = useState(false);
+  const [directManualDocType, setDirectManualDocType] = useState<PassengerDocumentType>('DNI');
   const [directManualDni, setDirectManualDni] = useState('');
   const [directManualName, setDirectManualName] = useState('');
   const [directManualStatus, setDirectManualStatus] = useState<'NUEVO' | 'LABORANDO'>('LABORANDO');
   const [directManualNote, setDirectManualNote] = useState('');
   const [editingRecent, setEditingRecent] = useState<DailyRecord | null>(null);
+  const [editRecentDocType, setEditRecentDocType] = useState<PassengerDocumentType>('DNI');
+  const [editRecentDni, setEditRecentDni] = useState('');
   const [editRecentName, setEditRecentName] = useState('');
   const [editRecentStatus, setEditRecentStatus] = useState<'NUEVO' | 'LABORANDO'>('LABORANDO');
   const [editRecentMode, setEditRecentMode] = useState<'ingreso_manana' | 'salida_bus'>('ingreso_manana');
@@ -313,22 +322,23 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
   }, [todayRecords, todayStr, activeBus, activeTripNumber]);
 
   const stats = useMemo(() => {
+    const activeToday = busRecordsToday.filter((r) => !r.voided);
     const uniqueBoarded = new Set(
-      busRecordsToday
+      activeToday
         .filter(
           (r) =>
             r.mode === 'ingreso_manana' &&
             r.workerStatus !== 'NO_PERTENECE' &&
             r.workerStatus !== 'CESADO'
         )
-        .map((r) => r.dni)
+        .map((r) => `${r.documentType || 'DNI'}:${r.dni}`)
     );
     return {
       totalBoarded: uniqueBoarded.size,
-      laborando: busRecordsToday.filter((r) => r.workerStatus === 'LABORANDO').length,
-      nuevo: busRecordsToday.filter((r) => r.workerStatus === 'NUEVO').length,
-      cesado: busRecordsToday.filter((r) => r.workerStatus === 'CESADO').length,
-      alertas: busRecordsToday.filter((r) => r.workerStatus === 'NO_PERTENECE').length,
+      laborando: activeToday.filter((r) => r.workerStatus === 'LABORANDO').length,
+      nuevo: activeToday.filter((r) => r.workerStatus === 'NUEVO').length,
+      cesado: activeToday.filter((r) => r.workerStatus === 'CESADO').length,
+      alertas: activeToday.filter((r) => r.workerStatus === 'NO_PERTENECE').length,
     };
   }, [busRecordsToday]);
 
@@ -347,6 +357,7 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
 
     for (const r of todayRecords) {
       if (
+        !r.voided &&
         r.dni === dni &&
         r.date < todayStr &&
         r.workerStatus !== 'NO_PERTENECE' &&
@@ -421,12 +432,17 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
       pendingReason?: 'offline' | 'quota' | 'no_token' | 'api_error';
       scanSource?: ScanSource;
       payloadHash?: string;
+      documentType?: PassengerDocumentType;
+      isManual?: boolean;
     }
   ) => {
     const effectiveMode = overrides?.mode ?? mode;
+    const effectiveDocType: PassengerDocumentType = extraMeta?.documentType || 'DNI';
     const existingDuplicate = busRecordsToday.find(
       (r) =>
+        !r.voided &&
         r.dni === dni &&
+        (r.documentType || 'DNI') === effectiveDocType &&
         r.mode === effectiveMode &&
         r.workerStatus !== 'NO_PERTENECE'
     );
@@ -439,13 +455,17 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
     const effectiveNote = (overrides?.note || '').trim();
     const now = new Date();
     const timeStr = now.toTimeString().slice(0, 8);
-    const rosterEntry = roster.find((m) => m.dni === dni);
+    const rosterEntry =
+      effectiveDocType === 'DNI' ? roster.find((m) => m.dni === dni) : undefined;
     const manualChoice = effectiveOverride !== 'AUTO' ? effectiveOverride : undefined;
-    const lastDateBeforeToday = getLastAttendanceDateBeforeToday(dni, rosterEntry);
+    const lastDateBeforeToday =
+      effectiveDocType === 'DNI' ? getLastAttendanceDateBeforeToday(dni, rosterEntry) : null;
     const sameDayValid = todayRecords.find(
       (r) =>
+        !r.voided &&
         r.date === todayStr &&
         r.dni === dni &&
+        (r.documentType || 'DNI') === effectiveDocType &&
         r.workerStatus !== 'NO_PERTENECE' &&
         r.workerStatus !== 'CESADO'
     );
@@ -458,8 +478,10 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
     if (effectiveMode === 'salida_bus') {
       const boardedInFleetToday = todayRecords.some(
         (r) =>
+          !r.voided &&
           r.date === todayStr &&
           r.dni === dni &&
+          (r.documentType || 'DNI') === effectiveDocType &&
           r.mode === 'ingreso_manana' &&
           r.workerStatus !== 'NO_PERTENECE' &&
           r.workerStatus !== 'CESADO'
@@ -658,6 +680,7 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
       date: todayStr,
       time: timeStr,
       mode: effectiveMode,
+      documentType: effectiveDocType,
       dni,
       fullName,
       workerStatus,
@@ -671,6 +694,7 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
       syncedToSheets: false,
       tokenSpent,
       pendingLookup: extraMeta?.pendingLookup ? true : undefined,
+      isManual: extraMeta?.isManual ? true : undefined,
       deviceId: getOrCreateDeviceIdSync(),
       scanSource: extraMeta?.scanSource || 'manual_dni',
       payloadHash: resolvedPayloadHash,
@@ -771,10 +795,12 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
 
     lastManualCryptoRef.current = {scanSource, payloadHash};
 
-    // Evitar duplicados en este bus + viaje + modo (y bloquear doble envío concurrente)
+    // Evitar duplicados en este bus + viaje + modo (ignorando anulados)
     const duplicateInTrip = busRecordsToday.find(
       (r) =>
+        !r.voided &&
         r.dni === dni &&
+        (r.documentType || 'DNI') === 'DNI' &&
         r.mode === effectiveMode &&
         r.workerStatus !== 'NO_PERTENECE'
     );
@@ -798,6 +824,7 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
         const rosterEntry = roster.find((m) => m.dni === dni);
         const boardedInFleetToday = todayRecords.some(
           (r) =>
+            !r.voided &&
             r.date === todayStr &&
             r.dni === dni &&
             r.mode === 'ingreso_manana' &&
@@ -821,7 +848,7 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
       }
 
       const lookup = await resolveDniZeroToken(dni, roster, isOnline);
-      if (lookup.quota) {
+      if (lookup.quota && !isDriverView) {
         setQuotaInfo(lookup.quota);
       }
 
@@ -958,6 +985,8 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
     await commitScan(manualPrompt.dni, cleanName, 'manual', false, manualStatus, undefined, {
       scanSource: cryptoMeta?.scanSource || 'manual_dni',
       payloadHash: fallbackHash,
+      documentType: 'DNI',
+      isManual: true,
     });
   };
 
@@ -976,35 +1005,91 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
     });
   };
 
-  const handleDirectManualDniChange = async (raw: string) => {
-    const clean = raw.replace(/\D/g, '').slice(0, 8);
-    setDirectManualDni(clean);
-    if (clean.length === 8) {
-      const fromRoster = roster.find((m) => m.dni === clean);
-      if (fromRoster) {
-        setDirectManualName(fromRoster.fullName);
-        setDirectManualStatus(fromRoster.status === 'NUEVO' ? 'NUEVO' : 'LABORANDO');
-        return;
-      }
-      const cached = await getCachedDniLocal(clean).catch(() => undefined);
-      if (cached?.fullName) {
-        setDirectManualName(cached.fullName);
-      }
+  const handleDirectManualDocTypeChange = (nextType: PassengerDocumentType) => {
+    setDirectManualDocType(nextType);
+    if (nextType === 'DNI') {
+      setDirectManualDni((prev) => prev.replace(/\D/g, '').slice(0, 8));
     }
+  };
+
+  const handleDirectManualDniChange = async (raw: string) => {
+    if (directManualDocType === 'DNI') {
+      const clean = raw.replace(/\D/g, '').slice(0, 8);
+      setDirectManualDni(clean);
+      if (clean.length === 8) {
+        const fromRoster = roster.find((m) => m.dni === clean);
+        if (fromRoster) {
+          setDirectManualName(fromRoster.fullName);
+          setDirectManualStatus(fromRoster.status === 'NUEVO' ? 'NUEVO' : 'LABORANDO');
+          return;
+        }
+        const cached = await getCachedDniLocal(clean).catch(() => undefined);
+        if (cached?.fullName) {
+          setDirectManualName(cached.fullName);
+        }
+      }
+      return;
+    }
+    const cleanDoc = raw.toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 20);
+    setDirectManualDni(cleanDoc);
   };
 
   const handleDirectManualSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const cleanDni = directManualDni.trim();
+    const cleanDoc =
+      directManualDocType === 'DNI'
+        ? directManualDni.replace(/\D/g, '').slice(0, 8)
+        : directManualDni.toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 20);
     const cleanName = directManualName.replace(/\s+/g, ' ').trim().toUpperCase();
-    if (!/^\d{8}$/.test(cleanDni) || cleanName.length < 4) return;
-    await handleScanOrSubmit(cleanDni, {
-      mode,
-      status: directManualStatus,
-      fullName: cleanName,
-      note: directManualNote.trim() || 'Agregado manualmente',
-      scanSource: 'manual_dni',
-    });
+
+    if (directManualDocType === 'DNI' && !/^\d{8}$/.test(cleanDoc)) {
+      onNotify?.('Ingresa un DNI válido de 8 dígitos.', 'err');
+      return;
+    }
+    if (directManualDocType !== 'DNI' && cleanDoc.length < 4) {
+      onNotify?.('El número de documento debe tener al menos 4 caracteres.', 'err');
+      return;
+    }
+    if (cleanName.length < 3) {
+      onNotify?.('Ingresa los apellidos y nombres completos.', 'err');
+      return;
+    }
+
+    const payloadHash = await computeScanPayloadHash(`${directManualDocType}:${cleanDoc}`);
+    if (directManualDocType === 'DNI') {
+      await saveDniEverywhere(
+        {
+          dni: cleanDoc,
+          nombres: cleanName,
+          apellidoPaterno: '',
+          apellidoMaterno: '',
+          fullName: cleanName,
+          source: 'manual',
+          cachedAt: new Date().toISOString(),
+        },
+        isOnline
+      ).catch(() => {});
+    }
+
+    await commitScan(
+      cleanDoc,
+      cleanName,
+      'manual',
+      false,
+      directManualStatus,
+      {
+        mode,
+        status: directManualStatus,
+        note: directManualNote.trim() || 'Registro manual',
+      },
+      {
+        documentType: directManualDocType,
+        isManual: true,
+        scanSource: 'manual_dni',
+        payloadHash,
+      }
+    );
+
     setDirectManualDni('');
     setDirectManualName('');
     setDirectManualNote('');
@@ -1014,11 +1099,25 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
   const handleSaveRecentEdit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingRecent || !onUpdateRecord) return;
+    const cleanDoc =
+      editRecentDocType === 'DNI'
+        ? editRecentDni.replace(/\D/g, '').slice(0, 8)
+        : editRecentDni.toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 20);
+    if (editRecentDocType === 'DNI' && !/^\d{8}$/.test(cleanDoc)) {
+      onNotify?.('El DNI debe tener exactamente 8 dígitos.', 'err');
+      return;
+    }
+    if (editRecentDocType !== 'DNI' && cleanDoc.length < 4) {
+      onNotify?.('El número de documento debe tener entre 4 y 20 caracteres.', 'err');
+      return;
+    }
     const cleanName = editRecentName.replace(/\s+/g, ' ').trim().toUpperCase();
     if (cleanName.length < 3) return;
     setSavingRecentEdit(true);
     try {
       await onUpdateRecord(editingRecent.id, {
+        documentType: editRecentDocType,
+        dni: cleanDoc,
         fullName: cleanName,
         workerStatus: editRecentStatus,
         mode: editRecentMode,
@@ -1065,9 +1164,7 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
     }
   }, [banner]);
 
-  const recentToday = useMemo(() => busRecordsToday.slice(0, 10), [busRecordsToday]);
-
-  const isDriverView = role === 'chofer';
+  const recentToday = useMemo(() => busRecordsToday, [busRecordsToday]);
 
   return (
     <div className="space-y-4 min-w-0 overflow-hidden">
@@ -1634,7 +1731,7 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
         />
 
         <div className="flex flex-wrap items-center gap-2">
-          {quotaInfo && (
+          {!isDriverView && quotaInfo && (
             <span
               className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border px-3 py-1 font-mono text-xs font-bold tabular-nums whitespace-nowrap ${
                 quotaInfo.globalBlocked || quotaInfo.userBlocked
@@ -1713,12 +1810,14 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
             onVoiceError={(msg) => setVoiceStatusMsg(msg)}
             showDirectManualForm={showDirectManualForm}
             onToggleDirectManualForm={() => setShowDirectManualForm((v) => !v)}
+            directManualDocType={directManualDocType}
             directManualDni={directManualDni}
             directManualName={directManualName}
             directManualStatus={directManualStatus}
             directManualNote={directManualNote}
             activeBusPlate={activeBus.plate}
             activeTripNumber={activeTripNumber}
+            onDirectManualDocTypeChange={handleDirectManualDocTypeChange}
             onDirectManualDniChange={handleDirectManualDniChange}
             onDirectManualNameChange={setDirectManualName}
             onDirectManualStatusChange={setDirectManualStatus}
@@ -1774,7 +1873,7 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
         </div>
       </div>
 
-      {/* Últimos scaneos (N) — Acordeón suave persistido + Modal de edición */}
+      {/* Lista de hoy — Acordeón suave persistido + Editar / Anular / Deshacer */}
       <RegisterRecentScansSection
         recentToday={recentToday}
         activeBusPlate={activeBus.plate}
@@ -1785,17 +1884,35 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
         canQuickAdjustStatus={canQuickAdjustStatus}
         onQuickChangeStatus={onQuickChangeStatus}
         onUpdateRecord={onUpdateRecord}
+        onToggleVoidRecord={onToggleVoidRecord}
         onDeleteRecord={onDeleteRecord}
         onRequestConfirm={onRequestConfirm}
         editingRecent={editingRecent}
         onOpenEditModal={(rec) => {
           setEditingRecent(rec);
+          setEditRecentDocType(rec.documentType || 'DNI');
+          setEditRecentDni(rec.dni);
           setEditRecentName(rec.fullName);
           setEditRecentStatus(rec.workerStatus === 'NUEVO' ? 'NUEVO' : 'LABORANDO');
           setEditRecentMode(rec.mode === 'salida_bus' ? 'salida_bus' : 'ingreso_manana');
           setEditRecentNote(rec.supervisorNote || '');
         }}
         onCloseEditModal={() => setEditingRecent(null)}
+        editRecentDocType={editRecentDocType}
+        onEditRecentDocTypeChange={(val) => {
+          setEditRecentDocType(val);
+          if (val === 'DNI') {
+            setEditRecentDni((prev) => prev.replace(/\D/g, '').slice(0, 8));
+          }
+        }}
+        editRecentDni={editRecentDni}
+        onEditRecentDniChange={(val) => {
+          if (editRecentDocType === 'DNI') {
+            setEditRecentDni(val.replace(/\D/g, '').slice(0, 8));
+          } else {
+            setEditRecentDni(val.toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 20));
+          }
+        }}
         editRecentName={editRecentName}
         onEditRecentNameChange={setEditRecentName}
         editRecentMode={editRecentMode}

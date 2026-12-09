@@ -366,6 +366,8 @@ service cloud.firestore {
           'pendingLookup',
           'isManual',
           'voided',
+          'voidedAtMs',
+          'voidedByEmail',
           'deviceId',
           'scanSource',
           'payloadHash',
@@ -387,7 +389,7 @@ service cloud.firestore {
         optStr(data, 'tripLabel', 60) &&
         data.mode in ['ingreso_manana', 'salida_bus', 'permiso', 'abandono'] &&
         optStr(data, 'documentType', 20) &&
-        data.dni is string && data.dni.size() >= 6 && data.dni.size() <= 20 &&
+        data.dni is string && data.dni.size() >= 4 && data.dni.size() <= 20 &&
         data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 140 &&
         data.workerStatus in ['LABORANDO', 'NUEVO', 'CESADO', 'NO_PERTENECE'] &&
         optStr(data, 'route', 120) &&
@@ -402,6 +404,8 @@ service cloud.firestore {
         optBool(data, 'pendingLookup') &&
         optBool(data, 'isManual') &&
         optBool(data, 'voided') &&
+        optNullableNum(data, 'voidedAtMs') &&
+        optNullableStr(data, 'voidedByEmail', 120) &&
         optStr(data, 'deviceId', 80) &&
         (!('scanSource' in data) || data.scanSource in ['camera_pdf417', 'bluetooth_hid', 'manual_dni', 'voice_dni', 'manual_control']) &&
         (!('payloadHash' in data) || (data.payloadHash is string && (data.payloadHash == '' || (data.payloadHash.size() == 64 && data.payloadHash.matches('^[a-f0-9]{64}$'))))) &&
@@ -414,12 +418,11 @@ service cloud.firestore {
         optTimestamp(data, 'updatedAtServer');
     }
 
-    // Esquema /scan_audit_events/{eventId}
+    // Esquema /scan_audit_events/{eventId} (auditoría sin PII de pasajeros)
     function isValidScanAuditEvent(data) {
       return data.keys().hasAll([
           'id',
           'recordId',
-          'dni',
           'busId',
           'plate',
           'date',
@@ -445,6 +448,7 @@ service cloud.firestore {
           'deviceId',
           'scanSource',
           'payloadHash',
+          'changedFields',
           'previousStatus',
           'nextStatus',
           'previousName',
@@ -460,7 +464,7 @@ service cloud.firestore {
         ]) &&
         data.id is string && data.id.size() >= 1 && data.id.size() <= 128 &&
         data.recordId is string && data.recordId.size() >= 1 && data.recordId.size() <= 128 &&
-        data.dni is string && data.dni.size() >= 6 && data.dni.size() <= 20 &&
+        (!('dni' in data) || (data.dni is string && data.dni.size() >= 4 && data.dni.size() <= 20)) &&
         data.busId is string && data.busId.size() >= 1 && data.busId.size() <= 128 &&
         data.plate is string && data.plate.size() <= 20 &&
         data.date is string && data.date.size() == 10 &&
@@ -471,6 +475,7 @@ service cloud.firestore {
         optStr(data, 'deviceId', 80) &&
         (!('scanSource' in data) || data.scanSource in ['camera_pdf417', 'bluetooth_hid', 'manual_dni', 'voice_dni', 'manual_control']) &&
         (!('payloadHash' in data) || (data.payloadHash is string && (data.payloadHash == '' || (data.payloadHash.size() == 64 && data.payloadHash.matches('^[a-f0-9]{64}$'))))) &&
+        (!('changedFields' in data) || (data.changedFields is list && data.changedFields.size() <= 20)) &&
         optStr(data, 'previousStatus', 32) &&
         optStr(data, 'nextStatus', 32) &&
         optStr(data, 'previousName', 140) &&
@@ -890,7 +895,7 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // Bitácora general (/auditoria/{auditId}): Creador y Empresa (filtrada por companyId, sin PII)
+    // Bitácora general (/auditoria/{auditId}): Creador y Empresa leen; Chofer puede crear eventos sin PII de su empresa
     match /auditoria/{auditId} {
       allow get: if isValidId(auditId) &&
         (isCreator() || (isEmpresaClaim() && existing().companyId == request.auth.token.companyId));
@@ -900,9 +905,21 @@ service cloud.firestore {
         isValidAuditoria(incoming()) &&
         (
           isCreator() ||
-          (isEmpresaOf(incoming().companyId) && 'actorUid' in incoming() && incoming().actorUid == request.auth.uid)
+          ((isEmpresaOf(incoming().companyId) || isChoferOf(incoming().companyId)) &&
+            'actorUid' in incoming() &&
+            incoming().actorUid == request.auth.uid)
         );
       allow update, delete: if false;
+    }
+
+    // Consumo mensual APISPERU por empresa (/usage/{companyId}_{aaaamm}) - escrito SOLO desde servidor Admin SDK
+    match /usage/{usageId} {
+      allow get: if isValidId(usageId) &&
+        (isCreator() ||
+          (isEmpresaClaim() && usageId.matches('^' + request.auth.token.companyId + '_[0-9]{6}$')));
+      allow list: if isCreator() ||
+        (isEmpresaClaim() && resource.data.companyId == request.auth.token.companyId);
+      allow create, update, delete: if false;
     }
   }
 }

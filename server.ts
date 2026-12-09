@@ -29,6 +29,12 @@ import {
   restoreBusAndUpdatePeak,
   runBusPurgeTask,
 } from './server/busPurge.ts';
+import {
+  computeApisPeruAlert,
+  readGlobalMonthlyLimitFromFirestore,
+  recordCompanyMonthUsageInFirestore,
+  saveGlobalMonthlyLimitToFirestore,
+} from './server/apisperuUsage.ts';
 
 dotenv.config({path: '.env.local'});
 dotenv.config();
@@ -251,8 +257,9 @@ interface ApisPeruTelemetryState {
 
 const DEFAULT_GLOBAL_MONTH_LIMIT = 10000;
 const DAILY_COMPANY_SAFE_CAP = 800;
-const PER_MINUTE_COMPANY_LIMIT = 30;
+const PER_MINUTE_COMPANY_LIMIT = 60;
 const companyMinuteHits = new Map<string, number[]>();
+let syncedLimitCache: {value: number; fetchedAtMs: number} | null = null;
 
 const readJsonSafe = <T>(filePath: string, fallback: T): T => {
   try {
@@ -390,13 +397,39 @@ const checkCompanyRateLimit = (quotaKey: string): boolean => {
   return true;
 };
 
-const buildQuotaResponse = (quotaKey: string, isCreator: boolean) => {
+const getSyncedMonthLimit = async (db?: Firestore | null): Promise<number | undefined> => {
+  if (!db) return undefined;
+  const now = Date.now();
+  if (syncedLimitCache && now - syncedLimitCache.fetchedAtMs < 30_000) {
+    return syncedLimitCache.value;
+  }
+  const currentLocal = readTelemetry().monthLimit;
+  const fromFs = await readGlobalMonthlyLimitFromFirestore(db, currentLocal);
+  syncedLimitCache = {value: fromFs, fetchedAtMs: now};
+  if (fromFs !== currentLocal) {
+    const t = readTelemetry();
+    t.monthLimit = fromFs;
+    writeTelemetry(t);
+  }
+  return fromFs;
+};
+
+const buildQuotaResponse = (
+  quotaKey: string,
+  isCreator: boolean,
+  overrideMonthLimit?: number
+) => {
   const token = (process.env.APISPERU_TOKEN || '').trim();
   const t = readTelemetry();
+  const monthLimit =
+    typeof overrideMonthLimit === 'number' && overrideMonthLimit >= 100
+      ? overrideMonthLimit
+      : t.monthLimit;
   const {date} = getLimaNow();
   const usedToday = t.companyDailyCounts[date]?.[quotaKey] || 0;
-  const globalBlocked = t.monthUsed >= t.monthLimit;
+  const globalBlocked = t.monthUsed >= monthLimit;
   const userBlocked = !isCreator && usedToday >= DAILY_COMPANY_SAFE_CAP;
+  const {percentUsed, warning80} = computeApisPeruAlert(t.monthUsed, monthLimit);
 
   return {
     configured: Boolean(token),
@@ -405,7 +438,10 @@ const buildQuotaResponse = (quotaKey: string, isCreator: boolean) => {
     limit: isCreator ? 999999 : DAILY_COMPANY_SAFE_CAP,
     remaining: isCreator ? 999999 : Math.max(0, DAILY_COMPANY_SAFE_CAP - usedToday),
     globalMonthUsed: t.monthUsed,
-    globalMonthLimit: t.monthLimit,
+    globalMonthLimit: monthLimit,
+    monthKey: t.monthKey,
+    percentUsed,
+    warning80,
     globalBlocked,
     userBlocked,
   };
@@ -1861,10 +1897,11 @@ app.get(
   '/api/apisperu/quota',
   rateLimitIpMiddleware(60, 60_000, 'apisperu_quota'),
   requireAuthedCaller({requireActiveCompany: true}),
-  (req: AuthedRequest, res) => {
+  async (req: AuthedRequest, res) => {
     const caller = req.caller!;
     const quotaKey = caller.companyId || caller.uid;
-    return res.json(buildQuotaResponse(quotaKey, caller.role === 'creador'));
+    const syncedLimit = await getSyncedMonthLimit(req.firebaseAdmin?.db);
+    return res.json(buildQuotaResponse(quotaKey, caller.role === 'creador', syncedLimit));
   }
 );
 
@@ -1872,7 +1909,8 @@ app.get(
   '/api/apisperu/admin/telemetry',
   rateLimitIpMiddleware(30, 60_000, 'apisperu_telemetry'),
   requireAuthedCaller({roles: ['creador']}),
-  (_req, res) => {
+  async (req: AuthedRequest, res) => {
+    await getSyncedMonthLimit(req.firebaseAdmin?.db);
     const t = readTelemetry();
     const shared = readSharedCache();
     const {date} = getLimaNow();
@@ -1887,13 +1925,7 @@ app.get(
       }
     }
 
-    const percentUsed =
-      t.monthLimit > 0 ? Math.min(100, Math.round((t.monthUsed / t.monthLimit) * 1000) / 10) : 0;
-    let alertLevel: 'ok' | '70' | '80' | '90' | '100' = 'ok';
-    if (percentUsed >= 100) alertLevel = '100';
-    else if (percentUsed >= 90) alertLevel = '90';
-    else if (percentUsed >= 80) alertLevel = '80';
-    else if (percentUsed >= 70) alertLevel = '70';
+    const {percentUsed, warning80, alertLevel} = computeApisPeruAlert(t.monthUsed, t.monthLimit);
 
     return res.json({
       configured: Boolean((process.env.APISPERU_TOKEN || '').trim()),
@@ -1901,6 +1933,7 @@ app.get(
       monthUsed: t.monthUsed,
       monthLimit: t.monthLimit,
       percentUsed,
+      warning80,
       alertLevel,
       todayUsed,
       weekUsed,
@@ -1921,11 +1954,17 @@ app.post(
   '/api/apisperu/admin/update-settings',
   rateLimitIpMiddleware(15, 60_000, 'apisperu_settings'),
   requireAuthedCaller({roles: ['creador']}),
-  (req: AuthedRequest, res) => {
+  async (req: AuthedRequest, res) => {
     const t = readTelemetry();
     const rawLimit = Number(req.body?.monthLimit);
     if (Number.isFinite(rawLimit) && rawLimit >= 100 && rawLimit <= 1000000) {
       t.monthLimit = Math.floor(rawLimit);
+      syncedLimitCache = {value: t.monthLimit, fetchedAtMs: Date.now()};
+      await saveGlobalMonthlyLimitToFirestore(
+        req.firebaseAdmin?.db,
+        t.monthLimit,
+        req.caller?.email || ''
+      );
     }
     if (req.body?.resetMonthCounter === true) {
       t.monthUsed = 0;
@@ -1936,136 +1975,157 @@ app.post(
   }
 );
 
+const handleSharedDniLookup = async (req: AuthedRequest, res: express.Response) => {
+  const caller = req.caller!;
+  const rawNumero = String(req.params.numero ?? req.params.dni ?? '').trim();
+  if (!/^\d{8}$/.test(rawNumero)) {
+    return res.status(400).json({success: false, message: 'DNI inválido. Debe tener 8 dígitos.'});
+  }
+  const cleanDni = rawNumero;
+  const quotaKey = caller.companyId || caller.uid;
+  const syncedLimit = await getSyncedMonthLimit(req.firebaseAdmin?.db);
+
+  const shared = readSharedCache();
+  const cached = shared.dnis[cleanDni];
+  if (cached && cached.fullName) {
+    cached.hitsCount = (cached.hitsCount || 1) + 1;
+    shared.dnis[cleanDni] = cached;
+    writeSharedCache(shared);
+    recordCacheHitSaved();
+    return res.json({
+      success: true,
+      source: 'shared_cache',
+      dni: cached.dni,
+      nombres: cached.nombres,
+      apellidoPaterno: cached.apellidoPaterno,
+      apellidoMaterno: cached.apellidoMaterno,
+      fullName: cached.fullName,
+      codVerifica: cached.codVerifica || '',
+      quota: buildQuotaResponse(quotaKey, caller.role === 'creador', syncedLimit),
+    });
+  }
+
+  const token = (process.env.APISPERU_TOKEN || '').trim();
+  if (!token) {
+    return res.status(503).json({
+      success: false,
+      message: 'APISPERU_TOKEN no configurado en el servidor.',
+    });
+  }
+
+  if (!checkCompanyRateLimit(quotaKey)) {
+    return res.status(429).json({
+      success: false,
+      message: `Límite por minuto excedido (${PER_MINUTE_COMPANY_LIMIT}/min). Espera unos segundos.`,
+    });
+  }
+
+  const quota = buildQuotaResponse(quotaKey, caller.role === 'creador', syncedLimit);
+  if (quota.globalBlocked) {
+    return res.status(429).json({
+      success: false,
+      message: 'Se alcanzó el límite mensual global de consultas DNI/RUC.',
+      quota,
+    });
+  }
+  if (quota.userBlocked) {
+    return res.status(429).json({
+      success: false,
+      message: 'Se alcanzó el límite diario de protección para tu empresa.',
+      quota,
+    });
+  }
+
+  try {
+    const upstream = await fetch(
+      `https://dniruc.apisperu.com/api/v1/dni/${cleanDni}?token=${encodeURIComponent(token)}`
+    );
+    const data = (await upstream.json().catch(() => ({}))) as {
+      success?: boolean;
+      dni?: string;
+      nombres?: string;
+      apellidoPaterno?: string;
+      apellidoMaterno?: string;
+      codVerifica?: string;
+      message?: string;
+    };
+
+    const fullName = [data.apellidoPaterno, data.apellidoMaterno, data.nombres]
+      .filter(Boolean)
+      .join(' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+    if (!upstream.ok || !fullName) {
+      return res.status(upstream.ok ? 404 : upstream.status).json({
+        success: false,
+        message: data.message || 'DNI no encontrado en RENIEC.',
+        quota: buildQuotaResponse(quotaKey, caller.role === 'creador', syncedLimit),
+      });
+    }
+
+    const {date, monthKey} = getLimaNow();
+    const item: SharedDniCacheItem = {
+      dni: cleanDni,
+      nombres: (data.nombres || '').trim(),
+      apellidoPaterno: (data.apellidoPaterno || '').trim(),
+      apellidoMaterno: (data.apellidoMaterno || '').trim(),
+      fullName,
+      codVerifica: data.codVerifica ? String(data.codVerifica) : undefined,
+      cachedAt: date,
+      updatedAtMs: Date.now(),
+      hitsCount: 1,
+    };
+    const nextShared = readSharedCache();
+    nextShared.dnis[cleanDni] = item;
+    writeSharedCache(nextShared);
+
+    recordRealLookup(
+      {
+        type: 'DNI',
+        value: cleanDni,
+        resultName: fullName,
+        userEmail: caller.email,
+        httpStatus: upstream.status,
+      },
+      quotaKey
+    );
+
+    if (caller.companyId) {
+      await recordCompanyMonthUsageInFirestore(req.firebaseAdmin?.db, {
+        companyId: caller.companyId,
+        monthKey,
+        dateYmd: date,
+        queryType: 'DNI',
+      });
+    }
+
+    return res.json({
+      success: true,
+      source: 'apisperu',
+      ...item,
+      quota: buildQuotaResponse(quotaKey, caller.role === 'creador', syncedLimit),
+    });
+  } catch {
+    return res.status(502).json({
+      success: false,
+      message: 'No se pudo conectar con APIsPERU.',
+    });
+  }
+};
+
+app.get(
+  '/api/dni/:numero',
+  rateLimitIpMiddleware(90, 60_000, 'apisperu_dni_v2'),
+  requireAuthedCaller({requireActiveCompany: true}),
+  handleSharedDniLookup
+);
+
 app.get(
   '/api/apisperu/dni/:dni',
   rateLimitIpMiddleware(90, 60_000, 'apisperu_dni'),
   requireAuthedCaller({requireActiveCompany: true}),
-  async (req: AuthedRequest, res) => {
-    const caller = req.caller!;
-    const cleanDni = String(req.params.dni || '').replace(/\D/g, '');
-    if (cleanDni.length !== 8) {
-      return res.status(400).json({success: false, message: 'DNI inválido. Debe tener 8 dígitos.'});
-    }
-
-    const shared = readSharedCache();
-    const cached = shared.dnis[cleanDni];
-    if (cached && cached.fullName) {
-      cached.hitsCount = (cached.hitsCount || 1) + 1;
-      shared.dnis[cleanDni] = cached;
-      writeSharedCache(shared);
-      recordCacheHitSaved();
-      return res.json({
-        success: true,
-        source: 'shared_cache',
-        dni: cached.dni,
-        nombres: cached.nombres,
-        apellidoPaterno: cached.apellidoPaterno,
-        apellidoMaterno: cached.apellidoMaterno,
-        fullName: cached.fullName,
-        codVerifica: cached.codVerifica || '',
-        quota: buildQuotaResponse(caller.companyId || caller.uid, caller.role === 'creador'),
-      });
-    }
-
-    const token = (process.env.APISPERU_TOKEN || '').trim();
-    if (!token) {
-      return res.status(503).json({
-        success: false,
-        message: 'APISPERU_TOKEN no configurado en el servidor.',
-      });
-    }
-
-    const quotaKey = caller.companyId || caller.uid;
-    if (!checkCompanyRateLimit(quotaKey)) {
-      return res.status(429).json({
-        success: false,
-        message: 'Límite por minuto excedido. Espera unos segundos.',
-      });
-    }
-
-    const quota = buildQuotaResponse(quotaKey, caller.role === 'creador');
-    if (quota.globalBlocked) {
-      return res.status(429).json({
-        success: false,
-        message: 'Se alcanzó el límite mensual global de consultas DNI/RUC.',
-        quota,
-      });
-    }
-    if (quota.userBlocked) {
-      return res.status(429).json({
-        success: false,
-        message: 'Se alcanzó el límite diario de protección para tu empresa.',
-        quota,
-      });
-    }
-
-    try {
-      const upstream = await fetch(
-        `https://dniruc.apisperu.com/api/v1/dni/${cleanDni}?token=${encodeURIComponent(token)}`
-      );
-      const data = (await upstream.json().catch(() => ({}))) as {
-        success?: boolean;
-        dni?: string;
-        nombres?: string;
-        apellidoPaterno?: string;
-        apellidoMaterno?: string;
-        codVerifica?: string;
-        message?: string;
-      };
-
-      const fullName = [data.apellidoPaterno, data.apellidoMaterno, data.nombres]
-        .filter(Boolean)
-        .join(' ')
-        .replace(/\s+/g, ' ')
-        .trim();
-
-      if (!upstream.ok || !fullName) {
-        return res.status(upstream.ok ? 404 : upstream.status).json({
-          success: false,
-          message: data.message || 'DNI no encontrado en RENIEC.',
-          quota: buildQuotaResponse(quotaKey, caller.role === 'creador'),
-        });
-      }
-
-      const item: SharedDniCacheItem = {
-        dni: cleanDni,
-        nombres: (data.nombres || '').trim(),
-        apellidoPaterno: (data.apellidoPaterno || '').trim(),
-        apellidoMaterno: (data.apellidoMaterno || '').trim(),
-        fullName,
-        codVerifica: data.codVerifica ? String(data.codVerifica) : undefined,
-        cachedAt: getLimaNow().date,
-        updatedAtMs: Date.now(),
-        hitsCount: 1,
-      };
-      const nextShared = readSharedCache();
-      nextShared.dnis[cleanDni] = item;
-      writeSharedCache(nextShared);
-
-      recordRealLookup(
-        {
-          type: 'DNI',
-          value: cleanDni,
-          resultName: fullName,
-          userEmail: caller.email,
-          httpStatus: upstream.status,
-        },
-        quotaKey
-      );
-
-      return res.json({
-        success: true,
-        source: 'apisperu',
-        ...item,
-        quota: buildQuotaResponse(quotaKey, caller.role === 'creador'),
-      });
-    } catch {
-      return res.status(502).json({
-        success: false,
-        message: 'No se pudo conectar con APIsPERU.',
-      });
-    }
-  }
+  handleSharedDniLookup
 );
 
 app.get(
@@ -2074,10 +2134,13 @@ app.get(
   requireAuthedCaller({requireActiveCompany: true}),
   async (req: AuthedRequest, res) => {
     const caller = req.caller!;
-    const cleanRuc = String(req.params.ruc || '').replace(/\D/g, '');
-    if (cleanRuc.length !== 11) {
+    const rawRuc = String(req.params.ruc || '').trim();
+    if (!/^\d{11}$/.test(rawRuc)) {
       return res.status(400).json({success: false, message: 'RUC inválido. Debe tener 11 dígitos.'});
     }
+    const cleanRuc = rawRuc;
+    const quotaKey = caller.companyId || caller.uid;
+    const syncedLimit = await getSyncedMonthLimit(req.firebaseAdmin?.db);
 
     const shared = readSharedCache();
     const cached = shared.rucs[cleanRuc];
@@ -2090,7 +2153,7 @@ app.get(
         success: true,
         source: 'shared_cache',
         ...cached,
-        quota: buildQuotaResponse(caller.companyId || caller.uid, caller.role === 'creador'),
+        quota: buildQuotaResponse(quotaKey, caller.role === 'creador', syncedLimit),
       });
     }
 
@@ -2102,15 +2165,14 @@ app.get(
       });
     }
 
-    const quotaKey = caller.companyId || caller.uid;
     if (!checkCompanyRateLimit(quotaKey)) {
       return res.status(429).json({
         success: false,
-        message: 'Límite por minuto excedido. Espera unos segundos.',
+        message: `Límite por minuto excedido (${PER_MINUTE_COMPANY_LIMIT}/min). Espera unos segundos.`,
       });
     }
 
-    const quota = buildQuotaResponse(quotaKey, caller.role === 'creador');
+    const quota = buildQuotaResponse(quotaKey, caller.role === 'creador', syncedLimit);
     if (quota.globalBlocked || quota.userBlocked) {
       return res.status(429).json({
         success: false,
@@ -2141,10 +2203,11 @@ app.get(
         return res.status(upstream.ok ? 404 : upstream.status).json({
           success: false,
           message: data.message || 'RUC no encontrado en SUNAT.',
-          quota: buildQuotaResponse(quotaKey, caller.role === 'creador'),
+          quota: buildQuotaResponse(quotaKey, caller.role === 'creador', syncedLimit),
         });
       }
 
+      const {date, monthKey} = getLimaNow();
       const item: SharedRucCacheItem = {
         ruc: cleanRuc,
         razonSocial,
@@ -2155,7 +2218,7 @@ app.get(
         departamento: (data.departamento || '').trim() || undefined,
         provincia: (data.provincia || '').trim() || undefined,
         distrito: (data.distrito || '').trim() || undefined,
-        cachedAt: getLimaNow().date,
+        cachedAt: date,
         updatedAtMs: Date.now(),
         hitsCount: 1,
       };
@@ -2174,11 +2237,20 @@ app.get(
         quotaKey
       );
 
+      if (caller.companyId) {
+        await recordCompanyMonthUsageInFirestore(req.firebaseAdmin?.db, {
+          companyId: caller.companyId,
+          monthKey,
+          dateYmd: date,
+          queryType: 'RUC',
+        });
+      }
+
       return res.json({
         success: true,
         source: 'apisperu',
         ...item,
-        quota: buildQuotaResponse(quotaKey, caller.role === 'creador'),
+        quota: buildQuotaResponse(quotaKey, caller.role === 'creador', syncedLimit),
       });
     } catch {
       return res.status(502).json({

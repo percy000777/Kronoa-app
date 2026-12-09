@@ -6,6 +6,24 @@
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
 }
 
+:root {
+  --kronos-bg-canvas: #09090b;
+  --kronos-surface: #ffffff;
+  --kronos-surface-muted: #f4f4f5;
+  --kronos-surface-dark: #111317;
+  --kronos-border: #e4e4e7;
+  --kronos-border-dark: #27272a;
+  --kronos-ink: #09090b;
+  --kronos-ink-muted: #52525b;
+  --kronos-accent: #10b981;
+  --kronos-accent-strong: #059669;
+  --kronos-accent-ink: #022c22;
+  --kronos-warning: #f59e0b;
+  --kronos-danger: #dc2626;
+  --kronos-radius-card: 16px;
+  --kronos-radius-control: 12px;
+}
+
 @layer base {
   html,
   body {
@@ -15,8 +33,8 @@
 
   body {
     font-family: var(--font-sans);
-    background-color: #09090b;
-    color: #18181b;
+    background-color: var(--kronos-bg-canvas);
+    color: var(--kronos-ink);
     -webkit-tap-highlight-color: transparent;
   }
 

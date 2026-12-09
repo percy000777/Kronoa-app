@@ -376,6 +376,9 @@ export interface ApisPeruQuotaInfo {
   remaining: number;
   globalMonthUsed: number;
   globalMonthLimit: number;
+  monthKey?: string;
+  percentUsed?: number;
+  warning80?: boolean;
   globalBlocked: boolean;
   userBlocked: boolean;
 }

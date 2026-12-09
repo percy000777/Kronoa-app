@@ -212,6 +212,8 @@
         "pendingLookup": { "type": "boolean" },
         "isManual": { "type": "boolean" },
         "voided": { "type": "boolean" },
+        "voidedAtMs": { "type": ["number", "null"] },
+        "voidedByEmail": { "type": ["string", "null"] },
         "deviceId": { "type": "string", "maxLength": 80 },
         "scanSource": {
           "type": "string",
@@ -245,12 +247,12 @@
     },
     "ScanAuditEvent": {
       "title": "ScanAuditEvent",
-      "description": "Append-only per-scan audit event (SHA-256 hash only; never stores raw barcode strings).",
+      "description": "Append-only PII-free per-scan audit event (SHA-256 hash & changed field names only; never stores raw barcodes, DNIs, or passenger names).",
       "type": "object",
       "properties": {
         "id": { "type": "string", "minLength": 1, "maxLength": 128 },
         "recordId": { "type": "string", "minLength": 1, "maxLength": 128 },
-        "dni": { "type": "string", "minLength": 6, "maxLength": 20 },
+        "dni": { "type": "string", "maxLength": 20 },
         "busId": { "type": "string", "minLength": 1, "maxLength": 128 },
         "plate": { "type": "string", "maxLength": 20 },
         "date": { "type": "string", "minLength": 10, "maxLength": 10 },
@@ -264,10 +266,9 @@
           "enum": ["camera_pdf417", "bluetooth_hid", "manual_dni", "voice_dni", "manual_control"]
         },
         "payloadHash": { "type": "string", "maxLength": 64 },
+        "changedFields": { "type": "array" },
         "previousStatus": { "type": "string", "maxLength": 32 },
         "nextStatus": { "type": "string", "maxLength": 32 },
-        "previousName": { "type": "string", "maxLength": 140 },
-        "nextName": { "type": "string", "maxLength": 140 },
         "previousMode": { "type": "string", "enum": ["ingreso_manana", "salida_bus", "permiso", "abandono"] },
         "nextMode": { "type": "string", "enum": ["ingreso_manana", "salida_bus", "permiso", "abandono"] },
         "reason": { "type": "string", "maxLength": 240 },
@@ -280,7 +281,6 @@
       "required": [
         "id",
         "recordId",
-        "dni",
         "busId",
         "plate",
         "date",
@@ -424,6 +424,21 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["quien", "accion", "objetivo", "detalle", "fechaMs"]
+    },
+    "UsageMonth": {
+      "title": "UsageMonth",
+      "description": "Server-maintained monthly APISPERU query counter per company (/usage/{companyId}_{aaaamm}).",
+      "type": "object",
+      "properties": {
+        "companyId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "monthKey": { "type": "string", "minLength": 6, "maxLength": 6 },
+        "queriesCount": { "type": "integer", "minimum": 0 },
+        "dniCount": { "type": "integer", "minimum": 0 },
+        "rucCount": { "type": "integer", "minimum": 0 },
+        "lastDateYmd": { "type": "string", "maxLength": 10 },
+        "updatedAtMs": { "type": "number" }
+      },
+      "required": ["companyId", "monthKey", "queriesCount", "updatedAtMs"]
     }
   },
   "firestore": {
@@ -453,7 +468,7 @@
     },
     "/scan_audit_events/{eventId}": {
       "schema": { "$ref": "#/entities/ScanAuditEvent" },
-      "description": "Append-only scan audit events scoped by companyId."
+      "description": "Append-only scan audit events scoped by companyId (no passenger PII)."
     },
     "/bus_audit_events/{eventId}": {
       "schema": { "$ref": "#/entities/BusAuditEvent" },
@@ -470,6 +485,10 @@
     "/auditoria/{auditId}": {
       "schema": { "$ref": "#/entities/AuditoriaRecord" },
       "description": "Immutable service and tenant audit log (no passenger PII)."
+    },
+    "/usage/{usageId}": {
+      "schema": { "$ref": "#/entities/UsageMonth" },
+      "description": "Monthly APISPERU usage counters per company (/usage/{companyId}_{aaaamm}), server-written only."
     }
   }
 }

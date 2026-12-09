@@ -132,9 +132,11 @@ export function exportGaritaToPdf(
   // Encabezado oficial KRONOS (A4 ancho útil 182mm)
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(8.2);
-  const headerSubtitleRaw = `Transportista: ${serviceName}${
+  const isCorrected = Boolean(signatures?.corrected);
+  const subtitleCore = `Transportista: ${serviceName}${
     trip.serviceRuc ? ` · RUC ${trip.serviceRuc}` : ''
   }  |  ${dayLabel ? `${dayLabel} ` : ''}${dateStr} · Partida: ${departureStr} · Llegada Garita: ${arrivalStr} · Turno: ${trip.shift}`;
+  const headerSubtitleRaw = isCorrected ? `CORREGIDA · ${subtitleCore}` : subtitleCore;
   const headerSubtitleLines = doc.splitTextToSize(headerSubtitleRaw, 172) as string[];
   const headerExtraLines = Math.max(0, Math.min(2, headerSubtitleLines.length) - 1);
   const headerHeight = 20 + headerExtraLines * 4.2;
@@ -149,7 +151,7 @@ export function exportGaritaToPdf(
       doc,
       `KRONOS — MANIFIESTO DE CONTROL PARA GARITA${
         trip.tripNumber ? ` · VIAJE ${trip.tripNumber}` : ''
-      }`,
+      }${isCorrected ? ' [CORREGIDA]' : ''}`,
       172
     ),
     19,
@@ -641,9 +643,12 @@ export async function exportGaritaToExcel(
       : trip.tripLabel || 'DÍA COMPLETO';
 
   // Banda 1: Encabezado Corporativo
+  const isCorrected = Boolean(signatures?.corrected);
   ws.mergeCells(1, 1, 1, 6);
   const titleCell = ws.getCell(1, 1);
-  titleCell.value = `KRONOS — MANIFIESTO OFICIAL DE CONTROL PARA GARITA · ${tripText}`;
+  titleCell.value = `KRONOS — MANIFIESTO OFICIAL DE CONTROL PARA GARITA · ${tripText}${
+    isCorrected ? ' [CORREGIDA]' : ''
+  }`;
   ws.getRow(1).height = 30;
   styleRange(ws, 1, 1, 1, 6, (cell) => {
     cell.font = {name: 'Calibri', size: 13, bold: true, color: {argb: 'FFFFFFFF'}};
@@ -653,7 +658,9 @@ export async function exportGaritaToExcel(
 
   ws.mergeCells(2, 1, 2, 6);
   const subtitleCell = ws.getCell(2, 1);
-  subtitleCell.value = `Transportista: ${trip.serviceCompany || 'KRONOS Flotas'}${
+  subtitleCell.value = `${isCorrected ? 'ESTADO: GARITA CORREGIDA   |   ' : ''}Transportista: ${
+    trip.serviceCompany || 'KRONOS Flotas'
+  }${
     trip.serviceRuc ? ` (RUC ${trip.serviceRuc})` : ''
   }   |   ${dayLabel ? `${dayLabel} ` : ''}${dateStr}   |   Partida: ${departureStr}   |   Llegada Garita: ${arrivalStr}   |   Turno: ${
     trip.shift
@@ -1422,11 +1429,15 @@ export async function exportHistoryToExcel(
       const nameTransition =
         ev.previousName && ev.nextName && ev.previousName !== ev.nextName
           ? `${ev.previousName} → ${ev.nextName}`
-          : ev.nextName || ev.previousName || '—';
+          : ev.nextName ||
+            ev.previousName ||
+            (ev.changedFields && ev.changedFields.length > 0
+              ? `Campos: ${ev.changedFields.join(', ')}`
+              : '—');
       const rowVals = [
         eventIso ? formatLocalDateTime(eventIso) : ev.date,
         actionEs(ev.action),
-        ev.dni,
+        ev.dni || 'Reservado (Ley 29733)',
         ev.date,
         ev.plate,
         scanSourceLabel(ev.scanSource),

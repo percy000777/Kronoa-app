@@ -51,7 +51,7 @@ test('firestore.rules removes legacy plans/trials/PIN collections and uses stric
     );
   }
 
-  // Required Fase 2 patterns must exist
+  // Required Fase 2-4 patterns must exist
   for (const requiredToken of [
     "request.auth.token.role == 'creador'",
     "request.auth.token.role == 'empresa'",
@@ -67,6 +67,7 @@ test('firestore.rules removes legacy plans/trials/PIN collections and uses stric
     'match /garita_signatures/{sigId}',
     'match /pagos/{pagoId}',
     'match /auditoria/{auditId}',
+    'match /usage/{usageId}',
   ]) {
     assert.equal(
       rules.includes(requiredToken),
@@ -79,7 +80,7 @@ test('firestore.rules removes legacy plans/trials/PIN collections and uses stric
 test('firestore.rules keeps all allow list rules free of get() and exists() calls (Pillar 8)', () => {
   const rules = fs.readFileSync(RULES_PATH, 'utf-8');
   const listMatches = [...rules.matchAll(/allow list:[^;]+;/g)].map((m) => m[0]);
-  assert.ok(listMatches.length >= 9, 'Expected allow list rules for main collections');
+  assert.ok(listMatches.length >= 10, 'Expected allow list rules for main collections');
   for (const ruleBlock of listMatches) {
     assert.equal(ruleBlock.includes('get('), false, `allow list must not call get(): ${ruleBlock}`);
     assert.equal(
@@ -90,7 +91,7 @@ test('firestore.rules keeps all allow list rules free of get() and exists() call
   }
 });
 
-test('firebase-blueprint.json documents only active Fase 2 collections', () => {
+test('firebase-blueprint.json documents active Fase 4 collections including /usage/{usageId}', () => {
   const raw = fs.readFileSync(BLUEPRINT_PATH, 'utf-8');
   const parsed = JSON.parse(raw) as {
     entities: Record<string, unknown>;
@@ -110,8 +111,10 @@ test('firebase-blueprint.json documents only active Fase 2 collections', () => {
     '/platform_settings/{docId}',
     '/scan_audit_events/{eventId}',
     '/system/{docId}',
+    '/usage/{usageId}',
   ]);
   assert.ok('SystemPurge' in parsed.entities, 'SystemPurge entity must be documented in blueprint');
+  assert.ok('UsageMonth' in parsed.entities, 'UsageMonth entity must be documented in blueprint');
 });
 
 test('firestore.rules blocks deactivated choferes and archived buses even when phone session token is active', () => {
@@ -151,5 +154,55 @@ test('firestore.rules blocks deactivated choferes and archived buses even when p
   assert.ok(
     rules.includes('match /system/{docId}') && rules.includes('allow read, write: if false;'),
     '/system/{docId} must deny all client read/write'
+  );
+});
+
+test('firestore.rules supports Fase 4 manual docs, voiding, PII-free scan_audit_events, and /usage isolation', () => {
+  const rules = fs.readFileSync(RULES_PATH, 'utf-8');
+
+  // daily_records fields for manual document types & void/unvoid
+  for (const field of ['documentType', 'isManual', 'voided', 'voidedAtMs', 'voidedByEmail', 'correctionCount']) {
+    assert.ok(rules.includes(`'${field}'`), `daily_records schema must include ${field}`);
+  }
+  assert.ok(
+    rules.includes('data.dni is string && data.dni.size() >= 4 && data.dni.size() <= 20'),
+    'daily_records must support CE/Passport/Other manual document numbers (4..20 chars)'
+  );
+
+  // scan_audit_events allows PII-free creation without requiring dni
+  const scanAuditStart = rules.indexOf('function isValidScanAuditEvent(data)');
+  const busAuditStart = rules.indexOf('function isValidBusAuditEvent(data)');
+  const scanAuditBlock = rules.slice(scanAuditStart, busAuditStart);
+  assert.ok(
+    scanAuditBlock.includes("!('dni' in data)"),
+    'scan_audit_events must keep dni optional for PII-free auditing'
+  );
+
+  // garita_signatures tracks corrected state
+  for (const field of ['corrected', 'correctedAtMs', 'correctedByEmail']) {
+    assert.ok(rules.includes(`'${field}'`), `garita_signatures schema must include ${field}`);
+  }
+
+  // /usage/{usageId}: client read-only for Creador & own companyId, zero client writes
+  const usageStart = rules.indexOf('match /usage/{usageId}');
+  const usageBlock = rules.slice(usageStart);
+  assert.ok(usageBlock.includes('allow create, update, delete: if false;'), '/usage must forbid client writes');
+  assert.ok(
+    usageBlock.includes("usageId.matches('^' + request.auth.token.companyId + '_[0-9]{6}$')"),
+    '/usage get must match own companyId_{aaaamm}'
+  );
+
+  // /auditoria/{auditId}: Chofer can create PII-free audit events scoped to own companyId & actorUid
+  const auditoriaStart = rules.indexOf('match /auditoria/{auditId}');
+  const auditoriaBlock = rules.slice(auditoriaStart, usageStart);
+  assert.ok(
+    auditoriaBlock.includes('isChoferOf(incoming().companyId)') &&
+      auditoriaBlock.includes('incoming().actorUid == request.auth.uid'),
+    '/auditoria must allow Chofer create scoped by companyId and actorUid'
+  );
+  assert.equal(
+    auditoriaBlock.includes('isChoferClaim()'),
+    false,
+    'Chofer must NOT list or read company-wide /auditoria'
   );
 });

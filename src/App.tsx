@@ -28,6 +28,7 @@ import {KronosLogoMark} from './components/KronosLogoMark';
 import {LegalModal, type LegalTab} from './components/LegalModal';
 import {PWAInstallButton} from './components/PWAInstallButton';
 import {ProviderContactCard} from './components/ProviderContactCard';
+import {BottomBar, Toast} from './components/ui';
 import {useOnlineStatus} from './hooks/useOnlineStatus';
 import {usePWAInstall} from './hooks/usePWAInstall';
 import {
@@ -46,6 +47,7 @@ import {
   restoreBusAccount,
 } from './services/accountsApi';
 import {
+  fetchMyApisPeruQuota,
   postDeviceSyncHeartbeat,
   resolveDniZeroToken,
   saveDniEverywhere,
@@ -54,6 +56,7 @@ import {
   OWNER_ADMIN_EMAIL,
   buildRecordAllowedEmails,
   deleteDailyRecordFromFirestore,
+  logAuditAction,
   pushDailyRecordToFirestore,
   pushGaritaSignaturesToFirestore,
   recordBusAuditEvent,
@@ -99,6 +102,7 @@ import {
   getGaritaSignaturesLocal,
   getMeta,
   getOrCreateDeviceId,
+  getOrCreateDeviceIdSync,
   importOfflineSnapshot,
   logSyncConflictLocal,
   markScanAuditSyncedForRecordLocal,
@@ -114,8 +118,10 @@ import {buildGaritaRows} from './services/garitaRows';
 import {exportHistoryToExcel, getDeviceHhMm} from './services/pdfExport';
 import {isEmbeddedInAppBrowser, setRemoteApiFallbackUrl} from './utils/appUrls';
 import {getLocalYmd, getOperationalDateInfo} from './utils/operationalDate';
+import {computeScanPayloadHash} from './utils/scanCrypto';
 import type {
   AccessGrant,
+  ApisPeruQuotaInfo,
   AuditLogEntry,
   BusUnit,
   CachedPlanSnapshot,
@@ -125,6 +131,7 @@ import type {
   GaritaReturnReceipt,
   GaritaSignatures,
   KronosClaimRole,
+  PassengerDocumentType,
   PaymentRequest,
   PendingConfirmation,
   PlatformSettingsConfig,
@@ -288,6 +295,8 @@ export default function App() {
   const isInAppBrowser = useMemo(() => isEmbeddedInAppBrowser(), []);
   const [offlinePlanSnapshot, setOfflinePlanSnapshot] = useState<CachedPlanSnapshot | null>(null);
   const [dismissedBillingBannerKey, setDismissedBillingBannerKey] = useState<string>('');
+  const [empresaApisQuota, setEmpresaApisQuota] = useState<ApisPeruQuotaInfo | null>(null);
+  const [dismissedApisBanner, setDismissedApisBanner] = useState(false);
   const [isAutoSyncing, setIsAutoSyncing] = useState(false);
 
   const isCloudFlushingRef = useRef(false);
@@ -509,12 +518,13 @@ export default function App() {
         canManageBuses: true,
       };
     }
+    // Chofer: solo 2 pestañas (Registrar y Garita), nunca Control ni Ajustes
     return {
       canScan: myGrant?.canScan !== false,
-      canViewControl: myGrant?.canViewControl !== false,
+      canViewControl: false,
       canExportGarita: myGrant?.canExportGarita !== false,
       canSendWhatsapp: Boolean(myGrant?.canSendWhatsapp),
-      canEditRoster: Boolean(myGrant?.canEditRoster),
+      canEditRoster: false,
       canManageBuses: false,
     };
   }, [isCreator, isEmpresaOwner, myGrant]);
@@ -1013,6 +1023,23 @@ export default function App() {
     };
   }, [user, claimRole, claimCompanyId, isCreator, isEmpresaOwner]);
 
+  // Cuota APISPERU mensual solo para Empresa (nunca para Chofer)
+  useEffect(() => {
+    if (!user || !isOnline || !isEmpresaOwner) {
+      if (!isEmpresaOwner) setEmpresaApisQuota(null);
+      return;
+    }
+    let cancelled = false;
+    fetchMyApisPeruQuota()
+      .then((q) => {
+        if (!cancelled) setEmpresaApisQuota(q);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [user, isOnline, isEmpresaOwner]);
+
   // 2) Suscripción operativa en tiempo real (buses, registros y firmas de garita)
   useEffect(() => {
     if (!user || !claimRole || mustChangePassword) return;
@@ -1295,6 +1322,8 @@ export default function App() {
     setSheetConfig(DEFAULT_SHEET_CONFIG);
     setAuthExternalNotice(null);
     setCloudBusesLoaded(false);
+    setEmpresaApisQuota(null);
+    setDismissedApisBanner(false);
     creatorDefaultTabRef.current = false;
     empresaDefaultTabRef.current = false;
     initialBusCloudPushRef.current = false;
@@ -1797,6 +1826,121 @@ export default function App() {
     }
   };
 
+  const markClosedGaritaAsCorrected = async (
+    busId: string,
+    dateStr: string,
+    tripNumber: number | undefined,
+    reasonSummary: string
+  ) => {
+    if (!busId || busId === 'placeholder_empty') return;
+    const tripNo = tripNumber ?? 1;
+    const existingSig =
+      allGaritaSignatures.find(
+        (s) => s.busId === busId && s.date === dateStr && (s.tripNumber ?? 1) === tripNo
+      ) ||
+      (garitaSignatures.busId === busId &&
+      garitaSignatures.date === dateStr &&
+      (garitaSignatures.tripNumber ?? 1) === tripNo
+        ? garitaSignatures
+        : undefined);
+
+    if (
+      !existingSig ||
+      !(existingSig.driver || existingSig.garita || existingSig.returnReceipt)
+    ) {
+      return;
+    }
+
+    const nowMs = Date.now();
+    const actorEmail = (user?.email || '').toLowerCase() || 'usuario';
+    const targetBus = buses.find((b) => b.id === busId) || activeBus;
+    const updatedSig: GaritaSignatures = {
+      ...existingSig,
+      tripNumber: tripNo,
+      corrected: true,
+      correctedAtMs: nowMs,
+      correctedByEmail: actorEmail,
+    };
+
+    await putGaritaSignaturesLocal(updatedSig).catch(() => {});
+    if (
+      activeBus.id === busId &&
+      todayStr === dateStr &&
+      activeTripNumber === tripNo
+    ) {
+      setGaritaSignatures(updatedSig);
+    }
+    const refreshedAll = await getAllGaritaSignaturesLocal().catch(() => [] as GaritaSignatures[]);
+    if (refreshedAll.length > 0) {
+      setAllGaritaSignatures(refreshedAll);
+    } else {
+      setAllGaritaSignatures((prev) =>
+        prev.map((s) =>
+          s.busId === busId && s.date === dateStr && (s.tripNumber ?? 1) === tripNo
+            ? updatedSig
+            : s
+        )
+      );
+    }
+
+    if (user && isOnline && !isSuspendedBlocked) {
+      const sigAllowed = buildRecordAllowedEmails(
+        {
+          id: updatedSig.busId,
+          companyId: updatedSig.companyId || targetBus.companyId || effectiveCompanyId || undefined,
+          companyOwnerEmail:
+            updatedSig.companyOwnerEmail ||
+            targetBus.companyOwnerEmail ||
+            activeCompany?.ownerEmail,
+          busId: updatedSig.busId,
+          date: updatedSig.date,
+          time: '00:00:00',
+          mode: 'ingreso_manana',
+          dni: '00000000',
+          fullName: 'GARITA',
+          workerStatus: 'LABORANDO',
+          route: targetBus.route,
+          plate: targetBus.plate,
+          driverName: targetBus.driverName,
+          driverEmail: targetBus.driverEmail,
+          company: targetBus.clientCompany,
+          syncedToSheets: false,
+          tokenSpent: false,
+        },
+        targetBus,
+        accessGrants,
+        actorEmail,
+        undefined,
+        targetBus.companyOwnerEmail || activeCompany?.ownerEmail
+      );
+      pushGaritaSignaturesToFirestore(updatedSig, user.uid, sigAllowed).catch(() => {});
+      recordBusAuditEvent({
+        busId,
+        targetType: 'garita_signature',
+        targetId: updatedSig.key || `${busId}__${dateStr}`,
+        action: 'EDITED',
+        changedFields: ['corrected'],
+        summary: reasonSummary,
+        actorUid: user.uid,
+        actorEmail: actorEmail || OWNER_ADMIN_EMAIL,
+        actorRole: currentAuditRole,
+        companyId: updatedSig.companyId || targetBus.companyId || effectiveCompanyId || undefined,
+        companyOwnerEmail:
+          updatedSig.companyOwnerEmail || targetBus.companyOwnerEmail || activeCompany?.ownerEmail,
+        allowedEmails: sigAllowed,
+      }).catch(() => {});
+      logAuditAction({
+        quien: actorEmail,
+        actorUid: user.uid,
+        actorRole: currentAuditRole,
+        companyId: updatedSig.companyId || targetBus.companyId || effectiveCompanyId || undefined,
+        accion: 'GARITA_CORREGIDA',
+        objetivo: targetBus.plate || busId,
+        detalle: reasonSummary,
+      }).catch(() => {});
+    }
+  };
+
   const handleSaveSignature = async (
     party: 'driver' | 'garita',
     sig: GaritaPartySignature,
@@ -1819,6 +1963,10 @@ export default function App() {
     const stampedControlTime = meta?.garitaControlTime || getDeviceHhMm();
     const stampedDepartureTime =
       meta?.manualDepartureTime ?? activeBus.garitaManualDepartureTime ?? '';
+    const wasAlreadyClosed = Boolean(
+      garitaSignatures.driver || garitaSignatures.garita || garitaSignatures.returnReceipt
+    );
+    const actorEmail = (user?.email || '').toLowerCase();
     const updated: GaritaSignatures = {
       ...garitaSignatures,
       companyId: activeBus.companyId || effectiveCompanyId || garitaSignatures.companyId,
@@ -1838,6 +1986,13 @@ export default function App() {
       garitaControlTime: stampedControlTime,
       manualDepartureTime: stampedDepartureTime,
       passengerCount,
+      ...(wasAlreadyClosed
+        ? {
+            corrected: true,
+            correctedAtMs: Date.now(),
+            correctedByEmail: actorEmail || 'usuario',
+          }
+        : {}),
       [party]: sig,
     };
     await putGaritaSignaturesLocal(updated);
@@ -1851,7 +2006,6 @@ export default function App() {
     );
 
     if (user && isOnline && !isSuspendedBlocked) {
-      const actorEmail = (user.email || '').toLowerCase();
       const sigAllowed = buildRecordAllowedEmails(
         {
           id: updated.busId,
@@ -1890,6 +2044,7 @@ export default function App() {
                 party === 'driver' ? 'firma_conductor' : 'firma_garita',
                 'garitaControlTime',
                 'manualDepartureTime',
+                ...(wasAlreadyClosed ? ['corrected'] : []),
               ],
               summary: `Firma de garita (${party === 'driver' ? 'Conductor' : 'Garita'}) · Viaje ${activeTripNumber}`,
               actorUid: user.uid,
@@ -1928,6 +2083,11 @@ export default function App() {
       : garitaSignatures.garitaControlTime || '';
     const stampedDepartureTime =
       meta?.manualDepartureTime ?? activeBus.garitaManualDepartureTime ?? '';
+    const wasAlreadyClosed = Boolean(
+      garitaSignatures.returnReceipt ||
+        (!receipt && (garitaSignatures.driver || garitaSignatures.garita))
+    );
+    const actorEmail = (user?.email || '').toLowerCase();
     const updated: GaritaSignatures = {
       ...garitaSignatures,
       companyId: activeBus.companyId || effectiveCompanyId || garitaSignatures.companyId,
@@ -1947,6 +2107,13 @@ export default function App() {
       garitaControlTime: stampedControlTime,
       manualDepartureTime: stampedDepartureTime,
       passengerCount,
+      ...(wasAlreadyClosed
+        ? {
+            corrected: true,
+            correctedAtMs: Date.now(),
+            correctedByEmail: actorEmail || 'usuario',
+          }
+        : {}),
       returnReceipt: receipt,
     };
     await putGaritaSignaturesLocal(updated);
@@ -1964,7 +2131,6 @@ export default function App() {
     }
 
     if (user && isOnline && !isSuspendedBlocked) {
-      const actorEmail = (user.email || '').toLowerCase();
       const sigAllowed = buildRecordAllowedEmails(
         {
           id: updated.busId,
@@ -1999,7 +2165,11 @@ export default function App() {
               targetType: 'garita_signature',
               targetId: updated.key || `${activeBus.id}__${todayStr}`,
               action: 'EDITED',
-              changedFields: ['returnReceipt', 'garitaControlTime'],
+              changedFields: [
+                'returnReceipt',
+                'garitaControlTime',
+                ...(wasAlreadyClosed ? ['corrected'] : []),
+              ],
               summary: receipt
                 ? `Conformidad de garita (${receipt.status}) · Viaje ${activeTripNumber}`
                 : `Constancia de garita limpiada · Viaje ${activeTripNumber}`,
@@ -2045,6 +2215,12 @@ export default function App() {
       targetBus.companyOwnerEmail || activeCompany?.ownerEmail
     );
 
+    const createChangedFields = [
+      finalRecord.isManual ? 'manual' : 'scan',
+      finalRecord.documentType || 'DNI',
+      finalRecord.mode,
+    ];
+
     if (user && isOnline && !isSuspendedBlocked) {
       try {
         await pushDailyRecordToFirestore(finalRecord, user.uid, allowedEmails, {
@@ -2054,22 +2230,32 @@ export default function App() {
             action: 'CREATED',
             actorEmail,
             actorRole: currentAuditRole,
+            changedFields: createChangedFields,
             nextStatus: finalRecord.workerStatus,
-            nextName: finalRecord.fullName,
             nextMode: finalRecord.mode,
-            reason: finalRecord.supervisorNote || undefined,
+            reason: finalRecord.isManual ? 'Registro manual' : 'Escaneo de abordaje',
           },
         });
         finalRecord = {...finalRecord, syncedToCloud: true};
       } catch {
         // Queda en cola para sincronizar apenas vuelva señal
       }
+      if (finalRecord.isManual) {
+        logAuditAction({
+          quien: actorEmail || 'usuario',
+          actorUid: user.uid,
+          actorRole: currentAuditRole,
+          companyId: finalRecord.companyId,
+          accion: 'REGISTRO_MANUAL',
+          objetivo: finalRecord.plate,
+          detalle: `Documento ${finalRecord.documentType || 'DNI'} agregado manualmente (${finalRecord.mode})`,
+        }).catch(() => {});
+      }
     }
 
     const localAudit: ScanAuditEvent = {
       id: auditEventId,
       recordId: finalRecord.id,
-      dni: finalRecord.dni,
       busId: finalRecord.busId || targetBus.id,
       plate: finalRecord.plate,
       date: finalRecord.date,
@@ -2080,10 +2266,10 @@ export default function App() {
       deviceId: finalRecord.deviceId,
       scanSource: finalRecord.scanSource,
       payloadHash: finalRecord.payloadHash,
+      changedFields: createChangedFields,
       nextStatus: finalRecord.workerStatus,
-      nextName: finalRecord.fullName,
       nextMode: finalRecord.mode,
-      reason: finalRecord.supervisorNote || undefined,
+      reason: finalRecord.isManual ? 'Registro manual' : 'Escaneo de abordaje',
       companyId: finalRecord.companyId,
       companyOwnerEmail: finalRecord.companyOwnerEmail,
       allowedEmails,
@@ -2105,11 +2291,28 @@ export default function App() {
       });
     }
 
+    await markClosedGaritaAsCorrected(
+      finalRecord.busId || targetBus.id,
+      finalRecord.date,
+      finalRecord.tripNumber,
+      'Pasajero agregado en garita cerrada'
+    );
+
     const allCache = await getAllCachedDnisLocal();
     setCachedDniCount(allCache.length);
   };
 
   const canEditRecordsInApp = Boolean(user && isEmpresaOwner);
+
+  const canModifyRecordItem = (targetRecord: DailyRecord) => {
+    if (!user || isCreator) return false;
+    if (isEmpresaOwner) return true;
+    if (isAuthenticatedDriver) {
+      const targetBus = resolveBusForRecord(targetRecord, buses) || activeBus;
+      return canEditBus(targetBus) && targetRecord.date === todayStr;
+    }
+    return false;
+  };
 
   const handleQuickChangeStatus = async (
     recordId: string,
@@ -2138,7 +2341,6 @@ export default function App() {
       const localAudit: ScanAuditEvent = {
         id: auditEventId,
         recordId: updatedRecord.id,
-        dni: updatedRecord.dni,
         busId: updatedRecord.busId || activeBus.id,
         plate: updatedRecord.plate,
         date: updatedRecord.date,
@@ -2149,6 +2351,7 @@ export default function App() {
         deviceId: updatedRecord.deviceId,
         scanSource: updatedRecord.scanSource,
         payloadHash: updatedRecord.payloadHash,
+        changedFields: ['workerStatus'],
         previousStatus: targetRecord.workerStatus,
         nextStatus,
         reason: `Campo workerStatus (${targetRecord.workerStatus} -> ${nextStatus})`,
@@ -2175,6 +2378,7 @@ export default function App() {
             action: 'STATUS_CHANGED',
             actorEmail,
             actorRole: currentAuditRole,
+            changedFields: ['workerStatus'],
             previousStatus: targetRecord.workerStatus,
             nextStatus,
             reason: `Campo workerStatus (${targetRecord.workerStatus} -> ${nextStatus})`,
@@ -2187,30 +2391,48 @@ export default function App() {
             setRecords((prev) => prev.map((r) => (r.id === recordId ? synced : r)));
           })
           .catch(() => {});
+        logAuditAction({
+          quien: actorEmail || 'usuario',
+          actorUid: user.uid,
+          actorRole: currentAuditRole,
+          companyId: updatedRecord.companyId,
+          accion: 'ESTADO_ACTUALIZADO',
+          objetivo: updatedRecord.plate,
+          detalle: `Estado cambiado (${targetRecord.workerStatus} -> ${nextStatus})`,
+        }).catch(() => {});
       }
+
+      await markClosedGaritaAsCorrected(
+        updatedRecord.busId || activeBus.id,
+        updatedRecord.date,
+        updatedRecord.tripNumber,
+        'Cambio de estado en garita cerrada'
+      );
     }
 
-    const existingMember = roster.find((m) => m.dni === dni);
-    if (existingMember) {
-      const updatedMember: RosterMember = {
-        ...existingMember,
-        status: nextStatus,
-        lastSeenAt: existingMember.lastSeenAt || targetRecord?.date || todayStr,
-      };
-      await putRosterMemberLocal(updatedMember);
-      setRoster((prev) => prev.map((m) => (m.dni === dni ? updatedMember : m)));
-    } else if (targetRecord) {
-      const createdMember: RosterMember = {
-        dni,
-        fullName: targetRecord.fullName,
-        status: nextStatus,
-        route: targetRecord.route || activeBus.route,
-        company: targetRecord.company || activeBus.clientCompany,
-        firstSeenAt: targetRecord.date || todayStr,
-        source: 'manual',
-      };
-      await putRosterMemberLocal(createdMember);
-      setRoster((prev) => [createdMember, ...prev]);
+    if (/^\d{8}$/.test(dni)) {
+      const existingMember = roster.find((m) => m.dni === dni);
+      if (existingMember) {
+        const updatedMember: RosterMember = {
+          ...existingMember,
+          status: nextStatus,
+          lastSeenAt: existingMember.lastSeenAt || targetRecord?.date || todayStr,
+        };
+        await putRosterMemberLocal(updatedMember);
+        setRoster((prev) => prev.map((m) => (m.dni === dni ? updatedMember : m)));
+      } else if (targetRecord) {
+        const createdMember: RosterMember = {
+          dni,
+          fullName: targetRecord.fullName,
+          status: nextStatus,
+          route: targetRecord.route || activeBus.route,
+          company: targetRecord.company || activeBus.clientCompany,
+          firstSeenAt: targetRecord.date || todayStr,
+          source: 'manual',
+        };
+        await putRosterMemberLocal(createdMember);
+        setRoster((prev) => [createdMember, ...prev]);
+      }
     }
 
     showToast(
@@ -2222,19 +2444,29 @@ export default function App() {
   const handleUpdateRecord = async (
     recordId: string,
     updates: {
+      documentType?: PassengerDocumentType;
+      dni?: string;
       fullName: string;
       workerStatus: 'NUEVO' | 'LABORANDO';
       mode: 'ingreso_manana' | 'salida_bus';
       supervisorNote?: string;
     }
   ) => {
-    if (!canEditRecordsInApp) {
-      showToast('Solo la Empresa puede editar registros existentes.', 'err');
-      return;
-    }
     const targetRecord = records.find((r) => r.id === recordId);
     if (!targetRecord) return;
+    if (!canModifyRecordItem(targetRecord)) {
+      showToast('Solo puedes editar registros de tu bus en el día actual.', 'err');
+      return;
+    }
 
+    const nextDocType: PassengerDocumentType =
+      updates.documentType || targetRecord.documentType || 'DNI';
+    const nextDocNum =
+      updates.dni !== undefined
+        ? nextDocType === 'DNI'
+          ? updates.dni.replace(/\D/g, '').slice(0, 8)
+          : updates.dni.toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 20)
+        : targetRecord.dni;
     const cleanName =
       updates.fullName.replace(/\s+/g, ' ').trim().toUpperCase() || targetRecord.fullName;
     const cleanNote = (updates.supervisorNote ?? '').trim();
@@ -2244,13 +2476,16 @@ export default function App() {
 
     const updatedRecord: DailyRecord = {
       ...targetRecord,
+      documentType: nextDocType,
+      dni: nextDocNum || targetRecord.dni,
       fullName: cleanName,
       workerStatus: updates.workerStatus,
       mode: updates.mode,
       supervisorNote: cleanNote,
+      pendingLookup: false,
       correctionCount: (targetRecord.correctionCount || 0) + 1,
       lastCorrectedAtMs: nowMs,
-      lastCorrectedByEmail: actorEmail || 'empresa',
+      lastCorrectedByEmail: actorEmail || 'usuario',
       updatedAtMs: nowMs,
       syncedToCloud: false,
     };
@@ -2258,6 +2493,8 @@ export default function App() {
     setRecords((prev) => prev.map((r) => (r.id === recordId ? updatedRecord : r)));
 
     const action: ScanAuditAction =
+      (targetRecord.documentType || 'DNI') === nextDocType &&
+      targetRecord.dni === updatedRecord.dni &&
       targetRecord.fullName === cleanName &&
       targetRecord.mode === updates.mode &&
       targetRecord.workerStatus !== updates.workerStatus
@@ -2265,32 +2502,30 @@ export default function App() {
         : 'EDITED';
 
     const changedFields: string[] = [];
+    if ((targetRecord.documentType || 'DNI') !== nextDocType) changedFields.push('documentType');
+    if (targetRecord.dni !== updatedRecord.dni) changedFields.push('documentNumber');
     if (targetRecord.fullName !== cleanName) changedFields.push('fullName');
     if (targetRecord.workerStatus !== updates.workerStatus) changedFields.push('workerStatus');
     if (targetRecord.mode !== updates.mode) changedFields.push('mode');
     if ((targetRecord.supervisorNote || '') !== cleanNote) changedFields.push('supervisorNote');
-    const editAuditReason = `${cleanNote || 'Edición manual de pasajero'}${
-      changedFields.length > 0 ? ` [Campos: ${changedFields.join(', ')}]` : ''
-    }`;
+    const editAuditReason = `Corrección manual [Campos: ${changedFields.join(', ') || 'ajuste'}]`;
 
     const localAudit: ScanAuditEvent = {
       id: auditEventId,
       recordId: updatedRecord.id,
-      dni: updatedRecord.dni,
       busId: updatedRecord.busId || activeBus.id,
       plate: updatedRecord.plate,
       date: updatedRecord.date,
       action,
       actorUid: user?.uid,
-      actorEmail: actorEmail || 'empresa',
+      actorEmail: actorEmail || 'usuario',
       actorRole: currentAuditRole,
       deviceId: updatedRecord.deviceId,
       scanSource: updatedRecord.scanSource,
       payloadHash: updatedRecord.payloadHash,
+      changedFields,
       previousStatus: targetRecord.workerStatus,
       nextStatus: updates.workerStatus,
-      previousName: targetRecord.fullName,
-      nextName: cleanName,
       previousMode: targetRecord.mode,
       nextMode: updates.mode,
       reason: editAuditReason,
@@ -2301,42 +2536,44 @@ export default function App() {
     };
     await putScanAuditEventLocal(localAudit).catch(() => {});
 
-    await saveDniEverywhere(
-      {
-        dni: updatedRecord.dni,
-        nombres: cleanName,
-        apellidoPaterno: '',
-        apellidoMaterno: '',
-        fullName: cleanName,
-        source: 'manual',
-        cachedAt: new Date().toISOString(),
-      },
-      isOnline
-    ).catch(() => {});
+    if (nextDocType === 'DNI' && /^\d{8}$/.test(updatedRecord.dni)) {
+      await saveDniEverywhere(
+        {
+          dni: updatedRecord.dni,
+          nombres: cleanName,
+          apellidoPaterno: '',
+          apellidoMaterno: '',
+          fullName: cleanName,
+          source: 'manual',
+          cachedAt: new Date().toISOString(),
+        },
+        isOnline
+      ).catch(() => {});
 
-    const existingMember = roster.find((m) => m.dni === updatedRecord.dni);
-    if (existingMember) {
-      const updatedMember: RosterMember = {
-        ...existingMember,
-        fullName: cleanName,
-        status: updates.workerStatus,
-        lastSeenAt: existingMember.lastSeenAt || updatedRecord.date || todayStr,
-      };
-      await putRosterMemberLocal(updatedMember);
-      setRoster((prev) => prev.map((m) => (m.dni === updatedRecord.dni ? updatedMember : m)));
-    } else {
-      const createdMember: RosterMember = {
-        dni: updatedRecord.dni,
-        fullName: cleanName,
-        status: updates.workerStatus,
-        route: updatedRecord.route || activeBus.route,
-        company: updatedRecord.company || activeBus.clientCompany,
-        firstSeenAt: updatedRecord.date || todayStr,
-        lastSeenAt: updatedRecord.date || todayStr,
-        source: 'manual',
-      };
-      await putRosterMemberLocal(createdMember);
-      setRoster((prev) => [createdMember, ...prev]);
+      const existingMember = roster.find((m) => m.dni === updatedRecord.dni);
+      if (existingMember) {
+        const updatedMember: RosterMember = {
+          ...existingMember,
+          fullName: cleanName,
+          status: updates.workerStatus,
+          lastSeenAt: existingMember.lastSeenAt || updatedRecord.date || todayStr,
+        };
+        await putRosterMemberLocal(updatedMember);
+        setRoster((prev) => prev.map((m) => (m.dni === updatedRecord.dni ? updatedMember : m)));
+      } else {
+        const createdMember: RosterMember = {
+          dni: updatedRecord.dni,
+          fullName: cleanName,
+          status: updates.workerStatus,
+          route: updatedRecord.route || activeBus.route,
+          company: updatedRecord.company || activeBus.clientCompany,
+          firstSeenAt: updatedRecord.date || todayStr,
+          lastSeenAt: updatedRecord.date || todayStr,
+          source: 'manual',
+        };
+        await putRosterMemberLocal(createdMember);
+        setRoster((prev) => [createdMember, ...prev]);
+      }
     }
 
     if (user && isOnline && !isSuspendedBlocked) {
@@ -2356,10 +2593,9 @@ export default function App() {
             action,
             actorEmail,
             actorRole: currentAuditRole,
+            changedFields,
             previousStatus: targetRecord.workerStatus,
             nextStatus: updates.workerStatus,
-            previousName: targetRecord.fullName,
-            nextName: cleanName,
             previousMode: targetRecord.mode,
             nextMode: updates.mode,
             reason: editAuditReason,
@@ -2369,12 +2605,135 @@ export default function App() {
         const syncedRecord: DailyRecord = {...updatedRecord, syncedToCloud: true};
         await putDailyRecordLocal(syncedRecord);
         setRecords((prev) => prev.map((r) => (r.id === recordId ? syncedRecord : r)));
+        logAuditAction({
+          quien: actorEmail || 'usuario',
+          actorUid: user.uid,
+          actorRole: currentAuditRole,
+          companyId: updatedRecord.companyId,
+          accion: 'REGISTRO_EDITADO',
+          objetivo: updatedRecord.plate,
+          detalle: `Campos modificados: ${changedFields.join(', ') || 'ajuste'}`,
+        }).catch(() => {});
       } catch {
         // reintenta en siguiente ciclo
       }
     }
 
-    showToast(`Pasajero actualizado: ${cleanName}`, 'ok');
+    await markClosedGaritaAsCorrected(
+      updatedRecord.busId || activeBus.id,
+      updatedRecord.date,
+      updatedRecord.tripNumber,
+      'Edición de registro en garita cerrada'
+    );
+
+    showToast('Registro actualizado y marcado como Corregido.', 'ok');
+  };
+
+  const handleToggleVoidRecord = async (recordId: string, voided: boolean) => {
+    const targetRecord = records.find((r) => r.id === recordId);
+    if (!targetRecord) return;
+    if (!canModifyRecordItem(targetRecord)) {
+      showToast('Solo puedes anular o deshacer registros del día actual en tu bus.', 'err');
+      return;
+    }
+    if (!voided && targetRecord.date !== todayStr && !isEmpresaOwner) {
+      showToast('Solo se puede deshacer la anulación en el mismo día.', 'err');
+      return;
+    }
+
+    const actorEmail = (user?.email || '').toLowerCase();
+    const nowMs = Date.now();
+    const auditEventId = makeAuditEventId(voided ? 'aud_nul' : 'aud_und');
+    const updatedRecord: DailyRecord = {
+      ...targetRecord,
+      voided,
+      voidedAtMs: voided ? nowMs : undefined,
+      voidedByEmail: voided ? actorEmail || 'usuario' : undefined,
+      correctionCount: (targetRecord.correctionCount || 0) + 1,
+      lastCorrectedAtMs: nowMs,
+      lastCorrectedByEmail: actorEmail || 'usuario',
+      updatedAtMs: nowMs,
+      syncedToCloud: false,
+    };
+
+    await putDailyRecordLocal(updatedRecord);
+    setRecords((prev) => prev.map((r) => (r.id === recordId ? updatedRecord : r)));
+
+    const reasonText = voided ? 'Registro anulado' : 'Anulación revertida (mismo día)';
+    const localAudit: ScanAuditEvent = {
+      id: auditEventId,
+      recordId: updatedRecord.id,
+      busId: updatedRecord.busId || activeBus.id,
+      plate: updatedRecord.plate,
+      date: updatedRecord.date,
+      action: 'EDITED',
+      actorUid: user?.uid,
+      actorEmail: actorEmail || 'usuario',
+      actorRole: currentAuditRole,
+      deviceId: updatedRecord.deviceId,
+      scanSource: updatedRecord.scanSource,
+      payloadHash: updatedRecord.payloadHash,
+      changedFields: ['voided'],
+      reason: reasonText,
+      companyId: updatedRecord.companyId,
+      companyOwnerEmail: updatedRecord.companyOwnerEmail,
+      createdAtMs: nowMs,
+      syncedToCloud: false,
+    };
+    await putScanAuditEventLocal(localAudit).catch(() => {});
+
+    if (user && isOnline && !isSuspendedBlocked) {
+      try {
+        const targetBus = resolveBusForRecord(updatedRecord, buses) || activeBus;
+        const allowed = buildRecordAllowedEmails(
+          updatedRecord,
+          targetBus,
+          accessGrants,
+          actorEmail,
+          undefined,
+          targetBus.companyOwnerEmail || activeCompany?.ownerEmail
+        );
+        await pushDailyRecordToFirestore(updatedRecord, user.uid, allowed, {
+          audit: {
+            eventId: auditEventId,
+            action: 'EDITED',
+            actorEmail,
+            actorRole: currentAuditRole,
+            changedFields: ['voided'],
+            reason: reasonText,
+          },
+        });
+        await putScanAuditEventLocal({...localAudit, syncedToCloud: true}).catch(() => {});
+        const syncedRecord: DailyRecord = {...updatedRecord, syncedToCloud: true};
+        await putDailyRecordLocal(syncedRecord);
+        setRecords((prev) => prev.map((r) => (r.id === recordId ? syncedRecord : r)));
+        logAuditAction({
+          quien: actorEmail || 'usuario',
+          actorUid: user.uid,
+          actorRole: currentAuditRole,
+          companyId: updatedRecord.companyId,
+          accion: voided ? 'REGISTRO_ANULADO' : 'REGISTRO_RESTAURADO',
+          objetivo: updatedRecord.plate,
+          detalle: reasonText,
+        }).catch(() => {});
+      } catch {
+        // reintenta en siguiente ciclo
+      }
+    }
+
+    await markClosedGaritaAsCorrected(
+      updatedRecord.busId || activeBus.id,
+      updatedRecord.date,
+      updatedRecord.tripNumber,
+      voided ? 'Pasajero anulado en garita cerrada' : 'Anulación revertida en garita cerrada'
+    );
+
+    showToast(
+      voided
+        ? 'Registro anulado. Puedes deshacerlo hoy desde Lista de hoy.'
+        : 'Anulación revertida. El registro vuelve a estar activo.',
+      voided ? 'info' : 'ok'
+    );
   };
 
   const handleDeleteRecord = async (id: string) => {
@@ -2389,7 +2748,6 @@ export default function App() {
       await putScanAuditEventLocal({
         id: auditEventId,
         recordId: targetRecord.id,
-        dni: targetRecord.dni,
         busId: targetRecord.busId || activeBus.id,
         plate: targetRecord.plate,
         date: targetRecord.date,
@@ -2400,8 +2758,8 @@ export default function App() {
         deviceId: targetRecord.deviceId,
         scanSource: targetRecord.scanSource,
         payloadHash: targetRecord.payloadHash,
+        changedFields: ['deleted'],
         previousStatus: targetRecord.workerStatus,
-        previousName: targetRecord.fullName,
         previousMode: targetRecord.mode,
         reason: 'Eliminado por empresa',
         companyId: targetRecord.companyId,
@@ -2662,8 +3020,8 @@ export default function App() {
     if (effectivePermissions.canScan) {
       items.push({
         id: 'registro',
-        label: 'Escanear',
-        mobileLabel: 'Escanear',
+        label: isAuthenticatedDriver ? 'Registrar' : 'Escanear',
+        mobileLabel: isAuthenticatedDriver ? 'Registrar' : 'Escanear',
         icon: <QrCode className="h-5 w-5 shrink-0 pointer-events-none" />,
       });
     }
@@ -3140,6 +3498,38 @@ export default function App() {
                 );
               })()}
 
+            {isEmpresaOwner &&
+              empresaApisQuota?.warning80 &&
+              !dismissedApisBanner && (
+                <div className="no-print rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2 text-xs sm:text-sm text-amber-950 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0" />
+                    <span>
+                      Uso de consultas RENIEC/APISPERU al{' '}
+                      <strong>{empresaApisQuota.percentUsed ?? 80}%</strong> este mes (
+                      {empresaApisQuota.globalMonthUsed}/{empresaApisQuota.globalMonthLimit}). Los DNIs ya escaneados siguen funcionando sin costo desde caché.
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('empresa')}
+                      className="min-h-[40px] rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-amber-700"
+                    >
+                      Ver detalle
+                    </button>
+                    <button
+                      type="button"
+                      aria-label="Cerrar aviso de consultas RENIEC"
+                      onClick={() => setDismissedApisBanner(true)}
+                      className="min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-lg text-amber-800 hover:bg-amber-200/70"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  </div>
+                </div>
+              )}
+
             {isInAppBrowser && (
               <div className="no-print rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs sm:text-sm leading-relaxed text-amber-950">
                 <strong>Abriste el link dentro de WhatsApp o Messenger:</strong> para que cargue
@@ -3190,6 +3580,7 @@ export default function App() {
                     onRecordAdded={handleRecordAdded}
                     onQuickChangeStatus={handleQuickChangeStatus}
                     onUpdateRecord={handleUpdateRecord}
+                    onToggleVoidRecord={handleToggleVoidRecord}
                     onDeleteRecord={handleDeleteRecord}
                     onRequestConfirm={setPendingConfirm}
                     onNotify={showToast}
@@ -3268,12 +3659,80 @@ export default function App() {
                         action: 'EDITED',
                         changedFields: Object.keys(patch),
                       });
+                      await markClosedGaritaAsCorrected(
+                        activeBus.id,
+                        todayStr,
+                        activeTripNumber,
+                        'Edición de datos de bus en garita cerrada'
+                      );
                       if (!options?.silent) {
                         showToast('Datos de Garita guardados en el bus.', 'ok');
                       }
                     }}
                     onSaveSignature={handleSaveSignature}
                     onSaveReturnReceipt={handleSaveReturnReceipt}
+                    onUpdateRecord={handleUpdateRecord}
+                    onToggleVoidRecord={handleToggleVoidRecord}
+                    onAddManualPassenger={async (input) => {
+                      const now = new Date();
+                      const timeStr = now.toTimeString().slice(0, 8);
+                      const cleanDoc = input.dni.trim().toUpperCase();
+                      const cleanName = input.fullName.replace(/\s+/g, ' ').trim().toUpperCase();
+                      const existingDup = visibleRecords.find(
+                        (r) =>
+                          !r.voided &&
+                          r.date === todayStr &&
+                          (r.busId ? r.busId === activeBus.id : r.plate.toUpperCase() === activeBus.plate.toUpperCase()) &&
+                          (r.tripNumber ?? 1) === activeTripNumber &&
+                          r.mode === 'ingreso_manana' &&
+                          (r.documentType || 'DNI') === input.documentType &&
+                          r.dni === cleanDoc
+                      );
+                      if (existingDup) {
+                        showToast(
+                          `${cleanName} (${input.documentType} ${cleanDoc}) ya figura en este viaje.`,
+                          'info'
+                        );
+                        return;
+                      }
+                      const payloadHash = await computeScanPayloadHash(
+                        `${input.documentType}:${cleanDoc}`
+                      );
+                      const recordId =
+                        typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+                          ? crypto.randomUUID()
+                          : `${todayStr}_${timeStr}_${cleanDoc}_${Math.random().toString(36).slice(2, 6)}`;
+                      const activeTripLabel = (activeTripLabels[activeTripNumber] || '').trim();
+                      const manualRecord: DailyRecord = {
+                        id: recordId,
+                        busId: activeBus.id,
+                        date: todayStr,
+                        time: timeStr,
+                        mode: 'ingreso_manana',
+                        documentType: input.documentType,
+                        dni: cleanDoc,
+                        fullName: cleanName,
+                        workerStatus: input.workerStatus,
+                        route: activeBus.route,
+                        plate: activeBus.plate,
+                        driverName: activeBus.driverName,
+                        company: activeBus.clientCompany,
+                        supervisorNote: (input.note || '').trim() || 'Agregado manual en Garita',
+                        tripNumber: activeTripNumber,
+                        tripLabel: activeTripLabel || undefined,
+                        syncedToSheets: false,
+                        tokenSpent: false,
+                        isManual: true,
+                        deviceId: getOrCreateDeviceIdSync(),
+                        scanSource: 'manual_control',
+                        payloadHash,
+                        correctionCount: 0,
+                        updatedAtMs: Date.now(),
+                      };
+                      await handleRecordAdded(manualRecord);
+                      showToast(`Pasajero manual agregado a Garita: ${cleanName}`, 'ok');
+                    }}
+                    onRequestConfirm={setPendingConfirm}
                     onNotify={showToast}
                     archiveSignatures={visibleGaritaSignatures}
                     buses={visibleBuses}
@@ -3285,6 +3744,7 @@ export default function App() {
                     user={user}
                     company={ownedCompany}
                     platformSettings={effectivePlatformSettings}
+                    apisperuQuota={empresaApisQuota}
                     buses={companyAllBuses}
                     activeBus={activeBus}
                     records={visibleRecords}
@@ -3390,52 +3850,15 @@ export default function App() {
       </main>
 
       {!isBlocked && (
-        <nav
-          aria-label="Navegación principal móvil"
-          className="no-print md:hidden fixed bottom-0 left-0 right-0 z-40 border-t border-zinc-800/90 bg-zinc-950 text-zinc-400 md:backdrop-blur-md pb-safe"
-        >
-          <div
-            className="grid items-center h-16 px-1"
-            style={{gridTemplateColumns: `repeat(${navItems.length}, minmax(0, 1fr))`}}
-          >
-            {navItems.map((item) => {
-              const active = activeTab === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => setActiveTab(item.id)}
-                  className={`relative flex flex-col items-center justify-center min-h-[44px] min-w-0 py-1 px-0.5 transition-colors touch-manipulation cursor-pointer select-none ${
-                    active ? 'text-white font-extrabold' : 'text-zinc-500 hover:text-zinc-200'
-                  }`}
-                >
-                  {active && (
-                    <span className="pointer-events-none absolute top-0 h-0.5 w-8 rounded-full bg-zinc-100" />
-                  )}
-                  {item.icon}
-                  <span className="pointer-events-none mt-0.5 truncate max-w-full px-0.5 text-[10px] tracking-tight">
-                    {item.mobileLabel}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        </nav>
+        <BottomBar
+          items={navItems}
+          activeId={activeTab}
+          onSelect={(id) => setActiveTab(id as ActiveTab)}
+          accentTone={isAuthenticatedDriver ? 'amber' : isEmpresaOwner ? 'emerald' : 'zinc'}
+        />
       )}
 
-      {toast && (
-        <div
-          className={`no-print fixed top-16 left-3 right-3 sm:left-auto sm:right-4 z-50 mx-auto sm:mx-0 max-w-sm rounded-xl px-4 py-3 text-xs font-semibold shadow-xl pointer-events-none ${
-            toast.tone === 'ok'
-              ? 'bg-emerald-600 text-white'
-              : toast.tone === 'err'
-              ? 'bg-red-600 text-white'
-              : 'bg-slate-900 text-white'
-          }`}
-        >
-          {toast.text}
-        </div>
-      )}
+      <Toast toast={toast} />
 
       {busModalOpen && (
         <BusModal

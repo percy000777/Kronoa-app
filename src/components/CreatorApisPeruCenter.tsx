@@ -1,9 +1,10 @@
 import React from 'react';
-import {ChevronDown, ChevronUp, Cpu, RefreshCw} from 'lucide-react';
+import {AlertTriangle, ChevronDown, ChevronUp, Cpu, RefreshCw} from 'lucide-react';
 import {updateApisPeruAdminSettings} from '../services/dniResolver';
 import {auth} from '../services/googleAuth';
 import type {ApisPeruAdminTelemetry} from '../types';
 import {apiUrl} from '../utils/appUrls';
+import {StatusChip} from './ui';
 
 interface CreatorApisPeruCenterProps {
   open: boolean;
@@ -68,17 +69,18 @@ export const CreatorApisPeruCenter: React.FC<CreatorApisPeruCenterProps> = ({
         </span>
         <span className="inline-flex items-center gap-2 shrink-0">
           {apisperuTelemetry && (
-            <span
-              className={`rounded-full px-2.5 py-0.5 font-mono text-xs font-extrabold tabular-nums ${
+            <StatusChip
+              tone={
                 apisperuTelemetry.percentUsed >= 90
-                  ? 'bg-red-100 text-red-800'
-                  : apisperuTelemetry.percentUsed >= 70
-                  ? 'bg-amber-200 text-amber-950'
-                  : 'bg-emerald-100 text-emerald-900'
-              }`}
+                  ? 'rose'
+                  : apisperuTelemetry.percentUsed >= 80
+                  ? 'amber'
+                  : 'emerald'
+              }
+              className="font-mono tabular-nums"
             >
               {apisperuTelemetry.monthUsed}/{apisperuTelemetry.monthLimit}
-            </span>
+            </StatusChip>
           )}
           {open ? (
             <ChevronUp className="h-4 w-4 text-zinc-500" />
@@ -116,6 +118,28 @@ export const CreatorApisPeruCenter: React.FC<CreatorApisPeruCenterProps> = ({
                 <span>Actualizar</span>
               </button>
             </div>
+
+            {apisperuTelemetry && apisperuTelemetry.percentUsed >= 80 && (
+              <div
+                className={`rounded-xl border p-3 text-xs flex items-start gap-2.5 ${
+                  apisperuTelemetry.percentUsed >= 100
+                    ? 'border-rose-300 bg-rose-50 text-rose-950'
+                    : 'border-amber-300 bg-amber-50 text-amber-950'
+                }`}
+              >
+                <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+                <div>
+                  <div className="font-extrabold">
+                    {apisperuTelemetry.percentUsed >= 100
+                      ? 'Tope mensual global de APISPERU alcanzado (100%)'
+                      : `Alerta: consumo mensual global al ${apisperuTelemetry.percentUsed}% (umbral 80%)`}
+                  </div>
+                  <p className="mt-0.5 opacity-90">
+                    Las consultas con padrón y caché local siguen activas; aumenta el límite mensual si necesitas más margen este mes.
+                  </p>
+                </div>
+              </div>
+            )}
 
             {apisperuTelemetry && (
               <div className="rounded-xl border border-zinc-200 bg-white p-3 space-y-2">

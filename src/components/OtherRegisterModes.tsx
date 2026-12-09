@@ -1,5 +1,7 @@
 import React from 'react';
 import {Check, ChevronDown, Keyboard, Search, UserPlus, X} from 'lucide-react';
+import type {PassengerDocumentType} from '../types';
+import {StatusChip} from './ui';
 import {VoiceMicButton} from './VoiceMicButton';
 
 interface OtherRegisterModesProps {
@@ -16,12 +18,14 @@ interface OtherRegisterModesProps {
   onVoiceError: (msg: string) => void;
   showDirectManualForm: boolean;
   onToggleDirectManualForm: () => void;
+  directManualDocType: PassengerDocumentType;
   directManualDni: string;
   directManualName: string;
   directManualStatus: 'NUEVO' | 'LABORANDO';
   directManualNote: string;
   activeBusPlate: string;
   activeTripNumber: number;
+  onDirectManualDocTypeChange: (val: PassengerDocumentType) => void;
   onDirectManualDniChange: (raw: string) => void | Promise<void>;
   onDirectManualNameChange: (val: string) => void;
   onDirectManualStatusChange: (val: 'NUEVO' | 'LABORANDO') => void;
@@ -43,12 +47,14 @@ export const OtherRegisterModes: React.FC<OtherRegisterModesProps> = ({
   onVoiceError,
   showDirectManualForm,
   onToggleDirectManualForm,
+  directManualDocType,
   directManualDni,
   directManualName,
   directManualStatus,
   directManualNote,
   activeBusPlate,
   activeTripNumber,
+  onDirectManualDocTypeChange,
   onDirectManualDniChange,
   onDirectManualNameChange,
   onDirectManualStatusChange,
@@ -67,21 +73,21 @@ export const OtherRegisterModes: React.FC<OtherRegisterModesProps> = ({
           <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-zinc-100 text-zinc-800 border border-zinc-200">
             <Keyboard className="h-4 w-4" />
           </div>
-            <div className="min-w-0">
-              <div className="text-sm font-extrabold text-zinc-900 truncate">
-                Otras formas de registrar
-              </div>
-              <div className="text-xs sm:text-sm text-zinc-600 truncate">
-                Digitar 8 números, dictar por voz o agregar pasajero manual
-              </div>
+          <div className="min-w-0">
+            <div className="text-sm font-extrabold text-zinc-900 truncate">
+              Registro manual o por teclado
+            </div>
+            <div className="text-xs sm:text-sm text-zinc-600 truncate">
+              Digitar DNI, dictar por voz o agregar documento manual (DNI, CE, Pasaporte)
             </div>
           </div>
-          <ChevronDown
-            className={`h-5 w-5 text-zinc-500 shrink-0 transition-transform duration-200 ${
-              open ? 'rotate-180' : ''
-            }`}
-          />
-        </button>
+        </div>
+        <ChevronDown
+          className={`h-5 w-5 text-zinc-500 shrink-0 transition-transform duration-200 ${
+            open ? 'rotate-180' : ''
+          }`}
+        />
+      </button>
 
       {open && (
         <div className="border-t border-zinc-200/80 p-3.5 sm:p-4 space-y-3.5">
@@ -137,13 +143,13 @@ export const OtherRegisterModes: React.FC<OtherRegisterModesProps> = ({
             <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-zinc-100">
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs font-semibold text-zinc-600">
                 <span className="inline-flex items-center gap-1">
-                  <span className="h-2.5 w-2.5 rounded-full bg-emerald-600" /> Trabajando
+                  <span className="h-2.5 w-2.5 rounded-sm bg-emerald-600" /> Trabajando
                 </span>
                 <span className="inline-flex items-center gap-1">
-                  <span className="h-2.5 w-2.5 rounded-full bg-amber-400" /> Nuevo
+                  <span className="h-2.5 w-2.5 rounded-sm bg-amber-400" /> Nuevo
                 </span>
                 <span className="inline-flex items-center gap-1">
-                  <span className="h-2.5 w-2.5 rounded-full bg-red-600" /> Ajeno
+                  <span className="h-2.5 w-2.5 rounded-sm bg-red-600" /> Ajeno
                 </span>
               </div>
               <button
@@ -152,7 +158,7 @@ export const OtherRegisterModes: React.FC<OtherRegisterModesProps> = ({
                 className="min-h-[44px] inline-flex items-center gap-1.5 rounded-xl border border-emerald-600/35 bg-emerald-50 px-3.5 py-2 text-xs sm:text-sm font-extrabold text-emerald-900 hover:bg-emerald-100"
               >
                 <UserPlus className="h-4 w-4" />
-                <span>{showDirectManualForm ? 'Cerrar Manual' : 'Agregar con Nombre'}</span>
+                <span>{showDirectManualForm ? 'Cerrar Manual' : 'Registro Manual'}</span>
               </button>
             </div>
           </form>
@@ -163,9 +169,12 @@ export const OtherRegisterModes: React.FC<OtherRegisterModesProps> = ({
               className="rounded-2xl border-2 border-emerald-500 bg-emerald-50/80 p-3.5 space-y-2.5 shadow-xs"
             >
               <div className="flex items-center justify-between gap-2">
-                <h4 className="text-sm font-extrabold text-slate-900">
-                  Agregar Manual ({activeBusPlate} · Viaje {activeTripNumber})
-                </h4>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h4 className="text-sm font-extrabold text-slate-900">
+                    Registro Manual ({activeBusPlate} · Viaje {activeTripNumber})
+                  </h4>
+                  <StatusChip tone="sky">Manual</StatusChip>
+                </div>
                 <button
                   type="button"
                   onClick={onToggleDirectManualForm}
@@ -175,20 +184,38 @@ export const OtherRegisterModes: React.FC<OtherRegisterModesProps> = ({
                   <X className="h-5 w-5" />
                 </button>
               </div>
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                <select
+                  aria-label="Tipo de documento"
+                  value={directManualDocType}
+                  onChange={(e) =>
+                    onDirectManualDocTypeChange(e.target.value as PassengerDocumentType)
+                  }
+                  className="min-h-[48px] w-full rounded-xl border border-slate-300 bg-white px-3 text-sm font-bold text-slate-900 focus:border-emerald-600 focus:outline-none"
+                >
+                  <option value="DNI">DNI (8 dígitos)</option>
+                  <option value="CE">Carné Extranjería (CE)</option>
+                  <option value="PASAPORTE">Pasaporte</option>
+                  <option value="OTRO">Otro documento</option>
+                </select>
                 <input
                   type="text"
-                  inputMode="numeric"
-                  maxLength={8}
+                  inputMode={directManualDocType === 'DNI' ? 'numeric' : 'text'}
+                  maxLength={directManualDocType === 'DNI' ? 8 : 20}
                   required
                   value={directManualDni}
                   onChange={(e) => {
                     void onDirectManualDniChange(e.target.value);
                   }}
-                  placeholder="DNI 8 dígitos"
-                  className="min-h-[48px] w-full rounded-xl border border-slate-300 bg-white px-3 font-mono text-base text-slate-900 focus:border-emerald-600 focus:outline-none"
+                  placeholder={
+                    directManualDocType === 'DNI'
+                      ? 'Número DNI (8 dígitos)'
+                      : 'N° de documento (4–20)'
+                  }
+                  className="min-h-[48px] w-full rounded-xl border border-slate-300 bg-white px-3 font-mono text-base uppercase text-slate-900 focus:border-emerald-600 focus:outline-none"
                 />
                 <select
+                  aria-label="Estado del trabajador"
                   value={directManualStatus}
                   onChange={(e) =>
                     onDirectManualStatusChange(e.target.value as 'NUEVO' | 'LABORANDO')
@@ -221,7 +248,7 @@ export const OtherRegisterModes: React.FC<OtherRegisterModesProps> = ({
                 className="min-h-[48px] w-full inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-extrabold text-white hover:bg-emerald-700 disabled:opacity-50"
               >
                 <Check className="h-4 w-4" />
-                <span>Guardar y Subir al Bus</span>
+                <span>Guardar Manual (Funciona sin internet)</span>
               </button>
             </form>
           )}

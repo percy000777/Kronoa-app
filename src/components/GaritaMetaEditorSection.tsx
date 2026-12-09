@@ -85,7 +85,7 @@ export const GaritaMetaEditorSection: React.FC<GaritaMetaEditorSectionProps> = (
         type="button"
         onClick={onToggleOpen}
         aria-expanded={open}
-        className="min-h-[48px] w-full flex items-center justify-between gap-2 rounded-full border border-slate-300 bg-white px-4 py-2 text-sm font-bold text-slate-800 hover:bg-slate-50 shadow-2xs transition-colors"
+        className="min-h-[48px] w-full flex items-center justify-between gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-bold text-slate-800 hover:bg-slate-50 shadow-2xs transition-colors"
       >
         <span className="w-4 shrink-0 hidden sm:inline" aria-hidden="true" />
         <span className="inline-flex items-center gap-2 min-w-0">

@@ -19,6 +19,7 @@ import {
 } from '../services/billingState';
 import type {
   AccessGrant,
+  ApisPeruQuotaInfo,
   AuditLogEntry,
   BusUnit,
   CompanyLicense,
@@ -42,6 +43,7 @@ interface EmpresaDashboardTabProps {
   accessGrants: AccessGrant[];
   auditLogs: AuditLogEntry[];
   myPayments: PaymentRequest[];
+  apisperuQuota?: ApisPeruQuotaInfo | null;
   todayStr: string;
   isOnline: boolean;
   readOnlyPreview?: boolean;
@@ -61,6 +63,7 @@ export const EmpresaDashboardTab: React.FC<EmpresaDashboardTabProps> = ({
   accessGrants,
   auditLogs,
   myPayments,
+  apisperuQuota,
   todayStr,
   isOnline,
   readOnlyPreview = false,
@@ -251,6 +254,23 @@ export const EmpresaDashboardTab: React.FC<EmpresaDashboardTabProps> = ({
           </button>
         )}
       </section>
+
+      {apisperuQuota &&
+        (apisperuQuota.warning80 ||
+          (apisperuQuota.globalMonthLimit > 0 &&
+            apisperuQuota.globalMonthUsed / apisperuQuota.globalMonthLimit >= 0.8)) && (
+          <section className="rounded-2xl border border-amber-300 bg-amber-50 p-4 text-amber-950 flex items-start gap-3">
+            <AlertTriangle className="h-5 w-5 text-amber-700 shrink-0 mt-0.5" />
+            <div className="text-xs sm:text-sm space-y-0.5">
+              <div className="font-extrabold">
+                Alerta APISPERU al {apisperuQuota.percentUsed ?? Math.round((apisperuQuota.globalMonthUsed / Math.max(1, apisperuQuota.globalMonthLimit)) * 100)}% del tope mensual
+              </div>
+              <p className="text-xs opacity-90">
+                Consultas del mes: {apisperuQuota.globalMonthUsed} / {apisperuQuota.globalMonthLimit}. El padrón de empresa y caché local continúan operando sin límite; para DNIs nuevos puedes usar ingreso manual o coordinar con el proveedor.
+              </p>
+            </div>
+          </section>
+        )}
 
       {/* Active Fleet Summary */}
       <section className="rounded-2xl border border-zinc-200 bg-white p-4 sm:p-5 shadow-2xs space-y-3">

@@ -1,17 +1,19 @@
 import React from 'react';
 import {
+  Ban,
   Check,
   CheckCircle2,
   ChevronDown,
   ClipboardCheck,
   Edit3,
+  RotateCcw,
   ShieldAlert,
   Trash2,
   UserMinus,
   UserPlus,
-  X,
 } from 'lucide-react';
-import type {DailyRecord, PendingConfirmation} from '../types';
+import type {DailyRecord, PassengerDocumentType, PendingConfirmation} from '../types';
+import {Button, Field, Modal, SelectInput, StatusChip, TextInput} from './ui';
 
 interface RegisterRecentScansSectionProps {
   recentToday: DailyRecord[];
@@ -29,17 +31,24 @@ interface RegisterRecentScansSectionProps {
   onUpdateRecord?: (
     recordId: string,
     updates: {
+      documentType?: PassengerDocumentType;
+      dni?: string;
       fullName: string;
       workerStatus: 'NUEVO' | 'LABORANDO';
       mode: 'ingreso_manana' | 'salida_bus';
       supervisorNote?: string;
     }
   ) => Promise<void>;
+  onToggleVoidRecord?: (recordId: string, voided: boolean) => Promise<void>;
   onDeleteRecord?: (id: string) => Promise<void>;
   onRequestConfirm?: (conf: PendingConfirmation) => void;
   editingRecent: DailyRecord | null;
   onOpenEditModal: (record: DailyRecord) => void;
   onCloseEditModal: () => void;
+  editRecentDocType: PassengerDocumentType;
+  onEditRecentDocTypeChange: (val: PassengerDocumentType) => void;
+  editRecentDni: string;
+  onEditRecentDniChange: (val: string) => void;
   editRecentName: string;
   onEditRecentNameChange: (val: string) => void;
   editRecentMode: 'ingreso_manana' | 'salida_bus';
@@ -62,11 +71,16 @@ export const RegisterRecentScansSection: React.FC<RegisterRecentScansSectionProp
   canQuickAdjustStatus,
   onQuickChangeStatus,
   onUpdateRecord,
+  onToggleVoidRecord,
   onDeleteRecord,
   onRequestConfirm,
   editingRecent,
   onOpenEditModal,
   onCloseEditModal,
+  editRecentDocType,
+  onEditRecentDocTypeChange,
+  editRecentDni,
+  onEditRecentDniChange,
   editRecentName,
   onEditRecentNameChange,
   editRecentMode,
@@ -78,6 +92,8 @@ export const RegisterRecentScansSection: React.FC<RegisterRecentScansSectionProp
   savingRecentEdit,
   onSaveRecentEdit,
 }) => {
+  const activeCount = recentToday.filter((r) => !r.voided).length;
+
   return (
     <>
       <div className="rounded-2xl border border-zinc-300/80 bg-white/95 shadow-xs overflow-hidden">
@@ -89,7 +105,7 @@ export const RegisterRecentScansSection: React.FC<RegisterRecentScansSectionProp
         >
           <div className="flex items-center gap-2 min-w-0">
             <h3 className="text-sm font-extrabold text-zinc-900 truncate">
-              Últimos scaneos ({recentToday.length})
+              Lista de hoy ({activeCount})
             </h3>
             <span className="text-xs font-medium text-zinc-500 truncate hidden sm:inline">
               · {activeBusPlate} · Viaje {activeTripNumber}
@@ -113,39 +129,50 @@ export const RegisterRecentScansSection: React.FC<RegisterRecentScansSectionProp
                 <div className="rounded-xl border border-dashed border-slate-200 py-8 px-4 text-center">
                   <ClipboardCheck className="mx-auto h-7 w-7 text-slate-400" />
                   <p className="mt-2 text-sm font-semibold text-slate-700">
-                    Aún no hay scaneos
+                    Aún no hay registros hoy
                   </p>
                   <p className="mt-1 text-sm text-slate-500">
-                    Escanea un DNI con cámara, lector Bluetooth o ingrésalo arriba para comenzar la lista de garita.
+                    Escanea un DNI con cámara, lector Bluetooth o usa Registro Manual para comenzar la lista.
                   </p>
                 </div>
               ) : (
                 <div className="divide-y divide-slate-100">
                   {recentToday.map((rec) => {
-                    const colorDot =
-                      rec.workerStatus === 'LABORANDO'
-                        ? 'bg-emerald-600 text-white'
-                        : rec.workerStatus === 'NUEVO'
-                        ? 'bg-amber-400 text-slate-950'
-                        : rec.workerStatus === 'CESADO'
-                        ? 'bg-slate-950 text-white'
-                        : 'bg-red-600 text-white';
+                    const isVoided = Boolean(rec.voided);
+                    const isCorrected = (rec.correctionCount || 0) > 0;
+                    const docLabel =
+                      rec.documentType && rec.documentType !== 'DNI' ? rec.documentType : 'DNI';
 
-                    const statusText =
-                      rec.workerStatus === 'LABORANDO'
-                        ? 'TRABAJANDO'
-                        : rec.workerStatus.replace('_', ' ');
+                    const colorDot = isVoided
+                      ? 'bg-zinc-200 text-zinc-500'
+                      : rec.workerStatus === 'LABORANDO'
+                      ? 'bg-emerald-600 text-white'
+                      : rec.workerStatus === 'NUEVO'
+                      ? 'bg-amber-400 text-slate-950'
+                      : rec.workerStatus === 'CESADO'
+                      ? 'bg-slate-950 text-white'
+                      : 'bg-red-600 text-white';
+
+                    const statusText = isVoided
+                      ? 'ANULADO'
+                      : rec.workerStatus === 'LABORANDO'
+                      ? 'TRABAJANDO'
+                      : rec.workerStatus.replace('_', ' ');
 
                     return (
                       <div
                         key={rec.id}
-                        className="flex flex-wrap items-center justify-between gap-2.5 py-2.5"
+                        className={`flex flex-wrap items-center justify-between gap-2.5 py-2.5 ${
+                          isVoided ? 'opacity-70' : ''
+                        }`}
                       >
                         <div className="flex items-center gap-2.5 min-w-0 flex-1">
                           <div
                             className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-xs font-bold ${colorDot}`}
                           >
-                            {rec.workerStatus === 'LABORANDO' ? (
+                            {isVoided ? (
+                              <Ban className="h-4 w-4" />
+                            ) : rec.workerStatus === 'LABORANDO' ? (
                               <CheckCircle2 className="h-4 w-4" />
                             ) : rec.workerStatus === 'NUEVO' ? (
                               <UserPlus className="h-4 w-4" />
@@ -157,35 +184,45 @@ export const RegisterRecentScansSection: React.FC<RegisterRecentScansSectionProp
                           </div>
                           <div className="min-w-0 flex-1">
                             <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-                              <p className="truncate text-sm font-semibold text-slate-900">
+                              <p
+                                className={`truncate text-sm font-semibold text-slate-900 ${
+                                  isVoided ? 'line-through text-zinc-500' : ''
+                                }`}
+                              >
                                 {rec.fullName}
                               </p>
-                              {!rec.syncedToCloud && (
-                                <span className="rounded-md border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-xs font-bold text-amber-800 whitespace-nowrap">
-                                  pendiente
-                                </span>
+                              {rec.isManual && <StatusChip tone="sky">Manual</StatusChip>}
+                              {isCorrected && !isVoided && (
+                                <StatusChip tone="amber">Corregido</StatusChip>
                               )}
-                              {rec.pendingLookup && (
-                                <span className="rounded-md border border-blue-300 bg-blue-50 px-1.5 py-0.5 text-xs font-bold text-blue-800 whitespace-nowrap">
-                                  pendiente de datos
-                                </span>
+                              {isVoided && <StatusChip tone="rose">Anulado</StatusChip>}
+                              {!rec.syncedToCloud && <StatusChip tone="amber">Pendiente</StatusChip>}
+                              {rec.pendingLookup && !isVoided && (
+                                <StatusChip tone="sky">Sin datos</StatusChip>
                               )}
                             </div>
                             <p className="text-xs sm:text-sm text-slate-600 break-words">
-                              <span className="font-mono">{rec.dni}</span>
-                              {' · '}
-                              <span>
-                                {rec.mode === 'salida_bus' ? 'Salida Bus' : 'Ingreso'}
+                              <span className="font-mono">
+                                {docLabel} {rec.dni}
                               </span>
                               {' · '}
-                              <span className="font-semibold text-slate-800">{statusText}</span>
+                              <span>{rec.mode === 'salida_bus' ? 'Salida Bus' : 'Ingreso'}</span>
+                              {' · '}
+                              <span
+                                className={`font-semibold ${
+                                  isVoided ? 'text-rose-700' : 'text-slate-800'
+                                }`}
+                              >
+                                {statusText}
+                              </span>
                               {rec.supervisorNote ? ` · ${rec.supervisorNote}` : ''}
                             </p>
                           </div>
                         </div>
 
-                        <div className="flex items-center gap-1.5 shrink-0">
-                          {canQuickAdjustStatus &&
+                        <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                          {!isVoided &&
+                            canQuickAdjustStatus &&
                             (rec.workerStatus === 'NUEVO' || rec.workerStatus === 'LABORANDO') && (
                               <button
                                 type="button"
@@ -202,36 +239,84 @@ export const RegisterRecentScansSection: React.FC<RegisterRecentScansSectionProp
                                 {rec.workerStatus === 'NUEVO' ? 'Trabajando' : 'Nuevo'}
                               </button>
                             )}
-                          {onUpdateRecord && (
+
+                          {!isVoided && onUpdateRecord && (
                             <button
                               type="button"
                               onClick={() => onOpenEditModal(rec)}
-                              className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-700 hover:bg-blue-50 hover:text-blue-700 transition-colors"
-                              title="Editar pasajero"
+                              className="inline-flex min-h-[44px] items-center gap-1 rounded-xl border border-slate-200 bg-white px-3 text-xs font-bold text-slate-700 hover:bg-blue-50 hover:text-blue-700 transition-colors"
+                              title="Editar registro"
                               aria-label={`Editar a ${rec.fullName}`}
                             >
                               <Edit3 className="h-4 w-4" />
+                              <span className="hidden sm:inline">Editar</span>
                             </button>
                           )}
-                          {onDeleteRecord && onRequestConfirm && (
+
+                          {onToggleVoidRecord && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (isVoided) {
+                                  void onToggleVoidRecord(rec.id, false);
+                                } else if (onRequestConfirm) {
+                                  onRequestConfirm({
+                                    title: 'Anular registro del día',
+                                    description: `¿Anular el registro de ${rec.fullName} (${docLabel} ${rec.dni})? No aparecerá en la Garita y podrás deshacerlo hoy mismo si fue un error.`,
+                                    confirmLabel: 'Anular registro',
+                                    destructive: true,
+                                    onConfirm: () => onToggleVoidRecord(rec.id, true),
+                                  });
+                                } else {
+                                  void onToggleVoidRecord(rec.id, true);
+                                }
+                              }}
+                              className={`inline-flex min-h-[44px] items-center gap-1 rounded-xl border px-3 text-xs font-bold transition-colors ${
+                                isVoided
+                                  ? 'border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+                                  : 'border-rose-200 bg-white text-rose-700 hover:bg-rose-50'
+                              }`}
+                              title={isVoided ? 'Deshacer anulación' : 'Anular registro'}
+                              aria-label={
+                                isVoided
+                                  ? `Deshacer anulación de ${rec.fullName}`
+                                  : `Anular a ${rec.fullName}`
+                              }
+                            >
+                              {isVoided ? (
+                                <>
+                                  <RotateCcw className="h-4 w-4" />
+                                  <span>Deshacer</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Ban className="h-4 w-4" />
+                                  <span className="hidden sm:inline">Anular</span>
+                                </>
+                              )}
+                            </button>
+                          )}
+
+                          {!isDriverView && onDeleteRecord && onRequestConfirm && (
                             <button
                               type="button"
                               onClick={() =>
                                 onRequestConfirm({
-                                  title: 'Quitar pasajero del viaje',
-                                  description: `¿Seguro que deseas quitar a ${rec.fullName} (DNI ${rec.dni}) de este viaje?`,
+                                  title: 'Quitar registro definitivamente',
+                                  description: `¿Seguro que deseas borrar a ${rec.fullName} (${docLabel} ${rec.dni}) de este viaje?`,
                                   confirmLabel: 'Quitar',
                                   destructive: true,
                                   onConfirm: () => onDeleteRecord(rec.id),
                                 })
                               }
                               className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-600 hover:bg-red-50 hover:text-red-600 transition-colors"
-                              title="Quitar pasajero"
+                              title="Quitar registro"
                               aria-label={`Quitar a ${rec.fullName}`}
                             >
                               <Trash2 className="h-4 w-4" />
                             </button>
                           )}
+
                           <div className="text-right pl-1">
                             <div className="font-mono text-xs font-semibold tabular-nums text-slate-700">
                               {rec.time}
@@ -253,102 +338,101 @@ export const RegisterRecentScansSection: React.FC<RegisterRecentScansSectionProp
         </div>
       </div>
 
-      {editingRecent && (
-        <div
-          className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/75 p-4"
-          role="dialog"
-          aria-modal="true"
-        >
-          <form
-            onSubmit={onSaveRecentEdit}
-            className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl space-y-4"
-          >
-            <div className="flex items-start justify-between gap-2">
-              <div>
-                <h3 className="text-base font-extrabold text-slate-900">
-                  Editar Pasajero
-                </h3>
-                <p className="text-xs font-mono text-slate-500 mt-0.5">
-                  DNI {editingRecent.dni} · {editingRecent.plate}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={onCloseEditModal}
-                className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 hover:text-slate-900"
-                aria-label="Cerrar edición de pasajero"
-              >
-                <X className="h-5 w-5" />
-              </button>
+      <Modal
+        open={Boolean(editingRecent)}
+        title="Editar registro"
+        subtitle={
+          editingRecent
+            ? `${editingRecent.documentType || 'DNI'} ${editingRecent.dni} · ${editingRecent.plate}`
+            : undefined
+        }
+        onClose={onCloseEditModal}
+      >
+        {editingRecent && (
+          <form onSubmit={onSaveRecentEdit} className="space-y-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <Field label="Tipo de documento">
+                <SelectInput
+                  value={editRecentDocType}
+                  onChange={(e) =>
+                    onEditRecentDocTypeChange(e.target.value as PassengerDocumentType)
+                  }
+                >
+                  <option value="DNI">DNI</option>
+                  <option value="CE">CE</option>
+                  <option value="PASAPORTE">Pasaporte</option>
+                  <option value="OTRO">Otro</option>
+                </SelectInput>
+              </Field>
+              <Field label="Número de documento">
+                <TextInput
+                  type="text"
+                  required
+                  inputMode={editRecentDocType === 'DNI' ? 'numeric' : 'text'}
+                  maxLength={editRecentDocType === 'DNI' ? 8 : 20}
+                  value={editRecentDni}
+                  onChange={(e) => onEditRecentDniChange(e.target.value)}
+                  className="font-mono uppercase"
+                />
+              </Field>
             </div>
-            <label className="block">
-              <span className="text-sm font-bold text-slate-700">Apellidos y Nombres</span>
-              <input
+
+            <Field label="Apellidos y Nombres">
+              <TextInput
                 type="text"
                 required
                 value={editRecentName}
                 onChange={(e) => onEditRecentNameChange(e.target.value)}
-                className="mt-1.5 min-h-[48px] w-full rounded-xl border border-slate-300 px-3 text-sm uppercase text-slate-900 focus:border-blue-600 focus:outline-none"
+                className="uppercase"
               />
-            </label>
+            </Field>
+
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <label className="block">
-                <span className="text-sm font-bold text-slate-700">Modo</span>
-                <select
+              <Field label="Modo">
+                <SelectInput
                   value={editRecentMode}
                   onChange={(e) =>
                     onEditRecentModeChange(e.target.value as 'ingreso_manana' | 'salida_bus')
                   }
-                  className="mt-1.5 min-h-[48px] w-full rounded-xl border border-slate-300 bg-white px-3 text-sm font-bold text-slate-900 focus:border-blue-600 focus:outline-none"
                 >
                   <option value="ingreso_manana">Ingreso (Subida)</option>
                   <option value="salida_bus">Salida Bus</option>
-                </select>
-              </label>
-              <label className="block">
-                <span className="text-sm font-bold text-slate-700">Estado</span>
-                <select
+                </SelectInput>
+              </Field>
+              <Field label="Estado">
+                <SelectInput
                   value={editRecentStatus}
                   onChange={(e) =>
                     onEditRecentStatusChange(e.target.value as 'NUEVO' | 'LABORANDO')
                   }
-                  className="mt-1.5 min-h-[48px] w-full rounded-xl border border-slate-300 bg-white px-3 text-sm font-bold text-slate-900 focus:border-blue-600 focus:outline-none"
                 >
                   <option value="LABORANDO">Trabajando</option>
                   <option value="NUEVO">Nuevo</option>
-                </select>
-              </label>
+                </SelectInput>
+              </Field>
             </div>
-            <label className="block">
-              <span className="text-sm font-bold text-slate-700">Nota / Paradero (opcional)</span>
-              <input
+
+            <Field label="Nota / Paradero (opcional)">
+              <TextInput
                 type="text"
                 maxLength={140}
                 value={editRecentNote}
                 onChange={(e) => onEditRecentNoteChange(e.target.value)}
-                className="mt-1.5 min-h-[48px] w-full rounded-xl border border-slate-300 px-3 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
               />
-            </label>
+            </Field>
+
             <div className="flex items-center justify-end gap-2 pt-1">
-              <button
-                type="button"
-                onClick={onCloseEditModal}
-                className="min-h-[48px] rounded-xl border border-slate-300 bg-white px-4 text-sm font-bold text-slate-700 hover:bg-slate-50"
-              >
+              <Button type="button" variant="secondary" onClick={onCloseEditModal}>
                 Cancelar
-              </button>
-              <button
-                type="submit"
-                disabled={savingRecentEdit}
-                className="min-h-[48px] inline-flex items-center gap-1.5 rounded-xl bg-blue-700 px-5 text-sm font-extrabold text-white hover:bg-blue-800 disabled:opacity-60"
-              >
+              </Button>
+              <Button type="submit" disabled={savingRecentEdit}>
                 <Check className="h-4 w-4" />
-                <span>{savingRecentEdit ? 'Guardando...' : 'Guardar'}</span>
-              </button>
+                <span>{savingRecentEdit ? 'Guardando...' : 'Guardar corrección'}</span>
+              </Button>
             </div>
           </form>
-        </div>
-      )}
+        )}
+      </Modal>
     </>
   );
 };
