@@ -156,6 +156,8 @@ service cloud.firestore {
           'providerEmail',
           'apisPeruMonthlyLimit',
           'legalVersion',
+          'legalPrivacyText',
+          'legalTermsText',
           'updatedByEmail',
           'updatedAtMs'
         ]) &&
@@ -166,6 +168,8 @@ service cloud.firestore {
         optStr(data, 'providerEmail', 120) &&
         optNumRange(data, 'apisPeruMonthlyLimit', 0, 1000000) &&
         optStr(data, 'legalVersion', 40) &&
+        optStr(data, 'legalPrivacyText', 15000) &&
+        optStr(data, 'legalTermsText', 15000) &&
         data.updatedByEmail is string && data.updatedByEmail.size() >= 3 && data.updatedByEmail.size() <= 120 &&
         data.updatedAtMs is number && data.updatedAtMs > 0;
     }

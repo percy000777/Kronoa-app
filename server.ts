@@ -464,6 +464,7 @@ app.get('/api/health', rateLimitIpMiddleware(60, 60_000, 'health'), async (req, 
   const sharedUrl = getPublicBaseUrl(req);
   return res.json({
     ok: true,
+    version: process.env.npm_package_version || '1.0.0',
     adminConfigured: adminState.configured,
     adminError: adminState.configured ? null : adminState.error,
     setupCompleted,
@@ -472,6 +473,7 @@ app.get('/api/health', rateLimitIpMiddleware(60, 60_000, 'health'), async (req, 
     sharedAppUrl: sharedUrl || null,
     customPublicUrl: (process.env.KRONOS_PUBLIC_URL || '').trim() || null,
     timeLima: getLimaNow().isoLima,
+    uptimeSec: Math.round(process.uptime()),
   });
 });
 
@@ -2321,17 +2323,114 @@ app.get(
   }
 );
 
+interface ServerDeviceSyncState {
+  deviceId: string;
+  uid: string;
+  companyId?: string;
+  userEmail: string;
+  displayName?: string;
+  role: string;
+  plate?: string;
+  pendingSyncCount: number;
+  pendingLookupCount: number;
+  isOnline: boolean;
+  lastSeenAt: string;
+  lastSeenAtMs: number;
+}
+
+const deviceSyncStore = new Map<string, ServerDeviceSyncState>();
+const lastAccessWriteByUid = new Map<string, number>();
+const LAST_ACCESS_THROTTLE_MS = 5 * 60 * 1000;
+
 app.post(
   '/api/sync/heartbeat',
   rateLimitIpMiddleware(120, 60_000, 'heartbeat'),
   requireAuthedCaller({requireActiveCompany: true}),
   (req: AuthedRequest, res) => {
     const caller = req.caller!;
+    const body = (req.body || {}) as {
+      deviceId?: string;
+      plate?: string;
+      displayName?: string;
+      pendingSyncCount?: number;
+      pendingLookupCount?: number;
+      isOnline?: boolean;
+    };
+
+    const nowMs = Date.now();
+    const limaIso = getLimaNow().isoLima;
+    const cleanDeviceId = String(body.deviceId || caller.uid).trim().slice(0, 80) || caller.uid;
+    const pendingSyncCount = Number.isFinite(Number(body.pendingSyncCount))
+      ? Math.max(0, Math.floor(Number(body.pendingSyncCount)))
+      : 0;
+    const pendingLookupCount = Number.isFinite(Number(body.pendingLookupCount))
+      ? Math.max(0, Math.floor(Number(body.pendingLookupCount)))
+      : 0;
+
+    deviceSyncStore.set(`${caller.uid}:${cleanDeviceId}`, {
+      deviceId: cleanDeviceId,
+      uid: caller.uid,
+      companyId: caller.companyId,
+      userEmail: caller.email,
+      displayName: body.displayName ? String(body.displayName).trim().slice(0, 80) : undefined,
+      role: caller.role || 'chofer',
+      plate: body.plate ? String(body.plate).trim().slice(0, 20) : undefined,
+      pendingSyncCount,
+      pendingLookupCount,
+      isOnline: body.isOnline !== false,
+      lastSeenAt: limaIso,
+      lastSeenAtMs: nowMs,
+    });
+
+    // Purga entradas antiguas (> 7 días)
+    if (deviceSyncStore.size > 300) {
+      const cutoff = nowMs - 7 * 24 * 60 * 60 * 1000;
+      for (const [k, v] of deviceSyncStore.entries()) {
+        if (v.lastSeenAtMs < cutoff) deviceSyncStore.delete(k);
+      }
+    }
+
+    // Actualizar lastAccessAtMs en access_grants/{uid} con throttle de 5 min para ahorrar escrituras
+    const lastWritten = lastAccessWriteByUid.get(caller.uid) || 0;
+    if (nowMs - lastWritten >= LAST_ACCESS_THROTTLE_MS) {
+      const adminState = getFirebaseAdminState();
+      if (adminState.configured && adminState.db) {
+        lastAccessWriteByUid.set(caller.uid, nowMs);
+        adminState.db
+          .collection('access_grants')
+          .doc(caller.uid)
+          .set({lastAccessAtMs: nowMs}, {merge: true})
+          .catch(() => {});
+      }
+    }
+
     return res.json({
       ok: true,
       uid: caller.uid,
       role: caller.role,
       companyId: caller.companyId || null,
+      serverTimeLima: limaIso,
+    });
+  }
+);
+
+app.get(
+  '/api/system/sync-status',
+  rateLimitIpMiddleware(40, 60_000, 'system_sync_status'),
+  requireAuthedCaller({roles: ['creador']}),
+  (_req: AuthedRequest, res) => {
+    const nowMs = Date.now();
+    const recentCutoffMs = nowMs - 24 * 60 * 60 * 1000;
+    const devices = Array.from(deviceSyncStore.values())
+      .filter((d) => d.lastSeenAtMs >= recentCutoffMs)
+      .sort((a, b) => b.lastSeenAtMs - a.lastSeenAtMs);
+    const totalPendingSync = devices.reduce((sum, d) => sum + (d.pendingSyncCount || 0), 0);
+    const totalPendingLookup = devices.reduce((sum, d) => sum + (d.pendingLookupCount || 0), 0);
+    return res.json({
+      ok: true,
+      devices,
+      totalPendingSync,
+      totalPendingLookup,
       serverTimeLima: getLimaNow().isoLima,
     });
   }

@@ -29,6 +29,7 @@ import type {
   DailyRecord,
   GaritaSignatures,
   LicenseStatusInfo,
+  MonthlyUsageRecord,
   PaymentMethod,
   PaymentRequest,
   PlatformSettingsConfig,
@@ -129,6 +130,10 @@ export function subscribePlatformSettings(
         apisPeruMonthlyLimit:
           typeof d.apisPeruMonthlyLimit === 'number' ? d.apisPeruMonthlyLimit : undefined,
         legalVersion: typeof d.legalVersion === 'string' ? d.legalVersion : '2026-01',
+        legalPrivacyText:
+          typeof d.legalPrivacyText === 'string' ? d.legalPrivacyText : undefined,
+        legalTermsText:
+          typeof d.legalTermsText === 'string' ? d.legalTermsText : undefined,
         updatedByEmail: typeof d.updatedByEmail === 'string' ? d.updatedByEmail : undefined,
         updatedAtMs: typeof d.updatedAtMs === 'number' ? d.updatedAtMs : undefined,
       });
@@ -166,6 +171,12 @@ export async function savePlatformSettings(
           : {}),
         ...(typeof patch.legalVersion === 'string'
           ? {legalVersion: patch.legalVersion.trim()}
+          : {}),
+        ...(typeof patch.legalPrivacyText === 'string'
+          ? {legalPrivacyText: patch.legalPrivacyText.trim().slice(0, 15000)}
+          : {}),
+        ...(typeof patch.legalTermsText === 'string'
+          ? {legalTermsText: patch.legalTermsText.trim().slice(0, 15000)}
           : {}),
         updatedByEmail: updatedByEmail.toLowerCase(),
         updatedAtMs: nowMs,
@@ -1354,6 +1365,7 @@ export async function activarPlan(params: {
     {
       fechaVencimiento: targetLimaYmd,
       subscriptionEndsAtMs: newEndsAtMs,
+      busesAlFijarTarifa: activeBusCount,
       picoBusesCiclo: activeBusCount,
       lastActivatedAtMs: nowMs,
       manualSuspended: false,
@@ -1420,3 +1432,40 @@ export async function rejectPaymentRequest(params: {
     detalle: `Pago rechazado: ${params.motivo.trim() || 'Sin motivo especificado'}.`,
   });
 }
+
+export function subscribeMonthlyUsageForMonth(
+  monthKeyAaaamm: string,
+  onUpdate: (rows: MonthlyUsageRecord[]) => void
+): Unsubscribe {
+  const cleanMonth = monthKeyAaaamm.replace(/\D/g, '').slice(0, 6);
+  if (!/^\d{6}$/.test(cleanMonth)) {
+    onUpdate([]);
+    return () => {};
+  }
+  const q = query(
+    collection(db, 'usage'),
+    where('monthKey', '==', cleanMonth),
+    limit(100)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const rows: MonthlyUsageRecord[] = snap.docs.map((d) => {
+        const data = d.data() || {};
+        return {
+          id: d.id,
+          companyId: String(data.companyId || ''),
+          monthKey: String(data.monthKey || cleanMonth),
+          queriesCount: Number(data.queriesCount || 0),
+          dniCount: Number(data.dniCount || 0),
+          rucCount: Number(data.rucCount || 0),
+          lastDateYmd: typeof data.lastDateYmd === 'string' ? data.lastDateYmd : undefined,
+          updatedAtMs: typeof data.updatedAtMs === 'number' ? data.updatedAtMs : undefined,
+        };
+      });
+      onUpdate(rows);
+    },
+    () => onUpdate([])
+  );
+}
+

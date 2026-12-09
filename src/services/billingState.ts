@@ -1,8 +1,15 @@
-export type BillingStateCode = 'ACTIVE' | 'WARNING' | 'GRACE' | 'SUSPENDED';
+export type BillingStateCode =
+  | 'ACTIVE'
+  | 'WARNING'
+  | 'GRACE'
+  | 'EXPORT_LOCKED'
+  | 'SUSPENDED';
 
 export interface BillingCompanyInput {
   manualSuspended?: boolean;
   subscriptionEndsAtMs?: number;
+  alertDaysBefore?: number;
+  graceDays?: number;
 }
 
 export interface BillingStateInfo {
@@ -75,11 +82,25 @@ export function formatLimaCutoffDateFull(cutoffDateYmd: string): string {
   return `${match[3]}/${match[2]}/${match[1]}`;
 }
 
+export function computeCycleBusPeak(currentActiveBuses: number, previousPeak = 0): number {
+  const active = Number.isFinite(currentActiveBuses) ? Math.max(0, Math.floor(currentActiveBuses)) : 0;
+  const prev = Number.isFinite(previousPeak) ? Math.max(0, Math.floor(previousPeak)) : 0;
+  return Math.max(active, prev);
+}
+
+export function getBusTariffSurplus(picoBusesCiclo = 0, busesAlFijarTarifa = 0): number {
+  const peak = Number.isFinite(picoBusesCiclo) ? Math.max(0, Math.floor(picoBusesCiclo)) : 0;
+  const base = Number.isFinite(busesAlFijarTarifa) ? Math.max(0, Math.floor(busesAlFijarTarifa)) : 0;
+  if (base <= 0) return 0;
+  return Math.max(0, peak - base);
+}
+
 /**
  * Calcula el estado de cobranza manual de una empresa en America/Lima.
- * - ACTIVE: más de 3 días hasta el vencimiento.
- * - WARNING: faltan 3 días o menos hasta 23:59:59.999 del día de vencimiento.
- * - GRACE: vencido (posterior al corte); no bloquea operación ni exportación.
+ * - ACTIVE: más de `alertDaysBefore` (defecto 3) hasta el vencimiento.
+ * - WARNING: faltan `alertDaysBefore` días o menos hasta 23:59:59.999 del día de vencimiento.
+ * - GRACE: vencido dentro de la ventana de gracia (`graceDays`, defecto 3 días); permite escanear, sincronizar y exportar.
+ * - EXPORT_LOCKED: superada la ventana de gracia; permite escanear y sincronizar, pero bloquea exportación PDF/Excel.
  * - SUSPENDED: solo cuando manualSuspended === true (único bloqueo total).
  */
 export function getBillingState(
@@ -107,6 +128,13 @@ export function getBillingState(
     };
   }
 
+  const alertDays = Number.isFinite(company.alertDaysBefore)
+    ? Math.min(30, Math.max(1, Math.floor(Number(company.alertDaysBefore))))
+    : BILLING_WARNING_DAYS;
+  const graceDays = Number.isFinite(company.graceDays)
+    ? Math.min(30, Math.max(0, Math.floor(Number(company.graceDays))))
+    : BILLING_GRACE_DAYS;
+
   const effectiveEndsAtMs = Math.max(0, Number(company.subscriptionEndsAtMs || 0));
   const cutoffDateYmd =
     effectiveEndsAtMs > 0 ? getLimaYmd(effectiveEndsAtMs) : getLimaYmd(safeNowMs);
@@ -114,7 +142,7 @@ export function getBillingState(
     effectiveEndsAtMs > 0
       ? getLimaEndOfDayMsFromYmd(cutoffDateYmd)
       : getLimaEndOfDayMs(safeNowMs);
-  const graceEndsAtMs = cutoffAtMs + BILLING_GRACE_DAYS * BILLING_DAY_MS;
+  const graceEndsAtMs = cutoffAtMs + graceDays * BILLING_DAY_MS;
   const todayLimaYmd = getLimaYmd(safeNowMs);
   const daysUntilCutoff = diffLimaCalendarDays(cutoffDateYmd, todayLimaYmd);
   const daysOverdue = daysUntilCutoff < 0 ? Math.abs(daysUntilCutoff) : 0;
@@ -152,8 +180,7 @@ export function getBillingState(
   }
 
   if (safeNowMs <= cutoffAtMs) {
-    const state: BillingStateCode =
-      daysUntilCutoff <= BILLING_WARNING_DAYS ? 'WARNING' : 'ACTIVE';
+    const state: BillingStateCode = daysUntilCutoff <= alertDays ? 'WARNING' : 'ACTIVE';
     return {
       state,
       isSuspended: false,
@@ -169,17 +196,33 @@ export function getBillingState(
     };
   }
 
+  if (safeNowMs <= graceEndsAtMs) {
+    return {
+      state: 'GRACE',
+      isSuspended: false,
+      canScan: true,
+      canSync: true,
+      canExport: true,
+      effectiveEndsAtMs,
+      cutoffAtMs,
+      cutoffDateYmd,
+      graceEndsAtMs,
+      daysUntilCutoff,
+      daysOverdue: Math.max(1, daysOverdue),
+    };
+  }
+
   return {
-    state: 'GRACE',
+    state: 'EXPORT_LOCKED',
     isSuspended: false,
     canScan: true,
     canSync: true,
-    canExport: true,
+    canExport: false,
     effectiveEndsAtMs,
     cutoffAtMs,
     cutoffDateYmd,
     graceEndsAtMs,
     daysUntilCutoff,
-    daysOverdue: Math.max(1, daysOverdue),
+    daysOverdue: Math.max(graceDays + 1, daysOverdue),
   };
 }

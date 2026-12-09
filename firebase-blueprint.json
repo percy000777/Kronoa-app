@@ -40,6 +40,8 @@
         "providerEmail": { "type": "string", "maxLength": 120 },
         "apisPeruMonthlyLimit": { "type": "number" },
         "legalVersion": { "type": "string", "maxLength": 40 },
+        "legalPrivacyText": { "type": "string", "maxLength": 15000 },
+        "legalTermsText": { "type": "string", "maxLength": 15000 },
         "updatedByEmail": { "type": "string", "minLength": 3, "maxLength": 120 },
         "updatedAtMs": { "type": "number" }
       },

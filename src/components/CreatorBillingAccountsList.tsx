@@ -5,7 +5,6 @@ import {
   Bus,
   Calendar,
   CheckCircle2,
-  Clock,
   Copy,
   Edit3,
   Eye,
@@ -20,6 +19,7 @@ import {
 import {
   formatLimaCutoffDateFull,
   getBillingState,
+  getBusTariffSurplus,
   type BillingStateCode,
 } from '../services/billingState';
 import {
@@ -33,28 +33,36 @@ import {
 } from '../services/accountsApi';
 import {buildWhatsappUrl} from '../utils/appUrls';
 import type {
+  AccessGrant,
   BusUnit,
   CompanyLicense,
+  MonthlyUsageRecord,
+  PendingConfirmation,
   PlatformSettingsConfig,
 } from '../types';
 
 interface CreatorBillingAccountsListProps {
   companies: CompanyLicense[];
   buses: BusUnit[];
+  accessGrants: AccessGrant[];
+  usageRows?: MonthlyUsageRecord[];
   platformSettings: PlatformSettingsConfig;
   creatorEmail: string;
   isOnline: boolean;
   sharedAppUrl?: string;
   onPreviewCompany: (company: CompanyLicense) => void;
+  onRequestConfirm?: (conf: PendingConfirmation) => void;
   onNotify: (msg: string, tone?: 'ok' | 'err' | 'info') => void;
 }
 
-type FilterState = 'ALL' | BillingStateCode;
+type FilterState = 'ALL' | 'ACTIVE' | 'WARNING' | 'OVERDUE' | 'SUSPENDED';
 
 function badgeForState(state: BillingStateCode): {label: string; cls: string} {
   switch (state) {
     case 'SUSPENDED':
       return {label: 'Suspendida', cls: 'border-rose-300 bg-rose-100 text-rose-900'};
+    case 'EXPORT_LOCKED':
+      return {label: 'Export. pausada', cls: 'border-rose-300 bg-rose-50 text-rose-800'};
     case 'GRACE':
       return {label: 'En gracia', cls: 'border-amber-400 bg-amber-100 text-amber-950'};
     case 'WARNING':
@@ -68,11 +76,14 @@ function badgeForState(state: BillingStateCode): {label: string; cls: string} {
 export const CreatorBillingAccountsList: React.FC<CreatorBillingAccountsListProps> = ({
   companies,
   buses,
+  accessGrants,
+  usageRows = [],
   platformSettings,
   creatorEmail,
   isOnline,
   sharedAppUrl,
   onPreviewCompany,
+  onRequestConfirm,
   onNotify,
 }) => {
   const [searchTerm, setSearchTerm] = useState('');
@@ -115,26 +126,56 @@ export const CreatorBillingAccountsList: React.FC<CreatorBillingAccountsListProp
     return map;
   }, [buses]);
 
+  const driverCountsByCompany = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const g of accessGrants) {
+      if (g.role !== 'chofer' || !g.companyId) continue;
+      if (g.active && g.status !== 'BAJA' && g.status !== 'DISABLED') {
+        map.set(g.companyId, (map.get(g.companyId) || 0) + 1);
+      }
+    }
+    return map;
+  }, [accessGrants]);
+
+  const usageByCompanyId = useMemo(() => {
+    const map = new Map<string, MonthlyUsageRecord>();
+    for (const row of usageRows) {
+      if (row.companyId) map.set(row.companyId, row);
+    }
+    return map;
+  }, [usageRows]);
+
+  const alertDaysBefore = platformSettings.alertDaysBefore || 3;
+
   const enriched = useMemo(() => {
     return companies.map((company) => {
       const billing = getBillingState({
         manualSuspended: company.manualSuspended,
         subscriptionEndsAtMs: company.subscriptionEndsAtMs,
+        alertDaysBefore,
       });
       const counts = busCountsByCompany.get(company.id) || {active: 0, archived: 0};
-      return {company, billing, counts};
+      const activeDrivers = driverCountsByCompany.get(company.id) || 0;
+      const monthUsage = usageByCompanyId.get(company.id);
+      const surplusBuses = getBusTariffSurplus(
+        Math.max(counts.active, company.picoBusesCiclo || 0),
+        company.busesAlFijarTarifa || 0
+      );
+      return {company, billing, counts, activeDrivers, monthUsage, surplusBuses};
     });
-  }, [companies, busCountsByCompany]);
+  }, [companies, alertDaysBefore, busCountsByCompany, driverCountsByCompany, usageByCompanyId]);
 
   const summary = useMemo(() => {
     let active = 0;
     let warning = 0;
-    let grace = 0;
+    let overdue = 0;
     let suspended = 0;
     let monthlyProjectedPen = 0;
+    let totalActiveBuses = 0;
     for (const item of enriched) {
+      totalActiveBuses += item.counts.active;
       if (item.billing.state === 'SUSPENDED') suspended += 1;
-      else if (item.billing.state === 'GRACE') grace += 1;
+      else if (item.billing.state === 'GRACE' || item.billing.state === 'EXPORT_LOCKED') overdue += 1;
       else if (item.billing.state === 'WARNING') warning += 1;
       else active += 1;
 
@@ -142,13 +183,22 @@ export const CreatorBillingAccountsList: React.FC<CreatorBillingAccountsListProp
         monthlyProjectedPen += Number(item.company.tarifaMensualPen || 0);
       }
     }
-    return {active, warning, grace, suspended, monthlyProjectedPen};
+    return {active, warning, overdue, suspended, monthlyProjectedPen, totalActiveBuses};
   }, [enriched]);
 
   const filtered = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
     return enriched.filter(({company, billing}) => {
-      if (filterState !== 'ALL' && billing.state !== filterState) return false;
+      if (filterState === 'ACTIVE' && billing.state !== 'ACTIVE') return false;
+      if (filterState === 'WARNING' && billing.state !== 'WARNING') return false;
+      if (
+        filterState === 'OVERDUE' &&
+        billing.state !== 'GRACE' &&
+        billing.state !== 'EXPORT_LOCKED'
+      ) {
+        return false;
+      }
+      if (filterState === 'SUSPENDED' && billing.state !== 'SUSPENDED') return false;
       if (!q) return true;
       return (
         company.companyName.toLowerCase().includes(q) ||
@@ -199,19 +249,18 @@ export const CreatorBillingAccountsList: React.FC<CreatorBillingAccountsListProp
     }
   };
 
-  const handleExtend30Days = async (company: CompanyLicense) => {
-    if (!isOnline) {
-      onNotify('Conéctate a internet para extender el vencimiento.', 'err');
-      return;
-    }
+  const runExtendDays = async (company: CompanyLicense, daysToAdd: number) => {
     setBusyId(company.id);
     try {
-      await activarPlan({
+      const res = await activarPlan({
         companyId: company.id,
         creatorEmail,
-        daysToAdd: 30,
+        daysToAdd,
       });
-      onNotify(`"${company.companyName}" extendida +30 días.`, 'ok');
+      onNotify(
+        `"${company.companyName}" extendida +${daysToAdd} días (nuevo corte ${res.newFechaVencimiento}).`,
+        'ok'
+      );
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'No se pudo extender el ciclo.', 'err');
     } finally {
@@ -219,11 +268,26 @@ export const CreatorBillingAccountsList: React.FC<CreatorBillingAccountsListProp
     }
   };
 
-  const handleResetOwnerPassword = async (company: CompanyLicense) => {
+  const handleRequestExtend = (company: CompanyLicense, daysToAdd: number) => {
     if (!isOnline) {
-      onNotify('Necesitas conexión para restablecer la contraseña del dueño.', 'err');
+      onNotify('Conéctate a internet para extender el vencimiento.', 'err');
       return;
     }
+    if (onRequestConfirm) {
+      onRequestConfirm({
+        title: `Extender +${daysToAdd} días · ${company.companyName}`,
+        description: `Se sumarán ${daysToAdd} días al vencimiento actual (${formatLimaCutoffDateFull(
+          company.fechaVencimiento
+        )}), se actualizará la base tarifaria a sus buses activos de hoy y quedará registrado en auditoría.`,
+        confirmLabel: `Sí, extender +${daysToAdd} días`,
+        onConfirm: () => runExtendDays(company, daysToAdd),
+      });
+      return;
+    }
+    void runExtendDays(company, daysToAdd);
+  };
+
+  const runResetOwnerPassword = async (company: CompanyLicense) => {
     setBusyId(company.id);
     try {
       const res = await resetEmpresaOwnerPassword(company.id);
@@ -252,6 +316,24 @@ export const CreatorBillingAccountsList: React.FC<CreatorBillingAccountsListProp
     } finally {
       setBusyId(null);
     }
+  };
+
+  const handleResetOwnerPassword = (company: CompanyLicense) => {
+    if (!isOnline) {
+      onNotify('Necesitas conexión para restablecer la contraseña del dueño.', 'err');
+      return;
+    }
+    if (onRequestConfirm) {
+      onRequestConfirm({
+        title: `Restablecer clave del dueño · ${company.companyName}`,
+        description: `Se generará una nueva contraseña temporal para ${company.ownerEmail} y se invalidará la anterior. El dueño deberá cambiarla en su próximo inicio de sesión.`,
+        confirmLabel: 'Generar nueva clave',
+        destructive: true,
+        onConfirm: () => runResetOwnerPassword(company),
+      });
+      return;
+    }
+    void runResetOwnerPassword(company);
   };
 
   const handleConfirmSuspend = async (company: CompanyLicense) => {
@@ -288,30 +370,58 @@ export const CreatorBillingAccountsList: React.FC<CreatorBillingAccountsListProp
     }
   };
 
+  const yapeLine = platformSettings.providerWhatsapp
+    ? `al Yape/Plin ${platformSettings.providerWhatsapp}`
+    : 'por Yape, Plin o transferencia';
+
   return (
     <div className="space-y-4">
       {/* KPI Cards */}
-      <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
-        <div className="rounded-2xl border border-zinc-200 bg-white p-3.5 shadow-2xs">
-          <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-500">Al día</div>
-          <div className="mt-1 text-2xl font-black text-emerald-700 tabular-nums">{summary.active}</div>
-        </div>
-        <div className="rounded-2xl border border-zinc-200 bg-white p-3.5 shadow-2xs">
-          <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-500">Por vencer</div>
-          <div className="mt-1 text-2xl font-black text-amber-600 tabular-nums">{summary.warning}</div>
-        </div>
-        <div className="rounded-2xl border border-zinc-200 bg-white p-3.5 shadow-2xs">
-          <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-500">En gracia</div>
-          <div className="mt-1 text-2xl font-black text-orange-600 tabular-nums">{summary.grace}</div>
-        </div>
-        <div className="rounded-2xl border border-zinc-200 bg-white p-3.5 shadow-2xs">
-          <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-500">Suspendidas</div>
-          <div className="mt-1 text-2xl font-black text-rose-700 tabular-nums">{summary.suspended}</div>
-        </div>
-        <div className="col-span-2 sm:col-span-1 rounded-2xl border border-zinc-900 bg-zinc-950 p-3.5 text-white shadow-sm">
-          <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">Mensual</div>
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
+        <div className="rounded-2xl border border-zinc-900 bg-zinc-950 p-3.5 text-white shadow-sm col-span-2 sm:col-span-1">
+          <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
+            Ingreso mensual
+          </div>
           <div className="mt-1 text-xl font-black text-emerald-400 tabular-nums">
             S/ {summary.monthlyProjectedPen.toFixed(0)}
+          </div>
+        </div>
+        <div className="rounded-2xl border border-zinc-200 bg-white p-3.5 shadow-2xs">
+          <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-500">
+            Buses activos
+          </div>
+          <div className="mt-1 text-2xl font-black text-zinc-950 tabular-nums">
+            {summary.totalActiveBuses}
+          </div>
+        </div>
+        <div className="rounded-2xl border border-zinc-200 bg-white p-3.5 shadow-2xs">
+          <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-500">Al día</div>
+          <div className="mt-1 text-2xl font-black text-emerald-700 tabular-nums">
+            {summary.active}
+          </div>
+        </div>
+        <div className="rounded-2xl border border-zinc-200 bg-white p-3.5 shadow-2xs">
+          <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-500">
+            Por vencer
+          </div>
+          <div className="mt-1 text-2xl font-black text-amber-600 tabular-nums">
+            {summary.warning}
+          </div>
+        </div>
+        <div className="rounded-2xl border border-zinc-200 bg-white p-3.5 shadow-2xs">
+          <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-500">
+            Vencidos
+          </div>
+          <div className="mt-1 text-2xl font-black text-orange-600 tabular-nums">
+            {summary.overdue}
+          </div>
+        </div>
+        <div className="rounded-2xl border border-zinc-200 bg-white p-3.5 shadow-2xs">
+          <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-500">
+            Suspendidas
+          </div>
+          <div className="mt-1 text-2xl font-black text-rose-700 tabular-nums">
+            {summary.suspended}
           </div>
         </div>
       </div>
@@ -342,7 +452,7 @@ export const CreatorBillingAccountsList: React.FC<CreatorBillingAccountsListProp
             </div>
             <div>
               <span className="text-zinc-500">Clave temporal:</span>{' '}
-              <strong className="text-emerald-700">{resetResult.tempPassword}</strong>
+              <strong className="text-emerald-700 select-all">{resetResult.tempPassword}</strong>
             </div>
           </div>
           <div className="flex flex-wrap gap-2">
@@ -384,11 +494,11 @@ export const CreatorBillingAccountsList: React.FC<CreatorBillingAccountsListProp
         <div className="flex flex-wrap gap-1.5">
           {(
             [
-              {id: 'ALL', label: `Todas (${enriched.length})`},
-              {id: 'ACTIVE', label: 'Al día'},
-              {id: 'WARNING', label: 'Por vencer'},
-              {id: 'GRACE', label: 'Gracia'},
-              {id: 'SUSPENDED', label: 'Suspendidas'},
+              {id: 'ALL', label: `Todos (${enriched.length})`},
+              {id: 'WARNING', label: `Por vencer (${summary.warning})`},
+              {id: 'OVERDUE', label: `Vencidos (${summary.overdue})`},
+              {id: 'ACTIVE', label: `Al día (${summary.active})`},
+              {id: 'SUSPENDED', label: `Suspendidas (${summary.suspended})`},
             ] as const
           ).map((f) => (
             <button
@@ -407,20 +517,20 @@ export const CreatorBillingAccountsList: React.FC<CreatorBillingAccountsListProp
         </div>
       </div>
 
-      {/* Company List */}
+      {/* Company Rows */}
       {filtered.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-zinc-300 bg-white p-8 text-center text-sm text-zinc-500">
           No hay empresas que coincidan con el filtro actual.
         </div>
       ) : (
         <div className="space-y-3">
-          {filtered.map(({company, billing, counts}) => {
+          {filtered.map(({company, billing, counts, activeDrivers, monthUsage, surplusBuses}) => {
             const badge = badgeForState(billing.state);
             const isBusy = busyId === company.id;
             const isEditing = editingCompanyId === company.id;
             const isSuspending = suspendingId === company.id;
             const cutoffLabel = formatLimaCutoffDateFull(billing.cutoffDateYmd);
-            const cobroWhatsappMsg = `Hola ${company.ownerName || company.companyName}, te recordamos la mensualidad de KRONOS (${company.companyName}) por S/ ${Number(company.tarifaMensualPen || 0).toFixed(2)}, con fecha de corte ${cutoffLabel}. Puedes pagar por Yape, Plin o transferencia y reportarlo en tu panel.`;
+            const cobroWhatsappMsg = `Hola ${company.ownerName || company.companyName}, te recordamos la mensualidad de KRONOS (${company.companyName}) por S/ ${Number(company.tarifaMensualPen || 0).toFixed(2)}, con fecha de corte ${cutoffLabel}. Puedes pagar ${yapeLine} y reportarlo en tu panel Ajustes > Mi cuota y pagos.`;
 
             return (
               <div
@@ -439,6 +549,12 @@ export const CreatorBillingAccountsList: React.FC<CreatorBillingAccountsListProp
                       >
                         {badge.label}
                       </span>
+                      {surplusBuses > 0 && (
+                        <span className="inline-flex items-center gap-1 rounded-lg border border-amber-400 bg-amber-100 px-2 py-0.5 text-[11px] font-extrabold text-amber-950">
+                          <Bus className="h-3 w-3" />
+                          <span>Más buses que cuando fijaste la tarifa (+{surplusBuses})</span>
+                        </span>
+                      )}
                       {company.mustChangePassword && (
                         <span className="inline-flex items-center rounded-lg border border-amber-300 bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-800">
                           Clave temporal pendiente
@@ -447,22 +563,29 @@ export const CreatorBillingAccountsList: React.FC<CreatorBillingAccountsListProp
                     </div>
                     <div className="text-xs text-zinc-600 flex flex-wrap items-center gap-x-3 gap-y-1">
                       <span>
-                        Dueño: <strong className="text-zinc-900">{company.ownerName}</strong> ({company.ownerEmail})
+                        Dueño: <strong className="text-zinc-900">{company.ownerName}</strong> (
+                        {company.ownerEmail})
                       </span>
                       {company.ruc && <span className="font-mono">RUC {company.ruc}</span>}
-                      {company.ownerPhone && <span className="font-mono">WhatsApp {company.ownerPhone}</span>}
+                      {company.ownerPhone && (
+                        <span className="font-mono">WhatsApp {company.ownerPhone}</span>
+                      )}
                     </div>
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2 shrink-0">
                     <div className="rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-1.5 text-right">
-                      <div className="text-[10px] font-bold uppercase text-zinc-500">Tarifa mensual</div>
+                      <div className="text-[10px] font-bold uppercase text-zinc-500">
+                        Tarifa mensual
+                      </div>
                       <div className="text-sm font-black text-zinc-950 tabular-nums">
                         S/ {Number(company.tarifaMensualPen || 0).toFixed(2)}
                       </div>
                     </div>
                     <div className="rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-1.5 text-right">
-                      <div className="text-[10px] font-bold uppercase text-zinc-500">Vencimiento</div>
+                      <div className="text-[10px] font-bold uppercase text-zinc-500">
+                        Vencimiento
+                      </div>
                       <div className="text-sm font-extrabold text-zinc-900 tabular-nums">
                         {cutoffLabel}
                       </div>
@@ -470,47 +593,45 @@ export const CreatorBillingAccountsList: React.FC<CreatorBillingAccountsListProp
                   </div>
                 </div>
 
-                {/* Operational & Tariff Metrics */}
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+                {/* Operational, Drivers, DNI Usage & Tariff Metrics */}
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-xs">
                   <div className="rounded-xl bg-zinc-50 border border-zinc-200/80 px-3 py-2">
                     <span className="text-zinc-500 block text-[11px]">Buses activos</span>
                     <strong className="text-zinc-900 font-mono">
-                      {counts.active} activos{counts.archived > 0 ? ` · ${counts.archived} arch.` : ''}
+                      {counts.active} activo(s)
+                      {counts.archived > 0 ? ` · ${counts.archived} arch.` : ''}
+                    </strong>
+                  </div>
+                  <div className="rounded-xl bg-zinc-50 border border-zinc-200/80 px-3 py-2">
+                    <span className="text-zinc-500 block text-[11px]">Choferes activos</span>
+                    <strong className="text-zinc-900 font-mono">{activeDrivers}</strong>
+                  </div>
+                  <div className="rounded-xl bg-zinc-50 border border-zinc-200/80 px-3 py-2">
+                    <span className="text-zinc-500 block text-[11px]">Consultas DNI mes</span>
+                    <strong className="text-zinc-900 font-mono">
+                      {monthUsage ? monthUsage.queriesCount : 0}
                     </strong>
                   </div>
                   <div className="rounded-xl bg-zinc-50 border border-zinc-200/80 px-3 py-2">
                     <span className="text-zinc-500 block text-[11px]">Pico del ciclo</span>
                     <strong className="text-zinc-900 font-mono">
-                      {company.picoBusesCiclo || counts.active} buses (base: {company.busesAlFijarTarifa || 0})
+                      {company.picoBusesCiclo || counts.active} / base{' '}
+                      {company.busesAlFijarTarifa || 0}
                     </strong>
                   </div>
                   <div className="rounded-xl bg-zinc-50 border border-zinc-200/80 px-3 py-2">
-                    <span className="text-zinc-500 block text-[11px]">Estado de ciclo</span>
-                    <strong className="text-zinc-900">
-                      {billing.state === 'SUSPENDED'
-                        ? company.suspensionReason || 'Suspendida manualmente'
-                        : billing.state === 'GRACE'
-                        ? `Venció hace ${billing.daysOverdue} día(s)`
-                        : `Faltan ${billing.daysUntilCutoff} día(s)`}
-                    </strong>
-                  </div>
-                  <div className="rounded-xl bg-zinc-50 border border-zinc-200/80 px-3 py-2">
-                    <span className="text-zinc-500 block text-[11px]">Nota interna</span>
+                    <span className="text-zinc-500 block text-[11px]">Estado / Nota</span>
                     <strong className="text-zinc-900 truncate block">
-                      {company.internalNote || '—'}
+                      {billing.state === 'SUSPENDED'
+                        ? company.suspensionReason || 'Suspendida'
+                        : billing.state === 'EXPORT_LOCKED'
+                        ? `Vencida (${billing.daysOverdue}d · sin exportar)`
+                        : billing.state === 'GRACE'
+                        ? `En gracia (${billing.daysOverdue}d)`
+                        : company.internalNote || `Faltan ${billing.daysUntilCutoff}d`}
                     </strong>
                   </div>
                 </div>
-
-                {company.picoBusesCiclo > (company.busesAlFijarTarifa || 0) && (
-                  <div className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-950 flex items-center gap-2">
-                    <Bus className="h-4 w-4 text-amber-700 shrink-0" />
-                    <span>
-                      El pico de este ciclo ({company.picoBusesCiclo} buses) superó la base tarifaria (
-                      {company.busesAlFijarTarifa}). Puedes ajustar la tarifa mensual manualmente si corresponde.
-                    </span>
-                  </div>
-                )}
 
                 {/* Action buttons */}
                 <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-zinc-100">
@@ -521,17 +642,26 @@ export const CreatorBillingAccountsList: React.FC<CreatorBillingAccountsListProp
                     className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl bg-zinc-950 px-3 py-1.5 text-xs font-bold text-white hover:bg-zinc-800 disabled:opacity-50"
                   >
                     <Eye className="h-3.5 w-3.5" />
-                    <span>Ver resumen (solo lectura)</span>
+                    <span>Ver como empresa</span>
                   </button>
 
                   <button
                     type="button"
                     disabled={isBusy}
-                    onClick={() => void handleExtend30Days(company)}
-                    className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl border border-emerald-300 bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-900 hover:bg-emerald-100 disabled:opacity-50"
+                    onClick={() => handleRequestExtend(company, 30)}
+                    className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl border border-emerald-400 bg-emerald-50 px-3 py-1.5 text-xs font-extrabold text-emerald-900 hover:bg-emerald-100 disabled:opacity-50"
                   >
                     <Calendar className="h-3.5 w-3.5" />
                     <span>+30 días</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={isBusy}
+                    onClick={() => handleRequestExtend(company, 90)}
+                    className="min-h-[40px] inline-flex items-center gap-1 rounded-xl border border-zinc-300 bg-white px-2.5 py-1.5 text-xs font-bold text-zinc-700 hover:bg-zinc-50 disabled:opacity-50"
+                  >
+                    <span>+90d</span>
                   </button>
 
                   <button
@@ -541,13 +671,13 @@ export const CreatorBillingAccountsList: React.FC<CreatorBillingAccountsListProp
                     className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl border border-zinc-300 bg-white px-3 py-1.5 text-xs font-bold text-zinc-800 hover:bg-zinc-50 disabled:opacity-50"
                   >
                     <Edit3 className="h-3.5 w-3.5" />
-                    <span>{isEditing ? 'Cerrar edición' : 'Editar tarifa / fecha'}</span>
+                    <span>{isEditing ? 'Cerrar edición' : 'Editar tarifa / nota'}</span>
                   </button>
 
                   <button
                     type="button"
                     disabled={isBusy}
-                    onClick={() => void handleResetOwnerPassword(company)}
+                    onClick={() => handleResetOwnerPassword(company)}
                     className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl border border-zinc-300 bg-white px-3 py-1.5 text-xs font-bold text-zinc-800 hover:bg-zinc-50 disabled:opacity-50"
                   >
                     <KeyRound className="h-3.5 w-3.5" />
@@ -562,7 +692,7 @@ export const CreatorBillingAccountsList: React.FC<CreatorBillingAccountsListProp
                       className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl border border-emerald-300 bg-white px-3 py-1.5 text-xs font-bold text-emerald-800 hover:bg-emerald-50"
                     >
                       <MessageCircle className="h-3.5 w-3.5" />
-                      <span>WhatsApp</span>
+                      <span>Recordar por WhatsApp</span>
                     </a>
                   )}
 
@@ -599,7 +729,9 @@ export const CreatorBillingAccountsList: React.FC<CreatorBillingAccountsListProp
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                       <label className="block">
-                        <span className="text-[11px] font-bold text-zinc-600">Tarifa mensual (S/)</span>
+                        <span className="text-[11px] font-bold text-zinc-600">
+                          Tarifa mensual (S/)
+                        </span>
                         <input
                           type="number"
                           min={0}
@@ -610,7 +742,9 @@ export const CreatorBillingAccountsList: React.FC<CreatorBillingAccountsListProp
                         />
                       </label>
                       <label className="block">
-                        <span className="text-[11px] font-bold text-zinc-600">Vencimiento (Lima)</span>
+                        <span className="text-[11px] font-bold text-zinc-600">
+                          Vencimiento (Lima)
+                        </span>
                         <input
                           type="date"
                           value={editVencimiento}
@@ -619,7 +753,9 @@ export const CreatorBillingAccountsList: React.FC<CreatorBillingAccountsListProp
                         />
                       </label>
                       <label className="block">
-                        <span className="text-[11px] font-bold text-zinc-600">Buses base tarifa</span>
+                        <span className="text-[11px] font-bold text-zinc-600">
+                          Buses base tarifa
+                        </span>
                         <input
                           type="number"
                           min={0}
@@ -630,7 +766,9 @@ export const CreatorBillingAccountsList: React.FC<CreatorBillingAccountsListProp
                       </label>
                     </div>
                     <label className="block">
-                      <span className="text-[11px] font-bold text-zinc-600">Nota interna del Creador</span>
+                      <span className="text-[11px] font-bold text-zinc-600">
+                        Nota interna del Creador
+                      </span>
                       <input
                         type="text"
                         maxLength={300}
@@ -666,7 +804,9 @@ export const CreatorBillingAccountsList: React.FC<CreatorBillingAccountsListProp
                   <div className="rounded-xl border border-rose-300 bg-rose-50 p-3.5 space-y-2.5">
                     <div className="flex items-center gap-2 text-xs font-extrabold text-rose-900">
                       <ShieldAlert className="h-4 w-4 text-rose-600" />
-                      <span>Suspender acceso de {company.companyName} (bloquea dueño y choferes)</span>
+                      <span>
+                        Suspender acceso de {company.companyName} (bloquea dueño y choferes)
+                      </span>
                     </div>
                     <input
                       type="text"

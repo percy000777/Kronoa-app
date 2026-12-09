@@ -3,6 +3,7 @@ import {auth} from './googleAuth';
 
 export interface BackendHealthStatus {
   ok: boolean;
+  version?: string;
   adminConfigured: boolean;
   adminError?: string | null;
   setupCompleted: boolean;
@@ -11,6 +12,7 @@ export interface BackendHealthStatus {
   sharedAppUrl?: string | null;
   customPublicUrl?: string | null;
   timeLima?: string;
+  uptimeSec?: number;
 }
 
 export interface CreateEmpresaResult {
@@ -418,3 +420,31 @@ export async function triggerManualBusPurge(): Promise<SystemPurgeRunResult> {
   }
   return res.data;
 }
+
+export interface SystemSyncStatusOverview {
+  ok: boolean;
+  totalPendingSync: number;
+  totalPendingLookup: number;
+  serverTimeLima: string;
+  devices: Array<{
+    deviceId: string;
+    uid: string;
+    companyId?: string;
+    userEmail: string;
+    displayName?: string;
+    role: string;
+    plate?: string;
+    pendingSyncCount: number;
+    pendingLookupCount: number;
+    isOnline: boolean;
+    lastSeenAt: string;
+  }>;
+}
+
+export async function fetchSystemSyncStatus(): Promise<SystemSyncStatusOverview | null> {
+  const res = await callAccountApi<SystemSyncStatusOverview>('/api/system/sync-status', {
+    method: 'GET',
+  });
+  return res.ok ? res.data : null;
+}
+

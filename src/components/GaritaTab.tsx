@@ -58,6 +58,7 @@ interface GaritaTabProps {
   onSelectTrip: (trip: number) => void;
   currentUserKey?: string;
   canEditBusDetails?: boolean;
+  canExport?: boolean;
   isDriverSimple?: boolean;
   onUpdateGaritaPhone: (phone: string) => void;
   onUpdateBusDetails: (patch: Partial<BusUnit>, options?: {silent?: boolean}) => Promise<void>;
@@ -207,6 +208,7 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
   onSelectTrip,
   currentUserKey = 'local',
   canEditBusDetails = true,
+  canExport = true,
   isDriverSimple = false,
   onUpdateGaritaPhone,
   onUpdateBusDetails,
@@ -790,7 +792,19 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
     }
   };
 
+  const ensureCanExport = () => {
+    if (canExport) return true;
+    onNotify?.(
+      isDriverSimple
+        ? 'Exportación no disponible. Avisa al administrador.'
+        : 'Exportación PDF/Excel pausada por mensualidad vencida. Reporta tu pago en Resumen o Ajustes.',
+      'err'
+    );
+    return false;
+  };
+
   const handleExportPdf = () => {
+    if (!ensureCanExport()) return;
     try {
       exportGaritaToPdf(garitaRows, trip, todayStr, signatures);
       onNotify?.('PDF de Garita descargado correctamente.', 'ok');
@@ -803,6 +817,7 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
   };
 
   const handleExportExcel = async () => {
+    if (!ensureCanExport()) return;
     try {
       await exportGaritaToExcel(garitaRows, trip, todayStr, signatures);
       onNotify?.('Hoja Excel de Garita descargada correctamente.', 'ok');
@@ -815,6 +830,7 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
   };
 
   const handleSendSingleFileWhatsApp = async (target: 'pdf' | 'excel') => {
+    if (!ensureCanExport()) return;
     setSendingWaTarget(target);
     try {
       const isPdf = target === 'pdf';
@@ -904,6 +920,7 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
   };
 
   const handlePrint = () => {
+    if (!ensureCanExport()) return;
     const isCapacitorNative =
       typeof window !== 'undefined' &&
       Boolean(
@@ -1117,6 +1134,8 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
                 buses={buses.length > 0 ? buses : [activeBus]}
                 records={records}
                 todayStr={todayStr}
+                canExport={canExport}
+                onBlockedExport={ensureCanExport}
                 title="Históricos de Garita (Respaldo PDF y Excel)"
                 subtitle="PDFs y hojas Excel (.xlsx) guardados para reenviar o entregar cuando los necesites."
               />

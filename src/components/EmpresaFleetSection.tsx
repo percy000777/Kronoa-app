@@ -32,6 +32,8 @@ interface EmpresaFleetSectionProps {
   onRestoreBus: (bus: BusUnit) => void;
   onExportArchivedBusExcel?: (bus: BusUnit) => Promise<void> | void;
   onPermanentDeleteBus?: (bus: BusUnit) => void;
+  canExport?: boolean;
+  onBlockedExport?: () => void;
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -93,6 +95,8 @@ export const EmpresaFleetSection: React.FC<EmpresaFleetSectionProps> = ({
   onRestoreBus,
   onExportArchivedBusExcel,
   onPermanentDeleteBus,
+  canExport = true,
+  onBlockedExport,
 }) => {
   const [showArchived, setShowArchived] = useState(true);
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -118,6 +122,10 @@ export const EmpresaFleetSection: React.FC<EmpresaFleetSectionProps> = ({
   }
 
   const handleExportClick = async (bus: BusUnit) => {
+    if (!canExport) {
+      onBlockedExport?.();
+      return;
+    }
     if (!onExportArchivedBusExcel) return;
     setExportingBusId(bus.id);
     try {

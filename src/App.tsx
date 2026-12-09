@@ -19,6 +19,7 @@ import {
   formatLimaCutoffDateFull,
   formatLimaCutoffDayLabel,
   getBillingState,
+  getLimaYmd,
   type BillingCompanyInput,
 } from './services/billingState';
 import {AuthGateScreen} from './components/AuthGateScreen';
@@ -67,6 +68,7 @@ import {
   subscribeCompanies,
   subscribeDailyRecords,
   subscribeGaritaSignatures,
+  subscribeMonthlyUsageForMonth,
   subscribeMyAccessGrant,
   subscribeMyPayments,
   subscribePlatformSettings,
@@ -131,6 +133,7 @@ import type {
   GaritaReturnReceipt,
   GaritaSignatures,
   KronosClaimRole,
+  MonthlyUsageRecord,
   PassengerDocumentType,
   PaymentRequest,
   PendingConfirmation,
@@ -262,7 +265,7 @@ export default function App() {
   const [authExternalNotice, setAuthExternalNotice] = useState<string | null>(null);
 
   const [platformSettings, setPlatformSettings] = useState<PlatformSettingsConfig>({});
-  const [configInitialSection, setConfigInitialSection] = useState<'flota' | 'sistema'>('flota');
+  const [configInitialSection, setConfigInitialSection] = useState<'flota' | 'cuota' | 'sistema'>('flota');
   const [companies, setCompanies] = useState<CompanyLicense[]>([]);
   const [companyDataLoaded, setCompanyDataLoaded] = useState(false);
   const [accessGrants, setAccessGrants] = useState<AccessGrant[]>([]);
@@ -271,6 +274,7 @@ export default function App() {
   const [allPayments, setAllPayments] = useState<PaymentRequest[]>([]);
   const [myPayments, setMyPayments] = useState<PaymentRequest[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([]);
+  const [monthlyUsage, setMonthlyUsage] = useState<MonthlyUsageRecord[]>([]);
   const [cloudBusesLoaded, setCloudBusesLoaded] = useState(false);
   const [verifyingAccount, setVerifyingAccount] = useState(false);
 
@@ -945,6 +949,7 @@ export default function App() {
         setAllPayments([]);
         setMyPayments([]);
         setAuditLogs([]);
+        setMonthlyUsage([]);
         setCloudBusesLoaded(false);
         creatorDefaultTabRef.current = false;
         empresaDefaultTabRef.current = false;
@@ -983,10 +988,12 @@ export default function App() {
     if (isCreator) {
       setCompanyDataLoaded(true);
       setGrantLoaded(true);
+      const currentLimaMonth = getLimaYmd(Date.now()).slice(0, 7).replace('-', '');
       unsubs.push(subscribeCompanies({isCreator: true}, setCompanies));
       unsubs.push(subscribeAllAccessGrants({isCreator: true}, setAccessGrants));
       unsubs.push(subscribeAllPayments(setAllPayments));
       unsubs.push(subscribeAuditLogs({isCreator: true, maxItems: 150}, setAuditLogs));
+      unsubs.push(subscribeMonthlyUsageForMonth(currentLimaMonth, setMonthlyUsage));
     } else {
       unsubs.push(
         subscribeCompanies(
@@ -1312,6 +1319,7 @@ export default function App() {
     setAllPayments([]);
     setMyPayments([]);
     setAuditLogs([]);
+    setMonthlyUsage([]);
     setAllGaritaSignatures([]);
     setRecords([]);
     setRoster([]);
@@ -1650,6 +1658,15 @@ export default function App() {
   };
 
   const handleExportArchivedBusExcel = async (bus: BusUnit) => {
+    if (!effectiveBillingState.canExport && !isCreator) {
+      showToast(
+        isAuthenticatedDriver
+          ? 'Exportación no disponible. Avisa al administrador.'
+          : 'Exportación pausada por vencimiento prolongado. Reporta tu pago en Ajustes > Mi cuota y pagos.',
+        'err'
+      );
+      return;
+    }
     try {
       const busRecords = visibleRecords
         .filter((r) =>
@@ -1664,6 +1681,32 @@ export default function App() {
     } catch (err) {
       showToast(
         err instanceof Error ? err.message : 'No se pudo exportar el historial a Excel.',
+        'err'
+      );
+    }
+  };
+
+  const handleExportCompanyExcel = async () => {
+    if (!effectiveBillingState.canExport && !isCreator) {
+      showToast(
+        'Exportación pausada por vencimiento prolongado. Reporta tu pago en Mi cuota y pagos para habilitarla.',
+        'err'
+      );
+      return;
+    }
+    try {
+      const sorted = [...visibleRecords].sort((a, b) =>
+        `${a.date} ${a.time}`.localeCompare(`${b.date} ${b.time}`)
+      );
+      const dates = sorted.map((r) => r.date).filter(Boolean).sort();
+      const fromDate = dates[0] || todayStr;
+      const toDate = dates[dates.length - 1] || todayStr;
+      const label = ownedCompany?.companyName || activeBus.clientCompany || 'Empresa';
+      await exportHistoryToExcel(sorted, label, fromDate, toDate);
+      showToast(`Datos completos exportados (${sorted.length} registros).`, 'ok');
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : 'No se pudo exportar los datos de la empresa.',
         'err'
       );
     }
@@ -2891,23 +2934,48 @@ export default function App() {
     [visibleRecords]
   );
 
+  const pendingLookupCount = useMemo(
+    () => visibleRecords.filter((r) => r.pendingLookup).length,
+    [visibleRecords]
+  );
+
   // Heartbeat periódico de sincronización
   useEffect(() => {
     if (!user || !isOnline || !claimRole) return;
     if (!isCreator && isSuspendedBlocked) return;
 
+    const sendBeat = () =>
+      postDeviceSyncHeartbeat({
+        deviceId: getOrCreateDeviceIdSync(),
+        plate: activeBus.id !== 'placeholder_empty' ? activeBus.plate : undefined,
+        displayName: user.displayName || undefined,
+        pendingSyncCount,
+        pendingLookupCount,
+        isOnline,
+      }).catch(() => {});
+
     const initialTimer = setTimeout(() => {
-      void postDeviceSyncHeartbeat().catch(() => {});
+      void sendBeat();
     }, 1200);
     const interval = setInterval(() => {
-      void postDeviceSyncHeartbeat().catch(() => {});
+      void sendBeat();
     }, 45_000);
 
     return () => {
       clearTimeout(initialTimer);
       clearInterval(interval);
     };
-  }, [user, isOnline, claimRole, isCreator, isSuspendedBlocked]);
+  }, [
+    user,
+    isOnline,
+    claimRole,
+    isCreator,
+    isSuspendedBlocked,
+    activeBus.id,
+    activeBus.plate,
+    pendingSyncCount,
+    pendingLookupCount,
+  ]);
 
   const activeBusDateKey = `${activeBus.id}__${todayStr}`;
   const activeTripLabels = useMemo(
@@ -3020,8 +3088,8 @@ export default function App() {
     if (effectivePermissions.canScan) {
       items.push({
         id: 'registro',
-        label: isAuthenticatedDriver ? 'Registrar' : 'Escanear',
-        mobileLabel: isAuthenticatedDriver ? 'Registrar' : 'Escanear',
+        label: 'Registrar',
+        mobileLabel: 'Registrar',
         icon: <QrCode className="h-5 w-5 shrink-0 pointer-events-none" />,
       });
     }
@@ -3422,15 +3490,26 @@ export default function App() {
                 <div className="flex flex-wrap items-center justify-between sm:justify-end gap-2 shrink-0 text-xs">
                   <button
                     type="button"
-                    onClick={() => setActiveTab('empresa')}
+                    onClick={() => {
+                      if (effectiveBillingState.state === 'ACTIVE') {
+                        setActiveTab('empresa');
+                      } else {
+                        setConfigInitialSection('cuota');
+                        setActiveTab('config');
+                      }
+                    }}
                     className={`min-h-[40px] rounded-lg px-3 py-1.5 font-extrabold tabular-nums transition-colors ${
-                      effectiveBillingState.state === 'WARNING' ||
-                      effectiveBillingState.state === 'GRACE'
+                      effectiveBillingState.state === 'EXPORT_LOCKED'
+                        ? 'bg-rose-500 text-white hover:bg-rose-400'
+                        : effectiveBillingState.state === 'WARNING' ||
+                          effectiveBillingState.state === 'GRACE'
                         ? 'bg-amber-400 text-zinc-950 hover:bg-amber-300'
                         : 'border border-emerald-500/40 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25'
                     }`}
                   >
-                    {effectiveBillingState.state === 'GRACE'
+                    {effectiveBillingState.state === 'EXPORT_LOCKED'
+                      ? `Vencida · Reporta pago`
+                      : effectiveBillingState.state === 'GRACE'
                       ? `En gracia · Corte ${formatLimaCutoffDayLabel(effectiveBillingState.cutoffDateYmd)}`
                       : effectiveBillingState.state === 'WARNING'
                       ? `Vence ${formatLimaCutoffDayLabel(effectiveBillingState.cutoffDateYmd)} · ${visibleBuses.length} bus(es)`
@@ -3457,31 +3536,52 @@ export default function App() {
               </div>
             )}
 
-            {/* Banner discreto no bloqueante de vencimiento / gracia solo para Empresa */}
+            {/* Banner discreto no bloqueante de vencimiento / gracia / exportación pausada solo para Empresa */}
             {isEmpresaOwner &&
               (() => {
                 const billingBannerKey = `${effectiveBillingState.state}_${effectiveBillingState.cutoffDateYmd}`;
-                const showWarningOrGrace =
+                const showNotice =
                   (effectiveBillingState.state === 'WARNING' ||
-                    effectiveBillingState.state === 'GRACE') &&
+                    effectiveBillingState.state === 'GRACE' ||
+                    effectiveBillingState.state === 'EXPORT_LOCKED') &&
                   dismissedBillingBannerKey !== billingBannerKey;
-                if (!showWarningOrGrace) return null;
+                if (!showNotice) return null;
                 const cutoffFull = formatLimaCutoffDateFull(effectiveBillingState.cutoffDateYmd);
+                const isExportLocked = effectiveBillingState.state === 'EXPORT_LOCKED';
                 return (
-                  <div className="no-print rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2 text-xs sm:text-sm text-amber-950 flex flex-wrap items-center justify-between gap-2">
+                  <div
+                    className={`no-print rounded-xl border px-3.5 py-2 text-xs sm:text-sm flex flex-wrap items-center justify-between gap-2 ${
+                      isExportLocked
+                        ? 'border-rose-300 bg-rose-50 text-rose-950'
+                        : 'border-amber-300 bg-amber-50 text-amber-950'
+                    }`}
+                  >
                     <div className="flex items-center gap-2 min-w-0">
-                      <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0" />
+                      <AlertTriangle
+                        className={`h-4 w-4 shrink-0 ${
+                          isExportLocked ? 'text-rose-600' : 'text-amber-600'
+                        }`}
+                      />
                       <span>
-                        {effectiveBillingState.state === 'GRACE'
-                          ? `Tu mensualidad venció el ${cutoffFull}. Reporta tu pago por Yape/Plin/Transferencia (la operación sigue activa).`
-                          : `Tu mensualidad vence el ${cutoffFull}. Puedes reportar tu pago desde Resumen.`}
+                        {isExportLocked
+                          ? `Tu mensualidad venció el ${cutoffFull}. El escaneo y la sincronización siguen activos, pero la exportación PDF/Excel está pausada hasta reportar tu pago.`
+                          : effectiveBillingState.state === 'GRACE'
+                          ? `Tu mensualidad venció el ${cutoffFull}. Reporta tu pago por Yape, Plin o transferencia (la operación sigue activa).`
+                          : `Tu mensualidad vence el ${cutoffFull}. Puedes reportar tu pago desde Mi cuota y pagos.`}
                       </span>
                     </div>
                     <div className="flex items-center gap-1.5 shrink-0">
                       <button
                         type="button"
-                        onClick={() => setActiveTab('empresa')}
-                        className="min-h-[40px] rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-amber-700"
+                        onClick={() => {
+                          setConfigInitialSection('cuota');
+                          setActiveTab('config');
+                        }}
+                        className={`min-h-[40px] rounded-lg px-3 py-1.5 text-xs font-bold text-white ${
+                          isExportLocked
+                            ? 'bg-rose-600 hover:bg-rose-700'
+                            : 'bg-amber-600 hover:bg-amber-700'
+                        }`}
                       >
                         Reportar pago
                       </button>
@@ -3489,7 +3589,11 @@ export default function App() {
                         type="button"
                         aria-label="Cerrar aviso de vencimiento"
                         onClick={() => setDismissedBillingBannerKey(billingBannerKey)}
-                        className="min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-lg text-amber-800 hover:bg-amber-200/70"
+                        className={`min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-lg ${
+                          isExportLocked
+                            ? 'text-rose-800 hover:bg-rose-200/70'
+                            : 'text-amber-800 hover:bg-amber-200/70'
+                        }`}
                       >
                         <X className="h-4 w-4" />
                       </button>
@@ -3607,6 +3711,7 @@ export default function App() {
                     isAuthenticatedDriver={isAuthenticatedDriver}
                     canEditRoster={effectivePermissions.canEditRoster}
                     canEditRecords={canEditRecordsInApp}
+                    canExport={effectiveBillingState.canExport}
                     isSingleBusScoped={isSingleBusScoped}
                     buses={visibleBuses}
                     activeBus={activeBus}
@@ -3622,6 +3727,7 @@ export default function App() {
                     onSaveRosterMember={handleSaveRosterMember}
                     onDeleteRosterMember={handleDeleteRosterMember}
                     onRequestConfirm={setPendingConfirm}
+                    onNotify={showToast}
                   />
                 )}
 
@@ -3634,6 +3740,7 @@ export default function App() {
                     currentUserKey={(user?.email || user?.uid || 'local').toLowerCase()}
                     canEditBusDetails={canEditBus(activeBus)}
                     isDriverSimple={isAuthenticatedDriver}
+                    canExport={effectiveBillingState.canExport}
                     garitaPhone={sheetConfig.whatsappGaritaPhone || ''}
                     ownerPhone={
                       sheetConfig.whatsappOwnerPhone || sheetConfig.whatsappAdminPhone || ''
@@ -3774,6 +3881,7 @@ export default function App() {
                     records={records}
                     garitaSignatures={allGaritaSignatures}
                     accessGrants={accessGrants}
+                    monthlyUsage={monthlyUsage}
                     todayStr={todayStr}
                     isOnline={isOnline}
                     sharedAppUrl={sharedAppUrl}
@@ -3791,7 +3899,10 @@ export default function App() {
                     isEmpresaOwner={isEmpresaOwner}
                     canManageBuses={effectivePermissions.canManageBuses}
                     canEditBus={canEditBus}
+                    canExport={effectiveBillingState.canExport}
                     accessGrants={accessGrants}
+                    auditLogs={auditLogs}
+                    myPayments={myPayments}
                     isOnline={isOnline}
                     onGoogleSignOut={handleGoogleSignOut}
                     buses={companyAllBuses}
@@ -3807,6 +3918,7 @@ export default function App() {
                     onRestoreBus={handleRestoreBus}
                     onExportArchivedBusExcel={handleExportArchivedBusExcel}
                     onPermanentDeleteBus={handlePermanentDeleteBus}
+                    onExportCompanyExcel={handleExportCompanyExcel}
                     sheetConfig={sheetConfig}
                     onUpdateSheetConfig={handleSheetConfigUpdate}
                     onActivateOnlineTransfer={handleActivateOnlineTransfer}
@@ -3892,6 +4004,7 @@ export default function App() {
 
       <LegalModal
         tab={legalModalTab}
+        platformSettings={effectivePlatformSettings}
         onChangeTab={setLegalModalTab}
         onClose={() => setLegalModalTab(null)}
       />

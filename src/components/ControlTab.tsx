@@ -36,6 +36,7 @@ interface ControlTabProps {
   role: UserRole;
   canEditRoster?: boolean;
   canEditRecords?: boolean;
+  canExport?: boolean;
   isSingleBusScoped?: boolean;
   buses: BusUnit[];
   activeBus: BusUnit;
@@ -63,6 +64,7 @@ interface ControlTabProps {
   onSaveRosterMember: (member: RosterMember) => Promise<void>;
   onDeleteRosterMember: (dni: string) => Promise<void>;
   onRequestConfirm: (conf: PendingConfirmation) => void;
+  onNotify?: (msg: string, tone?: 'ok' | 'err' | 'info') => void;
   isAuthenticatedDriver?: boolean;
 }
 
@@ -126,6 +128,7 @@ export const ControlTab: React.FC<ControlTabProps> = ({
   role,
   canEditRoster = true,
   canEditRecords,
+  canExport = true,
   isSingleBusScoped = false,
   buses,
   activeBus,
@@ -141,6 +144,7 @@ export const ControlTab: React.FC<ControlTabProps> = ({
   onSaveRosterMember,
   onDeleteRosterMember,
   onRequestConfirm,
+  onNotify,
   isAuthenticatedDriver = false,
 }) => {
   const [subTab, setSubTab] = useState<'diario' | 'historico' | 'padron'>('diario');
@@ -450,7 +454,19 @@ export const ControlTab: React.FC<ControlTabProps> = ({
     return [...byId.values()].sort((a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0));
   };
 
+  const ensureCanExport = () => {
+    if (canExport) return true;
+    onNotify?.(
+      isAuthenticatedDriver
+        ? 'Exportación no disponible. Avisa al administrador.'
+        : 'Exportación Excel pausada por mensualidad vencida. Reporta tu pago en Resumen o Ajustes.',
+      'err'
+    );
+    return false;
+  };
+
   const handleExportHistoryExcel = async () => {
+    if (!ensureCanExport()) return;
     if (filteredHistoryRecords.length === 0) return;
     const scopeLabel = effectiveFleetScope === 'active' ? activeBus.plate : 'FLOTA';
     const [{exportHistoryToExcel}, auditEvents] = await Promise.all([
@@ -467,6 +483,7 @@ export const ControlTab: React.FC<ControlTabProps> = ({
   };
 
   const handleShareHistoryExcel = async () => {
+    if (!ensureCanExport()) return;
     if (filteredHistoryRecords.length === 0) return;
     const scopeLabel = effectiveFleetScope === 'active' ? activeBus.plate : 'FLOTA';
     const [{EXCEL_MIME_TYPE, exportHistoryToExcel, getHistoryExcelFilename}, auditEvents] =

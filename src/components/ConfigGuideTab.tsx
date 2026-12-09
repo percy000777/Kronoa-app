@@ -1,20 +1,31 @@
-import React, {useEffect, useState} from 'react';
+import React, {useEffect, useMemo, useState} from 'react';
 import type {User} from 'firebase/auth';
 import {
+  AlertTriangle,
   Building2,
   Bus,
+  CheckCircle2,
   Cloud,
+  CreditCard,
+  Download,
+  FileSpreadsheet,
   LogOut,
   MessageCircle,
   Save,
   ShieldCheck,
 } from 'lucide-react';
+import {
+  formatLimaCutoffDateFull,
+  getBillingState,
+} from '../services/billingState';
 import {updateCompanyOwnerProfile} from '../services/firebaseDb';
 import type {
   AccessGrant,
+  AuditLogEntry,
   BusUnit,
   CompanyLicense,
   DailyRecord,
+  PaymentRequest,
   PendingConfirmation,
   PlatformSettingsConfig,
   SheetConfig,
@@ -24,6 +35,8 @@ import {ConfigFleetSecuritySection} from './ConfigFleetSecuritySection';
 import {ConfigSystemSection} from './ConfigSystemSection';
 import {EmpresaDriversSection} from './EmpresaDriversSection';
 import {EmpresaFleetSection} from './EmpresaFleetSection';
+import {PaymentHistoryList} from './PaymentHistoryList';
+import {PaymentReportModal} from './PaymentReportModal';
 import {ProviderContactCard} from './ProviderContactCard';
 
 interface ConfigGuideTabProps {
@@ -33,7 +46,10 @@ interface ConfigGuideTabProps {
   isEmpresaOwner: boolean;
   canManageBuses: boolean;
   canEditBus: (bus: BusUnit) => boolean;
+  canExport?: boolean;
   accessGrants: AccessGrant[];
+  auditLogs?: AuditLogEntry[];
+  myPayments?: PaymentRequest[];
   isOnline: boolean;
   onGoogleSignOut: () => Promise<void>;
   buses: BusUnit[];
@@ -46,6 +62,7 @@ interface ConfigGuideTabProps {
   onRestoreBus: (bus: BusUnit) => void;
   onExportArchivedBusExcel?: (bus: BusUnit) => Promise<void> | void;
   onPermanentDeleteBus?: (bus: BusUnit) => void;
+  onExportCompanyExcel?: () => Promise<void> | void;
   sheetConfig: SheetConfig;
   onUpdateSheetConfig: (next: SheetConfig) => Promise<void>;
   onActivateOnlineTransfer: () => Promise<void>;
@@ -57,7 +74,7 @@ interface ConfigGuideTabProps {
   totalRecordsCount: number;
   activeCompany: CompanyLicense | null;
   platformSettings: PlatformSettingsConfig;
-  initialSection?: 'flota' | 'sistema';
+  initialSection?: 'flota' | 'cuota' | 'sistema';
   onRequestConfirm?: (conf: PendingConfirmation) => void;
   onNotify: (msg: string, tone?: 'ok' | 'err' | 'info') => void;
 }
@@ -69,7 +86,10 @@ export const ConfigGuideTab: React.FC<ConfigGuideTabProps> = ({
   isEmpresaOwner,
   canManageBuses,
   canEditBus,
+  canExport = true,
   accessGrants,
+  auditLogs = [],
+  myPayments = [],
   isOnline,
   onGoogleSignOut,
   buses,
@@ -82,6 +102,7 @@ export const ConfigGuideTab: React.FC<ConfigGuideTabProps> = ({
   onRestoreBus,
   onExportArchivedBusExcel,
   onPermanentDeleteBus,
+  onExportCompanyExcel,
   sheetConfig,
   onUpdateSheetConfig,
   onActivateOnlineTransfer,
@@ -97,11 +118,14 @@ export const ConfigGuideTab: React.FC<ConfigGuideTabProps> = ({
   onRequestConfirm,
   onNotify,
 }) => {
-  const [section, setSection] = useState<'flota' | 'sistema'>(initialSection);
+  const [section, setSection] = useState<'flota' | 'cuota' | 'sistema'>(
+    isCreator ? 'sistema' : initialSection
+  );
+  const [reportModalOpen, setReportModalOpen] = useState(false);
 
   useEffect(() => {
-    setSection(initialSection);
-  }, [initialSection]);
+    setSection(isCreator ? 'sistema' : initialSection);
+  }, [initialSection, isCreator]);
 
   // Company profile editor
   const [companyName, setCompanyName] = useState(activeCompany?.companyName || '');
@@ -128,6 +152,29 @@ export const ConfigGuideTab: React.FC<ConfigGuideTabProps> = ({
     setWaAdminPhone(sheetConfig.whatsappAdminPhone || '');
     setWaGaritaPhone(sheetConfig.whatsappGaritaPhone || '');
   }, [sheetConfig]);
+
+  const billing = useMemo(
+    () =>
+      getBillingState({
+        manualSuspended: activeCompany?.manualSuspended,
+        subscriptionEndsAtMs: activeCompany?.subscriptionEndsAtMs,
+        alertDaysBefore: platformSettings.alertDaysBefore || 3,
+      }),
+    [
+      activeCompany?.manualSuspended,
+      activeCompany?.subscriptionEndsAtMs,
+      platformSettings.alertDaysBefore,
+    ]
+  );
+
+  const cutoffLabel = formatLimaCutoffDateFull(
+    activeCompany?.fechaVencimiento || billing.cutoffDateYmd
+  );
+
+  const companyAuditLogs = useMemo(() => {
+    if (!activeCompany) return auditLogs;
+    return auditLogs.filter((l) => !l.companyId || l.companyId === activeCompany.id);
+  }, [auditLogs, activeCompany]);
 
   const handleSaveCompanyProfile = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -171,49 +218,220 @@ export const ConfigGuideTab: React.FC<ConfigGuideTabProps> = ({
     }
   };
 
+  const handleBlockedExportNotice = () => {
+    onNotify(
+      'Exportación PDF/Excel pausada por mensualidad vencida. Reporta tu pago en "Mi cuota y pagos".',
+      'err'
+    );
+  };
+
   return (
     <div className="space-y-4">
-      {/* Header + 2 sections */}
+      {/* Header + Sections */}
       <div className="rounded-2xl border border-zinc-200 bg-white p-4 shadow-2xs flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div>
           <h2 className="text-lg font-black text-zinc-950">Ajustes</h2>
           <p className="text-xs text-zinc-500">
             {isCreator
               ? 'Configuración de dispositivo, PWA y respaldos locales.'
-              : 'Gestiona tu flota, cuentas de choferes, WhatsApp y aplicación.'}
+              : 'Mis buses, buses archivados, mis choferes, mi cuota y pagos, auditoría y exportación.'}
           </p>
         </div>
 
-        <div className="flex flex-wrap gap-1.5">
-          <button
-            type="button"
-            onClick={() => setSection('flota')}
-            className={`min-h-[42px] inline-flex items-center gap-1.5 rounded-xl px-4 text-xs font-extrabold transition-colors ${
-              section === 'flota'
-                ? 'bg-zinc-950 text-white'
-                : 'border border-zinc-300 bg-white text-zinc-700 hover:bg-zinc-50'
-            }`}
-          >
-            <Bus className="h-4 w-4" />
-            <span>Flota y Choferes</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setSection('sistema')}
-            className={`min-h-[42px] inline-flex items-center gap-1.5 rounded-xl px-4 text-xs font-extrabold transition-colors ${
-              section === 'sistema'
-                ? 'bg-zinc-950 text-white'
-                : 'border border-zinc-300 bg-white text-zinc-700 hover:bg-zinc-50'
-            }`}
-          >
-            <Cloud className="h-4 w-4" />
-            <span>App y Nube</span>
-          </button>
-        </div>
+        {!isCreator && (
+          <div className="flex flex-wrap gap-1.5">
+            <button
+              type="button"
+              onClick={() => setSection('flota')}
+              className={`min-h-[42px] inline-flex items-center gap-1.5 rounded-xl px-3.5 text-xs font-extrabold transition-colors ${
+                section === 'flota'
+                  ? 'bg-zinc-950 text-white'
+                  : 'border border-zinc-300 bg-white text-zinc-700 hover:bg-zinc-50'
+              }`}
+            >
+              <Bus className="h-4 w-4" />
+              <span>Buses y Choferes</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setSection('cuota')}
+              className={`min-h-[42px] inline-flex items-center gap-1.5 rounded-xl px-3.5 text-xs font-extrabold transition-colors ${
+                section === 'cuota'
+                  ? 'bg-zinc-950 text-white'
+                  : 'border border-zinc-300 bg-white text-zinc-700 hover:bg-zinc-50'
+              }`}
+            >
+              <CreditCard className="h-4 w-4" />
+              <span>Mi cuota y Empresa</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setSection('sistema')}
+              className={`min-h-[42px] inline-flex items-center gap-1.5 rounded-xl px-3.5 text-xs font-extrabold transition-colors ${
+                section === 'sistema'
+                  ? 'bg-zinc-950 text-white'
+                  : 'border border-zinc-300 bg-white text-zinc-700 hover:bg-zinc-50'
+              }`}
+            >
+              <Cloud className="h-4 w-4" />
+              <span>Auditoría y Datos</span>
+            </button>
+          </div>
+        )}
       </div>
 
-      {section === 'flota' ? (
+      {section === 'flota' && !isCreator && (
         <div className="space-y-4">
+          <EmpresaFleetSection
+            role={role}
+            isCreator={isCreator}
+            isEmpresaOwner={isEmpresaOwner}
+            canManageBuses={canManageBuses}
+            canEditBus={canEditBus}
+            canExport={canExport}
+            onBlockedExport={handleBlockedExportNotice}
+            buses={buses}
+            activeBus={activeBus}
+            accessGrants={accessGrants}
+            records={records}
+            onSelectBus={onSelectBus}
+            onOpenNewBus={onOpenNewBus}
+            onOpenEditBus={onOpenEditBus}
+            onArchiveBus={onArchiveBus}
+            onRestoreBus={onRestoreBus}
+            onExportArchivedBusExcel={onExportArchivedBusExcel}
+            onPermanentDeleteBus={onPermanentDeleteBus}
+          />
+
+          <EmpresaDriversSection
+            isEmpresaOwner={isEmpresaOwner}
+            isOnline={isOnline}
+            buses={buses}
+            accessGrants={accessGrants}
+            maxChoferesPorBus={activeCompany?.maxChoferesPorBus || 2}
+            sharedAppUrl={sharedAppUrl}
+            onRequestConfirm={onRequestConfirm}
+            onNotify={onNotify}
+          />
+
+          <ConfigFleetSecuritySection
+            isEmpresaOwner={isEmpresaOwner}
+            maxChoferesPorBus={activeCompany?.maxChoferesPorBus || 2}
+            onUpdateMaxChoferesPorBus={
+              activeCompany
+                ? async (nextMax) => {
+                    await updateCompanyOwnerProfile(activeCompany.id, {
+                      maxChoferesPorBus: nextMax,
+                    });
+                  }
+                : undefined
+            }
+            onNotify={onNotify}
+          />
+        </div>
+      )}
+
+      {section === 'cuota' && !isCreator && (
+        <div className="space-y-4">
+          {/* Mi cuota y pagos */}
+          {activeCompany && (
+            <section className="rounded-2xl border border-zinc-200 bg-white p-4 sm:p-5 shadow-2xs space-y-4">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="flex items-start gap-2.5">
+                  <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-600 text-white shrink-0">
+                    <CreditCard className="h-5 w-5" />
+                  </div>
+                  <div>
+                    <h3 className="text-base font-extrabold text-zinc-950">Mi cuota y pagos</h3>
+                    <p className="text-xs text-zinc-500">
+                      Tarifa acordada, fecha de vencimiento e instrucciones de pago manual.
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setReportModalOpen(true)}
+                  className="min-h-[42px] inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 text-xs font-extrabold text-white hover:bg-emerald-700"
+                >
+                  <CreditCard className="h-4 w-4" />
+                  <span>Reportar pago</span>
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="rounded-xl border border-zinc-200 bg-zinc-50 p-3">
+                  <div className="text-[11px] font-bold text-zinc-500">Cuota mensual</div>
+                  <div className="mt-1 font-mono text-xl font-black text-zinc-950">
+                    S/ {Number(activeCompany.tarifaMensualPen || 0).toFixed(2)}
+                  </div>
+                </div>
+                <div className="rounded-xl border border-zinc-200 bg-zinc-50 p-3">
+                  <div className="text-[11px] font-bold text-zinc-500">Fecha de vencimiento</div>
+                  <div className="mt-1 font-mono text-xl font-black text-zinc-950">{cutoffLabel}</div>
+                </div>
+                <div
+                  className={`rounded-xl border p-3 ${
+                    billing.state === 'ACTIVE'
+                      ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
+                      : billing.state === 'WARNING' || billing.state === 'GRACE'
+                      ? 'border-amber-300 bg-amber-50 text-amber-950'
+                      : 'border-rose-300 bg-rose-50 text-rose-950'
+                  }`}
+                >
+                  <div className="text-[11px] font-bold opacity-80">Estado</div>
+                  <div className="mt-1 flex items-center gap-1.5 text-sm font-extrabold">
+                    {billing.state === 'ACTIVE' ? (
+                      <>
+                        <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+                        <span>Al día</span>
+                      </>
+                    ) : (
+                      <>
+                        <AlertTriangle className="h-4 w-4" />
+                        <span>
+                          {billing.state === 'WARNING'
+                            ? `Por vencer (${billing.daysUntilCutoff}d)`
+                            : billing.state === 'GRACE'
+                            ? 'En gracia'
+                            : billing.state === 'EXPORT_LOCKED'
+                            ? 'Exportación pausada'
+                            : 'Suspendida'}
+                        </span>
+                      </>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-3.5 text-xs text-emerald-950 space-y-1">
+                <div className="font-extrabold">Cómo pagar por Yape, Plin o transferencia</div>
+                <p>
+                  1. Transfiere el monto exacto de{' '}
+                  <strong>S/ {Number(activeCompany.tarifaMensualPen || 0).toFixed(2)}</strong> al
+                  Yape / Plin:{' '}
+                  <strong className="font-mono">
+                    {platformSettings.providerWhatsapp || 'Consultar con administrador'}
+                  </strong>{' '}
+                  {platformSettings.providerName ? `(${platformSettings.providerName})` : ''}.
+                </p>
+                <p>
+                  2. Toca <strong>&quot;Reportar pago&quot;</strong> e ingresa el código de
+                  operación para que el administrador renueve tu vencimiento +30 días.
+                </p>
+              </div>
+            </section>
+          )}
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <PaymentHistoryList payments={myPayments} title="Historial de mis pagos" />
+            <ProviderContactCard
+              platformSettings={platformSettings}
+              companyName={activeCompany?.companyName}
+              userEmail={user?.email || ''}
+            />
+          </div>
+
+          {/* Datos de la empresa */}
           {isEmpresaOwner && activeCompany && (
             <form
               onSubmit={handleSaveCompanyProfile}
@@ -222,7 +440,7 @@ export const ConfigGuideTab: React.FC<ConfigGuideTabProps> = ({
               <div className="flex items-center gap-2">
                 <Building2 className="h-5 w-5 text-zinc-800" />
                 <div>
-                  <h3 className="text-base font-extrabold text-zinc-950">Datos de la Empresa</h3>
+                  <h3 className="text-base font-extrabold text-zinc-950">Datos de la empresa</h3>
                   <p className="text-xs text-zinc-500">
                     Información visible en manifiestos de garita y reportes.
                   </p>
@@ -289,51 +507,7 @@ export const ConfigGuideTab: React.FC<ConfigGuideTabProps> = ({
             </form>
           )}
 
-          <EmpresaFleetSection
-            role={role}
-            isCreator={isCreator}
-            isEmpresaOwner={isEmpresaOwner}
-            canManageBuses={canManageBuses}
-            canEditBus={canEditBus}
-            buses={buses}
-            activeBus={activeBus}
-            accessGrants={accessGrants}
-            records={records}
-            onSelectBus={onSelectBus}
-            onOpenNewBus={onOpenNewBus}
-            onOpenEditBus={onOpenEditBus}
-            onArchiveBus={onArchiveBus}
-            onRestoreBus={onRestoreBus}
-            onExportArchivedBusExcel={onExportArchivedBusExcel}
-            onPermanentDeleteBus={onPermanentDeleteBus}
-          />
-
-          <EmpresaDriversSection
-            isEmpresaOwner={isEmpresaOwner}
-            isOnline={isOnline}
-            buses={buses}
-            accessGrants={accessGrants}
-            maxChoferesPorBus={activeCompany?.maxChoferesPorBus || 2}
-            sharedAppUrl={sharedAppUrl}
-            onRequestConfirm={onRequestConfirm}
-            onNotify={onNotify}
-          />
-
-          <ConfigFleetSecuritySection
-            isEmpresaOwner={isEmpresaOwner}
-            maxChoferesPorBus={activeCompany?.maxChoferesPorBus || 2}
-            onUpdateMaxChoferesPorBus={
-              activeCompany
-                ? async (nextMax) => {
-                    await updateCompanyOwnerProfile(activeCompany.id, {
-                      maxChoferesPorBus: nextMax,
-                    });
-                  }
-                : undefined
-            }
-            onNotify={onNotify}
-          />
-
+          {/* Reportes por WhatsApp */}
           <form
             onSubmit={handleSaveWhatsappPhones}
             className="rounded-2xl border border-zinc-200 bg-white p-4 sm:p-5 shadow-2xs space-y-3"
@@ -341,9 +515,7 @@ export const ConfigGuideTab: React.FC<ConfigGuideTabProps> = ({
             <div className="flex items-center gap-2">
               <MessageCircle className="h-5 w-5 text-emerald-600" />
               <div>
-                <h3 className="text-base font-extrabold text-zinc-950">
-                  Números para Reportes por WhatsApp
-                </h3>
+                <h3 className="text-base font-extrabold text-zinc-950">Reportes por WhatsApp</h3>
                 <p className="text-xs text-zinc-500">
                   Destinatarios rápidos en alertas y hojas de garita.
                 </p>
@@ -394,8 +566,95 @@ export const ConfigGuideTab: React.FC<ConfigGuideTabProps> = ({
             </button>
           </form>
         </div>
-      ) : (
+      )}
+
+      {(section === 'sistema' || isCreator) && (
         <div className="space-y-4">
+          {!isCreator && (
+            <>
+              {/* Exportar mis datos */}
+              <section className="rounded-2xl border border-zinc-200 bg-white p-4 sm:p-5 shadow-2xs space-y-3">
+                <div className="flex items-center gap-2">
+                  <Download className="h-5 w-5 text-emerald-600" />
+                  <div>
+                    <h3 className="text-base font-extrabold text-zinc-950">Exportar mis datos</h3>
+                    <p className="text-xs text-zinc-500">
+                      Descarga todos los registros de tu flota en Excel o genera un respaldo completo del dispositivo.
+                    </p>
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-2.5">
+                  {onExportCompanyExcel && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!canExport) {
+                          handleBlockedExportNotice();
+                          return;
+                        }
+                        void onExportCompanyExcel();
+                      }}
+                      className={`min-h-[44px] inline-flex items-center gap-2 rounded-xl px-4 text-xs font-extrabold text-white ${
+                        canExport ? 'bg-emerald-600 hover:bg-emerald-700' : 'bg-zinc-500 opacity-80'
+                      }`}
+                    >
+                      <FileSpreadsheet className="h-4 w-4" />
+                      <span>Exportar toda la flota (Excel)</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => void onExportOfflineBackup()}
+                    className="min-h-[44px] inline-flex items-center gap-2 rounded-xl border border-zinc-300 bg-white px-4 text-xs font-bold text-zinc-800 hover:bg-zinc-50"
+                  >
+                    <Download className="h-4 w-4" />
+                    <span>Respaldo completo (.kronos.json)</span>
+                  </button>
+                </div>
+              </section>
+
+              {/* Auditoría completa */}
+              <section className="rounded-2xl border border-zinc-200 bg-white p-4 sm:p-5 shadow-2xs space-y-3">
+                <div className="flex items-center gap-2">
+                  <ShieldCheck className="h-5 w-5 text-zinc-800" />
+                  <div>
+                    <h3 className="text-base font-extrabold text-zinc-950">Auditoría de la empresa</h3>
+                    <p className="text-xs text-zinc-500">
+                      Incluye altas/bajas de choferes, cambios en buses y los accesos de soporte del Creador en solo lectura.
+                    </p>
+                  </div>
+                </div>
+                {companyAuditLogs.length === 0 ? (
+                  <p className="text-xs text-zinc-500">Aún no hay eventos registrados.</p>
+                ) : (
+                  <div className="divide-y divide-zinc-100 max-h-80 overflow-y-auto">
+                    {companyAuditLogs.slice(0, 60).map((log) => (
+                      <div
+                        key={log.id}
+                        className={`py-2 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1 text-xs ${
+                          log.accion === 'VISTA_CREADOR_SOLO_LECTURA'
+                            ? 'bg-sky-50/70 px-2 rounded-lg'
+                            : ''
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <span className="font-mono font-bold text-zinc-900">{log.accion}</span>{' '}
+                          <span className="text-zinc-700">{log.detalle}</span>
+                        </div>
+                        <div className="text-[11px] text-zinc-500 shrink-0">
+                          {log.quien} ·{' '}
+                          {new Date(log.fechaMs).toLocaleString('es-PE', {
+                            timeZone: 'America/Lima',
+                          })}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </section>
+            </>
+          )}
+
           <ConfigSystemSection
             isOnline={isOnline}
             sheetConfig={sheetConfig}
@@ -442,6 +701,25 @@ export const ConfigGuideTab: React.FC<ConfigGuideTabProps> = ({
             <span>Cerrar sesión</span>
           </button>
         </section>
+      )}
+
+      {!isCreator && user && activeCompany && (
+        <PaymentReportModal
+          open={reportModalOpen}
+          user={user}
+          usuarioNombre={activeCompany.ownerName || user.displayName || user.email || 'Empresa'}
+          empresaId={activeCompany.id}
+          empresaName={activeCompany.companyName}
+          tarifaMensualPen={activeCompany.tarifaMensualPen || 0}
+          platformSettings={platformSettings}
+          isOnline={isOnline}
+          onClose={() => setReportModalOpen(false)}
+          onSubmitted={() => {
+            setReportModalOpen(false);
+            onNotify('Pago reportado. El administrador lo revisará y confirmará en breve.', 'ok');
+          }}
+          onNotify={onNotify}
+        />
       )}
     </div>
   );

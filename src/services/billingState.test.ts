@@ -1,7 +1,9 @@
 import {describe, it} from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  computeCycleBusPeak,
   getBillingState,
+  getBusTariffSurplus,
   getLimaEndOfDayMs,
   getLimaYmd,
   type BillingCompanyInput,
@@ -11,7 +13,7 @@ function limaTime(isoLocal: string): Date {
   return new Date(`${isoLocal}-05:00`);
 }
 
-describe('billingState - America/Lima manual billing lifecycle', () => {
+describe('billingState - America/Lima 5-state manual billing lifecycle', () => {
   const baseCompany: BillingCompanyInput = {
     manualSuspended: false,
     subscriptionEndsAtMs: limaTime('2026-06-15T14:30:00').getTime(),
@@ -26,7 +28,7 @@ describe('billingState - America/Lima manual billing lifecycle', () => {
     );
   });
 
-  it('returns ACTIVE when more than 3 days remain before cutoff', () => {
+  it('returns ACTIVE when more than alertDaysBefore remain before cutoff', () => {
     const res = getBillingState(baseCompany, limaTime('2026-06-11T23:59:00'));
     assert.equal(res.state, 'ACTIVE');
     assert.equal(res.daysUntilCutoff, 4);
@@ -51,7 +53,16 @@ describe('billingState - America/Lima manual billing lifecycle', () => {
     assert.equal(cutoffNight.canExport, true);
   });
 
-  it('transitions to GRACE after 23:59:59.999 Lima without blocking scan, sync, or export', () => {
+  it('supports custom alertDaysBefore from platform settings', () => {
+    const res = getBillingState(
+      {...baseCompany, alertDaysBefore: 5},
+      limaTime('2026-06-10T10:00:00')
+    );
+    assert.equal(res.state, 'WARNING');
+    assert.equal(res.daysUntilCutoff, 5);
+  });
+
+  it('transitions to GRACE after 23:59:59.999 Lima through end of 3rd grace day without blocking export', () => {
     const firstSecondAfter = getBillingState(
       baseCompany,
       new Date('2026-06-16T00:00:00.000-05:00')
@@ -60,13 +71,37 @@ describe('billingState - America/Lima manual billing lifecycle', () => {
     assert.equal(firstSecondAfter.canScan, true);
     assert.equal(firstSecondAfter.canSync, true);
     assert.equal(firstSecondAfter.canExport, true);
+    assert.equal(firstSecondAfter.isSuspended, false);
     assert.equal(firstSecondAfter.daysOverdue, 1);
 
+    const endOfGraceDay3 = getBillingState(
+      baseCompany,
+      new Date('2026-06-18T23:59:59.999-05:00')
+    );
+    assert.equal(endOfGraceDay3.state, 'GRACE');
+    assert.equal(endOfGraceDay3.canScan, true);
+    assert.equal(endOfGraceDay3.canSync, true);
+    assert.equal(endOfGraceDay3.canExport, true);
+  });
+
+  it('transitions to EXPORT_LOCKED after graceEndsAtMs while keeping scan & sync enabled', () => {
+    const justAfterGrace = getBillingState(
+      baseCompany,
+      new Date('2026-06-19T00:00:00.000-05:00')
+    );
+    assert.equal(justAfterGrace.state, 'EXPORT_LOCKED');
+    assert.equal(justAfterGrace.isSuspended, false);
+    assert.equal(justAfterGrace.canScan, true);
+    assert.equal(justAfterGrace.canSync, true);
+    assert.equal(justAfterGrace.canExport, false);
+    assert.equal(justAfterGrace.daysOverdue, 4);
+
     const longOverdue = getBillingState(baseCompany, limaTime('2026-07-20T12:00:00'));
-    assert.equal(longOverdue.state, 'GRACE');
+    assert.equal(longOverdue.state, 'EXPORT_LOCKED');
+    assert.equal(longOverdue.isSuspended, false);
     assert.equal(longOverdue.canScan, true);
     assert.equal(longOverdue.canSync, true);
-    assert.equal(longOverdue.canExport, true);
+    assert.equal(longOverdue.canExport, false);
   });
 
   it('returns SUSPENDED regardless of unexpired dates when manualSuspended is true', () => {
@@ -80,5 +115,13 @@ describe('billingState - America/Lima manual billing lifecycle', () => {
     assert.equal(res.canScan, false);
     assert.equal(res.canSync, false);
     assert.equal(res.canExport, false);
+  });
+
+  it('computes picoBusesCiclo peak and bus tariff surplus accurately', () => {
+    assert.equal(computeCycleBusPeak(5, 3), 5);
+    assert.equal(computeCycleBusPeak(2, 5), 5);
+    assert.equal(getBusTariffSurplus(5, 3), 2);
+    assert.equal(getBusTariffSurplus(3, 3), 0);
+    assert.equal(getBusTariffSurplus(4, 0), 0);
   });
 });

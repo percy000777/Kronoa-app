@@ -32,6 +32,8 @@ interface GaritaArchiveSectionProps {
   todayStr: string;
   title?: string;
   subtitle?: string;
+  canExport?: boolean;
+  onBlockedExport?: () => void;
 }
 
 function addDaysYmd(ymd: string, deltaDays: number): string {
@@ -49,6 +51,8 @@ export const GaritaArchiveSection: React.FC<GaritaArchiveSectionProps> = ({
   todayStr,
   title = 'Reportes de Garita Firmados y Sellados (Últimos 6 Meses)',
   subtitle = 'Historial de hojas de garita con firma del Conductor, V°B° Garita y sello fotográfico (180 días).',
+  canExport = true,
+  onBlockedExport,
 }) => {
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<
@@ -354,9 +358,15 @@ export const GaritaArchiveSection: React.FC<GaritaArchiveSectionProps> = ({
                   <button
                     type="button"
                     onClick={() => {
+                      if (!canExport) {
+                        onBlockedExport?.();
+                        return;
+                      }
                       exportGaritaToPdf(meta.rows, meta.trip, sig.date, sig);
                     }}
-                    className="min-h-[36px] inline-flex items-center gap-1 rounded-lg bg-zinc-900 px-2.5 py-1.5 text-xs font-bold text-white hover:bg-zinc-800"
+                    className={`min-h-[36px] inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-bold text-white ${
+                      canExport ? 'bg-zinc-900 hover:bg-zinc-800' : 'bg-zinc-500 opacity-75'
+                    }`}
                   >
                     <FileText className="h-3.5 w-3.5" />
                     <span>PDF</span>
@@ -364,9 +374,15 @@ export const GaritaArchiveSection: React.FC<GaritaArchiveSectionProps> = ({
                   <button
                     type="button"
                     onClick={() => {
+                      if (!canExport) {
+                        onBlockedExport?.();
+                        return;
+                      }
                       void exportGaritaToExcel(meta.rows, meta.trip, sig.date, sig);
                     }}
-                    className="min-h-[36px] inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1.5 text-xs font-bold text-white hover:bg-emerald-700"
+                    className={`min-h-[36px] inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-bold text-white ${
+                      canExport ? 'bg-emerald-600 hover:bg-emerald-700' : 'bg-zinc-500 opacity-75'
+                    }`}
                   >
                     <FileSpreadsheet className="h-3.5 w-3.5" />
                     <span>Excel</span>
@@ -526,6 +542,10 @@ export const GaritaArchiveSection: React.FC<GaritaArchiveSectionProps> = ({
               <button
                 type="button"
                 onClick={() => {
+                  if (!canExport) {
+                    onBlockedExport?.();
+                    return;
+                  }
                   exportGaritaToPdf(
                     selectedMeta.rows,
                     selectedMeta.trip,
@@ -533,7 +553,9 @@ export const GaritaArchiveSection: React.FC<GaritaArchiveSectionProps> = ({
                     selectedSig
                   );
                 }}
-                className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl bg-zinc-900 px-4 py-2 text-xs font-extrabold text-white hover:bg-zinc-800"
+                className={`min-h-[40px] inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-extrabold text-white ${
+                  canExport ? 'bg-zinc-900 hover:bg-zinc-800' : 'bg-zinc-500 opacity-75'
+                }`}
               >
                 <FileText className="h-4 w-4" />
                 <span>Descargar PDF</span>
@@ -541,6 +563,10 @@ export const GaritaArchiveSection: React.FC<GaritaArchiveSectionProps> = ({
               <button
                 type="button"
                 onClick={() => {
+                  if (!canExport) {
+                    onBlockedExport?.();
+                    return;
+                  }
                   void exportGaritaToExcel(
                     selectedMeta.rows,
                     selectedMeta.trip,
@@ -548,7 +574,9 @@ export const GaritaArchiveSection: React.FC<GaritaArchiveSectionProps> = ({
                     selectedSig
                   );
                 }}
-                className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-extrabold text-white hover:bg-emerald-700"
+                className={`min-h-[40px] inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-extrabold text-white ${
+                  canExport ? 'bg-emerald-600 hover:bg-emerald-700' : 'bg-zinc-500 opacity-75'
+                }`}
               >
                 <FileSpreadsheet className="h-4 w-4" />
                 <span>Descargar Excel</span>

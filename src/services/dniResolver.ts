@@ -457,13 +457,20 @@ export async function updateApisPeruAdminSettings(payload: {
   };
 }
 
-export async function postDeviceSyncHeartbeat(): Promise<void> {
+export async function postDeviceSyncHeartbeat(payload?: {
+  deviceId?: string;
+  plate?: string;
+  displayName?: string;
+  pendingSyncCount?: number;
+  pendingLookupCount?: number;
+  isOnline?: boolean;
+}): Promise<void> {
   await fetchAuthedJson(
     '/api/sync/heartbeat',
     {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({}),
+      body: JSON.stringify(payload || {}),
     },
     6000
   ).catch(() => {});

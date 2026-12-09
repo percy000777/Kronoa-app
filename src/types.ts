@@ -47,7 +47,20 @@ export interface PlatformSettingsConfig {
   providerEmail?: string;
   apisPeruMonthlyLimit?: number;
   legalVersion?: string;
+  legalPrivacyText?: string;
+  legalTermsText?: string;
   updatedByEmail?: string;
+  updatedAtMs?: number;
+}
+
+export interface MonthlyUsageRecord {
+  id: string;
+  companyId: string;
+  monthKey: string;
+  queriesCount: number;
+  dniCount: number;
+  rucCount: number;
+  lastDateYmd?: string;
   updatedAtMs?: number;
 }
 
@@ -79,7 +92,12 @@ export interface CompanyLicense {
   updatedAtMs?: number;
 }
 
-export type LicenseStatusCode = 'ACTIVE' | 'WARNING' | 'GRACE' | 'SUSPENDED';
+export type LicenseStatusCode =
+  | 'ACTIVE'
+  | 'WARNING'
+  | 'GRACE'
+  | 'EXPORT_LOCKED'
+  | 'SUSPENDED';
 
 export interface LicenseStatusInfo {
   active: boolean;
@@ -415,6 +433,8 @@ export interface ApisPeruAdminTelemetry {
 
 export interface DeviceSyncSummary {
   deviceId: string;
+  uid?: string;
+  companyId?: string;
   userEmail: string;
   displayName?: string;
   role: string;
