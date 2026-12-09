@@ -76,6 +76,13 @@ export const ConfigSystemSection: React.FC<ConfigSystemSectionProps> = ({
             sharedAppUrl={sharedAppUrl}
             customPublicUrl={customPublicUrl}
           />
+          <PWAInstallButton
+            alwaysOpenGuide
+            buttonTone="light"
+            label="Ver QR y pasos (Android / iPhone)"
+            sharedAppUrl={sharedAppUrl}
+            customPublicUrl={customPublicUrl}
+          />
           <button
             type="button"
             onClick={() => void handleCopyShareUrl()}

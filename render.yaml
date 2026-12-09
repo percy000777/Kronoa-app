@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: kronoa-app
+    name: kronos-flotas
     runtime: node
     plan: free
     autoDeploy: true
@@ -12,17 +12,13 @@ services:
         value: production
       - key: NODE_VERSION
         value: "22"
-      - key: KRONOS_SHEET_EDIT_PIN
+      - key: CREATOR_EMAIL
         sync: false
-      - key: KRONOS_CHOFER_PIN
+      - key: FIREBASE_SERVICE_ACCOUNT_JSON
         sync: false
       - key: APISPERU_TOKEN
         sync: false
-      - key: GEMINI_API_KEY
-        sync: false
       - key: KRONOS_PUBLIC_URL
         sync: false
-      - key: KRONOS_MAKE_WEBHOOK_URL
-        sync: false
-      - key: KRONOS_BOT_API_KEY
-        sync: false
+      - key: CHOFER_EMAIL_DOMAIN
+        value: chofer.kronos.invalid

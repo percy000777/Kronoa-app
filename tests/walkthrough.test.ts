@@ -1,0 +1,485 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import {
+  BILLING_DAY_MS,
+  computeCycleBusPeak,
+  getBillingState,
+  getBusTariffSurplus,
+  getLimaYmd,
+} from '../src/services/billingState.ts';
+import {buildGaritaRows} from '../src/services/garitaRows.ts';
+import {extractDniWithConfidence} from '../src/services/dniResolver.ts';
+import {generateQrMatrix} from '../src/utils/qrCode.ts';
+import {
+  BUS_ARCHIVE_RETENTION_DAYS,
+  BUS_ARCHIVE_RETENTION_MS,
+  archiveBusWithDrivers,
+  restoreBusAndUpdatePeak,
+  runBusPurgeTask,
+} from '../server/busPurge.ts';
+import {buildUsageDocId, computeApisPeruAlert} from '../server/apisperuUsage.ts';
+
+const ROOT = process.cwd();
+const readText = (rel: string) => fs.readFileSync(path.join(ROOT, rel), 'utf-8');
+
+test('1) Setup de CREADOR verifica CREATOR_EMAIL, system/setup y asigna claim creador', () => {
+  const serverCode = readText('server.ts');
+  const setupStart = serverCode.indexOf("'/api/setup'");
+  const setupEnd = serverCode.indexOf("'/api/empresas/crear'");
+  assert.ok(setupStart > 0 && setupEnd > setupStart);
+  const setupBlock = serverCode.slice(setupStart, setupEnd);
+
+  assert.ok(setupBlock.includes('requireAuthedCaller'));
+  assert.ok(setupBlock.includes('CREATOR_EMAIL') || setupBlock.includes('getCreatorEmail()'));
+  assert.ok(setupBlock.includes("collection('system').doc('setup')"));
+  assert.ok(setupBlock.includes("role: 'creador'"));
+  assert.ok(setupBlock.includes('caller.email.toLowerCase() !== creatorEmail'));
+});
+
+test('2) Solo CREADOR puede crear Empresas A y B con contraseña temporal obligatoria', () => {
+  const serverCode = readText('server.ts');
+  const createStart = serverCode.indexOf("'/api/empresas/crear'");
+  const createEnd = serverCode.indexOf("'/api/empresas/reset-password'");
+  const createBlock = serverCode.slice(createStart, createEnd);
+
+  assert.ok(createBlock.includes("requireAuthedCaller({roles: ['creador']})"));
+  assert.ok(createBlock.includes("role: 'empresa'"));
+  assert.ok(createBlock.includes('mustChangePassword: true'));
+  assert.ok(createBlock.includes('companyId'));
+  assert.ok(createBlock.includes('whatsappMessage'));
+});
+
+test('3) Sin límites artificiales de buses (22+ buses) y creación de choferes solo por Empresa', () => {
+  const rules = readText('firestore.rules');
+  const serverCode = readText('server.ts');
+
+  assert.equal(rules.includes('maxBuses'), false);
+  assert.equal(rules.includes('busLimit'), false);
+
+  // 22 buses activos calculan pico correctamente sin tope ni plan
+  const peak22 = computeCycleBusPeak(22, 10);
+  assert.equal(peak22, 22);
+  assert.equal(getBusTariffSurplus(peak22, 15), 7);
+
+  // /api/choferes/crear exige role empresa (creador y chofer reciben 403)
+  const choferCreateStart = serverCode.indexOf("'/api/choferes/crear'");
+  const choferResetStart = serverCode.indexOf("'/api/choferes/reset-password'");
+  const choferCreateBlock = serverCode.slice(choferCreateStart, choferResetStart);
+  assert.ok(choferCreateBlock.includes("requireAuthedCaller({roles: ['empresa']"));
+});
+
+test('4) Chofer solo ve Registrar y Garita, soporta manual/offline, anulación, corrección y garita corregida', () => {
+  const appCode = readText('src/App.tsx');
+  assert.ok(appCode.includes('isTabAllowed'));
+  assert.ok(appCode.includes('Chofer: solo 2 pestañas (Registrar y Garita)'));
+  assert.ok(appCode.includes('canViewControl: false'));
+  assert.ok(appCode.includes('canManageBuses: false'));
+
+  const rows = buildGaritaRows(
+    [
+      {
+        id: 'r1',
+        companyId: 'emp_a',
+        busId: 'bus_1',
+        date: '2026-08-01',
+        tripNumber: 1,
+        mode: 'ingreso_manana',
+        documentType: 'CE',
+        dni: '001234567',
+        fullName: 'CARLOS MANUAL',
+        workerStatus: 'LABORANDO',
+        route: 'RUTA NORTE',
+        plate: 'AAA-111',
+        driverName: 'Chofer A',
+        company: 'Minera A',
+        time: '06:10',
+        syncedToSheets: false,
+        tokenSpent: false,
+        isManual: true,
+        correctionCount: 1,
+      },
+      {
+        id: 'r2',
+        companyId: 'emp_a',
+        busId: 'bus_1',
+        date: '2026-08-01',
+        tripNumber: 1,
+        mode: 'ingreso_manana',
+        documentType: 'DNI',
+        dni: '12345678',
+        fullName: 'ANULADO TEST',
+        workerStatus: 'LABORANDO',
+        route: 'RUTA NORTE',
+        plate: 'AAA-111',
+        driverName: 'Chofer A',
+        company: 'Minera A',
+        time: '06:12',
+        syncedToSheets: false,
+        tokenSpent: false,
+        voided: true,
+      },
+    ],
+    '2026-08-01',
+    'bus_1',
+    'AAA-111',
+    1
+  );
+
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].documentType, 'CE');
+  assert.equal(rows[0].isManual, true);
+  assert.equal(rows[0].correctionCount, 1);
+
+  // Camera DNI extraction stays intact for raw PDF417 / numeric input
+  assert.equal(extractDniWithConfidence('44556677|PEREZ|JUAN').dni, '44556677');
+});
+
+test('5) Cambio/reset de contraseña y desactivación revocan sesiones abiertas con revokeRefreshTokens', () => {
+  const serverCode = readText('server.ts');
+  for (const endpoint of [
+    "'/api/empresas/reset-password'",
+    "'/api/choferes/reset-password'",
+    "'/api/choferes/cambiar-password'",
+    "'/api/choferes/desactivar'",
+    "'/api/choferes/dar-de-baja'",
+  ]) {
+    const start = serverCode.indexOf(endpoint);
+    assert.ok(start > 0, `Missing endpoint ${endpoint}`);
+    const chunk = serverCode.slice(start, start + 2600);
+    assert.ok(
+      chunk.includes('revokeRefreshTokens'),
+      `${endpoint} must call revokeRefreshTokens`
+    );
+  }
+  const suspendStart = serverCode.indexOf("'/api/empresas/suspender'");
+  assert.ok(suspendStart > 0);
+  assert.ok(serverCode.slice(suspendStart, suspendStart + 1500).includes('manualSuspended: true'));
+});
+
+test('6) Archivar bus desactiva choferes exclusivos y marca 28 días; restaurar NO reactiva choferes', async () => {
+  const store = new Map<string, Map<string, Record<string, unknown>>>([
+    [
+      'companies',
+      new Map([['emp_a', {id: 'emp_a', companyName: 'Empresa A', picoBusesCiclo: 1}]]),
+    ],
+    [
+      'buses',
+      new Map([['bus_1', {id: 'bus_1', plate: 'A1B-234', companyId: 'emp_a', archived: false}]]),
+    ],
+    [
+      'access_grants',
+      new Map([
+        [
+          'drv_1',
+          {
+            uid: 'drv_1',
+            role: 'chofer',
+            active: true,
+            status: 'ACTIVE',
+            companyId: 'emp_a',
+            allowedBusIds: ['bus_1'],
+          },
+        ],
+      ]),
+    ],
+  ]);
+
+  const makeRef = (col: string, id: string) => ({
+    collectionName: col,
+    id,
+    path: `${col}/${id}`,
+    get: async () => {
+      const val = store.get(col)?.get(id);
+      return {id, exists: Boolean(val), data: () => (val ? structuredClone(val) : undefined)};
+    },
+    set: async (payload: Record<string, unknown>, opts?: {merge?: boolean}) => {
+      if (!store.has(col)) store.set(col, new Map());
+      const prev = opts?.merge ? store.get(col)!.get(id) || {} : {};
+      store.get(col)!.set(id, {...prev, ...payload});
+    },
+  });
+
+  const db = {
+    collection: (col: string) => ({
+      doc: (id: string) => makeRef(col, id),
+      where: (field: string, _op: string, value: unknown) => ({
+        where: (field2: string, _op2: string, value2: unknown) => ({
+          get: async () => ({
+            docs: [...(store.get(col)?.entries() || [])]
+              .filter(([, v]) => v[field] === value && v[field2] === value2)
+              .map(([id, v]) => ({id, ref: makeRef(col, id), data: () => structuredClone(v)})),
+          }),
+        }),
+        get: async () => ({
+          docs: [...(store.get(col)?.entries() || [])]
+            .filter(([, v]) => v[field] === value)
+            .map(([id, v]) => ({id, ref: makeRef(col, id), data: () => structuredClone(v)})),
+        }),
+      }),
+    }),
+  } as unknown as Parameters<typeof archiveBusWithDrivers>[0]['db'];
+
+  const revoked: string[] = [];
+  const disabledMap = new Map<string, boolean>([['drv_1', false]]);
+  const auth = {
+    updateUser: async (uid: string, props: {disabled?: boolean}) => {
+      if (typeof props.disabled === 'boolean') disabledMap.set(uid, props.disabled);
+      return {} as never;
+    },
+    revokeRefreshTokens: async (uid: string) => {
+      revoked.push(uid);
+    },
+    deleteUser: async () => {},
+  };
+
+  const t0 = Date.UTC(2026, 7, 1, 15, 0, 0);
+  const archived = await archiveBusWithDrivers(
+    {auth, db},
+    {companyId: 'emp_a', busId: 'bus_1', actorUid: 'owner_a', actorEmail: 'a@emp.pe', nowMs: t0}
+  );
+  assert.equal(BUS_ARCHIVE_RETENTION_DAYS, 28);
+  assert.equal(archived.purgeAtMs, t0 + BUS_ARCHIVE_RETENTION_MS);
+  assert.equal(disabledMap.get('drv_1'), true);
+  assert.deepEqual(revoked, ['drv_1']);
+
+  await restoreBusAndUpdatePeak(
+    {db},
+    {companyId: 'emp_a', busId: 'bus_1', actorUid: 'owner_a', actorEmail: 'a@emp.pe', nowMs: t0 + 1000}
+  );
+  assert.equal(store.get('buses')!.get('bus_1')!.archived, false);
+  assert.equal(store.get('access_grants')!.get('drv_1')!.active, false);
+
+  const reArchived = await archiveBusWithDrivers(
+    {auth, db},
+    {
+      companyId: 'emp_a',
+      busId: 'bus_1',
+      actorUid: 'owner_a',
+      actorEmail: 'a@emp.pe',
+      nowMs: t0 + 2000,
+    }
+  );
+  assert.equal(reArchived.purgeAtMs, t0 + 2000 + BUS_ARCHIVE_RETENTION_MS);
+});
+
+test('7) Simular expiración de 28 días → purga borra solo bus vencido y sus choferes exclusivos', async () => {
+  const serverCode = readText('server.ts');
+  assert.ok(serverCode.includes('PURGE_CHECK_INTERVAL_MS'));
+  assert.ok(serverCode.includes("'/api/system/purge-status'"));
+  assert.ok(serverCode.includes("'/api/system/purge-now'"));
+
+  const nowMs = Date.UTC(2026, 8, 1, 8, 30, 0); // 03:30 Lima
+  const store = new Map<string, Map<string, Record<string, unknown>>>([
+    ['companies', new Map([['emp_a', {id: 'emp_a', companyName: 'A', memberEmails: ['o@a.pe', 'd1@chofer.kronos.pe']}]])],
+    [
+      'buses',
+      new Map([
+        ['bus_exp', {id: 'bus_exp', plate: 'EXP-1', companyId: 'emp_a', archived: true, purgeAtMs: nowMs - 5000}],
+        ['bus_ok', {id: 'bus_ok', plate: 'OK-2', companyId: 'emp_a', archived: false}],
+      ]),
+    ],
+    ['daily_records', new Map([['rec_1', {id: 'rec_1', companyId: 'emp_a', busId: 'bus_exp'}]])],
+    ['garita_signatures', new Map()],
+    ['scan_audit_events', new Map()],
+    ['bus_audit_events', new Map()],
+    [
+      'access_grants',
+      new Map([
+        ['d1', {uid: 'd1', role: 'chofer', email: 'd1@chofer.kronos.pe', companyId: 'emp_a', allowedBusIds: ['bus_exp'], active: false}],
+      ]),
+    ],
+  ]);
+
+  const makeRef = (col: string, id: string) => ({
+    collectionName: col,
+    id,
+    path: `${col}/${id}`,
+    get: async () => {
+      const v = store.get(col)?.get(id);
+      return {id, exists: Boolean(v), ref: makeRef(col, id), data: () => (v ? structuredClone(v) : undefined)};
+    },
+    set: async (payload: Record<string, unknown>, opts?: {merge?: boolean}) => {
+      if (!store.has(col)) store.set(col, new Map());
+      const prev = opts?.merge ? store.get(col)!.get(id) || {} : {};
+      store.get(col)!.set(id, {...prev, ...payload});
+    },
+  });
+
+  const db = {
+    collection: (col: string) => ({
+      doc: (id: string) => makeRef(col, id),
+      where: (field: string, _op: string, value: unknown) => ({
+        where: (field2: string, _op2: string, value2: unknown) => ({
+          get: async () => ({
+            docs: [...(store.get(col)?.entries() || [])]
+              .filter(([, v]) => v[field] === value && v[field2] === value2)
+              .map(([id, v]) => ({id, ref: makeRef(col, id), data: () => structuredClone(v)})),
+          }),
+        }),
+        get: async () => ({
+          docs: [...(store.get(col)?.entries() || [])]
+            .filter(([, v]) => v[field] === value)
+            .map(([id, v]) => ({id, ref: makeRef(col, id), data: () => structuredClone(v)})),
+        }),
+      }),
+    }),
+    recursiveDelete: async (ref: {collectionName: string; id: string}) => {
+      store.get(ref.collectionName)?.delete(ref.id);
+    },
+    runTransaction: async <T>(fn: (tx: {get: (r: ReturnType<typeof makeRef>) => Promise<unknown>; set: (r: ReturnType<typeof makeRef>, p: Record<string, unknown>, o?: {merge?: boolean}) => void}) => Promise<T>) =>
+      fn({
+        get: (r) => r.get(),
+        set: (r, p, o) => void r.set(p, o),
+      }),
+  } as unknown as Parameters<typeof runBusPurgeTask>[0]['db'];
+
+  const deletedUsers: string[] = [];
+  const res = await runBusPurgeTask(
+    {
+      auth: {
+        updateUser: async () => ({} as never),
+        revokeRefreshTokens: async () => {},
+        deleteUser: async (uid) => {
+          deletedUsers.push(uid);
+        },
+      },
+      db,
+    },
+    {mode: 'scheduled', nowMs}
+  );
+
+  assert.equal(res.executed, true);
+  assert.equal(res.purgedBuses, 1);
+  assert.equal(store.get('buses')!.has('bus_exp'), false);
+  assert.equal(store.get('buses')!.has('bus_ok'), true);
+  assert.deepEqual(deletedUsers, ['d1']);
+});
+
+test('8) Creador tiene acceso solo lectura sobre buses/registros y auditoría de acceso', () => {
+  const rules = readText('firestore.rules');
+  const serverCode = readText('server.ts');
+  const appCode = readText('src/App.tsx');
+
+  // En /buses, /daily_records, /garita_signatures el Creador solo aparece en get/list
+  for (const sectionName of ['match /buses/{busId}', 'match /daily_records/{recordId}', 'match /garita_signatures/{sigId}']) {
+    const start = rules.indexOf(sectionName);
+    const nextMatch = rules.indexOf('match /', start + sectionName.length);
+    const block = rules.slice(start, nextMatch > start ? nextMatch : undefined);
+    const writePart = block.slice(block.indexOf('allow create:'));
+    assert.equal(writePart.includes('isCreator'), false, `${sectionName} write rules must forbid isCreator`);
+  }
+
+  assert.ok(serverCode.includes('VISTA_CREADOR_SOLO_LECTURA'));
+  assert.ok(appCode.includes('/api/auditoria/vista-creador') || appCode.includes('El Creador opera en solo lectura'));
+});
+
+test('9) Vencimiento, gracia y suspensión: WARNING/GRACE/EXPORT_LOCKED no cortan escaneo/sync; SUSPENDED sí; chofer sin cobros', () => {
+  const now = Date.UTC(2026, 7, 10, 15, 0, 0); // 10:00 Lima
+  const todayYmd = getLimaYmd(now);
+  assert.equal(todayYmd, '2026-08-10');
+
+  const active = getBillingState({subscriptionEndsAtMs: now + 10 * BILLING_DAY_MS}, now);
+  assert.equal(active.state, 'ACTIVE');
+  assert.equal(active.canScan && active.canSync && active.canExport, true);
+
+  const warning = getBillingState({subscriptionEndsAtMs: now + 2 * BILLING_DAY_MS}, now);
+  assert.equal(warning.state, 'WARNING');
+  assert.equal(warning.canScan && warning.canSync && warning.canExport, true);
+
+  const grace = getBillingState({subscriptionEndsAtMs: now - 2 * BILLING_DAY_MS}, now);
+  assert.equal(grace.state, 'GRACE');
+  assert.equal(grace.canScan && grace.canSync && grace.canExport, true);
+
+  const exportLocked = getBillingState({subscriptionEndsAtMs: now - 5 * BILLING_DAY_MS}, now);
+  assert.equal(exportLocked.state, 'EXPORT_LOCKED');
+  assert.equal(exportLocked.canScan, true);
+  assert.equal(exportLocked.canSync, true);
+  assert.equal(exportLocked.canExport, false);
+
+  const suspended = getBillingState({manualSuspended: true, subscriptionEndsAtMs: now + 10 * BILLING_DAY_MS}, now);
+  assert.equal(suspended.state, 'SUSPENDED');
+  assert.equal(suspended.canScan || suspended.canSync || suspended.canExport, false);
+
+  // Chofer nunca renderiza Mi cuota y pagos ni banner de vencimiento
+  const appCode = readText('src/App.tsx');
+  assert.ok(appCode.includes('Banner discreto no bloqueante de vencimiento'));
+  assert.ok(appCode.includes('{isEmpresaOwner &&'));
+});
+
+test('10) Aislamiento estricto entre Empresa A y Empresa B en Firestore Rules', () => {
+  const rules = readText('firestore.rules');
+  for (const colRule of [
+    'match /companies/{companyId}',
+    'match /buses/{busId}',
+    'match /daily_records/{recordId}',
+    'match /garita_signatures/{sigId}',
+    'match /auditoria/{auditId}',
+    'match /pagos/{pagoId}',
+    'match /usage/{usageId}',
+  ]) {
+    assert.ok(rules.includes(colRule), `Missing rule ${colRule}`);
+  }
+  assert.ok(rules.includes('request.auth.token.companyId'));
+});
+
+test('11) APISPERU compartido, contador usage/{companyId}_{aaaamm} y aviso 80% + caída elegante a manual', () => {
+  const serverCode = readText('server.ts');
+  assert.ok(serverCode.includes('APISPERU_TOKEN'));
+  assert.ok(serverCode.includes("'/api/dni/:numero'"));
+  assert.equal(buildUsageDocId('comp_a', '2026-08'), 'comp_a_202608');
+  assert.equal(computeApisPeruAlert(800, 1000).warning80, true);
+  assert.equal(computeApisPeruAlert(799, 1000).warning80, false);
+
+  const dniResolverCode = readText('src/services/dniResolver.ts');
+  assert.ok(dniResolverCode.includes('inRoster'));
+  assert.ok(dniResolverCode.includes('getCachedDniLocal'));
+  assert.ok(dniResolverCode.includes('!isOnline'));
+});
+
+test('12) Entrega Fase 6: Instalar KRONOS (QR + Android/iPhone), Legal Ley 29733, documentación, .env.example y limpieza', () => {
+  // QR offline generator works without dependencies
+  assert.equal(generateQrMatrix('https://kronos.pe').size, 21);
+  assert.equal(generateQrMatrix('https://kronos.app').size, 25);
+
+  const installModal = readText('src/components/InstallKronosModal.tsx');
+  assert.ok(installModal.includes('Chrome'));
+  assert.ok(installModal.includes('Safari'));
+  assert.ok(installModal.includes('Compartir'));
+  assert.ok(installModal.includes('generateQrMatrix'));
+
+  const legalModal = readText('src/components/LegalModal.tsx');
+  assert.ok(legalModal.includes('29733'));
+  assert.ok(legalModal.includes('28 días'));
+  assert.ok(legalModal.includes('requireAcceptance'));
+
+  const configGuide = readText('src/components/ConfigGuideTab.tsx');
+  assert.ok(configGuide.includes('SOLICITUD_ELIMINACION_DATOS') || configGuide.includes('submitCompanyDataDeletionRequest'));
+
+  const serverCode = readText('server.ts');
+  assert.ok(serverCode.includes("'/privacidad'") && serverCode.includes('29733'));
+  assert.ok(serverCode.includes("'/terminos'") && serverCode.includes('28 días'));
+
+  // Required docs exist and contain expected sections
+  assert.ok(readText('README.md').includes('KRONOS'));
+  assert.ok(readText('GUIA_EMPRESA.md').includes('Guía Rápida'));
+  assert.ok(readText('MANUAL_OPERACION.md').includes('Manual de Operación'));
+  assert.ok(readText('CONTRATO_MODELO.md').includes('28 días'));
+
+  // .env.example has required 5 vars and zero hardcoded personal email
+  const envEx = readText('.env.example');
+  for (const k of [
+    'CREATOR_EMAIL=',
+    'FIREBASE_SERVICE_ACCOUNT_JSON=',
+    'APISPERU_TOKEN=',
+    'KRONOS_PUBLIC_URL=',
+    'CHOFER_EMAIL_DOMAIN=',
+  ]) {
+    assert.ok(envEx.includes(k), `.env.example missing ${k}`);
+  }
+
+  // Zero dead server.js or WhatsAppTab.tsx
+  assert.equal(fs.existsSync(path.join(ROOT, 'server.js')), false);
+  assert.equal(fs.existsSync(path.join(ROOT, 'src/components/WhatsAppTab.tsx')), false);
+});

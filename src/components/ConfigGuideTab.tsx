@@ -13,12 +13,16 @@ import {
   MessageCircle,
   Save,
   ShieldCheck,
+  Trash2,
 } from 'lucide-react';
 import {
   formatLimaCutoffDateFull,
   getBillingState,
 } from '../services/billingState';
-import {updateCompanyOwnerProfile} from '../services/firebaseDb';
+import {
+  submitCompanyDataDeletionRequest,
+  updateCompanyOwnerProfile,
+} from '../services/firebaseDb';
 import type {
   AccessGrant,
   AuditLogEntry,
@@ -122,6 +126,8 @@ export const ConfigGuideTab: React.FC<ConfigGuideTabProps> = ({
     isCreator ? 'sistema' : initialSection
   );
   const [reportModalOpen, setReportModalOpen] = useState(false);
+  const [deletionReason, setDeletionReason] = useState('');
+  const [sendingDeletionRequest, setSendingDeletionRequest] = useState(false);
 
   useEffect(() => {
     setSection(isCreator ? 'sistema' : initialSection);
@@ -611,6 +617,81 @@ export const ConfigGuideTab: React.FC<ConfigGuideTabProps> = ({
                     <span>Respaldo completo (.kronos.json)</span>
                   </button>
                 </div>
+
+                {activeCompany && (
+                  <div className="mt-3 pt-3 border-t border-zinc-200 space-y-2">
+                    <div className="text-xs font-extrabold text-zinc-900">
+                      Derechos ARCO · Solicitar eliminación de datos
+                    </div>
+                    <p className="text-xs text-zinc-600 leading-relaxed">
+                      Antes de solicitar la baja definitiva, te recomendamos exportar tu historial en
+                      Excel. La solicitud queda registrada en tu auditoría para atención por el
+                      operador (Ley N° 29733).
+                    </p>
+                    <div className="flex flex-col sm:flex-row gap-2">
+                      <input
+                        type="text"
+                        maxLength={160}
+                        value={deletionReason}
+                        onChange={(e) => setDeletionReason(e.target.value)}
+                        placeholder="Motivo opcional (ej. Cierre de operación o baja de servicio)"
+                        className="min-h-[42px] flex-1 rounded-xl border border-zinc-300 bg-zinc-50 px-3 text-xs text-zinc-900"
+                      />
+                      <button
+                        type="button"
+                        disabled={!isOnline || sendingDeletionRequest}
+                        onClick={() => {
+                          const exec = async () => {
+                            if (!user) return;
+                            setSendingDeletionRequest(true);
+                            try {
+                              await submitCompanyDataDeletionRequest({
+                                companyId: activeCompany.id,
+                                companyName: activeCompany.companyName,
+                                actorUid: user.uid,
+                                actorEmail: user.email || activeCompany.ownerEmail,
+                                motivo: deletionReason,
+                              });
+                              setDeletionReason('');
+                              onNotify(
+                                'Solicitud de eliminación registrada en auditoría. El operador procesará la baja tras confirmar tu respaldo.',
+                                'ok'
+                              );
+                            } catch (err: unknown) {
+                              onNotify(
+                                err instanceof Error
+                                  ? err.message
+                                  : 'No se pudo registrar la solicitud de eliminación.',
+                                'err'
+                              );
+                            } finally {
+                              setSendingDeletionRequest(false);
+                            }
+                          };
+                          if (onRequestConfirm) {
+                            onRequestConfirm({
+                              title: '¿Solicitar eliminación de datos?',
+                              description: `Se registrará una solicitud oficial de baja y eliminación de datos para ${activeCompany.companyName}. Asegúrate de haber exportado tu historial en Excel primero.`,
+                              confirmLabel: 'Registrar solicitud',
+                              destructive: true,
+                              onConfirm: exec,
+                            });
+                          } else {
+                            void exec();
+                          }
+                        }}
+                        className="min-h-[42px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-rose-300 bg-rose-50 px-4 text-xs font-extrabold text-rose-800 hover:bg-rose-100 disabled:opacity-50 shrink-0 cursor-pointer"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        <span>
+                          {sendingDeletionRequest
+                            ? 'Registrando...'
+                            : 'Solicitar eliminación de datos'}
+                        </span>
+                      </button>
+                    </div>
+                  </div>
+                )}
               </section>
 
               {/* Auditoría completa */}

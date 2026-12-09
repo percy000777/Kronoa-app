@@ -54,7 +54,7 @@ import {
   saveDniEverywhere,
 } from './services/dniResolver';
 import {
-  OWNER_ADMIN_EMAIL,
+  acceptCompanyLegalTerms,
   buildRecordAllowedEmails,
   deleteDailyRecordFromFirestore,
   logAuditAction,
@@ -302,6 +302,7 @@ export default function App() {
   const [empresaApisQuota, setEmpresaApisQuota] = useState<ApisPeruQuotaInfo | null>(null);
   const [dismissedApisBanner, setDismissedApisBanner] = useState(false);
   const [isAutoSyncing, setIsAutoSyncing] = useState(false);
+  const [healthSlowNotice, setHealthSlowNotice] = useState(false);
 
   const isCloudFlushingRef = useRef(false);
   const isReconnectSyncingRef = useRef(false);
@@ -641,22 +642,36 @@ export default function App() {
     if (candidate) setRemoteApiFallbackUrl(candidate);
   }, [platformSettings.publicAppUrl, serverCustomDomain, sharedAppUrl]);
 
-  // Salud del backend (/api/health)
+  // Salud del backend (/api/health) con aviso "Conectando..." si demora > 900ms
   useEffect(() => {
-    if (!isOnline) return;
+    if (!isOnline) {
+      setHealthSlowNotice(false);
+      return;
+    }
     let cancelled = false;
+    const slowTimer = window.setTimeout(() => {
+      if (!cancelled) setHealthSlowNotice(true);
+    }, 900);
     fetchBackendHealth()
       .then((d) => {
-        if (cancelled || !d) return;
+        if (cancelled) return;
+        setHealthSlowNotice(false);
+        if (!d) return;
         if (d.sharedAppUrl) setSharedAppUrl(d.sharedAppUrl);
         if (d.customPublicUrl) setServerCustomDomain(d.customPublicUrl);
         if (d.choferEmailDomain) setChoferEmailDomain(d.choferEmailDomain);
         const fallbackUrl = d.customPublicUrl || d.sharedAppUrl;
         if (fallbackUrl) setRemoteApiFallbackUrl(fallbackUrl);
       })
-      .catch(() => {});
+      .catch(() => {
+        if (!cancelled) setHealthSlowNotice(false);
+      })
+      .finally(() => {
+        window.clearTimeout(slowTimer);
+      });
     return () => {
       cancelled = true;
+      window.clearTimeout(slowTimer);
     };
   }, [isOnline]);
 
@@ -1393,7 +1408,7 @@ export default function App() {
         activeCompany?.ownerEmail ||
         (isEmpresaOwner ? currentUserEmail : undefined),
       driverEmail: (savedBus.driverEmail || currentUserEmail).toLowerCase(),
-      creatorEmail: (savedBus.creatorEmail || currentUserEmail || OWNER_ADMIN_EMAIL).toLowerCase(),
+      creatorEmail: (savedBus.creatorEmail || currentUserEmail || '').toLowerCase(),
     };
 
     if (user && isOnline && !isSuspendedBlocked) {
@@ -1462,7 +1477,7 @@ export default function App() {
       driverDni: data.driverDni ?? existing?.driverDni ?? '',
       driverLicense: data.driverLicense ?? existing?.driverLicense ?? '',
       driverEmail: resolvedDriverEmail,
-      creatorEmail: existing?.creatorEmail || currentUserEmail || OWNER_ADMIN_EMAIL,
+      creatorEmail: existing?.creatorEmail || currentUserEmail || '',
       companyId: existing?.companyId || effectiveCompanyId || undefined,
       companyOwnerEmail:
         existing?.companyOwnerEmail ||
@@ -1965,7 +1980,7 @@ export default function App() {
         changedFields: ['corrected'],
         summary: reasonSummary,
         actorUid: user.uid,
-        actorEmail: actorEmail || OWNER_ADMIN_EMAIL,
+        actorEmail: actorEmail || 'usuario',
         actorRole: currentAuditRole,
         companyId: updatedSig.companyId || targetBus.companyId || effectiveCompanyId || undefined,
         companyOwnerEmail:
@@ -2091,7 +2106,7 @@ export default function App() {
               ],
               summary: `Firma de garita (${party === 'driver' ? 'Conductor' : 'Garita'}) · Viaje ${activeTripNumber}`,
               actorUid: user.uid,
-              actorEmail: actorEmail || OWNER_ADMIN_EMAIL,
+              actorEmail: actorEmail || 'usuario',
               actorRole: currentAuditRole,
               companyId: updated.companyId,
               companyOwnerEmail: updated.companyOwnerEmail,
@@ -2217,7 +2232,7 @@ export default function App() {
                 ? `Conformidad de garita (${receipt.status}) · Viaje ${activeTripNumber}`
                 : `Constancia de garita limpiada · Viaje ${activeTripNumber}`,
               actorUid: user.uid,
-              actorEmail: actorEmail || OWNER_ADMIN_EMAIL,
+              actorEmail: actorEmail || 'usuario',
               actorRole: currentAuditRole,
               companyId: updated.companyId,
               companyOwnerEmail: updated.companyOwnerEmail,
@@ -2866,7 +2881,7 @@ export default function App() {
         changedFields: ['roster', 'workerStatus', 'fullName', 'route'],
         summary: `Padrón actualizado (${member.status})`,
         actorUid: user.uid,
-        actorEmail: actorEmail || OWNER_ADMIN_EMAIL,
+        actorEmail: actorEmail || 'empresa',
         actorRole: currentAuditRole,
         companyId: activeBus.companyId || effectiveCompanyId || undefined,
         companyOwnerEmail: activeBus.companyOwnerEmail || activeCompany?.ownerEmail,
@@ -2919,7 +2934,7 @@ export default function App() {
         changedFields: ['roster'],
         summary: 'Trabajador retirado del padrón local',
         actorUid: user.uid,
-        actorEmail: actorEmail || OWNER_ADMIN_EMAIL,
+        actorEmail: actorEmail || 'empresa',
         actorRole: currentAuditRole,
         companyId: activeBus.companyId || effectiveCompanyId || undefined,
         companyOwnerEmail: activeBus.companyOwnerEmail || activeCompany?.ownerEmail,
@@ -3152,6 +3167,17 @@ export default function App() {
 
   const isWaitingAuth = !authInitialized || (Boolean(user) && claimsLoading);
   const isUnauthenticated = authInitialized && (!user || (!claimsLoading && !claimRole));
+  const currentLegalVersion = (platformSettings.legalVersion || '').trim() || '2026.1';
+  const requiresLegalAcceptance = Boolean(
+    user &&
+      isEmpresaOwner &&
+      !mustChangePassword &&
+      !isSuspendedBlocked &&
+      companyDataLoaded &&
+      ownedCompany &&
+      (!ownedCompany.legalAcceptedAtMs ||
+        ownedCompany.legalAcceptedVersion !== currentLegalVersion)
+  );
   const isBlocked =
     isWaitingAuth || isUnauthenticated || mustChangePassword || isSuspendedBlocked;
 
@@ -3344,6 +3370,16 @@ export default function App() {
           </div>
         )}
 
+        {isOnline && healthSlowNotice && !isBlocked && (
+          <div
+            role="status"
+            className="no-print flex items-center justify-center gap-2 rounded-xl border border-zinc-700 bg-zinc-900 px-3.5 py-2 text-xs font-semibold text-zinc-200 shadow-sm"
+          >
+            <RefreshCw className="h-3.5 w-3.5 animate-spin text-amber-400 shrink-0" />
+            <span>Conectando… preparando respuesta del servidor</span>
+          </div>
+        )}
+
         {!isOnline && (
           <div className="no-print flex items-center justify-between gap-2 rounded-xl border border-amber-500 bg-amber-400 px-4 py-2.5 text-sm font-bold text-slate-950 shadow-sm">
             <div className="flex items-center gap-2 min-w-0">
@@ -3385,6 +3421,7 @@ export default function App() {
               customPublicUrl={effectiveCustomDomain}
               choferEmailDomain={choferEmailDomain}
               providerWhatsapp={platformSettings.providerWhatsapp}
+              healthConnecting={isOnline && healthSlowNotice}
               externalNotice={authExternalNotice}
               onSuccessToast={showToast}
             />
@@ -3872,7 +3909,7 @@ export default function App() {
 
                 {activeTab === 'empresas' && isCreator && user && (
                   <CreatorCompaniesTab
-                    creatorEmail={(user.email || OWNER_ADMIN_EMAIL).toLowerCase()}
+                    creatorEmail={(user.email || '').toLowerCase()}
                     platformSettings={effectivePlatformSettings}
                     companies={companies}
                     payments={allPayments}
@@ -4003,10 +4040,39 @@ export default function App() {
       />
 
       <LegalModal
-        tab={legalModalTab}
+        tab={requiresLegalAcceptance ? legalModalTab || 'privacidad' : legalModalTab}
         platformSettings={effectivePlatformSettings}
-        onChangeTab={setLegalModalTab}
-        onClose={() => setLegalModalTab(null)}
+        requireAcceptance={requiresLegalAcceptance}
+        companyName={ownedCompany?.companyName}
+        onAccept={
+          requiresLegalAcceptance && ownedCompany && user
+            ? async () => {
+                const acceptedAtMs = await acceptCompanyLegalTerms({
+                  companyId: ownedCompany.id,
+                  version: currentLegalVersion,
+                  actorUid: user.uid,
+                  actorEmail: user.email || ownedCompany.ownerEmail,
+                });
+                setCompanies((prev) =>
+                  prev.map((c) =>
+                    c.id === ownedCompany.id
+                      ? {
+                          ...c,
+                          legalAcceptedAtMs: acceptedAtMs,
+                          legalAcceptedVersion: currentLegalVersion,
+                        }
+                      : c
+                  )
+                );
+                setLegalModalTab(null);
+                showToast(`Términos ${currentLegalVersion} aceptados correctamente.`, 'ok');
+              }
+            : undefined
+        }
+        onChangeTab={(nextTab) => setLegalModalTab(nextTab)}
+        onClose={() => {
+          if (!requiresLegalAcceptance) setLegalModalTab(null);
+        }}
       />
     </div>
   );

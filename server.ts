@@ -505,19 +505,19 @@ app.get('/privacidad', (_req, res) => {
 </head>
 <body>
   <main>
-    <h1>Política de Privacidad — KRONOS</h1>
-    <p class="muted">Última actualización: 2026 · Horario de operación: America/Lima (UTC-5)</p>
-    <p><strong>KRONOS</strong> es una plataforma PWA para empresas de transporte de personal en Perú orientada al control diario de embarque, padrón de trabajadores, hojas de garita y gestión multi-bus aislada por empresa.</p>
-    <h2>1. Datos recolectados</h2>
+    <h1>Política de Privacidad — KRONOS (Ley N° 29733)</h1>
+    <p class="muted">Versión 2026.1 · Horario de operación: America/Lima (UTC-5)</p>
+    <p><strong>KRONOS</strong> cumple con la Ley N° 29733 (Ley de Protección de Datos Personales del Perú). Cada <strong>Empresa</strong> es responsable de los datos de sus pasajeros y conductores; el operador de KRONOS los trata únicamente por encargo para proveer el servicio.</p>
+    <h2>1. Datos recolectados y minimización</h2>
     <ul>
-      <li><strong>Datos de identidad operativa:</strong> Número de DNI/CE y nombres completos capturados mediante escaneo PDF417 o consulta autorizada para registrar el embarque.</li>
-      <li><strong>Cuentas de empresa y choferes:</strong> Correo o usuario asignado, rol y bus autorizado.</li>
-      <li><strong>Firmas y conformidades de garita:</strong> Firmas trazadas y sellos registrados para constancia de devolución.</li>
+      <li><strong>Datos de embarque:</strong> Número de documento (DNI/CE u otro), nombres completos y bus/hora de embarque. KRONOS no almacena fotografías del DNI ni texto bruto; utiliza huella SHA-256.</li>
+      <li><strong>Cuentas de acceso:</strong> Correo de empresa o usuario de chofer asignado en Firebase Authentication.</li>
+      <li><strong>Firmas de garita:</strong> Firmas y conformidades trazadas para constancia operativa.</li>
     </ul>
-    <h2>2. Aislamiento y seguridad</h2>
-    <p>Cada empresa opera en su propio espacio lógico aislado por identificador de empresa (<code>companyId</code>). Los registros operan en modo offline en el navegador y se sincronizan de manera segura cuando existe conectividad.</p>
-    <h2>3. Contacto</h2>
-    <p>Para soporte o corrección de datos, comuníquese con el administrador de su empresa o con el operador del servicio KRONOS.</p>
+    <h2>2. Aislamiento, retención (28 días) y solo lectura de soporte</h2>
+    <p>Cada empresa opera aislada por su identificador (<code>companyId</code>). Al archivar un bus, su historial permanece exportable durante <strong>28 días calendario</strong> antes de su eliminación definitiva automática. El Creador solo puede revisar flotas en modo <strong>solo lectura</strong> con registro en la bitácora de auditoría.</p>
+    <h2>3. Exportación y derechos ARCO</h2>
+    <p>La empresa puede exportar toda su información desde la aplicación o solicitar la eliminación definitiva de sus datos a través de su panel o contactando al operador del servicio.</p>
   </main>
 </body>
 </html>`);
@@ -542,13 +542,13 @@ app.get('/terminos', (_req, res) => {
 <body>
   <main>
     <h1>Términos y Condiciones de Uso — KRONOS</h1>
-    <p class="muted">Última actualización: 2026 · Horario de operación: America/Lima (UTC-5)</p>
-    <h2>1. Servicio B2B</h2>
-    <p>KRONOS se presta bajo habilitación directa por empresa. El cliente es responsable de las credenciales de choferes que genera, las unidades registradas y la veracidad de los embarques.</p>
-    <h2>2. Facturación y cobranza manual</h2>
-    <p>El abono mensual se coordina directamente por Yape, Plin o transferencia bancaria y se registra mediante reporte de operación con validación manual del operador.</p>
-    <h2>3. Operación Offline</h2>
-    <p>La aplicación almacena registros localmente en el dispositivo cuando no hay cobertura celular y sincroniza automáticamente al recuperar internet.</p>
+    <p class="muted">Versión 2026.1 · Horario de operación: America/Lima (UTC-5)</p>
+    <h2>1. Servicio B2B y responsabilidad sobre datos</h2>
+    <p>KRONOS se presta por habilitación directa por empresa. Cada empresa es responsable de los datos de sus pasajeros, de los choferes que crea y de las unidades registradas; el operador trata la información por encargo.</p>
+    <h2>2. Mensualidad, cobranza manual y suspensión</h2>
+    <p>La cuota mensual se coordina por Yape, Plin o transferencia bancaria. Ante falta de pago prolongada, el operador puede suspender temporalmente el acceso hasta su regularización.</p>
+    <h2>3. Retención de 28 días, offline y exportación</h2>
+    <p>La app guarda registros offline y sincroniza al reconectar. Un bus archivado se conserva 28 días antes de su purga definitiva. La empresa puede exportar su historial en cualquier momento.</p>
   </main>
 </body>
 </html>`);

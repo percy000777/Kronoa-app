@@ -23,6 +23,7 @@ interface AuthGateScreenProps {
   customPublicUrl?: string;
   choferEmailDomain?: string;
   providerWhatsapp?: string;
+  healthConnecting?: boolean;
   externalNotice?: string | null;
   mustChangePasswordUserEmail?: string | null;
   onCompleteForcedPasswordChange?: (newPassword: string) => Promise<void>;
@@ -36,6 +37,7 @@ export const AuthGateScreen: React.FC<AuthGateScreenProps> = ({
   customPublicUrl,
   choferEmailDomain = 'chofer.kronos.pe',
   providerWhatsapp,
+  healthConnecting = false,
   externalNotice,
   mustChangePasswordUserEmail,
   onCompleteForcedPasswordChange,
@@ -282,6 +284,16 @@ export const AuthGateScreen: React.FC<AuthGateScreenProps> = ({
           sharedAppUrl={sharedAppUrl}
           customPublicUrl={customPublicUrl}
         />
+
+        {healthConnecting && (
+          <div
+            role="status"
+            className="rounded-xl border border-zinc-700/80 bg-zinc-900/90 px-3.5 py-2 text-xs font-semibold text-zinc-200 flex items-center justify-center gap-2"
+          >
+            <span className="h-2 w-2 rounded-full bg-amber-400 animate-pulse shrink-0" />
+            <span>Conectando… verificando disponibilidad del servidor</span>
+          </div>
+        )}
 
         {externalNotice && (
           <Card variant="amberTint" padding="md" className="space-y-2.5">

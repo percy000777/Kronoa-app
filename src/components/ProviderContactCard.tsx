@@ -6,7 +6,6 @@ import {
   MessageCircle,
   PhoneCall,
 } from 'lucide-react';
-import {OWNER_ADMIN_EMAIL} from '../services/firebaseDb';
 import type {PlatformSettingsConfig} from '../types';
 
 interface ProviderContactCardProps {
@@ -38,7 +37,7 @@ export const ProviderContactCard: React.FC<ProviderContactCardProps> = ({
   const [copied, setCopied] = useState(false);
 
   const providerName = platformSettings.providerName?.trim() || 'Operador KRONOS';
-  const providerEmail = (platformSettings.providerEmail || OWNER_ADMIN_EMAIL).trim().toLowerCase();
+  const providerEmail = (platformSettings.providerEmail || '').trim().toLowerCase();
   const waDigits = normalizeWaPhone(platformSettings.providerWhatsapp);
 
   const cleanEmail = (userEmail || '').trim().toLowerCase() || '';
@@ -59,16 +58,20 @@ export const ProviderContactCard: React.FC<ProviderContactCardProps> = ({
 
   const whatsappHref = waDigits
     ? `https://wa.me/${waDigits}?text=${encodeURIComponent(messageText)}`
-    : `https://wa.me/?text=${encodeURIComponent(`${messageText}\nContacto: ${providerEmail}`)}`;
+    : `https://wa.me/?text=${encodeURIComponent(
+        providerEmail ? `${messageText}\nContacto: ${providerEmail}` : messageText
+      )}`;
 
-  const mailtoHref = `mailto:${encodeURIComponent(providerEmail)}?subject=${encodeURIComponent(
-    `KRONOS - Consulta de servicio (${cleanCompany || cleanEmail})`
-  )}&body=${encodeURIComponent(messageText)}`;
+  const mailtoHref = providerEmail
+    ? `mailto:${encodeURIComponent(providerEmail)}?subject=${encodeURIComponent(
+        `KRONOS - Consulta de servicio (${cleanCompany || cleanEmail})`
+      )}&body=${encodeURIComponent(messageText)}`
+    : '';
 
   const handleCopy = async () => {
     try {
       await navigator.clipboard.writeText(
-        `${messageText}\nContacto: ${providerEmail}${
+        `${messageText}${providerEmail ? `\nCorreo: ${providerEmail}` : ''}${
           platformSettings.providerWhatsapp ? ` · WhatsApp: ${platformSettings.providerWhatsapp}` : ''
         }`
       );
@@ -91,13 +94,15 @@ export const ProviderContactCard: React.FC<ProviderContactCardProps> = ({
           <MessageCircle className="h-3.5 w-3.5 shrink-0" />
           <span>WhatsApp al Proveedor</span>
         </a>
-        <a
-          href={mailtoHref}
-          className="min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-zinc-300 bg-white px-3.5 py-2 text-xs font-bold text-zinc-900 hover:bg-zinc-100 whitespace-nowrap shrink-0"
-        >
-          <Mail className="h-3.5 w-3.5 shrink-0" />
-          <span>Correo</span>
-        </a>
+        {mailtoHref && (
+          <a
+            href={mailtoHref}
+            className="min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-zinc-300 bg-white px-3.5 py-2 text-xs font-bold text-zinc-900 hover:bg-zinc-100 whitespace-nowrap shrink-0"
+          >
+            <Mail className="h-3.5 w-3.5 shrink-0" />
+            <span>Correo</span>
+          </a>
+        )}
       </div>
     );
   }
@@ -113,12 +118,18 @@ export const ProviderContactCard: React.FC<ProviderContactCardProps> = ({
             Contacto directo para pagos y soporte
           </div>
           <div className="text-xs text-zinc-700 truncate">
-            {providerName} · <span className="font-mono">{providerEmail}</span>
+            {providerName}
+            {providerEmail ? (
+              <>
+                {' '}
+                · <span className="font-mono">{providerEmail}</span>
+              </>
+            ) : null}
           </div>
         </div>
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+      <div className={`grid grid-cols-1 ${mailtoHref ? 'sm:grid-cols-2' : ''} gap-2`}>
         <a
           href={whatsappHref}
           target="_blank"
@@ -129,20 +140,24 @@ export const ProviderContactCard: React.FC<ProviderContactCardProps> = ({
           <span>Escribir por WhatsApp</span>
         </a>
 
-        <a
-          href={mailtoHref}
-          className="min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl border border-zinc-300 bg-white px-4 py-2.5 text-xs sm:text-sm font-extrabold text-zinc-900 hover:bg-zinc-100 transition-colors whitespace-nowrap"
-        >
-          <Mail className="h-4 w-4 shrink-0 text-emerald-700" />
-          <span>Escribir por correo</span>
-        </a>
+        {mailtoHref && (
+          <a
+            href={mailtoHref}
+            className="min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl border border-zinc-300 bg-white px-4 py-2.5 text-xs sm:text-sm font-extrabold text-zinc-900 hover:bg-zinc-100 transition-colors whitespace-nowrap"
+          >
+            <Mail className="h-4 w-4 shrink-0 text-emerald-700" />
+            <span>Escribir por correo</span>
+          </a>
+        )}
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-emerald-200/80 text-xs text-zinc-700">
         <span className="truncate">
           {platformSettings.providerWhatsapp
             ? `Yape / Plin / WhatsApp: ${platformSettings.providerWhatsapp}`
-            : `Correo: ${providerEmail}`}
+            : providerEmail
+            ? `Correo: ${providerEmail}`
+            : 'Canal directo con el operador'}
         </span>
         <button
           type="button"

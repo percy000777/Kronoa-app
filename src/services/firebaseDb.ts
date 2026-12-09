@@ -17,7 +17,6 @@ import {
   writeBatch,
   type Unsubscribe,
 } from 'firebase/firestore';
-import type {User} from 'firebase/auth';
 import firebaseConfig from '../../firebase-applet-config.json';
 import type {
   AccessGrant,
@@ -47,7 +46,6 @@ export const db = getFirestore(
   (firebaseConfig as {firestoreDatabaseId?: string}).firestoreDatabaseId || '(default)'
 );
 
-export const OWNER_ADMIN_EMAIL = 'acunaalachep@gmail.com';
 export const BUS_ARCHIVE_RETENTION_DAYS = 28;
 const BUS_ARCHIVE_RETENTION_MS = BUS_ARCHIVE_RETENTION_DAYS * 24 * 60 * 60 * 1000;
 
@@ -89,11 +87,6 @@ export const sanitizeId = (val: string) =>
     .replace(/[^a-z0-9_-]+/g, '_')
     .replace(/^_+|_+$/g, '') || `id_${Date.now()}`;
 
-export function isOwnerAdminUser(user: User | null | undefined): boolean {
-  if (!user?.email) return false;
-  return user.email.toLowerCase() === OWNER_ADMIN_EMAIL;
-}
-
 export function computeCompanyLicenseStatus(
   company: CompanyLicense | null | undefined,
   nowMs = Date.now()
@@ -129,7 +122,7 @@ export function subscribePlatformSettings(
         providerEmail: typeof d.providerEmail === 'string' ? d.providerEmail : undefined,
         apisPeruMonthlyLimit:
           typeof d.apisPeruMonthlyLimit === 'number' ? d.apisPeruMonthlyLimit : undefined,
-        legalVersion: typeof d.legalVersion === 'string' ? d.legalVersion : '2026-01',
+        legalVersion: typeof d.legalVersion === 'string' ? d.legalVersion : '2026.1',
         legalPrivacyText:
           typeof d.legalPrivacyText === 'string' ? d.legalPrivacyText : undefined,
         legalTermsText:
@@ -321,6 +314,54 @@ export async function updateCompanyOwnerProfile(
   await setDoc(doc(db, 'companies', companyId), cleanPatch, {merge: true});
 }
 
+export async function acceptCompanyLegalTerms(params: {
+  companyId: string;
+  version: string;
+  actorUid: string;
+  actorEmail: string;
+}): Promise<number> {
+  const acceptedAtMs = Date.now();
+  const cleanVersion = params.version.trim().slice(0, 40) || '2026.1';
+  await setDoc(
+    doc(db, 'companies', params.companyId),
+    {
+      legalAcceptedAtMs: acceptedAtMs,
+      legalAcceptedVersion: cleanVersion,
+      updatedAtMs: acceptedAtMs,
+    },
+    {merge: true}
+  );
+  await logAuditAction({
+    quien: params.actorEmail,
+    actorUid: params.actorUid,
+    actorRole: 'empresa',
+    companyId: params.companyId,
+    accion: 'ACEPTACION_LEGAL_29733',
+    objetivo: params.companyId,
+    detalle: `Política de Privacidad y Términos versión ${cleanVersion} aceptados.`,
+  });
+  return acceptedAtMs;
+}
+
+export async function submitCompanyDataDeletionRequest(params: {
+  companyId: string;
+  companyName: string;
+  actorUid: string;
+  actorEmail: string;
+  motivo: string;
+}): Promise<void> {
+  const cleanReason = params.motivo.trim().slice(0, 180) || 'Solicitud de baja definitiva y eliminación de datos.';
+  await logAuditAction({
+    quien: params.actorEmail,
+    actorUid: params.actorUid,
+    actorRole: 'empresa',
+    companyId: params.companyId,
+    accion: 'SOLICITUD_ELIMINACION_DATOS',
+    objetivo: params.companyId,
+    detalle: `Solicitud de eliminación ARCO/baja de ${params.companyName}: ${cleanReason}`,
+  });
+}
+
 export async function updateCompanyBillingByCreator(
   companyId: string,
   patch: {
@@ -461,7 +502,6 @@ export async function recordBusAuditEvent(event: Omit<BusAuditEvent, 'id' | 'cre
       allowedEmails: Array.from(
         new Set(
           [
-            OWNER_ADMIN_EMAIL,
             event.actorEmail.toLowerCase(),
             ...(event.companyOwnerEmail ? [event.companyOwnerEmail.toLowerCase()] : []),
             ...(event.allowedEmails || []).map((e) => e.toLowerCase()),
@@ -548,7 +588,6 @@ export async function syncBusToFirestore(
     const allowedEmails = Array.from(
       new Set(
         [
-          OWNER_ADMIN_EMAIL,
           companyOwnerEmail,
           bus.driverEmail?.toLowerCase(),
           cleanActorEmail,
@@ -872,7 +911,6 @@ export function buildRecordAllowedEmails(
   return Array.from(
     new Set(
       [
-        OWNER_ADMIN_EMAIL,
         companyOwnerEmail,
         actorEmail?.toLowerCase(),
         record.driverEmail?.toLowerCase(),
@@ -899,7 +937,7 @@ export async function pushDailyRecordToFirestore(
     const recRef = doc(db, 'daily_records', record.id);
     const nowMs = Date.now();
     const cleanAllowed = Array.from(
-      new Set([OWNER_ADMIN_EMAIL, ...allowedEmails.map((e) => e.toLowerCase())].filter(Boolean))
+      new Set(allowedEmails.map((e) => e.toLowerCase()).filter(Boolean))
     );
 
     const payload: Record<string, unknown> = {
@@ -1122,7 +1160,7 @@ export async function pushGaritaSignaturesToFirestore(
         key: docId,
         ownerUid: actorUid,
         allowedEmails: Array.from(
-          new Set([OWNER_ADMIN_EMAIL, ...allowedEmails.map((e) => e.toLowerCase())].filter(Boolean))
+          new Set(allowedEmails.map((e) => e.toLowerCase()).filter(Boolean))
         ),
         updatedAtMs: Date.now(),
         updatedAtServer: serverTimestamp(),
