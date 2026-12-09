@@ -10,7 +10,10 @@ import {
   getLimaYmd,
 } from '../src/services/billingState.ts';
 import {buildGaritaRows} from '../src/services/garitaRows.ts';
-import {extractDniWithConfidence} from '../src/services/dniResolver.ts';
+import {
+  extractDniWithConfidence,
+  extractNameFromRawScan,
+} from '../src/services/dniResolver.ts';
 import {generateQrMatrix} from '../src/utils/qrCode.ts';
 import {
   BUS_ARCHIVE_RETENTION_DAYS,
@@ -483,3 +486,18 @@ test('12) Entrega Fase 6: Instalar KRONOS (QR + Android/iPhone), Legal Ley 29733
   assert.equal(fs.existsSync(path.join(ROOT, 'server.js')), false);
   assert.equal(fs.existsSync(path.join(ROOT, 'src/components/WhatsAppTab.tsx')), false);
 });
+
+test('13) Extracción de nombre desde MRZ/PDF417 del DNIe y retorno null en DNI tradicional de 8 dígitos', () => {
+  assert.equal(extractNameFromRawScan('44556677'), null);
+  assert.equal(
+    extractNameFromRawScan('44556677|PEREZ|GOMEZ|JUAN CARLOS'),
+    'PEREZ GOMEZ JUAN CARLOS'
+  );
+  const mrzSample = [
+    'IDPER445566778<<<<<<<<<<<<<<<',
+    '9001012M3001015PER<<<<<<<<<<<',
+    'PEREZ<GOMEZ<<JUAN<CARLOS<<<<<',
+  ].join('\n');
+  assert.equal(extractNameFromRawScan(mrzSample), 'PEREZ GOMEZ JUAN CARLOS');
+});
+

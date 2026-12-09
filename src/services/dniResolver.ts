@@ -109,6 +109,52 @@ export function extractDniFromRawScan(raw: string): string | null {
   return extractDniWithConfidence(raw).dni;
 }
 
+/**
+ * Extrae apellidos y nombres si el código de barras/QR del DNIe trae MRZ o campos delimitados.
+ * Los DNI azules tradicionales solo traen el número de 8 dígitos (en ese caso devuelve null).
+ */
+export function extractNameFromRawScan(raw: string): string | null {
+  const cleaned = String(raw || '').trim();
+  if (!cleaned || /^\d{8}$/.test(cleaned)) return null;
+
+  // 1) MRZ estándar ICAO TD1 de DNI electrónico peruano (3 líneas, última línea APELLIDO1<APELLIDO2<<NOM1<NOM2)
+  if (cleaned.includes('<<') && (cleaned.includes('IDPER') || /[\r\n]/.test(cleaned))) {
+    const lines = cleaned
+      .split(/[\r\n]+/)
+      .map((l) => l.trim())
+      .filter(Boolean);
+    const nameLine = [...lines]
+      .reverse()
+      .find((l) => l.includes('<<') && !l.startsWith('IDPER') && /^[A-ZÁÉÍÓÚÑ<]+$/i.test(l));
+    if (nameLine) {
+      const [surnamesRaw, givenRaw] = nameLine.split('<<');
+      const surnames = (surnamesRaw || '').replace(/<+/g, ' ').replace(/\s+/g, ' ').trim();
+      const given = (givenRaw || '').replace(/<+/g, ' ').replace(/\s+/g, ' ').trim();
+      const combined = [surnames, given].filter(Boolean).join(' ').trim().toUpperCase();
+      if (combined.length >= 5 && !/\d/.test(combined)) {
+        return combined;
+      }
+    }
+  }
+
+  // 2) Formato delimitado tipo DNI|AP_PATERNO|AP_MATERNO|NOMBRES
+  if (/[|^;]/.test(cleaned)) {
+    const tokens = cleaned
+      .split(/[|^;]+/)
+      .map((t) => t.trim())
+      .filter(Boolean);
+    const nameTokens = tokens.filter(
+      (t) => t.length >= 2 && /^[A-ZÁÉÍÓÚÑ\s]+$/i.test(t) && !/^(DNI|PER|M|F|MAS|FEM)$/i.test(t)
+    );
+    if (nameTokens.length >= 2) {
+      const combined = nameTokens.slice(0, 4).join(' ').replace(/\s+/g, ' ').trim().toUpperCase();
+      if (combined.length >= 5) return combined;
+    }
+  }
+
+  return null;
+}
+
 export interface DniLookupResult {
   found: boolean;
   dni: string;
@@ -261,7 +307,10 @@ export async function resolveDniZeroToken(
     codVerifica?: string;
     cachedAt?: string;
     quota?: ApisPeruQuotaInfo;
+    needsToken?: boolean;
+    code?: string;
     message?: string;
+    error?: string;
   }>(`/api/dni/${dni}`);
 
   if (result.ok && result.data?.success && result.data.fullName) {
@@ -299,9 +348,21 @@ export async function resolveDniZeroToken(
     apellidoMaterno: '',
     source: 'not_found',
     tokenSpent: false,
+    needsToken: Boolean(
+      result.data?.needsToken ||
+        result.status === 503 ||
+        result.data?.code === 'APISPERU_TOKEN_ERROR' ||
+        result.data?.code === 'APISPERU_NOT_CONFIGURED'
+    ),
     limitReached: result.status === 429,
+    code: result.data?.code,
     quota: result.data?.quota,
-    error: result.data?.message || 'No se pudo obtener datos del DNI.',
+    error:
+      result.data?.message ||
+      result.data?.error ||
+      (result.status === 401
+        ? 'Tu sesión expiró. Vuelve a iniciar sesión para consultar nombres en RENIEC.'
+        : 'No se pudo obtener datos del DNI.'),
   };
 }
 

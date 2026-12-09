@@ -62,15 +62,30 @@ const getLimaNow = () => {
   };
 };
 
+const sanitizeEnvValue = (raw?: string): string => {
+  let val = String(raw || '').trim();
+  if (
+    (val.startsWith('"') && val.endsWith('"')) ||
+    (val.startsWith("'") && val.endsWith("'")) ||
+    (val.startsWith('(') && val.endsWith(')'))
+  ) {
+    val = val.slice(1, -1).trim();
+  }
+  return val;
+};
+
+const getApisPeruToken = (): string => {
+  const raw = sanitizeEnvValue(process.env.APISPERU_TOKEN);
+  return raw.replace(/^Bearer\s+/i, '').trim();
+};
+
 const getPublicBaseUrl = (req?: express.Request): string => {
-  const fromEnv = (
+  const fromEnv = sanitizeEnvValue(
     process.env.KRONOS_PUBLIC_URL ||
-    process.env.PUBLIC_APP_URL ||
-    process.env.RENDER_EXTERNAL_URL ||
-    ''
-  )
-    .trim()
-    .replace(/\/+$/, '');
+      process.env.PUBLIC_APP_URL ||
+      process.env.RENDER_EXTERNAL_URL ||
+      ''
+  ).replace(/\/+$/, '');
   if (fromEnv) return fromEnv;
   if (!req) return '';
   const protoHeader = (req.headers['x-forwarded-proto'] as string) || req.protocol || 'https';
@@ -419,7 +434,7 @@ const buildQuotaResponse = (
   isCreator: boolean,
   overrideMonthLimit?: number
 ) => {
-  const token = (process.env.APISPERU_TOKEN || '').trim();
+  const token = getApisPeruToken();
   const t = readTelemetry();
   const monthLimit =
     typeof overrideMonthLimit === 'number' && overrideMonthLimit >= 100
@@ -462,16 +477,17 @@ app.get('/api/health', rateLimitIpMiddleware(60, 60_000, 'health'), async (req, 
     }
   }
   const sharedUrl = getPublicBaseUrl(req);
+  const cleanCustomUrl = sanitizeEnvValue(process.env.KRONOS_PUBLIC_URL).replace(/\/+$/, '');
   return res.json({
     ok: true,
     version: process.env.npm_package_version || '1.0.0',
     adminConfigured: adminState.configured,
     adminError: adminState.configured ? null : adminState.error,
     setupCompleted,
-    apisperuConfigured: Boolean((process.env.APISPERU_TOKEN || '').trim()),
+    apisperuConfigured: Boolean(getApisPeruToken()),
     choferEmailDomain: CHOFER_EMAIL_DOMAIN,
     sharedAppUrl: sharedUrl || null,
-    customPublicUrl: (process.env.KRONOS_PUBLIC_URL || '').trim() || null,
+    customPublicUrl: cleanCustomUrl || null,
     timeLima: getLimaNow().isoLima,
     uptimeSec: Math.round(process.uptime()),
   });
@@ -479,10 +495,11 @@ app.get('/api/health', rateLimitIpMiddleware(60, 60_000, 'health'), async (req, 
 
 app.get('/api/domain', rateLimitIpMiddleware(60, 60_000, 'domain'), (req, res) => {
   const sharedUrl = getPublicBaseUrl(req);
+  const cleanCustomUrl = sanitizeEnvValue(process.env.KRONOS_PUBLIC_URL).replace(/\/+$/, '');
   return res.json({
     ok: true,
     sharedAppUrl: sharedUrl || null,
-    customPublicUrl: (process.env.KRONOS_PUBLIC_URL || '').trim() || null,
+    customPublicUrl: cleanCustomUrl || null,
     choferEmailDomain: CHOFER_EMAIL_DOMAIN,
   });
 });
@@ -1930,7 +1947,7 @@ app.get(
     const {percentUsed, warning80, alertLevel} = computeApisPeruAlert(t.monthUsed, t.monthLimit);
 
     return res.json({
-      configured: Boolean((process.env.APISPERU_TOKEN || '').trim()),
+      configured: Boolean(getApisPeruToken()),
       monthKey: t.monthKey,
       monthUsed: t.monthUsed,
       monthLimit: t.monthLimit,
@@ -2007,10 +2024,12 @@ const handleSharedDniLookup = async (req: AuthedRequest, res: express.Response) 
     });
   }
 
-  const token = (process.env.APISPERU_TOKEN || '').trim();
+  const token = getApisPeruToken();
   if (!token) {
     return res.status(503).json({
       success: false,
+      needsToken: true,
+      code: 'APISPERU_NOT_CONFIGURED',
       message: 'APISPERU_TOKEN no configurado en el servidor.',
     });
   }
@@ -2040,28 +2059,56 @@ const handleSharedDniLookup = async (req: AuthedRequest, res: express.Response) 
 
   try {
     const upstream = await fetch(
-      `https://dniruc.apisperu.com/api/v1/dni/${cleanDni}?token=${encodeURIComponent(token)}`
+      `https://dniruc.apisperu.com/api/v1/dni/${cleanDni}?token=${encodeURIComponent(token)}`,
+      {
+        headers: {
+          Accept: 'application/json',
+          'User-Agent': 'KRONOS-Fleet/1.0',
+        },
+        signal: AbortSignal.timeout(10000),
+      }
     );
-    const data = (await upstream.json().catch(() => ({}))) as {
-      success?: boolean;
-      dni?: string;
-      nombres?: string;
-      apellidoPaterno?: string;
-      apellidoMaterno?: string;
-      codVerifica?: string;
-      message?: string;
-    };
+    const rawJson = (await upstream.json().catch(() => ({}))) as Record<string, unknown>;
+    const payload =
+      rawJson && typeof rawJson.data === 'object' && rawJson.data !== null
+        ? (rawJson.data as Record<string, unknown>)
+        : rawJson;
 
-    const fullName = [data.apellidoPaterno, data.apellidoMaterno, data.nombres]
+    const nombres = String(payload?.nombres || '').trim();
+    const apellidoPaterno = String(
+      payload?.apellidoPaterno || payload?.apellido_paterno || ''
+    ).trim();
+    const apellidoMaterno = String(
+      payload?.apellidoMaterno || payload?.apellido_materno || ''
+    ).trim();
+    const combinedParts = [apellidoPaterno, apellidoMaterno, nombres]
       .filter(Boolean)
       .join(' ')
       .replace(/\s+/g, ' ')
       .trim();
+    const fullName =
+      combinedParts ||
+      String(payload?.nombreCompleto || payload?.nombre_completo || payload?.fullName || '')
+        .replace(/\s+/g, ' ')
+        .trim();
+
+    if (upstream.status === 401 || upstream.status === 403) {
+      return res.status(502).json({
+        success: false,
+        needsToken: true,
+        code: 'APISPERU_TOKEN_ERROR',
+        message:
+          String(rawJson?.message || '') ||
+          'Token de APIsPERU inválido o sin saldo. Revisa APISPERU_TOKEN en el servidor.',
+        quota: buildQuotaResponse(quotaKey, caller.role === 'creador', syncedLimit),
+      });
+    }
 
     if (!upstream.ok || !fullName) {
-      return res.status(upstream.ok ? 404 : upstream.status).json({
+      return res.status(upstream.ok ? 404 : 502).json({
         success: false,
-        message: data.message || 'DNI no encontrado en RENIEC.',
+        code: upstream.ok ? 'DNI_NOT_FOUND' : 'APISPERU_UPSTREAM_ERROR',
+        message: String(rawJson?.message || '') || 'DNI no encontrado en RENIEC.',
         quota: buildQuotaResponse(quotaKey, caller.role === 'creador', syncedLimit),
       });
     }
@@ -2069,11 +2116,11 @@ const handleSharedDniLookup = async (req: AuthedRequest, res: express.Response) 
     const {date, monthKey} = getLimaNow();
     const item: SharedDniCacheItem = {
       dni: cleanDni,
-      nombres: (data.nombres || '').trim(),
-      apellidoPaterno: (data.apellidoPaterno || '').trim(),
-      apellidoMaterno: (data.apellidoMaterno || '').trim(),
+      nombres,
+      apellidoPaterno,
+      apellidoMaterno,
       fullName,
-      codVerifica: data.codVerifica ? String(data.codVerifica) : undefined,
+      codVerifica: payload?.codVerifica ? String(payload.codVerifica) : undefined,
       cachedAt: date,
       updatedAtMs: Date.now(),
       hitsCount: 1,
@@ -2111,6 +2158,7 @@ const handleSharedDniLookup = async (req: AuthedRequest, res: express.Response) 
   } catch {
     return res.status(502).json({
       success: false,
+      code: 'APISPERU_NETWORK_ERROR',
       message: 'No se pudo conectar con APIsPERU.',
     });
   }
@@ -2159,10 +2207,11 @@ app.get(
       });
     }
 
-    const token = (process.env.APISPERU_TOKEN || '').trim();
+    const token = getApisPeruToken();
     if (!token) {
       return res.status(503).json({
         success: false,
+        needsToken: true,
         message: 'APISPERU_TOKEN no configurado en el servidor.',
       });
     }
@@ -2185,7 +2234,11 @@ app.get(
 
     try {
       const upstream = await fetch(
-        `https://dniruc.apisperu.com/api/v1/ruc/${cleanRuc}?token=${encodeURIComponent(token)}`
+        `https://dniruc.apisperu.com/api/v1/ruc/${cleanRuc}?token=${encodeURIComponent(token)}`,
+        {
+          headers: {Accept: 'application/json', 'User-Agent': 'KRONOS-Fleet/1.0'},
+          signal: AbortSignal.timeout(10000),
+        }
       );
       const data = (await upstream.json().catch(() => ({}))) as {
         ruc?: string;

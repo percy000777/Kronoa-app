@@ -35,6 +35,7 @@ import type {
 } from '../types';
 import {
   extractDniFromRawScan,
+  extractNameFromRawScan,
   fetchMyApisPeruQuota,
   resolveDniZeroToken,
   saveDniEverywhere,
@@ -111,6 +112,7 @@ interface RegisterTabProps {
 interface ScanBannerState {
   recordId?: string;
   isDuplicate?: boolean;
+  pendingLookup?: boolean;
   status: WorkerStatus;
   mode: ScanMode;
   dni: string;
@@ -430,6 +432,7 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
     extraMeta?: {
       pendingLookup?: boolean;
       pendingReason?: 'offline' | 'quota' | 'no_token' | 'api_error';
+      errorDetail?: string;
       scanSource?: ScanSource;
       payloadHash?: string;
       documentType?: PassengerDocumentType;
@@ -565,7 +568,9 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
           ? 'PERSONAL NUEVO — PRIMER INGRESO'
           : 'PERSONAL TRABAJANDO REGISTRADO';
         subMessage = extraMeta?.pendingLookup
-          ? extraMeta.pendingReason === 'quota'
+          ? extraMeta.errorDetail
+            ? `${extraMeta.errorDetail} Guardado sin bloquear; puedes escribir el nombre abajo.`
+            : extraMeta.pendingReason === 'quota'
             ? 'Embarque guardado sin bloquear. Se alcanzó el límite de consultas RENIEC; puedes escribir el nombre editando este registro abajo.'
             : extraMeta.pendingReason === 'no_token'
             ? 'Embarque guardado sin bloquear. La consulta automática de DNI no está activa; puedes completar el nombre abajo en Últimos scaneos.'
@@ -737,6 +742,7 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
     setBanner({
       recordId,
       isDuplicate: false,
+      pendingLookup: Boolean(extraMeta?.pendingLookup),
       status: workerStatus,
       mode: effectiveMode,
       dni,
@@ -865,14 +871,15 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
         return;
       }
 
-      if (overrides?.fullName && overrides.fullName.length >= 4) {
+      const embeddedName = overrides?.fullName || extractNameFromRawScan(rawValue) || '';
+      if (embeddedName.length >= 4) {
         await saveDniEverywhere(
           {
             dni,
-            nombres: overrides.fullName,
+            nombres: embeddedName,
             apellidoPaterno: '',
             apellidoMaterno: '',
-            fullName: overrides.fullName,
+            fullName: embeddedName,
             source: 'manual',
             cachedAt: new Date().toISOString(),
           },
@@ -880,10 +887,10 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
         );
         await commitScan(
           dni,
-          overrides.fullName,
+          embeddedName,
           'manual',
           false,
-          overrides.status === 'LABORANDO' ? 'LABORANDO' : 'NUEVO',
+          overrides?.status === 'LABORANDO' ? 'LABORANDO' : 'NUEVO',
           overrides,
           {scanSource, payloadHash}
         );
@@ -919,7 +926,13 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
         false,
         undefined,
         overrides,
-        {pendingLookup: true, pendingReason, scanSource, payloadHash}
+        {
+          pendingLookup: true,
+          pendingReason,
+          errorDetail: isOnline ? lookup.error : undefined,
+          scanSource,
+          payloadHash,
+        }
       );
 
       if (pendingReason === 'offline') {
@@ -929,12 +942,13 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
         );
       } else if (pendingReason === 'quota') {
         onNotify?.(
-          'Límite de consultas RENIEC alcanzado: escaneo guardado sin bloquear. Puedes completar el nombre editando el registro en Últimos scaneos.',
+          'Límite de consultas RENIEC alcanzado: escaneo guardado sin bloquear. Puedes completar el nombre editando el registro en Lista de hoy.',
           'info'
         );
       } else if (pendingReason === 'no_token') {
         onNotify?.(
-          'Consulta automática de DNI no activa: escaneo guardado. Puedes escribir el nombre editando el registro en Últimos scaneos.',
+          lookup.error ||
+            'Consulta automática de DNI no activa: escaneo guardado. Puedes escribir el nombre con "Escribir nombre ahora".',
           'info'
         );
       } else {
@@ -1123,6 +1137,32 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
         mode: editRecentMode,
         supervisorNote: editRecentNote.trim(),
       });
+      if (editRecentDocType === 'DNI' && /^\d{8}$/.test(cleanDoc) && !cleanName.startsWith('PENDIENTE')) {
+        await saveDniEverywhere(
+          {
+            dni: cleanDoc,
+            nombres: cleanName,
+            apellidoPaterno: '',
+            apellidoMaterno: '',
+            fullName: cleanName,
+            source: 'manual',
+            cachedAt: new Date().toISOString(),
+          },
+          isOnline
+        ).catch(() => {});
+      }
+      setBanner((prev) =>
+        prev && prev.recordId === editingRecent.id
+          ? {
+              ...prev,
+              dni: cleanDoc,
+              fullName: cleanName,
+              pendingLookup: false,
+              status: editRecentStatus,
+              mode: editRecentMode,
+            }
+          : prev
+      );
       setEditingRecent(null);
     } finally {
       setSavingRecentEdit(false);
@@ -1542,6 +1582,29 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
             </button>
           </div>
 
+          {banner.pendingLookup && banner.recordId && onUpdateRecord && (
+            <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-black/15 pt-3">
+              <button
+                type="button"
+                onClick={() => {
+                  const target = busRecordsToday.find((r) => r.id === banner.recordId);
+                  if (!target) return;
+                  setEditingRecent(target);
+                  setEditRecentDocType(target.documentType || 'DNI');
+                  setEditRecentDni(target.dni);
+                  setEditRecentName('');
+                  setEditRecentStatus(target.workerStatus === 'NUEVO' ? 'NUEVO' : 'LABORANDO');
+                  setEditRecentMode(target.mode === 'salida_bus' ? 'salida_bus' : 'ingreso_manana');
+                  setEditRecentNote(target.supervisorNote || '');
+                }}
+                className="min-h-[42px] inline-flex items-center gap-1.5 rounded-xl bg-zinc-950 px-3.5 py-2 text-xs font-extrabold text-white shadow-xs hover:bg-zinc-800"
+              >
+                <Edit3 className="h-3.5 w-3.5" />
+                <span>Escribir nombre ahora</span>
+              </button>
+            </div>
+          )}
+
           {/* Cambio manual instantáneo entre Nuevo y Trabajando (solo Empresa / Supervisor) */}
           {canQuickAdjustStatus &&
             banner.recordId &&
@@ -1782,7 +1845,9 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
             </div>
           ) : (
             <BarcodeScanner
-              onDniDetected={(dni) => handleScanOrSubmit(dni, {scanSource: 'camera_pdf417'})}
+              onDniDetected={(dni, rawText) =>
+                handleScanOrSubmit(rawText || dni, {scanSource: 'camera_pdf417'})
+              }
               onOpenOtherModes={() => {
                 setShowOtherModes(true);
                 setTimeout(() => inputRef.current?.focus(), 100);
