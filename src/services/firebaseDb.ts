@@ -1074,7 +1074,7 @@ export function subscribeDailyRecords(
   },
   onUpdate: (records: DailyRecord[]) => void
 ): Unsubscribe {
-  const maxItems = options.maxRecords || 600;
+  const maxItems = options.maxRecords || 1500;
   const q = options.isCreator
     ? query(collection(db, 'daily_records'), orderBy('updatedAtMs', 'desc'), limit(maxItems))
     : options.companyId

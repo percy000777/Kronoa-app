@@ -23,6 +23,7 @@ import {
   runBusPurgeTask,
 } from '../server/busPurge.ts';
 import {buildUsageDocId, computeApisPeruAlert} from '../server/apisperuUsage.ts';
+import {evaluateExitBusMembership} from '../src/utils/exitValidation.ts';
 
 const ROOT = process.cwd();
 const readText = (rel: string) => fs.readFileSync(path.join(ROOT, rel), 'utf-8');
@@ -500,4 +501,151 @@ test('13) Extracción de nombre desde MRZ/PDF417 del DNIe y retorno null en DNI 
   ].join('\n');
   assert.equal(extractNameFromRawScan(mrzSample), 'PEREZ GOMEZ JUAN CARLOS');
 });
+
+test('14) Salida Bus valida pertenencia estricta al bus activo y dispara alerta roja si no pertenece', () => {
+  const todayStr = '2026-12-10';
+  const bus1 = {id: 'bus_1', plate: 'AAA-111', route: 'RUTA NORTE', clientCompany: 'Minera A'};
+  const bus2 = {id: 'bus_2', plate: 'BBB-222', route: 'RUTA SUR', clientCompany: 'Minera A'};
+
+  const morningRecords = [
+    {
+      id: 'rec_1',
+      busId: 'bus_1',
+      date: todayStr,
+      time: '06:00:00',
+      mode: 'ingreso_manana' as const,
+      documentType: 'DNI' as const,
+      dni: '11111111',
+      fullName: 'JUAN PEREZ',
+      workerStatus: 'LABORANDO' as const,
+      route: 'RUTA NORTE',
+      plate: 'AAA-111',
+      driverName: 'Chofer 1',
+      company: 'Minera A',
+      syncedToSheets: false,
+      tokenSpent: false,
+    },
+  ];
+
+  // Quien subió al bus 1 SÍ pertenece a la salida del bus 1
+  const okBus1 = evaluateExitBusMembership({
+    dni: '11111111',
+    todayStr,
+    activeBus: bus1,
+    todayRecords: morningRecords,
+    rosterEntry: {
+      dni: '11111111',
+      fullName: 'JUAN PEREZ',
+      status: 'LABORANDO',
+      route: 'RUTA NORTE',
+      company: 'Minera A',
+      firstSeenAt: '2026-11-01',
+      source: 'manual',
+    },
+  });
+  assert.equal(okBus1.belongs, true);
+  assert.equal(okBus1.boardedThisBusToday, true);
+
+  // Quien subió al bus 1 NO pertenece al bus 2
+  const wrongBus = evaluateExitBusMembership({
+    dni: '11111111',
+    todayStr,
+    activeBus: bus2,
+    todayRecords: morningRecords,
+  });
+  assert.equal(wrongBus.belongs, false);
+  assert.equal(wrongBus.reason, 'OTHER_BUS');
+  assert.equal(wrongBus.otherBusPlate, 'AAA-111');
+
+  // Personal en padrón pero que NO subió hoy al bus 1 (cuando bus 1 ya tiene lista de subida) -> rechazado
+  const notOnThisBus = evaluateExitBusMembership({
+    dni: '22222222',
+    todayStr,
+    activeBus: bus1,
+    todayRecords: morningRecords,
+    rosterEntry: {
+      dni: '22222222',
+      fullName: 'MARIA LOPEZ',
+      status: 'LABORANDO',
+      route: 'RUTA NORTE',
+      company: 'Minera A',
+      firstSeenAt: '2026-11-01',
+      source: 'manual',
+    },
+  });
+  assert.equal(notOnThisBus.belongs, false);
+  assert.equal(notOnThisBus.reason, 'NOT_ON_THIS_BUS');
+
+  // Personal cesado siempre rechazado
+  const cesado = evaluateExitBusMembership({
+    dni: '11111111',
+    todayStr,
+    activeBus: bus1,
+    todayRecords: morningRecords,
+    rosterEntry: {
+      dni: '11111111',
+      fullName: 'JUAN PEREZ',
+      status: 'CESADO',
+      route: 'RUTA NORTE',
+      company: 'Minera A',
+      firstSeenAt: '2026-11-01',
+      source: 'manual',
+    },
+  });
+  assert.equal(cesado.belongs, false);
+  assert.equal(cesado.reason, 'CESADO');
+
+  // Personal de otra ruta cuando aún no hay subidas del día -> rechazado
+  const diffRoute = evaluateExitBusMembership({
+    dni: '33333333',
+    todayStr,
+    activeBus: bus2,
+    todayRecords: [],
+    rosterEntry: {
+      dni: '33333333',
+      fullName: 'LUIS DIAZ',
+      status: 'LABORANDO',
+      route: 'RUTA NORTE',
+      company: 'Minera A',
+      firstSeenAt: '2026-11-01',
+      source: 'manual',
+    },
+  });
+  assert.equal(diffRoute.belongs, false);
+  assert.equal(diffRoute.reason, 'DIFFERENT_ROUTE');
+
+  // Desconocido fuera del padrón -> rechazado
+  const stranger = evaluateExitBusMembership({
+    dni: '99999999',
+    todayStr,
+    activeBus: bus2,
+    todayRecords: [],
+  });
+  assert.equal(stranger.belongs, false);
+  assert.equal(stranger.reason, 'NOT_IN_ROSTER');
+});
+
+test('15) Guardado local inmediato en lista/Garita, bloqueo anti-duplicados rápido y flash ágil', () => {
+  const appCode = readText('src/App.tsx');
+  const regCode = readText('src/components/RegisterTab.tsx');
+  const flashCode = readText('src/components/ScanResultFeedback.tsx');
+
+  // Local-first write happens before background Firestore push in handleRecordAdded
+  const addStart = appCode.indexOf('const handleRecordAdded');
+  const addBlock = appCode.slice(addStart, addStart + 3800);
+  const localPutIdx = addBlock.indexOf('await putDailyRecordLocal(finalRecord)');
+  const setRecIdx = addBlock.indexOf('mergeDailyRecordIntoList(prev, finalRecord)');
+  const cloudPushIdx = addBlock.indexOf('void pushDailyRecordToFirestore(finalRecord');
+  assert.ok(localPutIdx > 0 && setRecIdx > localPutIdx && cloudPushIdx > setRecIdx);
+
+  // Per-DNI anti-duplicate locks & bus-scoped exit validation wired in RegisterTab
+  assert.ok(regCode.includes('inFlightScanKeysRef'));
+  assert.ok(regCode.includes('localTripRegistryRef'));
+  assert.ok(regCode.includes('evaluateExitBusMembership'));
+
+  // Fast scan flash duration (<= 800ms)
+  const flashMatch = flashCode.match(/const FLASH_DURATION_MS = (\d+);/);
+  assert.ok(flashMatch && Number(flashMatch[1]) <= 800);
+});
+
 

@@ -108,7 +108,7 @@ export const RegisterRecentScansSection: React.FC<RegisterRecentScansSectionProp
               Lista de hoy ({activeCount})
             </h3>
             <span className="text-xs font-medium text-zinc-500 truncate hidden sm:inline">
-              · {activeBusPlate} · Viaje {activeTripNumber}
+              · {activeBusPlate} · Viaje {activeTripNumber} · Guardado para Garita
             </span>
           </div>
           <ChevronDown

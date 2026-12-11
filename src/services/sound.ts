@@ -2,6 +2,7 @@ import type {ScanMode, WorkerStatus} from '../types';
 
 let audioCtx: AudioContext | null = null;
 let cachedNoiseBuffer: AudioBuffer | null = null;
+let autoUnlockAttached = false;
 
 function getAudioContext(): AudioContext | null {
   if (typeof window === 'undefined') return null;
@@ -15,7 +16,19 @@ function getAudioContext(): AudioContext | null {
   return audioCtx;
 }
 
+export function attachAudioAutoUnlock(): void {
+  if (typeof window === 'undefined' || autoUnlockAttached) return;
+  autoUnlockAttached = true;
+  const handler = () => {
+    unlockAudioContext();
+  };
+  window.addEventListener('pointerdown', handler, {passive: true});
+  window.addEventListener('touchstart', handler, {passive: true});
+  window.addEventListener('keydown', handler, {passive: true});
+}
+
 export function unlockAudioContext(): void {
+  attachAudioAutoUnlock();
   const ctx = getAudioContext();
   if (ctx && ctx.state === 'suspended') {
     ctx.resume().catch(() => {});
@@ -39,7 +52,7 @@ function getPinkNoiseBuffer(ctx: AudioContext): AudioBuffer {
   if (cachedNoiseBuffer && cachedNoiseBuffer.sampleRate === ctx.sampleRate) {
     return cachedNoiseBuffer;
   }
-  const length = ctx.sampleRate * 1.4;
+  const length = Math.round(ctx.sampleRate * 1.8);
   const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
   const out = buffer.getChannelData(0);
   let b0 = 0;
@@ -71,7 +84,8 @@ function playTone(
   startOffset: number,
   duration: number,
   type: OscillatorType = 'sine',
-  gainValue = 0.2
+  gainValue = 0.2,
+  destination?: AudioNode
 ) {
   const t0 = ctx.currentTime + startOffset;
   const osc = ctx.createOscillator();
@@ -82,16 +96,16 @@ function playTone(
     osc.frequency.exponentialRampToValueAtTime(Math.max(20, freqEnd), t0 + duration);
   }
   gain.gain.setValueAtTime(0.001, t0);
-  gain.gain.exponentialRampToValueAtTime(gainValue, t0 + 0.018);
+  gain.gain.exponentialRampToValueAtTime(gainValue, t0 + 0.014);
   gain.gain.exponentialRampToValueAtTime(0.001, t0 + duration);
   osc.connect(gain);
-  gain.connect(ctx.destination);
+  gain.connect(destination || ctx.destination);
   osc.start(t0);
   osc.stop(t0 + duration + 0.03);
 }
 
 /**
- * Trueno agradable de confirmación: retumbo atmosférico profundo y suave + destello armónico cristalino.
+ * Confirmación breve y clara para escaneo rápido continuo.
  */
 function playPleasantThunderConfirm(ctx: AudioContext, variant: 'laborando' | 'nuevo') {
   const t0 = ctx.currentTime;
@@ -101,84 +115,99 @@ function playPleasantThunderConfirm(ctx: AudioContext, variant: 'laborando' | 'n
   const filter = ctx.createBiquadFilter();
   filter.type = 'lowpass';
   filter.frequency.setValueAtTime(340, t0);
-  filter.frequency.exponentialRampToValueAtTime(85, t0 + 0.72);
+  filter.frequency.exponentialRampToValueAtTime(90, t0 + 0.38);
   filter.Q.setValueAtTime(1.1, t0);
 
   const rumbleGain = ctx.createGain();
   rumbleGain.gain.setValueAtTime(0.001, t0);
-  rumbleGain.gain.exponentialRampToValueAtTime(0.32, t0 + 0.05);
-  rumbleGain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.78);
+  rumbleGain.gain.exponentialRampToValueAtTime(0.28, t0 + 0.03);
+  rumbleGain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.42);
 
   noise.connect(filter);
   filter.connect(rumbleGain);
   rumbleGain.connect(ctx.destination);
   noise.start(t0);
-  noise.stop(t0 + 0.8);
+  noise.stop(t0 + 0.45);
 
-  // Sub-bass warm thunder swell
-  playTone(ctx, 98, 46, 0.0, 0.55, 'sine', 0.24);
+  playTone(ctx, 108, 52, 0.0, 0.32, 'sine', 0.22);
 
-  // Crystal Kronos harmonic confirmation chime
   if (variant === 'laborando') {
-    playTone(ctx, 523.25, 523.25, 0.02, 0.16, 'triangle', 0.16);
-    playTone(ctx, 783.99, 783.99, 0.09, 0.24, 'sine', 0.18);
+    playTone(ctx, 587.33, 587.33, 0.01, 0.11, 'triangle', 0.22);
+    playTone(ctx, 880.0, 880.0, 0.08, 0.16, 'sine', 0.24);
   } else {
-    playTone(ctx, 587.33, 587.33, 0.02, 0.16, 'triangle', 0.16);
-    playTone(ctx, 880.0, 880.0, 0.1, 0.26, 'sine', 0.18);
+    playTone(ctx, 659.25, 659.25, 0.01, 0.11, 'triangle', 0.22);
+    playTone(ctx, 987.77, 987.77, 0.09, 0.18, 'sine', 0.24);
   }
 }
 
 /**
- * Relámpago / Trueno + Sirena de Alerta Roja: audibles con fuerza en altavoces móviles.
+ * Sirena + Trueno de Alerta Roja de MÁXIMA potencia para altavoces móviles en bus.
  */
 function playStormAlertThunder(ctx: AudioContext, intense: boolean) {
   const t0 = ctx.currentTime;
+
+  const compressor = ctx.createDynamicsCompressor();
+  compressor.threshold.setValueAtTime(-10, t0);
+  compressor.knee.setValueAtTime(6, t0);
+  compressor.ratio.setValueAtTime(8, t0);
+  compressor.attack.setValueAtTime(0.003, t0);
+  compressor.release.setValueAtTime(0.15, t0);
+
+  const masterGain = ctx.createGain();
+  masterGain.gain.setValueAtTime(intense ? 1.15 : 0.78, t0);
+  compressor.connect(masterGain);
+  masterGain.connect(ctx.destination);
+
   const noise = ctx.createBufferSource();
   noise.buffer = getPinkNoiseBuffer(ctx);
 
   const filter = ctx.createBiquadFilter();
   filter.type = 'bandpass';
-  filter.frequency.setValueAtTime(intense ? 1200 : 720, t0);
-  filter.frequency.exponentialRampToValueAtTime(110, t0 + 1.1);
-  filter.Q.setValueAtTime(0.85, t0);
+  filter.frequency.setValueAtTime(intense ? 1500 : 820, t0);
+  filter.frequency.exponentialRampToValueAtTime(120, t0 + 1.5);
+  filter.Q.setValueAtTime(0.9, t0);
 
   const crashGain = ctx.createGain();
   crashGain.gain.setValueAtTime(0.001, t0);
-  crashGain.gain.exponentialRampToValueAtTime(intense ? 0.52 : 0.34, t0 + 0.015);
-  crashGain.gain.exponentialRampToValueAtTime(0.001, t0 + 1.2);
+  crashGain.gain.exponentialRampToValueAtTime(intense ? 0.85 : 0.45, t0 + 0.012);
+  crashGain.gain.exponentialRampToValueAtTime(0.001, t0 + 1.6);
 
   noise.connect(filter);
   filter.connect(crashGain);
-  crashGain.connect(ctx.destination);
+  crashGain.connect(compressor);
   noise.start(t0);
-  noise.stop(t0 + 1.25);
+  noise.stop(t0 + 1.65);
 
-  // Deep storm boom + loud mobile-clear emergency siren bursts
-  playTone(ctx, 145, 42, 0.0, 0.9, 'sawtooth', intense ? 0.28 : 0.2);
+  playTone(ctx, 160, 48, 0.0, 1.35, 'sawtooth', intense ? 0.52 : 0.28, compressor);
   if (intense) {
-    playTone(ctx, 980, 640, 0.02, 0.22, 'sawtooth', 0.28);
-    playTone(ctx, 1180, 720, 0.28, 0.24, 'sawtooth', 0.28);
-    playTone(ctx, 980, 580, 0.56, 0.28, 'sawtooth', 0.28);
+    // Ráfaga de sirena klaxon de 4 pulsos fuertes (claros en altavoz de celular)
+    playTone(ctx, 1380, 780, 0.0, 0.28, 'square', 0.68, compressor);
+    playTone(ctx, 1520, 860, 0.02, 0.28, 'sawtooth', 0.55, compressor);
+    playTone(ctx, 1380, 740, 0.34, 0.28, 'square', 0.68, compressor);
+    playTone(ctx, 1520, 820, 0.36, 0.28, 'sawtooth', 0.55, compressor);
+    playTone(ctx, 1480, 760, 0.68, 0.30, 'square', 0.68, compressor);
+    playTone(ctx, 1380, 680, 1.04, 0.38, 'square', 0.68, compressor);
   } else {
-    playTone(ctx, 320, 210, 0.05, 0.28, 'square', 0.18);
+    playTone(ctx, 420, 220, 0.04, 0.34, 'square', 0.32, compressor);
+    playTone(ctx, 360, 190, 0.42, 0.34, 'square', 0.32, compressor);
   }
 }
 
 export function triggerDuplicateFeedback() {
   if (typeof navigator !== 'undefined' && navigator.vibrate) {
-    navigator.vibrate([50, 60, 50]);
+    navigator.vibrate([45, 50, 45]);
   }
   void ensureRunningAudioContext().then((ctx) => {
     if (!ctx) return;
-    playTone(ctx, 440, 440, 0.0, 0.11, 'triangle', 0.18);
-    playTone(ctx, 349.23, 349.23, 0.14, 0.14, 'triangle', 0.18);
+    playTone(ctx, 466.16, 466.16, 0.0, 0.09, 'triangle', 0.22);
+    playTone(ctx, 349.23, 349.23, 0.11, 0.12, 'triangle', 0.22);
   });
 }
 
 export function triggerScanFeedback(status: WorkerStatus, _mode: ScanMode) {
   if (status === 'NO_PERTENECE') {
     if (typeof navigator !== 'undefined' && navigator.vibrate) {
-      navigator.vibrate([350, 80, 350, 80, 500]);
+      navigator.vibrate([420, 90, 420, 90, 420, 90, 600]);
     }
     void ensureRunningAudioContext().then((ctx) => {
       if (ctx) playStormAlertThunder(ctx, true);
@@ -188,7 +217,7 @@ export function triggerScanFeedback(status: WorkerStatus, _mode: ScanMode) {
 
   if (status === 'CESADO') {
     if (typeof navigator !== 'undefined' && navigator.vibrate) {
-      navigator.vibrate([220, 70, 240]);
+      navigator.vibrate([260, 80, 320]);
     }
     void ensureRunningAudioContext().then((ctx) => {
       if (ctx) playStormAlertThunder(ctx, false);
@@ -198,7 +227,7 @@ export function triggerScanFeedback(status: WorkerStatus, _mode: ScanMode) {
 
   if (status === 'NUEVO') {
     if (typeof navigator !== 'undefined' && navigator.vibrate) {
-      navigator.vibrate([90, 50, 90]);
+      navigator.vibrate([70, 40, 70]);
     }
     void ensureRunningAudioContext().then((ctx) => {
       if (ctx) playPleasantThunderConfirm(ctx, 'nuevo');
@@ -206,9 +235,9 @@ export function triggerScanFeedback(status: WorkerStatus, _mode: ScanMode) {
     return;
   }
 
-  // LABORANDO: trueno agradable + vibración sutil
+  // LABORANDO: confirmación rápida + vibración sutil
   if (typeof navigator !== 'undefined' && navigator.vibrate) {
-    navigator.vibrate(75);
+    navigator.vibrate(55);
   }
   void ensureRunningAudioContext().then((ctx) => {
     if (ctx) playPleasantThunderConfirm(ctx, 'laborando');

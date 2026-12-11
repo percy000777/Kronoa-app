@@ -165,7 +165,7 @@ export const ThunderAlertOverlay: React.FC<ThunderAlertOverlayProps> = ({
           onClick={onDismiss}
           className="min-h-[48px] w-full rounded-xl bg-red-600 px-5 py-3 text-sm font-extrabold text-white shadow-lg hover:bg-red-500 transition-colors"
         >
-          DETENER ALERTA Y CONTINUAR
+          DETENER ALERTA Y SEGUIR ESCANEANDO
         </button>
       </div>
     </div>

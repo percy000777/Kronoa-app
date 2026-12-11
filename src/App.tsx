@@ -320,6 +320,21 @@ export default function App() {
   busesRef.current = buses;
   const accessGrantsRef = useRef(accessGrants);
   accessGrantsRef.current = accessGrants;
+  const recentLocalRecordsRef = useRef<Map<string, DailyRecord>>(new Map());
+  const deletedRecordIdsRef = useRef<Set<string>>(new Set());
+
+  const mergeDailyRecordIntoList = useCallback((list: DailyRecord[], incoming: DailyRecord): DailyRecord[] => {
+    const map = new Map<string, DailyRecord>();
+    for (const item of list) {
+      map.set(item.id, item);
+    }
+    map.set(incoming.id, incoming);
+    return [...map.values()].sort(
+      (a, b) =>
+        `${b.date} ${b.time}`.localeCompare(`${a.date} ${a.time}`) ||
+        (b.updatedAtMs || 0) - (a.updatedAtMs || 0)
+    );
+  }, []);
 
   const showToast = useCallback((text: string, tone: 'ok' | 'err' | 'info' = 'info') => {
     setToast({text, tone});
@@ -474,19 +489,23 @@ export default function App() {
     if (isCreator) return records;
     const allowedBusIds = new Set(visibleBuses.map((b) => b.id));
     const allowedPlates = new Set(visibleBuses.map((b) => b.plate.toUpperCase()));
+    const hasActiveBus = Boolean(activeBus.id && activeBus.id !== 'placeholder_empty');
     if (isAuthenticatedDriver) {
+      const userEmail = (user.email || '').toLowerCase();
       return records.filter(
         (r) =>
-          (r.busId ? allowedBusIds.has(r.busId) : false) ||
-          (!r.busId && allowedPlates.has(r.plate.toUpperCase()))
+          (r.busId ? allowedBusIds.has(r.busId) || (hasActiveBus && r.busId === activeBus.id) : false) ||
+          (!r.busId && allowedPlates.has(r.plate.toUpperCase())) ||
+          (Boolean(userEmail) && (r.driverEmail || '').toLowerCase() === userEmail && !r.companyId)
       );
     }
     return records.filter(
       (r) =>
         (Boolean(effectiveCompanyId) && r.companyId === effectiveCompanyId) ||
-        (r.busId ? allowedBusIds.has(r.busId) : false)
+        (r.busId ? allowedBusIds.has(r.busId) || (hasActiveBus && r.busId === activeBus.id) : false) ||
+        (!r.companyId && !r.busId)
     );
-  }, [user, isCreator, isAuthenticatedDriver, visibleBuses, records, effectiveCompanyId]);
+  }, [user, isCreator, isAuthenticatedDriver, visibleBuses, activeBus.id, records, effectiveCompanyId]);
 
   const visibleGaritaSignatures = useMemo(() => {
     if (!user) return [];
@@ -848,10 +867,30 @@ export default function App() {
         }
 
         if (completedDataCount > 0 || pushedCount > 0) {
-          const refreshed = [...workingMap.values()].sort((a, b) =>
-            `${b.date} ${b.time}`.localeCompare(`${a.date} ${a.time}`)
-          );
-          setRecords(refreshed);
+          setRecords((prev) => {
+            const mergedMap = new Map<string, DailyRecord>();
+            for (const r of prev) {
+              if (!deletedRecordIdsRef.current.has(r.id)) {
+                mergedMap.set(r.id, r);
+              }
+            }
+            for (const r of workingMap.values()) {
+              if (deletedRecordIdsRef.current.has(r.id)) continue;
+              const existing = mergedMap.get(r.id);
+              if (
+                !existing ||
+                (r.updatedAtMs || 0) > (existing.updatedAtMs || 0) ||
+                (!existing.syncedToCloud && Boolean(r.syncedToCloud))
+              ) {
+                mergedMap.set(r.id, r);
+              }
+            }
+            return [...mergedMap.values()].sort(
+              (a, b) =>
+                `${b.date} ${b.time}`.localeCompare(`${a.date} ${a.time}`) ||
+                (b.updatedAtMs || 0) - (a.updatedAtMs || 0)
+            );
+          });
         }
 
         if (showFeedback && (pushedCount > 0 || completedDataCount > 0)) {
@@ -1094,13 +1133,14 @@ export default function App() {
         async (cloudRecords) => {
           const localAll = await getAllDailyRecordsLocal().catch(() => [] as DailyRecord[]);
           const localById = new Map(localAll.map((r) => [r.id, r]));
-          const mergedMap = new Map<string, DailyRecord>();
+          const cloudMap = new Map<string, DailyRecord>();
           const toPersistLocally: DailyRecord[] = [];
 
           for (const cr of cloudRecords) {
+            if (deletedRecordIdsRef.current.has(cr.id)) continue;
             const lr = localById.get(cr.id);
             if (!lr) {
-              mergedMap.set(cr.id, cr);
+              cloudMap.set(cr.id, cr);
               toPersistLocally.push(cr);
               continue;
             }
@@ -1113,7 +1153,7 @@ export default function App() {
               (lr.supervisorNote || '') !== (cr.supervisorNote || '');
 
             if (!lr.syncedToCloud && localTs > cloudTs) {
-              mergedMap.set(cr.id, lr);
+              cloudMap.set(cr.id, lr);
               if (differs) {
                 logSyncConflictLocal({
                   id: `conf_${cr.id}_${Date.now()}`,
@@ -1127,8 +1167,9 @@ export default function App() {
                 }).catch(() => {});
               }
             } else {
-              mergedMap.set(cr.id, cr);
+              cloudMap.set(cr.id, cr);
               toPersistLocally.push(cr);
+              recentLocalRecordsRef.current.delete(cr.id);
               if (!lr.syncedToCloud && differs) {
                 logSyncConflictLocal({
                   id: `conf_${cr.id}_${Date.now()}`,
@@ -1145,8 +1186,9 @@ export default function App() {
           }
 
           for (const lr of localAll) {
-            if (!mergedMap.has(lr.id) && !lr.syncedToCloud) {
-              mergedMap.set(lr.id, lr);
+            if (deletedRecordIdsRef.current.has(lr.id)) continue;
+            if (!cloudMap.has(lr.id) && (!lr.syncedToCloud || cloudRecords.length >= 1400)) {
+              cloudMap.set(lr.id, lr);
             }
           }
 
@@ -1154,10 +1196,36 @@ export default function App() {
             await bulkPutDailyRecordsLocal(toPersistLocally).catch(() => {});
           }
 
-          const merged = [...mergedMap.values()].sort((a, b) =>
-            `${b.date} ${b.time}`.localeCompare(`${a.date} ${a.time}`)
-          );
-          setRecords(merged);
+          setRecords((prev) => {
+            const finalMap = new Map(cloudMap);
+            for (const pr of prev) {
+              if (deletedRecordIdsRef.current.has(pr.id)) continue;
+              const existing = finalMap.get(pr.id);
+              if (
+                !existing &&
+                (!pr.syncedToCloud || recentLocalRecordsRef.current.has(pr.id))
+              ) {
+                finalMap.set(pr.id, pr);
+              } else if (
+                existing &&
+                !pr.syncedToCloud &&
+                (pr.updatedAtMs || 0) > (existing.updatedAtMs || 0)
+              ) {
+                finalMap.set(pr.id, pr);
+              }
+            }
+            for (const recent of recentLocalRecordsRef.current.values()) {
+              if (deletedRecordIdsRef.current.has(recent.id)) continue;
+              if (!finalMap.has(recent.id)) {
+                finalMap.set(recent.id, recent);
+              }
+            }
+            return [...finalMap.values()].sort(
+              (a, b) =>
+                `${b.date} ${b.time}`.localeCompare(`${a.date} ${a.time}`) ||
+                (b.updatedAtMs || 0) - (a.updatedAtMs || 0)
+            );
+          });
         }
       )
     );
@@ -1268,13 +1336,19 @@ export default function App() {
     isCloudFlushingRef.current = true;
     (async () => {
       try {
-        const pushedIds = new Set<string>();
+        const pushedMap = new Map<string, DailyRecord>();
         const actorEmail = (user.email || '').toLowerCase();
         for (const rec of unsyncedCloud.slice(0, 20)) {
-          const targetBus = resolveBusForRecord(rec, buses) || activeBus;
+          const targetBus = resolveBusForRecord(rec, busesRef.current) || activeBusRef.current;
+          const resolvedCompanyId = rec.companyId || targetBus.companyId || effectiveCompanyId || undefined;
+          const resolvedBusId = rec.busId || targetBus.id;
+          if (!resolvedCompanyId || !resolvedBusId || resolvedBusId === 'placeholder_empty') {
+            continue;
+          }
           const enriched: DailyRecord = {
             ...rec,
-            companyId: rec.companyId || targetBus.companyId || effectiveCompanyId || undefined,
+            busId: resolvedBusId,
+            companyId: resolvedCompanyId,
             companyOwnerEmail:
               rec.companyOwnerEmail || targetBus.companyOwnerEmail || activeCompany?.ownerEmail,
             driverEmail: rec.driverEmail || targetBus.driverEmail || actorEmail,
@@ -1282,21 +1356,20 @@ export default function App() {
           const allowedEmails = buildRecordAllowedEmails(
             enriched,
             targetBus,
-            accessGrants,
+            accessGrantsRef.current,
             actorEmail,
             undefined,
             targetBus.companyOwnerEmail || activeCompany?.ownerEmail
           );
           await pushDailyRecordToFirestore(enriched, user.uid, allowedEmails, {createOnly: false});
           await markScanAuditSyncedForRecordLocal(rec.id).catch(() => {});
-          pushedIds.add(rec.id);
+          const syncedRec: DailyRecord = {...enriched, syncedToCloud: true};
+          pushedMap.set(rec.id, syncedRec);
+          recentLocalRecordsRef.current.set(rec.id, syncedRec);
         }
-        if (pushedIds.size > 0) {
-          const updatedAll = records.map((r) =>
-            pushedIds.has(r.id) ? {...r, syncedToCloud: true} : r
-          );
-          await bulkPutDailyRecordsLocal(updatedAll);
-          setRecords(updatedAll);
+        if (pushedMap.size > 0) {
+          await bulkPutDailyRecordsLocal([...pushedMap.values()]).catch(() => {});
+          setRecords((prev) => prev.map((r) => pushedMap.get(r.id) || r));
         }
       } catch {
         // reintenta en siguiente ciclo
@@ -2270,22 +2343,30 @@ export default function App() {
       showToast('El Creador opera en solo lectura.', 'err');
       return;
     }
-    const targetBus = resolveBusForRecord(record, buses) || activeBus;
+    const targetBus = resolveBusForRecord(record, busesRef.current) || activeBusRef.current;
     const actorEmail = (user?.email || '').toLowerCase();
     const auditEventId = makeAuditEventId('aud_crt');
-    let finalRecord: DailyRecord = {
+    const resolvedBusId =
+      record.busId && record.busId !== 'placeholder_empty'
+        ? record.busId
+        : targetBus.id !== 'placeholder_empty'
+        ? targetBus.id
+        : record.busId;
+    const finalRecord: DailyRecord = {
       ...record,
+      busId: resolvedBusId,
       companyId: record.companyId || targetBus.companyId || effectiveCompanyId || undefined,
       companyOwnerEmail:
         record.companyOwnerEmail || targetBus.companyOwnerEmail || activeCompany?.ownerEmail,
       driverEmail: record.driverEmail || targetBus.driverEmail || actorEmail || undefined,
       correctionCount: record.correctionCount ?? 0,
+      syncedToCloud: false,
     };
 
     const allowedEmails = buildRecordAllowedEmails(
       finalRecord,
       targetBus,
-      accessGrants,
+      accessGrantsRef.current,
       actorEmail,
       undefined,
       targetBus.companyOwnerEmail || activeCompany?.ownerEmail
@@ -2297,37 +2378,12 @@ export default function App() {
       finalRecord.mode,
     ];
 
-    if (user && isOnline && !isSuspendedBlocked) {
-      try {
-        await pushDailyRecordToFirestore(finalRecord, user.uid, allowedEmails, {
-          createOnly: false,
-          audit: {
-            eventId: auditEventId,
-            action: 'CREATED',
-            actorEmail,
-            actorRole: currentAuditRole,
-            changedFields: createChangedFields,
-            nextStatus: finalRecord.workerStatus,
-            nextMode: finalRecord.mode,
-            reason: finalRecord.isManual ? 'Registro manual' : 'Escaneo de abordaje',
-          },
-        });
-        finalRecord = {...finalRecord, syncedToCloud: true};
-      } catch {
-        // Queda en cola para sincronizar apenas vuelva señal
-      }
-      if (finalRecord.isManual) {
-        logAuditAction({
-          quien: actorEmail || 'usuario',
-          actorUid: user.uid,
-          actorRole: currentAuditRole,
-          companyId: finalRecord.companyId,
-          accion: 'REGISTRO_MANUAL',
-          objetivo: finalRecord.plate,
-          detalle: `Documento ${finalRecord.documentType || 'DNI'} agregado manualmente (${finalRecord.mode})`,
-        }).catch(() => {});
-      }
-    }
+    deletedRecordIdsRef.current.delete(finalRecord.id);
+    recentLocalRecordsRef.current.set(finalRecord.id, finalRecord);
+
+    // 1) Guardado local inmediato en lista y Garita sin bloquear el escaneo rápido
+    await putDailyRecordLocal(finalRecord).catch(() => {});
+    setRecords((prev) => mergeDailyRecordIntoList(prev, finalRecord));
 
     const localAudit: ScanAuditEvent = {
       id: auditEventId,
@@ -2350,15 +2406,12 @@ export default function App() {
       companyOwnerEmail: finalRecord.companyOwnerEmail,
       allowedEmails,
       createdAtMs: Date.now(),
-      syncedToCloud: Boolean(finalRecord.syncedToCloud),
+      syncedToCloud: false,
     };
     await putScanAuditEventLocal(localAudit).catch(() => {});
 
-    await putDailyRecordLocal(finalRecord);
-    setRecords((prev) => [finalRecord, ...prev]);
-
     if (newRosterMember) {
-      await putRosterMemberLocal(newRosterMember);
+      await putRosterMemberLocal(newRosterMember).catch(() => {});
       setRoster((prev) => {
         const exists = prev.some((m) => m.dni === newRosterMember.dni);
         return exists
@@ -2372,10 +2425,57 @@ export default function App() {
       finalRecord.date,
       finalRecord.tripNumber,
       'Pasajero agregado en garita cerrada'
-    );
+    ).catch(() => {});
 
-    const allCache = await getAllCachedDnisLocal();
-    setCachedDniCount(allCache.length);
+    getAllCachedDnisLocal()
+      .then((allCache) => setCachedDniCount(allCache.length))
+      .catch(() => {});
+
+    // 2) Sincronización con la nube en segundo plano (no frena el siguiente escaneo)
+    if (
+      user &&
+      isOnline &&
+      !isSuspendedBlocked &&
+      finalRecord.companyId &&
+      finalRecord.busId &&
+      finalRecord.busId !== 'placeholder_empty'
+    ) {
+      void pushDailyRecordToFirestore(finalRecord, user.uid, allowedEmails, {
+        createOnly: false,
+        audit: {
+          eventId: auditEventId,
+          action: 'CREATED',
+          actorEmail,
+          actorRole: currentAuditRole,
+          changedFields: createChangedFields,
+          nextStatus: finalRecord.workerStatus,
+          nextMode: finalRecord.mode,
+          reason: finalRecord.isManual ? 'Registro manual' : 'Escaneo de abordaje',
+        },
+      })
+        .then(async () => {
+          const syncedRecord: DailyRecord = {...finalRecord, syncedToCloud: true};
+          recentLocalRecordsRef.current.set(syncedRecord.id, syncedRecord);
+          await putDailyRecordLocal(syncedRecord).catch(() => {});
+          await putScanAuditEventLocal({...localAudit, syncedToCloud: true}).catch(() => {});
+          setRecords((prev) => prev.map((r) => (r.id === syncedRecord.id ? syncedRecord : r)));
+        })
+        .catch(() => {
+          // Queda guardado en local para sincronizar automáticamente
+        });
+
+      if (finalRecord.isManual) {
+        logAuditAction({
+          quien: actorEmail || 'usuario',
+          actorUid: user.uid,
+          actorRole: currentAuditRole,
+          companyId: finalRecord.companyId,
+          accion: 'REGISTRO_MANUAL',
+          objetivo: finalRecord.plate,
+          detalle: `Documento ${finalRecord.documentType || 'DNI'} agregado manualmente (${finalRecord.mode})`,
+        }).catch(() => {});
+      }
+    }
   };
 
   const canEditRecordsInApp = Boolean(user && isEmpresaOwner);
@@ -2845,6 +2945,8 @@ export default function App() {
       }).catch(() => {});
     }
 
+    deletedRecordIdsRef.current.add(id);
+    recentLocalRecordsRef.current.delete(id);
     await deleteDailyRecordLocal(id);
     setRecords((prev) => prev.filter((r) => r.id !== id));
     if (user && isOnline) {

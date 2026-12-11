@@ -311,7 +311,7 @@ export async function resolveDniZeroToken(
     code?: string;
     message?: string;
     error?: string;
-  }>(`/api/dni/${dni}`);
+  }>(`/api/dni/${dni}`, {}, 5500);
 
   if (result.ok && result.data?.success && result.data.fullName) {
     const rec: CachedDniRecord = {

@@ -41,8 +41,14 @@ import {
   saveDniEverywhere,
 } from '../services/dniResolver';
 import {getCachedDniLocal, getOrCreateDeviceIdSync} from '../services/offlineDb';
-import {triggerDuplicateFeedback, triggerScanFeedback, unlockAudioContext} from '../services/sound';
+import {
+  attachAudioAutoUnlock,
+  triggerDuplicateFeedback,
+  triggerScanFeedback,
+  unlockAudioContext,
+} from '../services/sound';
 import {extractSpokenDni} from '../services/voiceInput';
+import {evaluateExitBusMembership} from '../utils/exitValidation';
 import {formatShortDmy, getLocalYmd} from '../utils/operationalDate';
 import {computeScanPayloadHash} from '../utils/scanCrypto';
 import {BarcodeScanner} from './BarcodeScanner';
@@ -235,6 +241,10 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
   };
 
   useEffect(() => {
+    attachAudioAutoUnlock();
+  }, []);
+
+  useEffect(() => {
     const syncMode = () => {
       try {
         const saved = window.localStorage.getItem(`kronos_scanner_mode_${getOrCreateDeviceIdSync()}`);
@@ -303,7 +313,7 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
   const [savingRecentEdit, setSavingRecentEdit] = useState(false);
 
   const inputRef = useRef<HTMLInputElement | null>(null);
-  const inFlightScanKeyRef = useRef<string | null>(null);
+  const inFlightScanKeysRef = useRef<Set<string>>(new Set());
 
   const availableModes: Array<'ingreso_manana' | 'salida_bus'> = useMemo(
     () => ['ingreso_manana', 'salida_bus'],
@@ -322,6 +332,89 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
       return (r.tripNumber ?? 1) === activeTripNumber;
     });
   }, [todayRecords, todayStr, activeBus, activeTripNumber]);
+
+  const busRecordsTodayRef = useRef(busRecordsToday);
+  busRecordsTodayRef.current = busRecordsToday;
+  const localTripRegistryRef = useRef<Map<string, DailyRecord>>(new Map());
+  const localExitAlertRegistryRef = useRef<Map<string, DailyRecord>>(new Map());
+  const seenBusRecordIdsRef = useRef<Set<string>>(new Set());
+
+  const makeTripScanKey = (
+    docType: PassengerDocumentType,
+    dni: string,
+    effectiveMode: 'ingreso_manana' | 'salida_bus'
+  ) => `${todayStr}__${activeBus.id}__${activeTripNumber}__${effectiveMode}__${docType}__${dni}`;
+
+  useEffect(() => {
+    const scopePrefix = `${todayStr}__${activeBus.id}__${activeTripNumber}__`;
+    const activeById = new Map(busRecordsToday.map((r) => [r.id, r]));
+
+    for (const r of busRecordsToday) {
+      seenBusRecordIdsRef.current.add(r.id);
+      const docType: PassengerDocumentType = r.documentType || 'DNI';
+      const key = `${scopePrefix}${r.mode}__${docType}__${r.dni}`;
+      if (r.voided) {
+        localTripRegistryRef.current.delete(key);
+        localExitAlertRegistryRef.current.delete(key);
+      } else if (r.workerStatus === 'NO_PERTENECE') {
+        localExitAlertRegistryRef.current.set(key, r);
+      } else {
+        localTripRegistryRef.current.set(key, r);
+      }
+    }
+
+    for (const [key, rec] of localTripRegistryRef.current.entries()) {
+      if (!key.startsWith(scopePrefix)) {
+        localTripRegistryRef.current.delete(key);
+      } else if (!activeById.has(rec.id) && seenBusRecordIdsRef.current.has(rec.id)) {
+        localTripRegistryRef.current.delete(key);
+      }
+    }
+    for (const [key, rec] of localExitAlertRegistryRef.current.entries()) {
+      if (!key.startsWith(scopePrefix)) {
+        localExitAlertRegistryRef.current.delete(key);
+      } else if (!activeById.has(rec.id) && seenBusRecordIdsRef.current.has(rec.id)) {
+        localExitAlertRegistryRef.current.delete(key);
+      }
+    }
+  }, [busRecordsToday, todayStr, activeBus.id, activeTripNumber]);
+
+  const findDuplicateInTrip = (
+    dni: string,
+    docType: PassengerDocumentType,
+    effectiveMode: 'ingreso_manana' | 'salida_bus'
+  ): DailyRecord | undefined => {
+    const fromState = busRecordsTodayRef.current.find(
+      (r) =>
+        !r.voided &&
+        r.dni === dni &&
+        (r.documentType || 'DNI') === docType &&
+        r.mode === effectiveMode &&
+        r.workerStatus !== 'NO_PERTENECE'
+    );
+    if (fromState) return fromState;
+    const localRec = localTripRegistryRef.current.get(makeTripScanKey(docType, dni, effectiveMode));
+    if (!localRec) return undefined;
+    const voidedLater = busRecordsTodayRef.current.some((r) => r.id === localRec.id && r.voided);
+    return voidedLater ? undefined : localRec;
+  };
+
+  const findExistingAlertInTrip = (
+    dni: string,
+    docType: PassengerDocumentType,
+    effectiveMode: 'ingreso_manana' | 'salida_bus'
+  ): DailyRecord | undefined => {
+    const fromState = busRecordsTodayRef.current.find(
+      (r) =>
+        !r.voided &&
+        r.dni === dni &&
+        (r.documentType || 'DNI') === docType &&
+        r.mode === effectiveMode &&
+        r.workerStatus === 'NO_PERTENECE'
+    );
+    if (fromState) return fromState;
+    return localExitAlertRegistryRef.current.get(makeTripScanKey(docType, dni, effectiveMode));
+  };
 
   const stats = useMemo(() => {
     const activeToday = busRecordsToday.filter((r) => !r.voided);
@@ -420,6 +513,12 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
     setUndoingRecord(true);
     try {
       await onDeleteRecord(recordId);
+      for (const [k, rec] of localTripRegistryRef.current.entries()) {
+        if (rec.id === recordId) localTripRegistryRef.current.delete(k);
+      }
+      for (const [k, rec] of localExitAlertRegistryRef.current.entries()) {
+        if (rec.id === recordId) localExitAlertRegistryRef.current.delete(k);
+      }
       setUndoScan(null);
       setBanner((prev) => (prev?.recordId === recordId ? null : prev));
       setThunderAlert(null);
@@ -448,14 +547,7 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
   ) => {
     const effectiveMode = overrides?.mode ?? mode;
     const effectiveDocType: PassengerDocumentType = extraMeta?.documentType || 'DNI';
-    const existingDuplicate = busRecordsToday.find(
-      (r) =>
-        !r.voided &&
-        r.dni === dni &&
-        (r.documentType || 'DNI') === effectiveDocType &&
-        r.mode === effectiveMode &&
-        r.workerStatus !== 'NO_PERTENECE'
-    );
+    const existingDuplicate = findDuplicateInTrip(dni, effectiveDocType, effectiveMode);
     if (existingDuplicate) {
       showDuplicateBlockedBanner(existingDuplicate, effectiveMode);
       return;
@@ -486,25 +578,33 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
     let subMessage = '';
 
     if (effectiveMode === 'salida_bus') {
-      const boardedInFleetToday = todayRecords.some(
-        (r) =>
-          !r.voided &&
-          r.date === todayStr &&
-          r.dni === dni &&
-          (r.documentType || 'DNI') === effectiveDocType &&
-          r.mode === 'ingreso_manana' &&
-          r.workerStatus !== 'NO_PERTENECE' &&
-          r.workerStatus !== 'CESADO'
-      );
+      const exitCheck = evaluateExitBusMembership({
+        dni,
+        documentType: effectiveDocType,
+        todayStr,
+        activeBus,
+        todayRecords,
+        rosterEntry,
+      });
 
-      if (!rosterEntry && !boardedInFleetToday) {
+      if (!exitCheck.belongs) {
         workerStatus = 'NO_PERTENECE';
-        message = '¡ALERTA ROJA! NO PERTENECE A LA FLOTA';
-        subMessage = `NO SUBIR AL BUS — Persona ajena a la flota de ${activeBus.clientCompany}.`;
-      } else if (rosterEntry?.status === 'CESADO') {
-        workerStatus = 'NO_PERTENECE';
-        message = '¡ALERTA ROJA! PERSONAL NO AUTORIZADO';
-        subMessage = 'No habilitado para abordar la flota. Verificar con administración.';
+        if (exitCheck.reason === 'CESADO') {
+          message = '¡ALERTA ROJA! PERSONAL CESADO / NO AUTORIZADO';
+          subMessage = `NO SUBIR AL BUS ${activeBus.plate} — Personal cesado o bloqueado.`;
+        } else if (exitCheck.reason === 'OTHER_BUS') {
+          message = `¡ALERTA ROJA! PERTENECE A OTRO BUS (${exitCheck.otherBusPlate})`;
+          subMessage = `NO CORRESPONDE A ${activeBus.plate} — Esta persona abordó en el bus ${exitCheck.otherBusPlate}.`;
+        } else if (exitCheck.reason === 'NOT_ON_THIS_BUS') {
+          message = '¡ALERTA ROJA! NO PERTENECE A ESTE BUS';
+          subMessage = `NO SUBIR A ${activeBus.plate} — No figura en la lista de subida de hoy de este bus.`;
+        } else if (exitCheck.reason === 'DIFFERENT_ROUTE') {
+          message = '¡ALERTA ROJA! OTRA RUTA · NO PERTENECE AL BUS';
+          subMessage = `Asignado a ${rosterEntry?.route || 'otra ruta'}, no a ${activeBus.route} (${activeBus.plate}).`;
+        } else {
+          message = '¡ALERTA ROJA! NO PERTENECE A ESTE BUS';
+          subMessage = `NO SUBIR A ${activeBus.plate} — Persona ajena al padrón de ${activeBus.clientCompany}.`;
+        }
       } else {
         if (manualChoice) {
           workerStatus = manualChoice;
@@ -543,9 +643,9 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
           workerStatus === 'NUEVO'
             ? 'SALIDA AUTORIZADA · PERSONAL NUEVO'
             : 'SALIDA AUTORIZADA · TRABAJANDO';
-        subMessage = boardedInFleetToday
-          ? 'Pertenece a la flota · Embarque validado.'
-          : 'Pertenece al padrón activo de la flota.';
+        subMessage = exitCheck.boardedThisBusToday
+          ? `Pertenece a este bus (${activeBus.plate}) · Subida verificada.`
+          : `Pertenece al padrón de ${activeBus.plate}.`;
       }
     } else {
       // INGRESO MAÑANA (SUBIDA / ENTRADA)
@@ -714,8 +814,14 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
       updatedAtMs: Date.now(),
     };
 
+    const existingAlert =
+      workerStatus === 'NO_PERTENECE'
+        ? findExistingAlertInTrip(dni, effectiveDocType, effectiveMode)
+        : undefined;
+
     triggerScanFeedback(workerStatus, effectiveMode);
     if (workerStatus === 'NO_PERTENECE') {
+      setScanFlash(null);
       setThunderAlert({
         status: workerStatus,
         dni,
@@ -727,6 +833,7 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
         time: timeStr,
       });
     } else {
+      setThunderAlert(null);
       setScanFlash({
         id: Date.now(),
         status: workerStatus,
@@ -737,6 +844,28 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
         subMessage,
       });
     }
+
+    if (existingAlert) {
+      setBanner({
+        recordId: existingAlert.id,
+        isDuplicate: false,
+        pendingLookup: false,
+        status: workerStatus,
+        mode: effectiveMode,
+        dni,
+        fullName: existingAlert.fullName || fullName,
+        message,
+        subMessage,
+        tokenInfo: 'Alerta repetida sin duplicar fila (0 tokens)',
+        time: existingAlert.time || timeStr,
+      });
+      setDniInput('');
+      setManualPrompt(null);
+      setManualFullName('');
+      inputRef.current?.focus();
+      return;
+    }
+
     if (onDeleteRecord) {
       setUndoScan({
         recordId,
@@ -759,6 +888,13 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
       tokenInfo: tokenLabel,
       time: timeStr,
     });
+
+    const tripKey = makeTripScanKey(effectiveDocType, dni, effectiveMode);
+    if (workerStatus === 'NO_PERTENECE') {
+      localExitAlertRegistryRef.current.set(tripKey, record);
+    } else {
+      localTripRegistryRef.current.set(tripKey, record);
+    }
 
     await onRecordAdded(record, newRosterMember);
     setDniInput('');
@@ -809,14 +945,7 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
     lastManualCryptoRef.current = {scanSource, payloadHash};
 
     // Evitar duplicados en este bus + viaje + modo (ignorando anulados)
-    const duplicateInTrip = busRecordsToday.find(
-      (r) =>
-        !r.voided &&
-        r.dni === dni &&
-        (r.documentType || 'DNI') === 'DNI' &&
-        r.mode === effectiveMode &&
-        r.workerStatus !== 'NO_PERTENECE'
-    );
+    const duplicateInTrip = findDuplicateInTrip(dni, 'DNI', effectiveMode);
     if (duplicateInTrip) {
       const isPendingDuplicate =
         Boolean(duplicateInTrip.pendingLookup) ||
@@ -865,33 +994,39 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
     }
 
     const scanLockKey = `${todayStr}__${activeBus.id}__${activeTripNumber}__${effectiveMode}__${dni}`;
-    if (inFlightScanKeyRef.current === scanLockKey) {
+    if (inFlightScanKeysRef.current.has(scanLockKey)) {
       return;
     }
-    inFlightScanKeyRef.current = scanLockKey;
+    inFlightScanKeysRef.current.add(scanLockKey);
 
     setIsLookingUp(true);
     setManualPrompt(null);
 
     try {
-      // En Salida Bus: verificar primero pertenencia a la flota antes de gastar tokens ApisPeru
+      let exitMatchedName: string | undefined;
+      // En Salida Bus: verificar pertenencia a ESTE bus antes de gastar tokens ApisPeru
       if (effectiveMode === 'salida_bus') {
         const rosterEntry = roster.find((m) => m.dni === dni);
-        const boardedInFleetToday = todayRecords.some(
-          (r) =>
-            !r.voided &&
-            r.date === todayStr &&
-            r.dni === dni &&
-            r.mode === 'ingreso_manana' &&
-            r.workerStatus !== 'NO_PERTENECE' &&
-            r.workerStatus !== 'CESADO'
-        );
+        const exitCheck = evaluateExitBusMembership({
+          dni,
+          documentType: 'DNI',
+          todayStr,
+          activeBus,
+          todayRecords,
+          rosterEntry,
+        });
+        exitMatchedName = exitCheck.matchedFullName;
 
-        if (!rosterEntry && !boardedInFleetToday) {
+        if (!exitCheck.belongs) {
           const cachedLocal = await getCachedDniLocal(dni).catch(() => undefined);
+          const embeddedExitName = overrides?.fullName || extractNameFromRawScan(rawValue) || '';
+          const fallbackLabel =
+            exitCheck.reason === 'OTHER_BUS'
+              ? `PASAJERO DE OTRO BUS (${exitCheck.otherBusPlate})`
+              : 'NO PERTENECE A ESTE BUS';
           await commitScan(
             dni,
-            cachedLocal?.fullName || 'PERSONA AJENA A LA FLOTA',
+            exitCheck.matchedFullName || cachedLocal?.fullName || embeddedExitName || fallbackLabel,
             cachedLocal ? 'local_cache' : 'not_found',
             false,
             undefined,
@@ -949,8 +1084,10 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
       if (effectiveMode === 'salida_bus') {
         await commitScan(
           dni,
-          'PERSONA AJENA A LA FLOTA',
-          'not_found',
+          exitMatchedName && !/^PENDIENTE/i.test(exitMatchedName)
+            ? exitMatchedName
+            : 'NO PERTENECE A ESTE BUS',
+          exitMatchedName ? 'roster' : 'not_found',
           false,
           undefined,
           overrides,
@@ -1008,8 +1145,8 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
         );
       }
     } finally {
-      inFlightScanKeyRef.current = null;
-      setIsLookingUp(false);
+      inFlightScanKeysRef.current.delete(scanLockKey);
+      setIsLookingUp(inFlightScanKeysRef.current.size > 0);
     }
   };
 
@@ -1901,7 +2038,6 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
                 setShowOtherModes(true);
                 setTimeout(() => inputRef.current?.focus(), 100);
               }}
-              disabled={isLookingUp}
             />
           )}
         </div>

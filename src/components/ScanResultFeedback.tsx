@@ -29,7 +29,7 @@ interface ScanResultFeedbackProps {
   onDismissUndo: () => void;
 }
 
-const FLASH_DURATION_MS = 1500;
+const FLASH_DURATION_MS = 650;
 const UNDO_DURATION_MS = 5000;
 
 export const ScanResultFeedback: React.FC<ScanResultFeedbackProps> = ({

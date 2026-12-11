@@ -185,7 +185,7 @@ export const BarcodeScanner: React.FC<BarcodeScannerProps> = ({
       await instance.start(
         {facingMode: 'environment'},
         {
-          fps: 15,
+          fps: 20,
           qrbox: (viewfinderWidth, viewfinderHeight) => ({
             width: Math.max(200, Math.min(Math.round(viewfinderWidth * 0.88), 340)),
             height: Math.max(110, Math.min(Math.round(viewfinderHeight * 0.56), 175)),
@@ -200,7 +200,7 @@ export const BarcodeScanner: React.FC<BarcodeScannerProps> = ({
           }
 
           const now = Date.now();
-          if (lastScanRef.current.dni === dni && now - lastScanRef.current.time < 2600) {
+          if (lastScanRef.current.dni === dni && now - lastScanRef.current.time < 1500) {
             return;
           }
 

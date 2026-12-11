@@ -82,7 +82,7 @@ export const BluetoothHidCapture: React.FC<BluetoothHidCaptureProps> = ({
       const now = Date.now();
       if (
         lastScanRef.current.raw === cleaned &&
-        now - lastScanRef.current.at < 2000
+        now - lastScanRef.current.at < 1200
       ) {
         return;
       }
@@ -95,7 +95,7 @@ export const BluetoothHidCapture: React.FC<BluetoothHidCaptureProps> = ({
 
   useEffect(() => {
     if (!lastTriggerAt) return;
-    const timer = window.setTimeout(() => setLastTriggerAt(0), 2500);
+    const timer = window.setTimeout(() => setLastTriggerAt(0), 900);
     return () => window.clearTimeout(timer);
   }, [lastTriggerAt]);
 
@@ -197,7 +197,7 @@ export const BluetoothHidCapture: React.FC<BluetoothHidCaptureProps> = ({
     };
   }, [isActive, focusHiddenInputSafely, submitScannedValue, clearBuffer]);
 
-  const recentlyScanned = lastTriggerAt > 0 && Date.now() - lastTriggerAt < 2500;
+  const recentlyScanned = lastTriggerAt > 0 && Date.now() - lastTriggerAt < 900;
 
   return (
     <div className="relative inline-flex flex-col items-start gap-1.5">
