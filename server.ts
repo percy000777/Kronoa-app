@@ -2105,10 +2105,21 @@ const handleSharedDniLookup = async (req: AuthedRequest, res: express.Response) 
     }
 
     if (!upstream.ok || !fullName) {
-      return res.status(upstream.ok ? 404 : 502).json({
+      const upstreamMsg = String(rawJson?.message || '');
+      const isTokenErr = /token|unauthenticated|unauthorized|invalid/i.test(upstreamMsg);
+      return res.status(isTokenErr ? 502 : upstream.ok ? 404 : 502).json({
         success: false,
-        code: upstream.ok ? 'DNI_NOT_FOUND' : 'APISPERU_UPSTREAM_ERROR',
-        message: String(rawJson?.message || '') || 'DNI no encontrado en RENIEC.',
+        ...(isTokenErr ? {needsToken: true} : {}),
+        code: isTokenErr
+          ? 'APISPERU_TOKEN_ERROR'
+          : upstream.ok
+          ? 'DNI_NOT_FOUND'
+          : 'APISPERU_UPSTREAM_ERROR',
+        message:
+          upstreamMsg ||
+          (isTokenErr
+            ? 'Token de APIsPERU inválido o sin saldo. Revisa APISPERU_TOKEN en el servidor.'
+            : 'DNI no encontrado en RENIEC.'),
         quota: buildQuotaResponse(quotaKey, caller.role === 'creador', syncedLimit),
       });
     }
@@ -2496,12 +2507,28 @@ async function startServer() {
   const httpServer = http.createServer(app);
   const enableHmr = process.env.ENABLE_HMR === 'true';
 
-  if (process.env.NODE_ENV === 'production') {
-    const distDir = path.resolve(process.cwd(), 'dist');
-    app.use(express.static(distDir));
+  const distDir = path.resolve(process.cwd(), 'dist');
+  const distIndexPath = path.join(distDir, 'index.html');
+  const shouldServeDist =
+    process.env.NODE_ENV === 'production' ||
+    ((Boolean(process.env.RENDER) || process.env.KRONOS_SERVE_DIST === 'true') &&
+      fs.existsSync(distIndexPath));
+
+  if (shouldServeDist) {
+    app.use(
+      express.static(distDir, {
+        setHeaders: (res, filePath) => {
+          const baseName = path.basename(filePath);
+          if (baseName === 'index.html' || baseName === 'sw.js' || baseName === 'registerSW.js') {
+            res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+          }
+        },
+      })
+    );
     app.get('*', (req, res, next) => {
       if (req.path.startsWith('/api/')) return next();
-      return res.sendFile(path.join(distDir, 'index.html'));
+      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+      return res.sendFile(distIndexPath);
     });
   } else {
     const vite = await createViteServer({

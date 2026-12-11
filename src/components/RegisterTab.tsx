@@ -391,14 +391,21 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
       message: 'Ya registrado en este viaje',
       subMessage: subMsg,
     });
+    const isPendingRecord =
+      Boolean(existing.pendingLookup) ||
+      /^PENDIENTE DE DATOS/i.test(String(existing.fullName || '').trim());
     setBanner({
+      recordId: existing.id,
       isDuplicate: true,
+      pendingLookup: isPendingRecord,
       status: existing.workerStatus === 'NUEVO' ? 'NUEVO' : 'LABORANDO',
       mode: effectiveMode,
       dni: existing.dni,
       fullName: existing.fullName,
       message: 'YA REGISTRADO EN ESTE VIAJE · SIN DUPLICADO',
-      subMessage: subMsg,
+      subMessage: isPendingRecord
+        ? `${subMsg} Aún falta completar su nombre: toca "Escribir nombre ahora" o reintenta con conexión.`
+        : subMsg,
       tokenInfo: 'Duplicado evitado (0 tokens)',
       time: existing.time,
     });
@@ -811,6 +818,48 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
         r.workerStatus !== 'NO_PERTENECE'
     );
     if (duplicateInTrip) {
+      const isPendingDuplicate =
+        Boolean(duplicateInTrip.pendingLookup) ||
+        /^PENDIENTE DE DATOS/i.test(String(duplicateInTrip.fullName || '').trim());
+      if (isPendingDuplicate) {
+        const embeddedDupName = overrides?.fullName || extractNameFromRawScan(rawValue) || '';
+        let resolvedDupName = embeddedDupName;
+        if (!resolvedDupName && isOnline) {
+          const dupLookup = await resolveDniZeroToken(dni, roster, true).catch(() => null);
+          if (dupLookup?.found && dupLookup.fullName) {
+            resolvedDupName = dupLookup.fullName;
+          }
+        }
+        if (resolvedDupName && !/^PENDIENTE/i.test(resolvedDupName)) {
+          await saveDniEverywhere(
+            {
+              dni,
+              nombres: resolvedDupName,
+              apellidoPaterno: '',
+              apellidoMaterno: '',
+              fullName: resolvedDupName,
+              source: embeddedDupName ? 'manual' : 'apisperu',
+              cachedAt: new Date().toISOString().slice(0, 10),
+            },
+            isOnline
+          ).catch(() => {});
+          if (onUpdateRecord) {
+            await onUpdateRecord(duplicateInTrip.id, {
+              documentType: duplicateInTrip.documentType || 'DNI',
+              dni,
+              fullName: resolvedDupName,
+              workerStatus: duplicateInTrip.workerStatus === 'NUEVO' ? 'NUEVO' : 'LABORANDO',
+              mode: duplicateInTrip.mode === 'salida_bus' ? 'salida_bus' : 'ingreso_manana',
+              supervisorNote: duplicateInTrip.supervisorNote || '',
+            }).catch(() => {});
+          }
+          showDuplicateBlockedBanner(
+            {...duplicateInTrip, fullName: resolvedDupName, pendingLookup: false},
+            effectiveMode
+          );
+          return;
+        }
+      }
       showDuplicateBlockedBanner(duplicateInTrip, effectiveMode);
       return;
     }

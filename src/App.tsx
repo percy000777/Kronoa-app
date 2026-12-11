@@ -746,7 +746,10 @@ export default function App() {
         );
 
         for (const rec of sortedChronological) {
-          if (!rec.pendingLookup || !/^\d{8}$/.test(rec.dni)) continue;
+          const needsNameCompletion =
+            Boolean(rec.pendingLookup) ||
+            /^PENDIENTE DE DATOS/i.test(String(rec.fullName || '').trim());
+          if (!needsNameCompletion || !/^\d{8}$/.test(rec.dni)) continue;
           try {
             const lookup = await resolveDniZeroToken(rec.dni, rosterRef.current, true);
             if (lookup.found && lookup.fullName && !lookup.fullName.startsWith('PENDIENTE')) {

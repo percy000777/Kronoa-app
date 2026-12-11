@@ -45,6 +45,10 @@ export const CreatorApisPeruCenter: React.FC<CreatorApisPeruCenterProps> = ({
   onReload,
   onNotify,
 }) => {
+  const [testDniInput, setTestDniInput] = React.useState('');
+  const [testingDni, setTestingDni] = React.useState(false);
+  const [testDniMsg, setTestDniMsg] = React.useState<{ok: boolean; text: string} | null>(null);
+
   return (
     <div className="kronos-surface rounded-2xl border border-zinc-300 overflow-hidden bg-white">
       <button
@@ -254,6 +258,72 @@ export const CreatorApisPeruCenter: React.FC<CreatorApisPeruCenterProps> = ({
                     {testRucMsg.text}
                   </p>
                 )}
+
+                <div className="border-t border-zinc-100 pt-2.5 space-y-2">
+                  <div className="font-extrabold text-zinc-950">Probar consulta DNI en vivo</div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      maxLength={8}
+                      value={testDniInput}
+                      onChange={(e) => setTestDniInput(e.target.value.replace(/\D/g, ''))}
+                      placeholder="Ingresa DNI (8 dígitos)"
+                      className="min-h-[40px] flex-1 rounded-lg border border-zinc-300 px-3 font-mono text-xs"
+                    />
+                    <button
+                      type="button"
+                      disabled={testingDni || testDniInput.length !== 8 || !isOnline}
+                      onClick={async () => {
+                        setTestingDni(true);
+                        setTestDniMsg(null);
+                        try {
+                          const idToken = await auth.currentUser?.getIdToken().catch(() => '');
+                          const headers: Record<string, string> = {};
+                          if (idToken) headers.Authorization = `Bearer ${idToken}`;
+                          const r = await fetch(apiUrl(`/api/dni/${testDniInput}`), {
+                            headers,
+                          });
+                          const d = (await r.json().catch(() => ({}))) as {
+                            success?: boolean;
+                            fullName?: string;
+                            source?: string;
+                            message?: string;
+                            error?: string;
+                          };
+                          if (r.ok && d.success && d.fullName) {
+                            setTestDniMsg({
+                              ok: true,
+                              text: `DNI OK (${d.source || 'apisperu'}): ${d.fullName}`,
+                            });
+                            await onReload();
+                          } else {
+                            setTestDniMsg({
+                              ok: false,
+                              text: d.message || d.error || `Error HTTP ${r.status}`,
+                            });
+                          }
+                        } catch {
+                          setTestDniMsg({ok: false, text: 'Error consultando servidor.'});
+                        } finally {
+                          setTestingDni(false);
+                        }
+                      }}
+                      className="min-h-[40px] rounded-lg border border-zinc-300 bg-zinc-50 px-3 font-bold text-zinc-800 disabled:opacity-50"
+                    >
+                      {testingDni ? '...' : 'Probar DNI'}
+                    </button>
+                  </div>
+                  {testDniMsg && (
+                    <p
+                      className={`text-xs font-semibold ${
+                        testDniMsg.ok ? 'text-emerald-700' : 'text-red-600'
+                      }`}
+                    >
+                      {testDniMsg.text}
+                    </p>
+                  )}
+                </div>
               </div>
 
               <div className="rounded-xl border border-zinc-200 bg-white p-3.5 space-y-2.5 text-xs">
