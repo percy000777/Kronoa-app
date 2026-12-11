@@ -120,6 +120,11 @@ import {buildGaritaRows} from './services/garitaRows';
 import {exportHistoryToExcel, getDeviceHhMm} from './services/pdfExport';
 import {isEmbeddedInAppBrowser, setRemoteApiFallbackUrl} from './utils/appUrls';
 import {getLocalYmd, getOperationalDateInfo} from './utils/operationalDate';
+import {
+  filterVisibleRecords,
+  rebindPlaceholderRecords,
+  resolveDriverVisibleBuses,
+} from './utils/recordVisibility';
 import {computeScanPayloadHash} from './utils/scanCrypto';
 import type {
   AccessGrant,
@@ -211,6 +216,8 @@ function resolveBusForRecord(record: DailyRecord, buses: BusUnit[]): BusUnit | u
 
 export default function App() {
   const isOnline = useOnlineStatus();
+  const isOnlineRef = useRef(isOnline);
+  isOnlineRef.current = isOnline;
   const [clockTick, setClockTick] = useState<number>(() => Date.now());
   const calendarTodayStr = useMemo(() => getLocalYmd(new Date(clockTick)), [clockTick]);
 
@@ -449,16 +456,11 @@ export default function App() {
     if (isCreator) return buses.filter((b) => !b.archived);
     const activeCompanyBuses = companyAllBuses.filter((b) => !b.archived);
     if (isAuthenticatedDriver) {
-      const grantedIds = myGrant?.allowedBusIds || [];
-      if (grantedIds.length > 0 && !grantedIds.includes('*')) {
-        const granted = activeCompanyBuses.filter((b) => grantedIds.includes(b.id));
-        return granted.length > 0 ? [granted[0]] : [];
-      }
-      const userEmail = (user.email || '').toLowerCase();
-      const matched = activeCompanyBuses.filter(
-        (b) => (b.driverEmail || '').toLowerCase() === userEmail
+      return resolveDriverVisibleBuses(
+        activeCompanyBuses,
+        user.email || '',
+        myGrant?.allowedBusIds
       );
-      return matched.length > 0 ? [matched[0]] : [];
     }
     return activeCompanyBuses;
   }, [user, isCreator, buses, companyAllBuses, isAuthenticatedDriver, myGrant?.allowedBusIds]);
@@ -483,29 +485,23 @@ export default function App() {
     [activeBus.shift, clockTick]
   );
   const todayStr = operationalDateInfo.operationalDateStr;
+  const todayStrRef = useRef(todayStr);
+  todayStrRef.current = todayStr;
 
-  const visibleRecords = useMemo(() => {
-    if (!user) return [];
-    if (isCreator) return records;
-    const allowedBusIds = new Set(visibleBuses.map((b) => b.id));
-    const allowedPlates = new Set(visibleBuses.map((b) => b.plate.toUpperCase()));
-    const hasActiveBus = Boolean(activeBus.id && activeBus.id !== 'placeholder_empty');
-    if (isAuthenticatedDriver) {
-      const userEmail = (user.email || '').toLowerCase();
-      return records.filter(
-        (r) =>
-          (r.busId ? allowedBusIds.has(r.busId) || (hasActiveBus && r.busId === activeBus.id) : false) ||
-          (!r.busId && allowedPlates.has(r.plate.toUpperCase())) ||
-          (Boolean(userEmail) && (r.driverEmail || '').toLowerCase() === userEmail && !r.companyId)
-      );
-    }
-    return records.filter(
-      (r) =>
-        (Boolean(effectiveCompanyId) && r.companyId === effectiveCompanyId) ||
-        (r.busId ? allowedBusIds.has(r.busId) || (hasActiveBus && r.busId === activeBus.id) : false) ||
-        (!r.companyId && !r.busId)
-    );
-  }, [user, isCreator, isAuthenticatedDriver, visibleBuses, activeBus.id, records, effectiveCompanyId]);
+  const visibleRecords = useMemo(
+    () =>
+      filterVisibleRecords({
+        records,
+        hasUser: Boolean(user),
+        userEmail: (user?.email || '').toLowerCase(),
+        isCreator,
+        isAuthenticatedDriver,
+        visibleBuses,
+        activeBusId: activeBus.id,
+        effectiveCompanyId,
+      }),
+    [user, isCreator, isAuthenticatedDriver, visibleBuses, activeBus.id, records, effectiveCompanyId]
+  );
 
   const visibleGaritaSignatures = useMemo(() => {
     if (!user) return [];
@@ -696,6 +692,27 @@ export default function App() {
 
   const activeBusRef = useRef(activeBus);
   activeBusRef.current = activeBus;
+
+  // Reasignar automáticamente registros guardados antes de que cargue el bus real del chofer
+  useEffect(() => {
+    if (loadingLocal || !user || isCreator) return;
+    if (!activeBus.id || activeBus.id === 'placeholder_empty') return;
+    const {rebound} = rebindPlaceholderRecords(
+      records,
+      activeBus,
+      user.email || '',
+      effectiveCompanyId
+    );
+    if (rebound.length === 0) return;
+
+    for (const r of rebound) {
+      recentLocalRecordsRef.current.set(r.id, r);
+    }
+    void bulkPutDailyRecordsLocal(rebound).catch(() => {});
+    setRecords((prev) =>
+      rebindPlaceholderRecords(prev, activeBus, user.email || '', effectiveCompanyId).updated
+    );
+  }, [loadingLocal, user, isCreator, activeBus, effectiveCompanyId, records]);
 
   // Cachear estado de facturación para operar offline con fidelidad
   useEffect(() => {
@@ -1187,7 +1204,12 @@ export default function App() {
 
           for (const lr of localAll) {
             if (deletedRecordIdsRef.current.has(lr.id)) continue;
-            if (!cloudMap.has(lr.id) && (!lr.syncedToCloud || cloudRecords.length >= 1400)) {
+            if (
+              !cloudMap.has(lr.id) &&
+              (!lr.syncedToCloud ||
+                recentLocalRecordsRef.current.has(lr.id) ||
+                cloudRecords.length >= 1400)
+            ) {
               cloudMap.set(lr.id, lr);
             }
           }
@@ -1250,7 +1272,7 @@ export default function App() {
             await putGaritaSignaturesLocal(mergedSig).catch(() => {});
             if (
               sig.busId === activeBusIdRef.current &&
-              sig.date === todayStr &&
+              sig.date === todayStrRef.current &&
               sigTrip === activeTripNumberRef.current
             ) {
               setGaritaSignatures(mergedSig);
@@ -1267,7 +1289,7 @@ export default function App() {
     return () => {
       for (const u of unsubs) u();
     };
-  }, [user, claimRole, isCreator, effectiveCompanyId, mustChangePassword, isSuspendedBlocked, todayStr]);
+  }, [user, claimRole, isCreator, effectiveCompanyId, mustChangePassword, isSuspendedBlocked]);
 
   // 2b) Suscripción en tiempo real de buses (choferes solo leen sus buses activos por ID)
   const allowedBusIdsKey = (myGrant?.allowedBusIds || []).join(',');
@@ -1285,12 +1307,24 @@ export default function App() {
         allowedBusIds: myGrant?.allowedBusIds,
         companyId: effectiveCompanyId,
       },
-      async (cloudBuses) => {
-        const cloudIds = new Set(cloudBuses.map((b) => b.id));
+      async (cloudBuses, meta) => {
         const localBuses = await getAllBusesLocal().catch(() => [] as BusUnit[]);
-        for (const lb of localBuses) {
-          if (!cloudIds.has(lb.id)) {
-            await deleteBusLocal(lb.id).catch(() => {});
+        const shouldPreserveLocalCache =
+          cloudBuses.length === 0 &&
+          localBuses.length > 0 &&
+          (!isOnlineRef.current || !meta?.authoritative);
+        if (shouldPreserveLocalCache) {
+          setBuses((prev) => (prev.length > 0 ? prev : localBuses));
+          setCloudBusesLoaded(true);
+          return;
+        }
+
+        const cloudIds = new Set(cloudBuses.map((b) => b.id));
+        if (meta?.authoritative && (isOnlineRef.current || cloudBuses.length > 0)) {
+          for (const lb of localBuses) {
+            if (!cloudIds.has(lb.id)) {
+              await deleteBusLocal(lb.id).catch(() => {});
+            }
           }
         }
         for (const b of cloudBuses) {

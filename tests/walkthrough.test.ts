@@ -24,6 +24,11 @@ import {
 } from '../server/busPurge.ts';
 import {buildUsageDocId, computeApisPeruAlert} from '../server/apisperuUsage.ts';
 import {evaluateExitBusMembership} from '../src/utils/exitValidation.ts';
+import {
+  filterVisibleRecords,
+  rebindPlaceholderRecords,
+  resolveDriverVisibleBuses,
+} from '../src/utils/recordVisibility.ts';
 
 const ROOT = process.cwd();
 const readText = (rel: string) => fs.readFileSync(path.join(ROOT, rel), 'utf-8');
@@ -647,5 +652,100 @@ test('15) Guardado local inmediato en lista/Garita, bloqueo anti-duplicados ráp
   const flashMatch = flashCode.match(/const FLASH_DURATION_MS = (\d+);/);
   assert.ok(flashMatch && Number(flashMatch[1]) <= 800);
 });
+
+test('16) Panel de chofer mantiene visibles sus registros incluso con bus pendiente o fallo temporal de red', () => {
+  const realBus = {
+    id: 'bus_real_1',
+    plate: 'ABC-123',
+    driverName: 'CARLOS CHOFER',
+    allowedEmails: ['chofer1@chofer.kronos.invalid'],
+    companyId: 'comp_a',
+    route: 'RUTA MINA',
+    clientCompany: 'Minera A',
+    shift: 'MAÑANA' as const,
+    spreadsheetId: '',
+    spreadsheetTitle: '',
+    createdAt: '2026-12-01T08:00:00.000Z',
+  };
+
+  // Resuelve bus por allowedEmails incluso si driverEmail en el documento está vacío
+  const resolvedByAllowed = resolveDriverVisibleBuses(
+    [realBus],
+    'chofer1@chofer.kronos.invalid',
+    undefined
+  );
+  assert.equal(resolvedByAllowed.length, 1);
+  assert.equal(resolvedByAllowed[0].id, 'bus_real_1');
+
+  const placeholderRec = {
+    id: 'rec_ph_1',
+    busId: 'placeholder_empty',
+    plate: 'SIN-BUS',
+    date: '2026-12-10',
+    time: '07:15:00',
+    mode: 'ingreso_manana' as const,
+    documentType: 'DNI' as const,
+    dni: '44556677',
+    fullName: 'JUAN PEREZ',
+    workerStatus: 'LABORANDO' as const,
+    route: 'Sin bus asignado',
+    driverName: 'Sin asignar',
+    driverEmail: 'chofer1@chofer.kronos.invalid',
+    company: 'Minera A',
+    companyId: 'comp_a',
+    syncedToSheets: false,
+    syncedToCloud: false,
+    tokenSpent: false,
+    updatedAtMs: new Date(2026, 11, 10, 7, 15, 0).getTime(),
+  };
+
+  const otherCompanyRec = {
+    ...placeholderRec,
+    id: 'rec_other_comp',
+    companyId: 'comp_b',
+    busId: 'bus_comp_b',
+    driverEmail: 'otro@chofer.kronos.invalid',
+    syncedToCloud: true,
+  };
+
+  // Aun cuando visibleBuses aún está vacío y companyId ya viene asignado, el chofer ve su escaneo
+  const visibleWhileLoading = filterVisibleRecords({
+    records: [placeholderRec, otherCompanyRec],
+    hasUser: true,
+    userEmail: 'chofer1@chofer.kronos.invalid',
+    isCreator: false,
+    isAuthenticatedDriver: true,
+    visibleBuses: [],
+    activeBusId: 'placeholder_empty',
+    effectiveCompanyId: 'comp_a',
+  });
+  assert.deepEqual(
+    visibleWhileLoading.map((r) => r.id),
+    ['rec_ph_1']
+  );
+
+  // Al cargar el bus real, rebindPlaceholderRecords reasigna busId/placa y Garita ya lo incluye
+  const {updated, rebound} = rebindPlaceholderRecords(
+    [placeholderRec],
+    realBus,
+    'chofer1@chofer.kronos.invalid',
+    'comp_a'
+  );
+  assert.equal(rebound.length, 1);
+  assert.equal(updated[0].busId, 'bus_real_1');
+  assert.equal(updated[0].plate, 'ABC-123');
+  assert.equal(updated[0].route, 'RUTA MINA');
+
+  const garitaRows = buildGaritaRows(updated, '2026-12-10', 'bus_real_1', 'ABC-123', 1);
+  assert.equal(garitaRows.length, 1);
+  assert.equal(garitaRows[0].dni, '44556677');
+
+  // subscribeSharedBuses no borra el bus en memoria/caché ante errores de snapshot
+  const fbCode = readText('src/services/firebaseDb.ts');
+  const sharedIdx = fbCode.indexOf('export function subscribeSharedBuses');
+  const sharedBlock = fbCode.slice(sharedIdx, sharedIdx + 1800);
+  assert.ok(!sharedBlock.includes('busMap.delete(busId);\n          onUpdate(Array.from(busMap.values()));'));
+});
+
 
 

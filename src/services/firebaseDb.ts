@@ -774,6 +774,9 @@ export async function deleteBusFromFirestore(busId: string): Promise<void> {
 }
 
 function mapBusDocData(docId: string, d: Record<string, unknown>): BusUnit {
+  const allowedEmails = Array.isArray(d.allowedEmails)
+    ? d.allowedEmails.map((e) => String(e || '').trim().toLowerCase()).filter(Boolean)
+    : undefined;
   return {
     id: String(d.id || docId),
     plate: String(d.plate || ''),
@@ -781,6 +784,7 @@ function mapBusDocData(docId: string, d: Record<string, unknown>): BusUnit {
     driverDni: d.driverDni ? String(d.driverDni) : undefined,
     driverLicense: d.driverLicense ? String(d.driverLicense) : undefined,
     driverEmail: d.driverEmail ? String(d.driverEmail) : undefined,
+    ...(allowedEmails && allowedEmails.length > 0 ? {allowedEmails} : {}),
     creatorEmail: d.creatorEmail ? String(d.creatorEmail) : undefined,
     companyId: d.companyId ? String(d.companyId) : undefined,
     companyOwnerEmail: d.companyOwnerEmail ? String(d.companyOwnerEmail) : undefined,
@@ -818,14 +822,15 @@ export function subscribeSharedBuses(
     allowedBusIds?: string[];
     companyId?: string | null;
   },
-  onUpdate: (buses: BusUnit[]) => void
+  onUpdate: (buses: BusUnit[], meta?: {authoritative?: boolean}) => void
 ): Unsubscribe {
   if (options.isChofer) {
     const busIds = Array.from(
       new Set((options.allowedBusIds || []).map((id) => id.trim()).filter((id) => id && id !== '*'))
     );
     if (busIds.length === 0) {
-      onUpdate([]);
+      const hasWildcard = (options.allowedBusIds || []).some((id) => id.trim() === '*');
+      onUpdate([], {authoritative: !hasWildcard});
       return () => {};
     }
     const busMap = new Map<string, BusUnit>();
@@ -835,19 +840,24 @@ export function subscribeSharedBuses(
         (docSnap) => {
           if (!docSnap.exists()) {
             busMap.delete(busId);
-          } else {
-            const mapped = mapBusDocData(docSnap.id, docSnap.data() as Record<string, unknown>);
-            if (mapped.archived) {
-              busMap.delete(busId);
-            } else {
-              busMap.set(busId, mapped);
-            }
+            onUpdate(Array.from(busMap.values()), {
+              authoritative: !docSnap.metadata.fromCache,
+            });
+            return;
           }
-          onUpdate(Array.from(busMap.values()));
+          const mapped = mapBusDocData(docSnap.id, docSnap.data() as Record<string, unknown>);
+          if (mapped.archived) {
+            busMap.delete(busId);
+            onUpdate(Array.from(busMap.values()), {
+              authoritative: !docSnap.metadata.fromCache,
+            });
+            return;
+          }
+          busMap.set(busId, mapped);
+          onUpdate(Array.from(busMap.values()), {authoritative: true});
         },
-        () => {
-          busMap.delete(busId);
-          onUpdate(Array.from(busMap.values()));
+        (err) => {
+          console.warn('Error escuchando bus asignado:', busId, err.message);
         }
       )
     );
@@ -871,7 +881,7 @@ export function subscribeSharedBuses(
       const list: BusUnit[] = snapshot.docs.map((docSnap) =>
         mapBusDocData(docSnap.id, docSnap.data() as Record<string, unknown>)
       );
-      onUpdate(list);
+      onUpdate(list, {authoritative: !snapshot.metadata.fromCache});
     },
     (error) => {
       console.warn('Error escuchando buses en Firestore:', error.message);

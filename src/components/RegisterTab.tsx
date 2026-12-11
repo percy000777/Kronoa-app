@@ -323,15 +323,18 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
   const activeTripLabel = (tripLabels[activeTripNumber] || '').trim();
 
   const busRecordsToday = useMemo(() => {
+    const isPlaceholderDriver = isDriverView && activeBus.id === 'placeholder_empty';
     return todayRecords.filter((r) => {
       if (r.date !== todayStr) return false;
-      const sameBus = r.busId
-        ? r.busId === activeBus.id
+      const sameBus = isPlaceholderDriver
+        ? true
+        : r.busId
+        ? r.busId === activeBus.id || (isDriverView && r.busId === 'placeholder_empty')
         : r.plate.toUpperCase() === activeBus.plate.toUpperCase();
       if (!sameBus) return false;
       return (r.tripNumber ?? 1) === activeTripNumber;
     });
-  }, [todayRecords, todayStr, activeBus, activeTripNumber]);
+  }, [todayRecords, todayStr, activeBus, activeTripNumber, isDriverView]);
 
   const busRecordsTodayRef = useRef(busRecordsToday);
   busRecordsTodayRef.current = busRecordsToday;

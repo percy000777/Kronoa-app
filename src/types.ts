@@ -113,6 +113,7 @@ export interface BusUnit {
   driverDni?: string;
   driverLicense?: string;
   driverEmail?: string;
+  allowedEmails?: string[];
   creatorEmail?: string;
   companyId?: string;
   companyOwnerEmail?: string;
