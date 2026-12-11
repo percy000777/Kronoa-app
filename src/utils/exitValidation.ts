@@ -33,7 +33,12 @@ function recordMatchesBus(
   r: DailyRecord,
   activeBus: {id: string; plate: string}
 ): boolean {
-  if (r.busId && activeBus.id && activeBus.id !== 'placeholder_empty') {
+  if (
+    r.busId &&
+    r.busId !== 'placeholder_empty' &&
+    activeBus.id &&
+    activeBus.id !== 'placeholder_empty'
+  ) {
     return r.busId === activeBus.id;
   }
   return r.plate.trim().toUpperCase() === activeBus.plate.trim().toUpperCase();

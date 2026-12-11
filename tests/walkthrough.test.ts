@@ -637,7 +637,7 @@ test('15) Guardado local inmediato en lista/Garita, bloqueo anti-duplicados ráp
 
   // Local-first write happens before background Firestore push in handleRecordAdded
   const addStart = appCode.indexOf('const handleRecordAdded');
-  const addBlock = appCode.slice(addStart, addStart + 3800);
+  const addBlock = appCode.slice(addStart, addStart + 5000);
   const localPutIdx = addBlock.indexOf('await putDailyRecordLocal(finalRecord)');
   const setRecIdx = addBlock.indexOf('mergeDailyRecordIntoList(prev, finalRecord)');
   const cloudPushIdx = addBlock.indexOf('void pushDailyRecordToFirestore(finalRecord');
@@ -746,6 +746,63 @@ test('16) Panel de chofer mantiene visibles sus registros incluso con bus pendie
   const sharedBlock = fbCode.slice(sharedIdx, sharedIdx + 1800);
   assert.ok(!sharedBlock.includes('busMap.delete(busId);\n          onUpdate(Array.from(busMap.values()));'));
 });
+
+test('17) Garita y suscripciones Firestore mantienen coherencia con placeholder_empty y sin consultas disallowed', () => {
+  const recPlaceholder = {
+    id: 'rec_g_1',
+    busId: 'placeholder_empty',
+    plate: 'SIN-BUS',
+    date: '2026-12-10',
+    time: '07:20:00',
+    mode: 'ingreso_manana' as const,
+    documentType: 'DNI' as const,
+    dni: '47299205',
+    fullName: 'ACUÑA ALACHE PERCY EDUARDO',
+    workerStatus: 'NUEVO' as const,
+    route: 'Sin bus asignado',
+    driverName: 'Sin asignar',
+    company: 'Minera A',
+    syncedToSheets: false,
+    syncedToCloud: false,
+    tokenSpent: false,
+  };
+
+  // Mientras activeBus aún es placeholder_empty, Garita debe listar los registros del día en lugar de mostrar 0
+  const placeholderGarita = buildGaritaRows([recPlaceholder], '2026-12-10', 'placeholder_empty', 'SIN-BUS', 1);
+  assert.equal(placeholderGarita.length, 1);
+  assert.equal(placeholderGarita[0].dni, '47299205');
+
+  // En salida_bus, si otro pasajero no subió al bus ni está en el padrón, debe emitir alerta roja
+  const exitNotBelongs = evaluateExitBusMembership({
+    dni: '99887766',
+    documentType: 'DNI',
+    todayStr: '2026-12-10',
+    activeBus: {id: 'bus_real_1', plate: 'WFE670', route: 'RUTA A', clientCompany: 'Minera A'},
+    todayRecords: [
+      {
+        ...recPlaceholder,
+        busId: 'bus_real_1',
+        plate: 'WFE670',
+      },
+    ],
+    rosterEntry: undefined,
+  });
+  assert.equal(exitNotBelongs.belongs, false);
+  assert.equal(exitNotBelongs.reason, 'NOT_ON_THIS_BUS');
+
+  // Ninguna suscripción de flota/registros/firmas debe ejecutar array-contains allowedEmails (regla bloqueada en firestore.rules)
+  const fbCode = readText('src/services/firebaseDb.ts');
+  for (const fnName of ['subscribeSharedBuses', 'subscribeDailyRecords', 'subscribeGaritaSignatures']) {
+    const idx = fbCode.indexOf(`export function ${fnName}`);
+    assert.ok(idx !== -1, `Debe existir ${fnName}`);
+    const block = fbCode.slice(idx, idx + 1500);
+    assert.ok(
+      !block.includes("where('allowedEmails'"),
+      `${fnName} no debe usar query allowedEmails prohibida por firestore.rules`
+    );
+  }
+});
+
 
 
 

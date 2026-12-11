@@ -30,13 +30,16 @@ export function buildGaritaRows(
       if (typeof tripNumber === 'number' && tripNumber > 0) {
         if ((r.tripNumber ?? 1) !== tripNumber) return false;
       }
-      if (activeBusId && r.busId) {
+      if (activeBusId === 'placeholder_empty') {
+        return true;
+      }
+      if (activeBusId && r.busId && r.busId !== 'placeholder_empty') {
         return r.busId === activeBusId;
       }
-      if (activePlate && r.plate) {
+      if (activePlate && r.plate && r.plate.toUpperCase() !== 'SIN-BUS') {
         return r.plate.toUpperCase() === activePlate.toUpperCase();
       }
-      return true;
+      return r.busId === 'placeholder_empty' || !r.busId;
     })
     .sort((a, b) => a.time.localeCompare(b.time));
 

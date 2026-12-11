@@ -207,11 +207,16 @@ function getInitialTabFromUrl(): ActiveTab {
 }
 
 function resolveBusForRecord(record: DailyRecord, buses: BusUnit[]): BusUnit | undefined {
-  if (record.busId) {
+  if (record.busId && record.busId !== 'placeholder_empty') {
     const byId = buses.find((b) => b.id === record.busId);
     if (byId) return byId;
   }
-  return buses.find((b) => b.plate.toUpperCase() === record.plate.toUpperCase());
+  const plateUpper = (record.plate || '').trim().toUpperCase();
+  if (!plateUpper || plateUpper === 'SIN-BUS') return undefined;
+  return (
+    buses.find((b) => !b.archived && (b.plate || '').trim().toUpperCase() === plateUpper) ||
+    buses.find((b) => (b.plate || '').trim().toUpperCase() === plateUpper)
+  );
 }
 
 export default function App() {
@@ -1147,7 +1152,8 @@ export default function App() {
     unsubs.push(
       subscribeDailyRecords(
         {userEmail: emailLower, isCreator, companyId: effectiveCompanyId},
-        async (cloudRecords) => {
+        async (cloudRecords, meta) => {
+          const isFromCache = Boolean(meta?.fromCache);
           const localAll = await getAllDailyRecordsLocal().catch(() => [] as DailyRecord[]);
           const localById = new Map(localAll.map((r) => [r.id, r]));
           const cloudMap = new Map<string, DailyRecord>();
@@ -1186,7 +1192,9 @@ export default function App() {
             } else {
               cloudMap.set(cr.id, cr);
               toPersistLocally.push(cr);
-              recentLocalRecordsRef.current.delete(cr.id);
+              if (!isFromCache) {
+                recentLocalRecordsRef.current.delete(cr.id);
+              }
               if (!lr.syncedToCloud && differs) {
                 logSyncConflictLocal({
                   id: `conf_${cr.id}_${Date.now()}`,
@@ -1208,7 +1216,8 @@ export default function App() {
               !cloudMap.has(lr.id) &&
               (!lr.syncedToCloud ||
                 recentLocalRecordsRef.current.has(lr.id) ||
-                cloudRecords.length >= 1400)
+                (isFromCache && lr.date === todayStrRef.current) ||
+                cloudRecords.length >= 2700)
             ) {
               cloudMap.set(lr.id, lr);
             }
@@ -1225,7 +1234,9 @@ export default function App() {
               const existing = finalMap.get(pr.id);
               if (
                 !existing &&
-                (!pr.syncedToCloud || recentLocalRecordsRef.current.has(pr.id))
+                (!pr.syncedToCloud ||
+                  recentLocalRecordsRef.current.has(pr.id) ||
+                  (isFromCache && cloudRecords.length === 0))
               ) {
                 finalMap.set(pr.id, pr);
               } else if (
@@ -2377,7 +2388,11 @@ export default function App() {
       showToast('El Creador opera en solo lectura.', 'err');
       return;
     }
-    const targetBus = resolveBusForRecord(record, busesRef.current) || activeBusRef.current;
+    const resolvedActive = activeBusRef.current;
+    const targetBus =
+      (resolvedActive.id && resolvedActive.id !== 'placeholder_empty' && resolvedActive.id === record.busId
+        ? resolvedActive
+        : resolveBusForRecord(record, busesRef.current)) || resolvedActive;
     const actorEmail = (user?.email || '').toLowerCase();
     const auditEventId = makeAuditEventId('aud_crt');
     const resolvedBusId =
@@ -2386,9 +2401,27 @@ export default function App() {
         : targetBus.id !== 'placeholder_empty'
         ? targetBus.id
         : record.busId;
+    const reboundFromPlaceholder =
+      record.busId === 'placeholder_empty' &&
+      Boolean(resolvedBusId) &&
+      resolvedBusId !== 'placeholder_empty';
     const finalRecord: DailyRecord = {
       ...record,
       busId: resolvedBusId,
+      plate:
+        reboundFromPlaceholder || !record.plate || record.plate === 'SIN-BUS'
+          ? targetBus.plate
+          : record.plate,
+      route:
+        reboundFromPlaceholder &&
+        (!record.route || record.route === 'Sin bus asignado' || record.route === 'Agrega un bus en Ajustes')
+          ? targetBus.route
+          : record.route,
+      driverName:
+        reboundFromPlaceholder && (!record.driverName || record.driverName === 'Sin asignar')
+          ? targetBus.driverName
+          : record.driverName,
+      company: record.company || targetBus.clientCompany,
       companyId: record.companyId || targetBus.companyId || effectiveCompanyId || undefined,
       companyOwnerEmail:
         record.companyOwnerEmail || targetBus.companyOwnerEmail || activeCompany?.ownerEmail,
@@ -3154,11 +3187,14 @@ export default function App() {
 
   const availableTrips = useMemo(() => {
     const nums = new Set<number>([1]);
+    const isPlaceholderDriver = isAuthenticatedDriver && activeBus.id === 'placeholder_empty';
     for (const r of visibleRecords) {
       if (r.date !== todayStr) continue;
-      const sameBus = r.busId
+      const sameBus = isPlaceholderDriver
+        ? true
+        : r.busId && r.busId !== 'placeholder_empty'
         ? r.busId === activeBus.id
-        : r.plate.toUpperCase() === activeBus.plate.toUpperCase();
+        : isAuthenticatedDriver || r.plate.toUpperCase() === activeBus.plate.toUpperCase();
       if (sameBus && r.tripNumber && r.tripNumber >= 1) {
         nums.add(r.tripNumber);
       }

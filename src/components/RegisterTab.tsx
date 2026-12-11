@@ -324,17 +324,25 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
 
   const busRecordsToday = useMemo(() => {
     const isPlaceholderDriver = isDriverView && activeBus.id === 'placeholder_empty';
+    const activePlateUpper = (activeBus.plate || '').trim().toUpperCase();
     return todayRecords.filter((r) => {
       if (r.date !== todayStr) return false;
       const sameBus = isPlaceholderDriver
         ? true
-        : r.busId
-        ? r.busId === activeBus.id || (isDriverView && r.busId === 'placeholder_empty')
-        : r.plate.toUpperCase() === activeBus.plate.toUpperCase();
+        : r.busId && r.busId !== 'placeholder_empty'
+        ? r.busId === activeBus.id ||
+          (isDriverView &&
+            busSelectionLocked &&
+            Boolean(activePlateUpper) &&
+            activePlateUpper !== 'SIN-BUS' &&
+            (r.plate || '').trim().toUpperCase() === activePlateUpper)
+        : isDriverView ||
+          (Boolean(activePlateUpper) &&
+            (r.plate || '').trim().toUpperCase() === activePlateUpper);
       if (!sameBus) return false;
       return (r.tripNumber ?? 1) === activeTripNumber;
     });
-  }, [todayRecords, todayStr, activeBus, activeTripNumber, isDriverView]);
+  }, [todayRecords, todayStr, activeBus, activeTripNumber, isDriverView, busSelectionLocked]);
 
   const busRecordsTodayRef = useRef(busRecordsToday);
   busRecordsTodayRef.current = busRecordsToday;
@@ -898,6 +906,9 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
     } else {
       localTripRegistryRef.current.set(tripKey, record);
     }
+    if (busRecordsTodayRef.current.length === 0) {
+      setRecentScansOpen(true);
+    }
 
     await onRecordAdded(record, newRosterMember);
     setDniInput('');
@@ -1258,45 +1269,54 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
       return;
     }
 
-    const payloadHash = await computeScanPayloadHash(`${directManualDocType}:${cleanDoc}`);
-    if (directManualDocType === 'DNI') {
-      await saveDniEverywhere(
-        {
-          dni: cleanDoc,
-          nombres: cleanName,
-          apellidoPaterno: '',
-          apellidoMaterno: '',
-          fullName: cleanName,
-          source: 'manual',
-          cachedAt: new Date().toISOString(),
-        },
-        isOnline
-      ).catch(() => {});
+    const manualLockKey = `${todayStr}__${activeBus.id}__${activeTripNumber}__${mode}__${directManualDocType}__${cleanDoc}`;
+    if (inFlightScanKeysRef.current.has(manualLockKey)) {
+      return;
     }
-
-    await commitScan(
-      cleanDoc,
-      cleanName,
-      'manual',
-      false,
-      directManualStatus,
-      {
-        mode,
-        status: directManualStatus,
-        note: directManualNote.trim() || 'Registro manual',
-      },
-      {
-        documentType: directManualDocType,
-        isManual: true,
-        scanSource: 'manual_dni',
-        payloadHash,
+    inFlightScanKeysRef.current.add(manualLockKey);
+    try {
+      const payloadHash = await computeScanPayloadHash(`${directManualDocType}:${cleanDoc}`);
+      if (directManualDocType === 'DNI') {
+        await saveDniEverywhere(
+          {
+            dni: cleanDoc,
+            nombres: cleanName,
+            apellidoPaterno: '',
+            apellidoMaterno: '',
+            fullName: cleanName,
+            source: 'manual',
+            cachedAt: new Date().toISOString(),
+          },
+          isOnline
+        ).catch(() => {});
       }
-    );
 
-    setDirectManualDni('');
-    setDirectManualName('');
-    setDirectManualNote('');
-    setShowDirectManualForm(false);
+      await commitScan(
+        cleanDoc,
+        cleanName,
+        'manual',
+        false,
+        directManualStatus,
+        {
+          mode,
+          status: directManualStatus,
+          note: directManualNote.trim() || 'Registro manual',
+        },
+        {
+          documentType: directManualDocType,
+          isManual: true,
+          scanSource: 'manual_dni',
+          payloadHash,
+        }
+      );
+
+      setDirectManualDni('');
+      setDirectManualName('');
+      setDirectManualNote('');
+      setShowDirectManualForm(false);
+    } finally {
+      inFlightScanKeysRef.current.delete(manualLockKey);
+    }
   };
 
   const handleSaveRecentEdit = async (e: React.FormEvent) => {

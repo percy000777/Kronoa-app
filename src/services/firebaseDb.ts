@@ -866,14 +866,13 @@ export function subscribeSharedBuses(
     };
   }
 
+  if (!options.isCreator && !options.companyId) {
+    return () => {};
+  }
+
   const q = options.isCreator
     ? query(collection(db, 'buses'))
-    : options.companyId
-    ? query(collection(db, 'buses'), where('companyId', '==', options.companyId))
-    : query(
-        collection(db, 'buses'),
-        where('allowedEmails', 'array-contains', options.userEmail.toLowerCase())
-      );
+    : query(collection(db, 'buses'), where('companyId', '==', options.companyId));
 
   return onSnapshot(
     q,
@@ -1082,20 +1081,18 @@ export function subscribeDailyRecords(
     companyId?: string | null;
     maxRecords?: number;
   },
-  onUpdate: (records: DailyRecord[]) => void
+  onUpdate: (records: DailyRecord[], meta?: {fromCache?: boolean}) => void
 ): Unsubscribe {
-  const maxItems = options.maxRecords || 1500;
+  if (!options.isCreator && !options.companyId) {
+    return () => {};
+  }
+
+  const maxItems = options.maxRecords || 3000;
   const q = options.isCreator
     ? query(collection(db, 'daily_records'), orderBy('updatedAtMs', 'desc'), limit(maxItems))
-    : options.companyId
-    ? query(
-        collection(db, 'daily_records'),
-        where('companyId', '==', options.companyId),
-        limit(maxItems)
-      )
     : query(
         collection(db, 'daily_records'),
-        where('allowedEmails', 'array-contains', options.userEmail.toLowerCase()),
+        where('companyId', '==', options.companyId),
         limit(maxItems)
       );
 
@@ -1144,7 +1141,7 @@ export function subscribeDailyRecords(
           updatedAtMs: typeof d.updatedAtMs === 'number' ? d.updatedAtMs : undefined,
         };
       });
-      onUpdate(items);
+      onUpdate(items, {fromCache: snapshot.metadata.fromCache});
     },
     (err) => {
       console.warn('Error escuchando daily_records:', err.message);
@@ -1186,17 +1183,15 @@ export function subscribeGaritaSignatures(
   options: {userEmail: string; isCreator?: boolean; companyId?: string | null},
   onUpdate: (items: GaritaSignatures[]) => void
 ): Unsubscribe {
+  if (!options.isCreator && !options.companyId) {
+    return () => {};
+  }
+
   const q = options.isCreator
     ? query(collection(db, 'garita_signatures'), limit(300))
-    : options.companyId
-    ? query(
-        collection(db, 'garita_signatures'),
-        where('companyId', '==', options.companyId),
-        limit(300)
-      )
     : query(
         collection(db, 'garita_signatures'),
-        where('allowedEmails', 'array-contains', options.userEmail.toLowerCase()),
+        where('companyId', '==', options.companyId),
         limit(300)
       );
 
