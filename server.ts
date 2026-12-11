@@ -582,6 +582,13 @@ app.post(
     try {
       const caller = req.caller!;
       const creatorEmail = getCreatorEmail();
+      if (!creatorEmail) {
+        return res.status(503).json({
+          ok: false,
+          code: 'CREATOR_EMAIL_NOT_CONFIGURED',
+          error: 'CREATOR_EMAIL no está configurado en las variables de entorno del servidor.',
+        });
+      }
       if (!caller.email || caller.email.toLowerCase() !== creatorEmail) {
         return res.status(403).json({
           ok: false,
@@ -595,13 +602,21 @@ app.post(
       const {auth, db} = admin;
       const setupRef = db.collection('system').doc('setup');
 
+      let alreadyInitialized = false;
       await db.runTransaction(async (tx) => {
         const snap = await tx.get(setupRef);
         if (snap.exists) {
-          throw Object.assign(new Error('El sistema ya fue inicializado anteriormente.'), {
-            status: 409,
-            code: 'ALREADY_INITIALIZED',
-          });
+          const existingEmail = String(snap.data()?.creatorEmail || '')
+            .trim()
+            .toLowerCase();
+          if (existingEmail && existingEmail !== creatorEmail) {
+            throw Object.assign(new Error('El sistema ya fue inicializado con otro correo creador.'), {
+              status: 409,
+              code: 'ALREADY_INITIALIZED',
+            });
+          }
+          alreadyInitialized = true;
+          return;
         }
         tx.set(setupRef, {
           initializedAtMs: Date.now(),
@@ -611,14 +626,16 @@ app.post(
       });
 
       await auth.setCustomUserClaims(caller.uid, {role: 'creador'});
-      await writeServerAuditLog(db, {
-        quien: caller.email,
-        actorUid: caller.uid,
-        actorRole: 'creador',
-        accion: 'SETUP_CREADOR',
-        objetivo: 'system/setup',
-        detalle: 'Inicialización única del rol creador completada.',
-      });
+      if (!alreadyInitialized) {
+        await writeServerAuditLog(db, {
+          quien: caller.email,
+          actorUid: caller.uid,
+          actorRole: 'creador',
+          accion: 'SETUP_CREADOR',
+          objetivo: 'system/setup',
+          detalle: 'Inicialización única del rol creador completada.',
+        });
+      }
 
       return res.json({
         ok: true,
@@ -697,14 +714,25 @@ app.post(
     if (!admin) return;
     const {auth, db} = admin;
 
-    // Evitar correos duplicados
+    // Evitar correos duplicados si ya tiene rol activo en KRONOS o una empresa asignada;
+    // si solo existe en Auth sin claims (ej. probó entrar con Google antes del alta), se reutiliza su UID.
+    let existingUnclaimedUid = '';
     try {
-      await auth.getUserByEmail(ownerEmail);
-      return res.status(409).json({
-        ok: false,
-        code: 'EMAIL_EXISTS',
-        error: `Ya existe una cuenta registrada con el correo ${ownerEmail}.`,
-      });
+      const existingUser = await auth.getUserByEmail(ownerEmail);
+      const existingRole = String(existingUser.customClaims?.role || '').trim();
+      const existingCompanySnap = await db
+        .collection('companies')
+        .where('ownerEmail', '==', ownerEmail)
+        .limit(1)
+        .get();
+      if (existingRole || !existingCompanySnap.empty) {
+        return res.status(409).json({
+          ok: false,
+          code: 'EMAIL_EXISTS',
+          error: `Ya existe una cuenta activa en KRONOS con el correo ${ownerEmail}.`,
+        });
+      }
+      existingUnclaimedUid = existingUser.uid;
     } catch (lookupErr: unknown) {
       const code = (lookupErr as {code?: string}).code;
       if (code && code !== 'auth/user-not-found') {
@@ -715,16 +743,29 @@ app.post(
     const companyId = `comp_${slugifyPart(companyName, 18)}_${crypto.randomBytes(3).toString('hex')}`;
     const tempPassword = generateReadablePassword(8);
     let createdUid = '';
+    let createdNewAuthUser = false;
 
     try {
-      const userRecord = await auth.createUser({
-        email: ownerEmail,
-        password: tempPassword,
-        displayName: ownerName,
-        emailVerified: true,
-        disabled: false,
-      });
-      createdUid = userRecord.uid;
+      if (existingUnclaimedUid) {
+        const updatedRecord = await auth.updateUser(existingUnclaimedUid, {
+          password: tempPassword,
+          displayName: ownerName,
+          emailVerified: true,
+          disabled: false,
+        });
+        createdUid = updatedRecord.uid;
+        await auth.revokeRefreshTokens(createdUid).catch(() => {});
+      } else {
+        const userRecord = await auth.createUser({
+          email: ownerEmail,
+          password: tempPassword,
+          displayName: ownerName,
+          emailVerified: true,
+          disabled: false,
+        });
+        createdUid = userRecord.uid;
+        createdNewAuthUser = true;
+      }
 
       await auth.setCustomUserClaims(createdUid, {
         role: 'empresa',
@@ -816,7 +857,7 @@ app.post(
         whatsappMessage,
       });
     } catch (err: unknown) {
-      if (createdUid) {
+      if (createdNewAuthUser && createdUid) {
         await auth.deleteUser(createdUid).catch(() => {});
       }
       const message = err instanceof Error ? err.message : 'Error creando empresa.';
@@ -867,7 +908,11 @@ app.post(
       }
 
       const tempPassword = generateReadablePassword(8);
-      await auth.updateUser(ownerUid, {password: tempPassword});
+      await auth.updateUser(ownerUid, {
+        password: tempPassword,
+        emailVerified: true,
+        disabled: false,
+      });
       await auth.revokeRefreshTokens(ownerUid);
 
       const nowMs = Date.now();
@@ -2509,10 +2554,12 @@ async function startServer() {
 
   const distDir = path.resolve(process.cwd(), 'dist');
   const distIndexPath = path.join(distDir, 'index.html');
+  const hasDistBuild = fs.existsSync(distIndexPath);
   const shouldServeDist =
-    process.env.NODE_ENV === 'production' ||
-    ((Boolean(process.env.RENDER) || process.env.KRONOS_SERVE_DIST === 'true') &&
-      fs.existsSync(distIndexPath));
+    hasDistBuild &&
+    (process.env.NODE_ENV === 'production' ||
+      Boolean(process.env.RENDER) ||
+      process.env.KRONOS_SERVE_DIST === 'true');
 
   if (shouldServeDist) {
     app.use(
@@ -2534,6 +2581,7 @@ async function startServer() {
     const vite = await createViteServer({
       server: {
         middlewareMode: true,
+        allowedHosts: true,
         hmr: enableHmr ? {server: httpServer} : false,
         ws: enableHmr ? {server: httpServer} : false,
       },

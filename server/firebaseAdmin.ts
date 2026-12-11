@@ -21,9 +21,15 @@ export const CHOFER_EMAIL_DOMAIN = (
   .toLowerCase();
 
 export function getCreatorEmail(): string {
-  return String(process.env.CREATOR_EMAIL || '')
-    .trim()
-    .toLowerCase();
+  let val = String(process.env.CREATOR_EMAIL || '').trim();
+  if (
+    (val.startsWith('"') && val.endsWith('"')) ||
+    (val.startsWith("'") && val.endsWith("'")) ||
+    (val.startsWith('(') && val.endsWith(')'))
+  ) {
+    val = val.slice(1, -1).trim();
+  }
+  return val.toLowerCase();
 }
 
 export interface FirebaseProjectConfig {

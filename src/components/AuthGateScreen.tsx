@@ -28,6 +28,7 @@ interface AuthGateScreenProps {
   mustChangePasswordUserEmail?: string | null;
   onCompleteForcedPasswordChange?: (newPassword: string) => Promise<void>;
   onCancelForcedPasswordChange?: () => Promise<void>;
+  onClearExternalNotice?: () => void;
   onSuccessToast: (msg: string) => void;
   onAuthenticated?: () => void;
 }
@@ -42,6 +43,7 @@ export const AuthGateScreen: React.FC<AuthGateScreenProps> = ({
   mustChangePasswordUserEmail,
   onCompleteForcedPasswordChange,
   onCancelForcedPasswordChange,
+  onClearExternalNotice,
   onSuccessToast,
   onAuthenticated,
 }) => {
@@ -184,6 +186,7 @@ export const AuthGateScreen: React.FC<AuthGateScreenProps> = ({
     e.preventDefault();
     setErrorMsg(null);
     setResetSentMsg(null);
+    onClearExternalNotice?.();
     const cleanEmail = email.trim().toLowerCase();
     if (!cleanEmail || !cleanEmail.includes('@')) {
       setErrorMsg('Ingresa un correo electrónico válido.');
@@ -207,6 +210,7 @@ export const AuthGateScreen: React.FC<AuthGateScreenProps> = ({
   const handleGoogleEmpresaSignIn = async () => {
     setErrorMsg(null);
     setResetSentMsg(null);
+    onClearExternalNotice?.();
     setAuthLoading(true);
     try {
       await googleSignIn();
@@ -221,6 +225,7 @@ export const AuthGateScreen: React.FC<AuthGateScreenProps> = ({
   const handlePasswordReset = async () => {
     setErrorMsg(null);
     setResetSentMsg(null);
+    onClearExternalNotice?.();
     const cleanEmail = email.trim().toLowerCase();
     if (!cleanEmail || !cleanEmail.includes('@')) {
       setErrorMsg('Escribe primero tu correo en el campo de arriba para enviarte el enlace.');
@@ -241,6 +246,7 @@ export const AuthGateScreen: React.FC<AuthGateScreenProps> = ({
     e.preventDefault();
     setErrorMsg(null);
     setResetSentMsg(null);
+    onClearExternalNotice?.();
     const cleanUsername = choferUsername.trim().toLowerCase().replace(/\s+/g, '');
     if (!cleanUsername || !cleanUsername.includes('-')) {
       setErrorMsg('Ingresa tu usuario asignado (ejemplo: translima-juan1).');
@@ -461,6 +467,11 @@ export const AuthGateScreen: React.FC<AuthGateScreenProps> = ({
                 </svg>
                 <span>Entrar con Google</span>
               </Button>
+
+              <div className="rounded-xl border border-zinc-800 bg-zinc-950/70 p-3 text-xs text-zinc-400 text-center leading-relaxed">
+                Para ingresar como Empresa, el Creador debe crear tu cuenta primero en{' '}
+                <strong className="text-zinc-200">Empresas</strong> (con un correo distinto al del Creador) y enviarte tu clave temporal.
+              </div>
 
               {whatsappActivationHref && (
                 <p className="text-center text-xs text-zinc-400">

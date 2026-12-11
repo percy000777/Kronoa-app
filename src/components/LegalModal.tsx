@@ -10,6 +10,7 @@ interface LegalModalProps {
   requireAcceptance?: boolean;
   companyName?: string;
   onAccept?: () => Promise<void> | void;
+  onSignOut?: () => Promise<void> | void;
   onChangeTab: (tab: LegalTab) => void;
   onClose: () => void;
 }
@@ -20,6 +21,7 @@ export const LegalModal: React.FC<LegalModalProps> = ({
   requireAcceptance = false,
   companyName,
   onAccept,
+  onSignOut,
   onChangeTab,
   onClose,
 }) => {
@@ -47,9 +49,14 @@ export const LegalModal: React.FC<LegalModalProps> = ({
     try {
       await onAccept();
     } catch (err: unknown) {
-      setAcceptError(
-        err instanceof Error ? err.message : 'No se pudo guardar la aceptación legal.'
-      );
+      const msg = err instanceof Error ? err.message : '';
+      if (msg.toLowerCase().includes('permission')) {
+        setAcceptError(
+          'Permisos insuficientes en Firestore. Verifica que las reglas firestore.rules actualizadas estén publicadas en Firebase Console.'
+        );
+      } else {
+        setAcceptError(msg || 'No se pudo guardar la aceptación legal.');
+      }
     } finally {
       setSubmitting(false);
     }
@@ -315,9 +322,20 @@ export const LegalModal: React.FC<LegalModalProps> = ({
 
           <div className="flex flex-wrap items-center justify-between gap-2">
             {requireAcceptance ? (
-              <span className="text-[11px] font-mono text-zinc-500">
-                Versión {versionLabel} · {todayLimaLabel}
-              </span>
+              <div className="flex items-center gap-3">
+                <span className="text-[11px] font-mono text-zinc-500">
+                  Versión {versionLabel} · {todayLimaLabel}
+                </span>
+                {onSignOut && (
+                  <button
+                    type="button"
+                    onClick={() => void onSignOut()}
+                    className="text-xs font-bold text-zinc-600 hover:text-zinc-900 underline cursor-pointer"
+                  >
+                    Cerrar sesión
+                  </button>
+                )}
+              </div>
             ) : (
               <span />
             )}

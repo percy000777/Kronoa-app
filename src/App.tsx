@@ -923,9 +923,19 @@ export default function App() {
         try {
           let resolved = await readCurrentUserClaims(u, false);
           if (!resolved.role && navigator.onLine) {
-            const setupRes = await claimCreatorSetup().catch(() => ({ok: false}));
+            resolved = await readCurrentUserClaims(u, true);
+          }
+          let setupErrorDetail: {code?: string; error?: string} | null = null;
+          if (!resolved.role && navigator.onLine) {
+            const setupRes = await claimCreatorSetup().catch(() => ({
+              ok: false,
+              code: undefined,
+              error: undefined,
+            }));
             if (setupRes.ok) {
               resolved = await readCurrentUserClaims(u, true);
+            } else {
+              setupErrorDetail = {code: setupRes.code, error: setupRes.error};
             }
           }
           if (cancelled) return;
@@ -933,8 +943,13 @@ export default function App() {
             setClaimRole(null);
             setClaimCompanyId(null);
             setClaimsLoading(false);
+            const showServerConfigMsg =
+              setupErrorDetail?.code === 'CREATOR_EMAIL_NOT_CONFIGURED' ||
+              setupErrorDetail?.code === 'ADMIN_NOT_CONFIGURED';
             setAuthExternalNotice(
-              'Cuenta no activada. Escríbenos por WhatsApp para habilitar tu acceso.'
+              showServerConfigMsg && setupErrorDetail?.error
+                ? setupErrorDetail.error
+                : 'Este correo aún no tiene una empresa habilitada en KRONOS. El Creador debe crear la empresa primero en Empresas (con un correo distinto al del Creador) o escribir por WhatsApp.'
             );
             await logout().catch(() => {});
             setUser(null);
@@ -3426,6 +3441,7 @@ export default function App() {
               providerWhatsapp={platformSettings.providerWhatsapp}
               healthConnecting={isOnline && healthSlowNotice}
               externalNotice={authExternalNotice}
+              onClearExternalNotice={() => setAuthExternalNotice(null)}
               onSuccessToast={showToast}
             />
           ) : isSuspendedBlocked ? (
@@ -4072,6 +4088,7 @@ export default function App() {
               }
             : undefined
         }
+        onSignOut={requiresLegalAcceptance ? handleGoogleSignOut : undefined}
         onChangeTab={(nextTab) => setLegalModalTab(nextTab)}
         onClose={() => {
           if (!requiresLegalAcceptance) setLegalModalTab(null);
