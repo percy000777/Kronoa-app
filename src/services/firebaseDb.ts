@@ -39,6 +39,12 @@ import {
   getLimaEndOfDayMsFromYmd,
   getLimaYmd,
 } from './billingState';
+import {
+  buildDailyRecordFirestorePayload,
+  buildGaritaSignaturesFirestorePayload,
+  buildScanAuditEventFirestorePayload,
+  sanitizeFirestoreId,
+} from '../utils/firestorePayloads';
 import {app, auth} from './googleAuth';
 
 export const db = getFirestore(
@@ -494,20 +500,49 @@ export const BUS_DRIVER_EDITABLE_FIELDS = new Set<keyof BusUnit>([
 ]);
 
 export async function recordBusAuditEvent(event: Omit<BusAuditEvent, 'id' | 'createdAtMs'>) {
-  const id = `baud_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+  if (!event.companyId || !event.busId || event.busId === 'placeholder_empty') {
+    return;
+  }
+  const id = sanitizeFirestoreId(
+    `baud_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`,
+    'baud'
+  );
+  const rawActorEmail = (event.actorEmail || auth.currentUser?.email || 'usuario@kronos')
+    .trim()
+    .toLowerCase()
+    .slice(0, 120);
+  const safeActorEmail = rawActorEmail.length >= 3 ? rawActorEmail : 'usuario@kronos';
+  const changedFields =
+    Array.isArray(event.changedFields) && event.changedFields.length > 0
+      ? event.changedFields.map((f) => String(f || '').trim()).filter(Boolean).slice(0, 25)
+      : ['unidad'];
+  if (changedFields.length === 0) changedFields.push('unidad');
+
   try {
     await setDoc(doc(db, 'bus_audit_events', id), {
-      ...event,
       id,
+      busId: sanitizeFirestoreId(event.busId, 'bus'),
+      targetType: event.targetType,
+      targetId: sanitizeFirestoreId(event.targetId || event.busId, 'tgt'),
+      action: event.action,
+      changedFields,
+      summary: String(event.summary || '').slice(0, 240),
+      actorUid: String(event.actorUid || auth.currentUser?.uid || '').slice(0, 128),
+      actorEmail: safeActorEmail,
+      actorRole: String(event.actorRole || 'empresa').slice(0, 40) || 'empresa',
+      companyId: sanitizeFirestoreId(event.companyId, 'cmp'),
+      companyOwnerEmail: (event.companyOwnerEmail || '').trim().toLowerCase().slice(0, 120),
       allowedEmails: Array.from(
         new Set(
           [
-            event.actorEmail.toLowerCase(),
+            safeActorEmail,
             ...(event.companyOwnerEmail ? [event.companyOwnerEmail.toLowerCase()] : []),
             ...(event.allowedEmails || []).map((e) => e.toLowerCase()),
-          ].filter(Boolean)
+          ]
+            .filter(Boolean)
+            .map((e) => e.slice(0, 120))
         )
-      ),
+      ).slice(0, 50),
       createdAtMs: Date.now(),
       createdAtServer: serverTimestamp(),
     });
@@ -942,54 +977,23 @@ export async function pushDailyRecordToFirestore(
     > & {eventId?: string};
   }
 ): Promise<void> {
+  if (!record.companyId || !record.busId || record.busId === 'placeholder_empty') {
+    throw new Error('Registro sin companyId o busId válido para sincronizar en Firestore.');
+  }
+  const safeRecordId = sanitizeFirestoreId(record.id, 'rec');
   try {
-    const recRef = doc(db, 'daily_records', record.id);
+    const recRef = doc(db, 'daily_records', safeRecordId);
     const nowMs = Date.now();
-    const cleanAllowed = Array.from(
-      new Set(allowedEmails.map((e) => e.toLowerCase()).filter(Boolean))
-    );
+    const normalizedRecord: DailyRecord =
+      safeRecordId === record.id ? record : {...record, id: safeRecordId};
 
-    const payload: Record<string, unknown> = {
-      id: record.id,
-      companyId: record.companyId || '',
-      companyOwnerEmail: record.companyOwnerEmail?.toLowerCase() || '',
-      busId: record.busId || '',
-      date: record.date,
-      time: record.time,
-      tripNumber: record.tripNumber || 1,
-      tripLabel: record.tripLabel || '',
-      mode: record.mode,
-      documentType: record.documentType || 'DNI',
-      dni: record.dni,
-      fullName: record.fullName,
-      workerStatus: record.workerStatus,
-      route: record.route,
-      plate: record.plate,
-      driverName: record.driverName,
-      driverEmail: record.driverEmail?.toLowerCase() || '',
-      company: record.company,
-      supervisorNote: record.supervisorNote || '',
-      syncedToSheets: Boolean(record.syncedToSheets),
-      syncedToCloud: true,
-      tokenSpent: Boolean(record.tokenSpent),
-      pendingLookup: Boolean(record.pendingLookup),
-      isManual: Boolean(record.isManual),
-      voided: Boolean(record.voided),
-      ...(record.voidedAtMs ? {voidedAtMs: record.voidedAtMs} : {voidedAtMs: null}),
-      ...(record.voidedByEmail ? {voidedByEmail: record.voidedByEmail} : {voidedByEmail: null}),
-      deviceId: record.deviceId || '',
-      scanSource: record.scanSource || 'manual_dni',
-      payloadHash: record.payloadHash || '',
-      correctionCount: record.correctionCount ?? 0,
-      ...(record.lastCorrectedAtMs ? {lastCorrectedAtMs: record.lastCorrectedAtMs} : {}),
-      ...(record.lastCorrectedByEmail
-        ? {lastCorrectedByEmail: record.lastCorrectedByEmail}
-        : {}),
-      ownerUid: actorUid,
-      allowedEmails: cleanAllowed,
-      updatedAtMs: record.updatedAtMs || nowMs,
-      updatedAtServer: serverTimestamp(),
-    };
+    const payload = buildDailyRecordFirestorePayload(
+      normalizedRecord,
+      actorUid,
+      allowedEmails,
+      nowMs,
+      serverTimestamp()
+    );
 
     const batch = writeBatch(db);
     if (options?.createOnly) {
@@ -1009,41 +1013,30 @@ export async function pushDailyRecordToFirestore(
     }
 
     if (options?.audit) {
-      const auditId =
+      const auditId = sanitizeFirestoreId(
         options.audit.eventId ||
-        `aud_${nowMs.toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+          `aud_${nowMs.toString(36)}_${Math.random().toString(36).slice(2, 7)}`,
+        'aud'
+      );
       const auditRef = doc(db, 'scan_audit_events', auditId);
-      const {
-        eventId: _ignored,
-        dni: _omitDni,
-        previousName: _omitPrevName,
-        nextName: _omitNextName,
-        ...restAudit
-      } = options.audit as typeof options.audit & {
-        dni?: string;
-        previousName?: string;
-        nextName?: string;
-      };
-      batch.set(auditRef, {
-        ...restAudit,
-        id: auditId,
-        recordId: record.id,
-        busId: record.busId || '',
-        plate: record.plate,
-        date: record.date,
-        companyId: record.companyId || '',
-        companyOwnerEmail: record.companyOwnerEmail?.toLowerCase() || '',
-        allowedEmails: cleanAllowed,
-        createdAtMs: nowMs,
-        createdAtServer: serverTimestamp(),
+      const auditPayload = buildScanAuditEventFirestorePayload({
+        record: normalizedRecord,
+        audit: options.audit,
+        auditId,
+        actorUid,
+        fallbackActorEmail: auth.currentUser?.email || normalizedRecord.driverEmail || 'local@kronos',
+        allowedEmails,
+        nowMs,
+        serverTimestampValue: serverTimestamp(),
       });
+      batch.set(auditRef, auditPayload);
     }
 
     if (!options?.createOnly || options?.audit) {
       await batch.commit();
     }
   } catch (err) {
-    handleFirestoreError(err, OperationType.WRITE, `daily_records/${record.id}`);
+    handleFirestoreError(err, OperationType.WRITE, `daily_records/${safeRecordId}`);
   }
 }
 
@@ -1081,7 +1074,10 @@ export function subscribeDailyRecords(
     companyId?: string | null;
     maxRecords?: number;
   },
-  onUpdate: (records: DailyRecord[], meta?: {fromCache?: boolean}) => void
+  onUpdate: (
+    records: DailyRecord[],
+    meta?: {fromCache?: boolean; hasPendingWrites?: boolean}
+  ) => void
 ): Unsubscribe {
   if (!options.isCreator && !options.companyId) {
     return () => {};
@@ -1101,6 +1097,7 @@ export function subscribeDailyRecords(
     (snapshot) => {
       const items: DailyRecord[] = snapshot.docs.map((docSnap) => {
         const d = docSnap.data();
+        const isConfirmedSynced = !docSnap.metadata.hasPendingWrites;
         return {
           id: String(d.id || docSnap.id),
           companyId: d.companyId ? String(d.companyId) : undefined,
@@ -1122,7 +1119,7 @@ export function subscribeDailyRecords(
           company: String(d.company || ''),
           supervisorNote: d.supervisorNote ? String(d.supervisorNote) : undefined,
           syncedToSheets: Boolean(d.syncedToSheets),
-          syncedToCloud: true,
+          syncedToCloud: isConfirmedSynced,
           tokenSpent: Boolean(d.tokenSpent),
           pendingLookup: Boolean(d.pendingLookup),
           isManual: Boolean(d.isManual),
@@ -1141,7 +1138,10 @@ export function subscribeDailyRecords(
           updatedAtMs: typeof d.updatedAtMs === 'number' ? d.updatedAtMs : undefined,
         };
       });
-      onUpdate(items, {fromCache: snapshot.metadata.fromCache});
+      onUpdate(items, {
+        fromCache: snapshot.metadata.fromCache,
+        hasPendingWrites: snapshot.metadata.hasPendingWrites,
+      });
     },
     (err) => {
       console.warn('Error escuchando daily_records:', err.message);
@@ -1157,23 +1157,24 @@ export async function pushGaritaSignaturesToFirestore(
   actorUid: string,
   allowedEmails: string[]
 ): Promise<void> {
+  if (!signatures.companyId || !signatures.busId || signatures.busId === 'placeholder_empty') {
+    return;
+  }
   const tripNo = signatures.tripNumber && signatures.tripNumber > 1 ? `_t${signatures.tripNumber}` : '';
-  const docId = signatures.key || `${signatures.busId}__${signatures.date}${tripNo}`;
+  const docId = sanitizeFirestoreId(
+    signatures.key || `${signatures.busId}__${signatures.date}${tripNo}`,
+    'garita'
+  );
   try {
-    await setDoc(
-      doc(db, 'garita_signatures', docId),
-      {
-        ...signatures,
-        key: docId,
-        ownerUid: actorUid,
-        allowedEmails: Array.from(
-          new Set(allowedEmails.map((e) => e.toLowerCase()).filter(Boolean))
-        ),
-        updatedAtMs: Date.now(),
-        updatedAtServer: serverTimestamp(),
-      },
-      {merge: true}
+    const payload = buildGaritaSignaturesFirestorePayload(
+      signatures,
+      docId,
+      actorUid,
+      allowedEmails,
+      Date.now(),
+      serverTimestamp()
     );
+    await setDoc(doc(db, 'garita_signatures', docId), payload, {merge: true});
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, `garita_signatures/${docId}`);
   }
@@ -1220,17 +1221,22 @@ export async function logAuditAction(entry: {
   objetivo: string;
   detalle: string;
 }): Promise<void> {
-  const id = `log_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+  const id = sanitizeFirestoreId(
+    `log_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`,
+    'log'
+  );
+  const cleanQuien = (entry.quien || 'usuario').trim().toLowerCase().slice(0, 120);
+  const safeQuien = cleanQuien.length >= 2 ? cleanQuien : 'usuario';
   try {
     await setDoc(doc(db, 'auditoria', id), {
       id,
-      quien: entry.quien.toLowerCase(),
-      ...(entry.actorUid ? {actorUid: entry.actorUid} : {}),
-      ...(entry.actorRole ? {actorRole: entry.actorRole} : {}),
-      ...(entry.companyId ? {companyId: entry.companyId} : {}),
-      accion: entry.accion,
-      objetivo: entry.objetivo,
-      detalle: entry.detalle,
+      quien: safeQuien,
+      ...(entry.actorUid ? {actorUid: String(entry.actorUid).slice(0, 128)} : {}),
+      ...(entry.actorRole ? {actorRole: String(entry.actorRole).slice(0, 40)} : {}),
+      ...(entry.companyId ? {companyId: sanitizeFirestoreId(entry.companyId, 'cmp')} : {}),
+      accion: String(entry.accion || 'EVENTO').slice(0, 80),
+      objetivo: String(entry.objetivo || 'sistema').slice(0, 160),
+      detalle: String(entry.detalle || '').slice(0, 400),
       fechaMs: Date.now(),
     });
   } catch {

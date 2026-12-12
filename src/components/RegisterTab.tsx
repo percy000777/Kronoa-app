@@ -50,6 +50,7 @@ import {
 import {extractSpokenDni} from '../services/voiceInput';
 import {evaluateExitBusMembership} from '../utils/exitValidation';
 import {formatShortDmy, getLocalYmd} from '../utils/operationalDate';
+import {generateSafeRecordId} from '../utils/firestorePayloads';
 import {computeScanPayloadHash} from '../utils/scanCrypto';
 import {BarcodeScanner} from './BarcodeScanner';
 import {BluetoothHidCapture} from './BluetoothHidCapture';
@@ -520,10 +521,14 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
   };
 
   const handleUndoScan = async (recordId: string) => {
-    if (!onDeleteRecord || undoingRecord) return;
+    if ((!onDeleteRecord && !onToggleVoidRecord) || undoingRecord) return;
     setUndoingRecord(true);
     try {
-      await onDeleteRecord(recordId);
+      if (onDeleteRecord) {
+        await onDeleteRecord(recordId);
+      } else if (onToggleVoidRecord) {
+        await onToggleVoidRecord(recordId, true);
+      }
       for (const [k, rec] of localTripRegistryRef.current.entries()) {
         if (rec.id === recordId) localTripRegistryRef.current.delete(k);
       }
@@ -533,7 +538,9 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
       setUndoScan(null);
       setBanner((prev) => (prev?.recordId === recordId ? null : prev));
       setThunderAlert(null);
-      onNotify?.('Último escaneo deshecho correctamente.', 'info');
+      if (onDeleteRecord) {
+        onNotify?.('Último escaneo deshecho correctamente.', 'info');
+      }
     } finally {
       setUndoingRecord(false);
     }
@@ -792,10 +799,7 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
               : 'Registro manual'
           } (0 tokens)`;
 
-    const recordId =
-      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-        ? crypto.randomUUID()
-        : `${todayStr}_${timeStr}_${dni}_${Math.random().toString(36).slice(2, 6)}`;
+    const recordId = generateSafeRecordId(todayStr, timeStr, dni);
     const resolvedPayloadHash = extraMeta?.payloadHash || (await computeScanPayloadHash(dni));
     const record: DailyRecord = {
       id: recordId,
@@ -877,7 +881,7 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
       return;
     }
 
-    if (onDeleteRecord) {
+    if (onDeleteRecord || onToggleVoidRecord) {
       setUndoScan({
         recordId,
         dni,
@@ -1416,7 +1420,7 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
   const recentToday = useMemo(() => busRecordsToday, [busRecordsToday]);
 
   return (
-    <div className="space-y-4 min-w-0 overflow-hidden">
+    <div className="space-y-4 min-w-0 overflow-x-clip">
       {/* Hero Card diferenciada: Cabina de Chofer (Ámbar) vs Gestión Empresarial (Esmeralda/Obsidiana) */}
       <div
         className={`rounded-2xl border p-4 sm:p-5 text-white shadow-xl space-y-3 overflow-hidden min-w-0 md:backdrop-blur-md ${

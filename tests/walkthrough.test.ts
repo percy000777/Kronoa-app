@@ -9,6 +9,7 @@ import {
   getBusTariffSurplus,
   getLimaYmd,
 } from '../src/services/billingState.ts';
+import type {DailyRecord} from '../src/types.ts';
 import {buildGaritaRows} from '../src/services/garitaRows.ts';
 import {
   extractDniWithConfidence,
@@ -29,6 +30,13 @@ import {
   rebindPlaceholderRecords,
   resolveDriverVisibleBuses,
 } from '../src/utils/recordVisibility.ts';
+import {
+  buildDailyRecordFirestorePayload,
+  buildGaritaSignaturesFirestorePayload,
+  buildScanAuditEventFirestorePayload,
+  generateSafeRecordId,
+  reconcileCloudAndLocalRecords,
+} from '../src/utils/firestorePayloads.ts';
 
 const ROOT = process.cwd();
 const readText = (rel: string) => fs.readFileSync(path.join(ROOT, rel), 'utf-8');
@@ -802,6 +810,216 @@ test('17) Garita y suscripciones Firestore mantienen coherencia con placeholder_
     );
   }
 });
+
+function extractRuleKeys(rulesText: string, fnSignature: string, method: 'hasAll' | 'hasOnly'): string[] {
+  const start = rulesText.indexOf(fnSignature);
+  assert.ok(start !== -1, `Debe existir ${fnSignature} en firestore.rules`);
+  const slice = rulesText.slice(start, start + 2500);
+  const re = new RegExp(`data\\.keys\\(\\)\\.${method}\\(\\[([\\s\\S]*?)\\]\\)`);
+  const m = slice.match(re);
+  assert.ok(m, `Debe existir data.keys().${method}(...) en ${fnSignature}`);
+  return [...m[1].matchAll(/'([^']+)'/g)].map((x) => x[1]);
+}
+
+test('18) Payloads de daily_records, scan_audit_events y garita_signatures cumplen 100% firestore.rules (incluyendo actorUid y cero undefined)', () => {
+  const rulesText = readText('firestore.rules');
+  const recRequired = extractRuleKeys(rulesText, 'function isValidDailyRecord(data)', 'hasAll');
+  const recAllowed = new Set(extractRuleKeys(rulesText, 'function isValidDailyRecord(data)', 'hasOnly'));
+  const auditRequired = extractRuleKeys(rulesText, 'function isValidScanAuditEvent(data)', 'hasAll');
+  const auditAllowed = new Set(extractRuleKeys(rulesText, 'function isValidScanAuditEvent(data)', 'hasOnly'));
+  const sigRequired = extractRuleKeys(rulesText, 'function isValidGaritaSignature(data)', 'hasAll');
+  const sigAllowed = new Set(extractRuleKeys(rulesText, 'function isValidGaritaSignature(data)', 'hasOnly'));
+
+  const nowMs = Date.now();
+  const safeId = generateSafeRecordId('2026-12-11', '10:15:30', '47299205');
+  assert.match(safeId, /^[a-zA-Z0-9_-]+$/, 'ID generado nunca debe contener ":" ni caracteres inválidos');
+
+  const sampleRecord = {
+    id: safeId,
+    companyId: 'cmp_123',
+    companyOwnerEmail: 'duena@empresa.pe',
+    busId: 'bus_wfe670',
+    date: '2026-12-11',
+    time: '10:15:30',
+    tripNumber: 1,
+    mode: 'ingreso_manana' as const,
+    documentType: 'DNI' as const,
+    dni: '47299205',
+    fullName: 'ACUÑA ALACHE PERCY EDUARDO',
+    workerStatus: 'NUEVO' as const,
+    route: 'Mina - Campamento',
+    plate: 'WFE670',
+    driverName: 'Chofer Principal',
+    driverEmail: 'chofer@chofer.kronos.invalid',
+    company: 'Minera A',
+    syncedToSheets: false,
+    syncedToCloud: false,
+    tokenSpent: false,
+    deviceId: 'dev_01',
+    scanSource: 'camera_pdf417' as const,
+    payloadHash: 'a'.repeat(64),
+    correctionCount: 0,
+    updatedAtMs: nowMs,
+  };
+
+  const recPayload = buildDailyRecordFirestorePayload(
+    sampleRecord,
+    'uid_chofer_1',
+    ['chofer@chofer.kronos.invalid', 'duena@empresa.pe'],
+    nowMs,
+    'SERVER_TS'
+  );
+  for (const key of recRequired) {
+    assert.ok(key in recPayload, `daily_records payload debe incluir campo requerido "${key}"`);
+  }
+  for (const [key, value] of Object.entries(recPayload)) {
+    assert.ok(recAllowed.has(key), `daily_records payload tiene campo no permitido "${key}"`);
+    assert.notEqual(value, undefined, `daily_records.${key} nunca debe ser undefined`);
+  }
+  assert.equal(recPayload.ownerUid, 'uid_chofer_1');
+
+  // Incluso si quien llama omite actorUid y actorEmail en audit, el builder debe rellenarlos con actorUid válido
+  const auditPayload = buildScanAuditEventFirestorePayload({
+    record: sampleRecord,
+    audit: {
+      eventId: 'aud_crt_test_1',
+      action: 'CREATED',
+      actorEmail: '',
+      actorRole: 'chofer',
+      changedFields: ['scan', 'DNI', 'ingreso_manana'],
+      nextStatus: 'NUEVO',
+      nextMode: 'ingreso_manana',
+      reason: 'Escaneo de abordaje',
+    },
+    auditId: 'aud_crt_test_1',
+    actorUid: 'uid_chofer_1',
+    fallbackActorEmail: 'chofer@chofer.kronos.invalid',
+    allowedEmails: ['chofer@chofer.kronos.invalid'],
+    nowMs,
+    serverTimestampValue: 'SERVER_TS',
+  });
+  for (const key of auditRequired) {
+    assert.ok(key in auditPayload, `scan_audit_events payload debe incluir campo requerido "${key}"`);
+  }
+  for (const [key, value] of Object.entries(auditPayload)) {
+    assert.ok(auditAllowed.has(key), `scan_audit_events payload tiene campo no permitido "${key}"`);
+    assert.notEqual(value, undefined, `scan_audit_events.${key} nunca debe ser undefined`);
+  }
+  assert.equal(auditPayload.actorUid, 'uid_chofer_1');
+  assert.ok(
+    typeof auditPayload.actorEmail === 'string' && auditPayload.actorEmail.length >= 3,
+    'scan_audit_events.actorEmail debe tener >= 3 caracteres'
+  );
+
+  // garita_signatures con opcionales undefined (returnReceipt / tripLabel) no debe emitir undefined ni llaves inválidas
+  const sigPayload = buildGaritaSignaturesFirestorePayload(
+    {
+      companyId: 'cmp_123',
+      busId: 'bus_wfe670',
+      date: '2026-12-11',
+      tripNumber: 1,
+      tripLabel: undefined,
+      returnReceipt: undefined,
+    },
+    'bus_wfe670__2026-12-11',
+    'uid_chofer_1',
+    ['chofer@chofer.kronos.invalid'],
+    nowMs,
+    'SERVER_TS'
+  );
+  for (const key of sigRequired) {
+    assert.ok(key in sigPayload, `garita_signatures payload debe incluir campo requerido "${key}"`);
+  }
+  for (const [key, value] of Object.entries(sigPayload)) {
+    assert.ok(sigAllowed.has(key), `garita_signatures payload tiene campo no permitido "${key}"`);
+    assert.notEqual(value, undefined, `garita_signatures.${key} nunca debe ser undefined`);
+  }
+});
+
+test('19) Reconciliación conserva el registro escaneado ante snapshot optimista (hasPendingWrites) y rollback del servidor', () => {
+  const t1 = 1765480000000;
+  const scannedRecord: DailyRecord = {
+    id: 'rec_scan_1',
+    companyId: 'cmp_123',
+    busId: 'bus_wfe670',
+    plate: 'WFE670',
+    date: '2026-12-11',
+    time: '10:14:00',
+    tripNumber: 1,
+    mode: 'ingreso_manana',
+    documentType: 'DNI',
+    dni: '47299205',
+    fullName: 'ACUÑA ALACHE PERCY EDUARDO',
+    workerStatus: 'NUEVO',
+    route: 'RUTA A',
+    driverName: 'Chofer',
+    company: 'Minera A',
+    syncedToSheets: false,
+    syncedToCloud: false,
+    tokenSpent: false,
+    updatedAtMs: t1,
+  };
+
+  const localDb: DailyRecord[] = [scannedRecord];
+  let stateRecords: DailyRecord[] = [scannedRecord];
+  const recentMap = new Map([[scannedRecord.id, scannedRecord]]);
+  const deletedSet = new Set<string>();
+
+  // 1) Llega onSnapshot optimista de Firestore SDK (fromCache: true, syncedToCloud: false porque hasPendingWrites=true) con el mismo updatedAtMs
+  const optimisticStep = reconcileCloudAndLocalRecords({
+    cloudRecords: [{...scannedRecord, syncedToCloud: false}],
+    localAll: localDb,
+    prevRecords: stateRecords,
+    recentLocalRecords: recentMap,
+    deletedRecordIds: deletedSet,
+    isFromCache: true,
+    todayStr: '2026-12-11',
+  });
+  assert.equal(optimisticStep.toPersistLocally.length, 0, 'No debe envenenar IndexedDB con syncedToCloud=true');
+  assert.equal(optimisticStep.confirmedIdsToClearFromRecent.length, 0);
+  assert.equal(optimisticStep.mergedRecords.length, 1);
+  assert.equal(optimisticStep.mergedRecords[0].syncedToCloud, false);
+
+  // 2) Simular rollback del servidor (snapshot vacío con fromCache: false)
+  stateRecords = optimisticStep.mergedRecords;
+  const rollbackStep = reconcileCloudAndLocalRecords({
+    cloudRecords: [],
+    localAll: localDb,
+    prevRecords: stateRecords,
+    recentLocalRecords: recentMap,
+    deletedRecordIds: deletedSet,
+    isFromCache: false,
+    todayStr: '2026-12-11',
+  });
+  assert.equal(rollbackStep.mergedRecords.length, 1, 'El registro escaneado NO debe desaparecer de Lista de hoy tras un rollback');
+  assert.equal(rollbackStep.mergedRecords[0].dni, '47299205');
+  assert.equal(rollbackStep.mergedRecords[0].syncedToCloud, false);
+  const garitaAfterRollback = buildGaritaRows(
+    rollbackStep.mergedRecords,
+    '2026-12-11',
+    'bus_wfe670',
+    'WFE670',
+    1
+  );
+  assert.equal(garitaAfterRollback.length, 1, 'Hoja de Garita debe conservar el registro');
+
+  // 3) Cuando el servidor confirma el documento (fromCache: false, syncedToCloud: true), pasa a sincronizado
+  const confirmedStep = reconcileCloudAndLocalRecords({
+    cloudRecords: [{...scannedRecord, syncedToCloud: true}],
+    localAll: localDb,
+    prevRecords: rollbackStep.mergedRecords,
+    recentLocalRecords: recentMap,
+    deletedRecordIds: deletedSet,
+    isFromCache: false,
+    todayStr: '2026-12-11',
+  });
+  assert.equal(confirmedStep.toPersistLocally.length, 1);
+  assert.equal(confirmedStep.toPersistLocally[0].syncedToCloud, true);
+  assert.deepEqual(confirmedStep.confirmedIdsToClearFromRecent, ['rec_scan_1']);
+  assert.equal(confirmedStep.mergedRecords.length, 1);
+  assert.equal(confirmedStep.mergedRecords[0].syncedToCloud, true);
+});
+
 
 
 
