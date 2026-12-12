@@ -268,9 +268,9 @@ export const GaritaArchiveSection: React.FC<GaritaArchiveSectionProps> = ({
             return (
               <div
                 key={sig.key || `${sig.busId}__${sig.date}__v${sig.tripNumber || 1}`}
-                className="rounded-xl border border-zinc-200 bg-white p-3.5 flex flex-wrap items-center justify-between gap-3 hover:border-zinc-300 transition-colors"
+                className="rounded-xl border border-zinc-200 bg-white p-3.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 hover:border-zinc-300 transition-colors"
               >
-                <div className="flex items-start gap-3 min-w-0 flex-1">
+                <div className="flex items-start gap-3 w-full sm:w-auto sm:flex-1 min-w-0">
                   {rec?.photoDataUrl ? (
                     <button
                       type="button"
@@ -313,7 +313,7 @@ export const GaritaArchiveSection: React.FC<GaritaArchiveSectionProps> = ({
                       </span>
                     </div>
 
-                    <div className="text-xs font-bold text-zinc-900 truncate">
+                    <div className="text-xs font-bold text-zinc-900 break-words">
                       {meta.clientCompany} · Conductor: {meta.driverName}
                     </div>
 
@@ -346,7 +346,7 @@ export const GaritaArchiveSection: React.FC<GaritaArchiveSectionProps> = ({
                   </div>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                <div className="flex flex-wrap items-center justify-end gap-1.5 w-full sm:w-auto sm:shrink-0">
                   <button
                     type="button"
                     onClick={() => setSelectedSig(sig)}

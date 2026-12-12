@@ -344,44 +344,46 @@ export const ControlHistorySection: React.FC<ControlHistorySectionProps> = ({
                       {group.items.map((rec) => (
                         <div
                           key={rec.id}
-                          className="px-4 py-3 flex flex-wrap items-center justify-between gap-2 hover:bg-slate-50"
+                          className="px-4 py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 hover:bg-slate-50"
                         >
-                          <div className="min-w-0 flex-1 space-y-0.5">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <span className="font-mono text-xs text-slate-500 tabular-nums">
+                          <div className="w-full sm:w-auto sm:flex-1 min-w-0 space-y-0.5">
+                            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                              <span className="font-mono text-xs text-slate-500 tabular-nums whitespace-nowrap">
                                 {rec.time}
                               </span>
-                              <span className="font-mono text-sm font-bold text-slate-900 tabular-nums">
+                              <span className="font-mono text-sm font-bold text-slate-900 tabular-nums whitespace-nowrap">
                                 {rec.dni}
                               </span>
-                              <span className="text-sm font-bold text-slate-900">{rec.fullName}</span>
+                              <span className="text-sm font-bold text-slate-900 break-words">
+                                {rec.fullName}
+                              </span>
                             </div>
-                            <div className="text-xs text-slate-600">
-                              <span className="font-semibold text-slate-800">
+                            <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-slate-600">
+                              <span className="font-semibold text-slate-800 whitespace-nowrap">
                                 {modeLabel(rec.mode)}
                               </span>
-                              {' · '}
-                              <span className="font-semibold text-slate-800">
+                              <span aria-hidden="true">·</span>
+                              <span className="font-semibold text-slate-800 whitespace-nowrap">
                                 Viaje {rec.tripNumber ?? 1}
                                 {rec.tripLabel ? ` (${rec.tripLabel})` : ''}
                               </span>
-                              {' · '}
-                              <span className="font-mono font-semibold">{rec.plate}</span>
+                              <span aria-hidden="true">·</span>
+                              <span className="font-mono font-semibold whitespace-nowrap">{rec.plate}</span>
                               {(rec.correctionCount || 0) > 0 && (
                                 <span
-                                  className="ml-1.5 inline-block rounded bg-amber-100 px-1.5 py-0.5 text-[11px] font-bold text-amber-900"
+                                  className="inline-block rounded bg-amber-100 px-1.5 py-0.5 text-[11px] font-bold text-amber-900 whitespace-nowrap"
                                   title="Correcciones auditadas"
                                 >
                                   Editado x{rec.correctionCount}
                                 </span>
                               )}
                               {rec.supervisorNote && (
-                                <span className="text-slate-500"> · {rec.supervisorNote}</span>
+                                <span className="text-slate-500 break-words">· {rec.supervisorNote}</span>
                               )}
                             </div>
                           </div>
 
-                          <div className="flex items-center gap-2 shrink-0">
+                          <div className="flex flex-wrap items-center justify-end gap-2 w-full sm:w-auto sm:shrink-0">
                             {(rec.workerStatus === 'NUEVO' || rec.workerStatus === 'LABORANDO') &&
                             canEditDailyRecords ? (
                               <select

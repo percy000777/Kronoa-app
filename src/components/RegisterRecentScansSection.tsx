@@ -162,11 +162,11 @@ export const RegisterRecentScansSection: React.FC<RegisterRecentScansSectionProp
                     return (
                       <div
                         key={rec.id}
-                        className={`flex flex-wrap items-center justify-between gap-2.5 py-2.5 ${
+                        className={`flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 py-3 ${
                           isVoided ? 'opacity-70' : ''
                         }`}
                       >
-                        <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                        <div className="flex items-start sm:items-center gap-2.5 w-full sm:w-auto sm:flex-1 min-w-0">
                           <div
                             className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-xs font-bold ${colorDot}`}
                           >
@@ -182,10 +182,10 @@ export const RegisterRecentScansSection: React.FC<RegisterRecentScansSectionProp
                               <ShieldAlert className="h-4 w-4" />
                             )}
                           </div>
-                          <div className="min-w-0 flex-1">
+                          <div className="min-w-0 flex-1 space-y-1">
                             <div className="flex flex-wrap items-center gap-1.5 min-w-0">
                               <p
-                                className={`truncate text-sm font-semibold text-slate-900 ${
+                                className={`text-sm font-bold text-slate-900 leading-snug break-words ${
                                   isVoided ? 'line-through text-zinc-500' : ''
                                 }`}
                               >
@@ -201,128 +201,137 @@ export const RegisterRecentScansSection: React.FC<RegisterRecentScansSectionProp
                                 <StatusChip tone="sky">Sin datos</StatusChip>
                               )}
                             </div>
-                            <p className="text-xs sm:text-sm text-slate-600 break-words">
-                              <span className="font-mono">
+                            <p className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs sm:text-sm text-slate-600">
+                              <span className="font-mono font-semibold text-slate-800 whitespace-nowrap">
                                 {docLabel} {rec.dni}
                               </span>
-                              {' · '}
-                              <span>{rec.mode === 'salida_bus' ? 'Salida Bus' : 'Ingreso'}</span>
-                              {' · '}
+                              <span aria-hidden="true">·</span>
+                              <span className="whitespace-nowrap">
+                                {rec.mode === 'salida_bus' ? 'Salida Bus' : 'Ingreso'}
+                              </span>
+                              <span aria-hidden="true">·</span>
                               <span
-                                className={`font-semibold ${
+                                className={`font-semibold whitespace-nowrap ${
                                   isVoided ? 'text-rose-700' : 'text-slate-800'
                                 }`}
                               >
                                 {statusText}
                               </span>
-                              {rec.supervisorNote ? ` · ${rec.supervisorNote}` : ''}
+                              {rec.supervisorNote ? (
+                                <>
+                                  <span aria-hidden="true">·</span>
+                                  <span className="break-words">{rec.supervisorNote}</span>
+                                </>
+                              ) : null}
                             </p>
                           </div>
                         </div>
 
-                        <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-                          {!isVoided &&
-                            canQuickAdjustStatus &&
-                            (rec.workerStatus === 'NUEVO' || rec.workerStatus === 'LABORANDO') && (
+                        <div className="flex flex-wrap items-center justify-between sm:justify-end gap-1.5 w-full sm:w-auto sm:shrink-0 pl-11 sm:pl-0">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {!isVoided &&
+                              canQuickAdjustStatus &&
+                              (rec.workerStatus === 'NUEVO' || rec.workerStatus === 'LABORANDO') && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    onQuickChangeStatus(
+                                      rec.id,
+                                      rec.dni,
+                                      rec.workerStatus === 'NUEVO' ? 'LABORANDO' : 'NUEVO'
+                                    )
+                                  }
+                                  className="min-h-[44px] rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-bold text-slate-800 hover:bg-slate-100 transition-colors whitespace-nowrap"
+                                  title="Cambiar manualmente entre Nuevo y Trabajando"
+                                >
+                                  {rec.workerStatus === 'NUEVO' ? 'Trabajando' : 'Nuevo'}
+                                </button>
+                              )}
+
+                            {!isVoided && onUpdateRecord && (
                               <button
                                 type="button"
-                                onClick={() =>
-                                  onQuickChangeStatus(
-                                    rec.id,
-                                    rec.dni,
-                                    rec.workerStatus === 'NUEVO' ? 'LABORANDO' : 'NUEVO'
-                                  )
-                                }
-                                className="min-h-[44px] rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-bold text-slate-800 hover:bg-slate-100 transition-colors"
-                                title="Cambiar manualmente entre Nuevo y Trabajando"
+                                onClick={() => onOpenEditModal(rec)}
+                                className="inline-flex min-h-[44px] items-center gap-1 rounded-xl border border-slate-200 bg-white px-3 text-xs font-bold text-slate-700 hover:bg-blue-50 hover:text-blue-700 transition-colors whitespace-nowrap"
+                                title="Editar registro"
+                                aria-label={`Editar a ${rec.fullName}`}
                               >
-                                {rec.workerStatus === 'NUEVO' ? 'Trabajando' : 'Nuevo'}
+                                <Edit3 className="h-4 w-4" />
+                                <span className="hidden sm:inline">Editar</span>
                               </button>
                             )}
 
-                          {!isVoided && onUpdateRecord && (
-                            <button
-                              type="button"
-                              onClick={() => onOpenEditModal(rec)}
-                              className="inline-flex min-h-[44px] items-center gap-1 rounded-xl border border-slate-200 bg-white px-3 text-xs font-bold text-slate-700 hover:bg-blue-50 hover:text-blue-700 transition-colors"
-                              title="Editar registro"
-                              aria-label={`Editar a ${rec.fullName}`}
-                            >
-                              <Edit3 className="h-4 w-4" />
-                              <span className="hidden sm:inline">Editar</span>
-                            </button>
-                          )}
-
-                          {onToggleVoidRecord && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                if (isVoided) {
-                                  void onToggleVoidRecord(rec.id, false);
-                                } else if (onRequestConfirm) {
-                                  onRequestConfirm({
-                                    title: 'Anular registro del día',
-                                    description: `¿Anular el registro de ${rec.fullName} (${docLabel} ${rec.dni})? No aparecerá en la Garita y podrás deshacerlo hoy mismo si fue un error.`,
-                                    confirmLabel: 'Anular registro',
-                                    destructive: true,
-                                    onConfirm: () => onToggleVoidRecord(rec.id, true),
-                                  });
-                                } else {
-                                  void onToggleVoidRecord(rec.id, true);
+                            {onToggleVoidRecord && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (isVoided) {
+                                    void onToggleVoidRecord(rec.id, false);
+                                  } else if (onRequestConfirm) {
+                                    onRequestConfirm({
+                                      title: 'Anular registro del día',
+                                      description: `¿Anular el registro de ${rec.fullName} (${docLabel} ${rec.dni})? No aparecerá en la Garita y podrás deshacerlo hoy mismo si fue un error.`,
+                                      confirmLabel: 'Anular registro',
+                                      destructive: true,
+                                      onConfirm: () => onToggleVoidRecord(rec.id, true),
+                                    });
+                                  } else {
+                                    void onToggleVoidRecord(rec.id, true);
+                                  }
+                                }}
+                                className={`inline-flex min-h-[44px] items-center gap-1 rounded-xl border px-3 text-xs font-bold transition-colors whitespace-nowrap ${
+                                  isVoided
+                                    ? 'border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+                                    : 'border-rose-200 bg-white text-rose-700 hover:bg-rose-50'
+                                }`}
+                                title={isVoided ? 'Deshacer anulación' : 'Anular registro'}
+                                aria-label={
+                                  isVoided
+                                    ? `Deshacer anulación de ${rec.fullName}`
+                                    : `Anular a ${rec.fullName}`
                                 }
-                              }}
-                              className={`inline-flex min-h-[44px] items-center gap-1 rounded-xl border px-3 text-xs font-bold transition-colors ${
-                                isVoided
-                                  ? 'border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
-                                  : 'border-rose-200 bg-white text-rose-700 hover:bg-rose-50'
-                              }`}
-                              title={isVoided ? 'Deshacer anulación' : 'Anular registro'}
-                              aria-label={
-                                isVoided
-                                  ? `Deshacer anulación de ${rec.fullName}`
-                                  : `Anular a ${rec.fullName}`
-                              }
-                            >
-                              {isVoided ? (
-                                <>
-                                  <RotateCcw className="h-4 w-4" />
-                                  <span>Deshacer</span>
-                                </>
-                              ) : (
-                                <>
-                                  <Ban className="h-4 w-4" />
-                                  <span className="hidden sm:inline">Anular</span>
-                                </>
-                              )}
-                            </button>
-                          )}
+                              >
+                                {isVoided ? (
+                                  <>
+                                    <RotateCcw className="h-4 w-4" />
+                                    <span>Deshacer</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Ban className="h-4 w-4" />
+                                    <span className="hidden sm:inline">Anular</span>
+                                  </>
+                                )}
+                              </button>
+                            )}
 
-                          {!isDriverView && onDeleteRecord && onRequestConfirm && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                onRequestConfirm({
-                                  title: 'Quitar registro definitivamente',
-                                  description: `¿Seguro que deseas borrar a ${rec.fullName} (${docLabel} ${rec.dni}) de este viaje?`,
-                                  confirmLabel: 'Quitar',
-                                  destructive: true,
-                                  onConfirm: () => onDeleteRecord(rec.id),
-                                })
-                              }
-                              className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-600 hover:bg-red-50 hover:text-red-600 transition-colors"
-                              title="Quitar registro"
-                              aria-label={`Quitar a ${rec.fullName}`}
-                            >
-                              <Trash2 className="h-4 w-4" />
-                            </button>
-                          )}
+                            {!isDriverView && onDeleteRecord && onRequestConfirm && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onRequestConfirm({
+                                    title: 'Quitar registro definitivamente',
+                                    description: `¿Seguro que deseas borrar a ${rec.fullName} (${docLabel} ${rec.dni}) de este viaje?`,
+                                    confirmLabel: 'Quitar',
+                                    destructive: true,
+                                    onConfirm: () => onDeleteRecord(rec.id),
+                                  })
+                                }
+                                className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-600 hover:bg-red-50 hover:text-red-600 transition-colors"
+                                title="Quitar registro"
+                                aria-label={`Quitar a ${rec.fullName}`}
+                              >
+                                <Trash2 className="h-4 w-4" />
+                              </button>
+                            )}
+                          </div>
 
-                          <div className="text-right pl-1">
-                            <div className="font-mono text-xs font-semibold tabular-nums text-slate-700">
+                          <div className="text-right pl-1 shrink-0">
+                            <div className="font-mono text-xs font-semibold tabular-nums text-slate-700 whitespace-nowrap">
                               {rec.time}
                             </div>
                             {!isDriverView && (
-                              <div className="text-xs text-slate-500">
+                              <div className="text-xs text-slate-500 whitespace-nowrap">
                                 {rec.syncedToCloud ? 'En Nube' : 'Local'}
                               </div>
                             )}

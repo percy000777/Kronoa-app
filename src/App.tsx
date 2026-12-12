@@ -1839,19 +1839,44 @@ export default function App() {
       }
 
       let syncedCloudCount = 0;
+      let failedCloudCount = 0;
+      let firstCloudError = '';
       if (user && !isCreator && !isSuspendedBlocked) {
         const actorEmail = (user.email || '').toLowerCase();
         const unsyncedCloud = records.filter((r) => !r.syncedToCloud);
         if (unsyncedCloud.length > 0) {
-          const pushedIds = new Set<string>();
+          const updatedMap = new Map<string, DailyRecord>();
           for (const rec of unsyncedCloud) {
+            if (inFlightCloudIdsRef.current.has(rec.id)) continue;
             const targetBus = resolveBusForRecord(rec, buses) || activeBus;
+            const resolvedCompanyId =
+              rec.companyId || targetBus.companyId || effectiveCompanyId || undefined;
+            const resolvedBusId =
+              rec.busId && rec.busId !== 'placeholder_empty'
+                ? rec.busId
+                : targetBus.id && targetBus.id !== 'placeholder_empty'
+                ? targetBus.id
+                : '';
+
+            if (!resolvedCompanyId || !resolvedBusId) {
+              failedCloudCount += 1;
+              if (!firstCloudError) {
+                firstCloudError = 'Falta asignar empresa o bus válido antes de sincronizar.';
+              }
+              continue;
+            }
+
             const enriched: DailyRecord = {
               ...rec,
-              companyId: rec.companyId || targetBus.companyId || effectiveCompanyId || undefined,
+              busId: resolvedBusId,
+              companyId: resolvedCompanyId,
               companyOwnerEmail:
                 rec.companyOwnerEmail || targetBus.companyOwnerEmail || activeCompany?.ownerEmail,
               driverEmail: rec.driverEmail || targetBus.driverEmail || actorEmail,
+              plate: rec.plate || targetBus.plate,
+              company: rec.company || targetBus.clientCompany,
+              route: rec.route || targetBus.route,
+              driverName: rec.driverName || targetBus.driverName,
             };
             const allowedEmails = buildRecordAllowedEmails(
               enriched,
@@ -1861,17 +1886,29 @@ export default function App() {
               undefined,
               targetBus.companyOwnerEmail || activeCompany?.ownerEmail
             );
-            await pushDailyRecordToFirestore(enriched, user.uid, allowedEmails, {
-              createOnly: false,
-            });
-            await markScanAuditSyncedForRecordLocal(rec.id).catch(() => {});
-            pushedIds.add(rec.id);
+
+            inFlightCloudIdsRef.current.add(rec.id);
+            try {
+              await pushDailyRecordToFirestore(enriched, user.uid, allowedEmails, {
+                createOnly: false,
+              });
+              await markScanAuditSyncedForRecordLocal(rec.id).catch(() => {});
+              const syncedRecord: DailyRecord = {...enriched, syncedToCloud: true};
+              updatedMap.set(rec.id, syncedRecord);
+              recentLocalRecordsRef.current.set(rec.id, syncedRecord);
+            } catch (pushErr) {
+              failedCloudCount += 1;
+              if (!firstCloudError) {
+                firstCloudError =
+                  pushErr instanceof Error ? pushErr.message : 'Error al subir registro a la nube.';
+              }
+            } finally {
+              inFlightCloudIdsRef.current.delete(rec.id);
+            }
           }
-          if (pushedIds.size > 0) {
-            syncedCloudCount = pushedIds.size;
-            const nextCloudUpdated = records.map((r) =>
-              pushedIds.has(r.id) ? {...r, syncedToCloud: true} : r
-            );
+          if (updatedMap.size > 0) {
+            syncedCloudCount = updatedMap.size;
+            const nextCloudUpdated = records.map((r) => updatedMap.get(r.id) || r);
             await bulkPutDailyRecordsLocal(nextCloudUpdated);
             setRecords(nextCloudUpdated);
           }
@@ -1927,12 +1964,19 @@ export default function App() {
         }
       }
 
-      showToast(
-        syncedCloudCount > 0
-          ? `Sincronización en nube completada (${syncedCloudCount} registro(s)).`
-          : 'Sincronización en nube al día.',
-        'ok'
-      );
+      if (failedCloudCount > 0) {
+        showToast(
+          `Se subieron ${syncedCloudCount} registro(s), pero ${failedCloudCount} siguen pendientes (${firstCloudError || 'revisa tu conexión'}).`,
+          'err'
+        );
+      } else {
+        showToast(
+          syncedCloudCount > 0
+            ? `Sincronización en nube completada (${syncedCloudCount} registro(s)).`
+            : 'Sincronización en nube al día.',
+          'ok'
+        );
+      }
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Error sincronizando datos.', 'err');
     } finally {
