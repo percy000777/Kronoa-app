@@ -1196,6 +1196,41 @@ test('21) Sincronización offline-a-online: rebinding de placeholder_empty, form
   assert.equal(confirmedRecon.mergedRecords[0]?.syncedToCloud, true);
   assert.equal(confirmedRecon.mergedRecords[0]?.correctionCount, 1);
   assert.ok(confirmedRecon.confirmedIdsToClearFromRecent.includes(enriched.record.id));
+
+  // Rebinding de bus_principal y busId antiguo de chofer hacia el bus asignado activo
+  const seedBusRecord: DailyRecord = {
+    ...editedPlaceholderRecord,
+    id: 'rec_bus_principal',
+    busId: 'bus_principal',
+    companyId: undefined,
+  };
+  const reboundFromSeed = enrichDailyRecordForSync({
+    record: seedBusRecord,
+    targetBus: realBus,
+    effectiveCompanyId: 'comp_alamo',
+    allowedBusIds: ['bus_wfe670'],
+    forceRebindDriverBus: true,
+  });
+  assert.equal(reboundFromSeed.canSyncToCloud, true);
+  assert.equal(reboundFromSeed.record.busId, 'bus_wfe670');
+  assert.equal(reboundFromSeed.record.companyId, 'comp_alamo');
+
+  const staleDriverBusRecord: DailyRecord = {
+    ...editedPlaceholderRecord,
+    id: 'rec_stale_bus',
+    busId: 'bus_old_deleted',
+    companyId: 'comp_old',
+  };
+  const reboundStale = enrichDailyRecordForSync({
+    record: staleDriverBusRecord,
+    targetBus: realBus,
+    effectiveCompanyId: 'comp_alamo',
+    allowedBusIds: ['bus_wfe670'],
+    forceRebindDriverBus: true,
+  });
+  assert.equal(reboundStale.canSyncToCloud, true);
+  assert.equal(reboundStale.record.busId, 'bus_wfe670');
+  assert.equal(reboundStale.record.companyId, 'comp_alamo');
 });
 
 

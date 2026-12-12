@@ -57,6 +57,8 @@ import {
   acceptCompanyLegalTerms,
   buildRecordAllowedEmails,
   deleteDailyRecordFromFirestore,
+  diagnoseDailyRecordSyncPermission,
+  fetchServerBusById,
   logAuditAction,
   pushDailyRecordToFirestore,
   pushGaritaSignaturesToFirestore,
@@ -872,6 +874,10 @@ export default function App() {
             );
 
           const pushedBatch: DailyRecord[] = [];
+          const driverAllowedBusIds = isAuthenticatedDriver
+            ? myGrant?.allowedBusIds ??
+              (offlineCachedBusIds.length > 0 ? offlineCachedBusIds : undefined)
+            : undefined;
           for (const rec of unsyncedChrono) {
             if (inFlightCloudIdsRef.current.has(rec.id)) continue;
             const targetBus = resolveBusForRecord(rec, busesRef.current) || activeBusRef.current;
@@ -881,6 +887,8 @@ export default function App() {
               effectiveCompanyId,
               fallbackOwnerEmail: activeCompany?.ownerEmail,
               actorEmail,
+              allowedBusIds: driverAllowedBusIds,
+              forceRebindDriverBus: isAuthenticatedDriver,
             });
             if (!canSyncToCloud) {
               if (!firstPushError && missingReason) firstPushError = missingReason;
@@ -1447,6 +1455,11 @@ export default function App() {
         let nonOfflineErrorMsg = '';
         let eligibleTried = 0;
         const actorEmail = (user.email || '').toLowerCase();
+        const driverAllowedBusIds = isAuthenticatedDriver
+          ? myGrant?.allowedBusIds ??
+            (offlineCachedBusIds.length > 0 ? offlineCachedBusIds : undefined)
+          : undefined;
+        let diagnosedPermissionReason = '';
         for (const rec of unsyncedCloud.slice(0, 20)) {
           if (inFlightCloudIdsRef.current.has(rec.id)) continue;
           const targetBus = resolveBusForRecord(rec, busesRef.current) || activeBusRef.current;
@@ -1456,6 +1469,8 @@ export default function App() {
             effectiveCompanyId,
             fallbackOwnerEmail: activeCompany?.ownerEmail,
             actorEmail,
+            allowedBusIds: driverAllowedBusIds,
+            forceRebindDriverBus: isAuthenticatedDriver,
           });
           if (!canSyncToCloud) {
             continue;
@@ -1478,8 +1493,15 @@ export default function App() {
             recentLocalRecordsRef.current.set(rec.id, syncedRec);
           } catch (flushErr) {
             const info = formatFirestoreSyncError(flushErr);
+            if (info.isPermission && !diagnosedPermissionReason) {
+              const diag = await diagnoseDailyRecordSyncPermission({
+                record: enriched,
+                fallbackCompanyId: effectiveCompanyId,
+              }).catch(() => null);
+              diagnosedPermissionReason = diag?.reason || info.userMessage;
+            }
             if (!info.isOffline && !nonOfflineErrorMsg) {
-              nonOfflineErrorMsg = info.userMessage;
+              nonOfflineErrorMsg = diagnosedPermissionReason || info.userMessage;
             }
           } finally {
             inFlightCloudIdsRef.current.delete(rec.id);
@@ -1490,7 +1512,7 @@ export default function App() {
           await bulkPutDailyRecordsLocal([...pushedMap.values()]).catch(() => {});
           setRecords((prev) => prev.map((r) => pushedMap.get(r.id) || r));
         } else if (eligibleTried > 0) {
-          autoFlushPauseUntilRef.current = Date.now() + 8000;
+          autoFlushPauseUntilRef.current = Date.now() + 12000;
           if (nonOfflineErrorMsg && Date.now() - lastCloudWarnAtRef.current > 15_000) {
             lastCloudWarnAtRef.current = Date.now();
             showToast(nonOfflineErrorMsg, 'info');
@@ -2000,9 +2022,26 @@ export default function App() {
       const updatedMap = new Map<string, DailyRecord>();
 
       if (!isCreator) {
+        const refreshedClaims = await readCurrentUserClaims(user, true).catch(() => null);
+        if (refreshedClaims?.role && refreshedClaims.role !== claimRole) {
+          setClaimRole(refreshedClaims.role);
+        }
+        if (refreshedClaims?.companyId && refreshedClaims.companyId !== claimCompanyId) {
+          setClaimCompanyId(refreshedClaims.companyId);
+        }
+
+        const effectiveSyncCompanyId = refreshedClaims?.companyId || effectiveCompanyId;
         const actorEmail = (user.email || '').toLowerCase();
         const latestRecords = recordsRef.current;
         const unsyncedCloud = latestRecords.filter((r) => !r.syncedToCloud);
+        const driverAllowedBusIds = isAuthenticatedDriver
+          ? myGrant?.allowedBusIds ??
+            (offlineCachedBusIds.length > 0 ? offlineCachedBusIds : undefined)
+          : undefined;
+        let cachedPermissionDiag: Awaited<
+          ReturnType<typeof diagnoseDailyRecordSyncPermission>
+        > | null = null;
+        let repairedServerBus: BusUnit | null = null;
 
         for (const rec of unsyncedCloud) {
           let workingRec = rec;
@@ -2036,13 +2075,19 @@ export default function App() {
           }
 
           const targetBus =
-            resolveBusForRecord(workingRec, busesRef.current) || activeBusRef.current;
+            repairedServerBus ||
+            resolveBusForRecord(workingRec, busesRef.current) ||
+            activeBusRef.current;
           const {record: enriched, canSyncToCloud, missingReason} = enrichDailyRecordForSync({
             record: workingRec,
             targetBus,
-            effectiveCompanyId,
+            effectiveCompanyId: effectiveSyncCompanyId,
             fallbackOwnerEmail: activeCompany?.ownerEmail,
             actorEmail,
+            allowedBusIds: repairedServerBus
+              ? [repairedServerBus.id]
+              : driverAllowedBusIds,
+            forceRebindDriverBus: isAuthenticatedDriver,
           });
 
           if (!canSyncToCloud) {
@@ -2072,13 +2117,96 @@ export default function App() {
             updatedMap.set(enriched.id, syncedRecord);
             recentLocalRecordsRef.current.set(enriched.id, syncedRecord);
           } catch (pushErr) {
-            failedCloudCount += 1;
-            if (!firstCloudError) {
-              firstCloudError = formatFirestoreSyncError(pushErr).userMessage;
+            const info = formatFirestoreSyncError(pushErr);
+            let retriedOk = false;
+            if (info.isPermission) {
+              if (!cachedPermissionDiag) {
+                cachedPermissionDiag = await diagnoseDailyRecordSyncPermission({
+                  record: enriched,
+                  fallbackCompanyId: effectiveSyncCompanyId,
+                }).catch(() => null);
+              }
+              const diag = cachedPermissionDiag;
+              if (diag) {
+                const diagBusId = diag.serverAllowedBusIds?.find((id) => id && id !== '*');
+                if (!repairedServerBus && diag.serverActiveBus && !diag.serverActiveBus.archived) {
+                  repairedServerBus = diag.serverActiveBus;
+                } else if (!repairedServerBus && diagBusId && diagBusId !== enriched.busId) {
+                  repairedServerBus = await fetchServerBusById(diagBusId).catch(() => null);
+                }
+
+                const repairComp = diag.tokenCompanyId || effectiveSyncCompanyId;
+                const repairBus =
+                  repairedServerBus && !repairedServerBus.archived ? repairedServerBus : targetBus;
+                const canRepairAndRetry =
+                  !diag.companySuspended &&
+                  !diag.busArchived &&
+                  Boolean(
+                    (repairedServerBus && !repairedServerBus.archived && repairedServerBus.id !== enriched.busId) ||
+                      (repairComp && repairComp !== enriched.companyId)
+                  );
+
+                if (canRepairAndRetry) {
+                  const repaired = enrichDailyRecordForSync({
+                    record: workingRec,
+                    targetBus: repairBus,
+                    effectiveCompanyId: repairComp,
+                    fallbackOwnerEmail: activeCompany?.ownerEmail,
+                    actorEmail,
+                    allowedBusIds: repairBus?.id ? [repairBus.id] : diag.serverAllowedBusIds,
+                    forceRebindDriverBus: true,
+                  });
+                  if (repaired.canSyncToCloud) {
+                    const repairedAllowed = buildRecordAllowedEmails(
+                      repaired.record,
+                      repairBus,
+                      accessGrantsRef.current,
+                      actorEmail,
+                      undefined,
+                      repairBus.companyOwnerEmail || activeCompany?.ownerEmail
+                    );
+                    try {
+                      await pushDailyRecordToFirestore(
+                        repaired.record,
+                        user.uid,
+                        repairedAllowed,
+                        {createOnly: false}
+                      );
+                      await markScanAuditSyncedForRecordLocal(repaired.record.id).catch(() => {});
+                      const syncedRecord: DailyRecord = {...repaired.record, syncedToCloud: true};
+                      updatedMap.set(repaired.record.id, syncedRecord);
+                      recentLocalRecordsRef.current.set(repaired.record.id, syncedRecord);
+                      retriedOk = true;
+                    } catch (retryErr) {
+                      if (!firstCloudError) {
+                        firstCloudError =
+                          diag.reason || formatFirestoreSyncError(retryErr).userMessage;
+                      }
+                    }
+                  }
+                } else if (!firstCloudError && diag.reason) {
+                  firstCloudError = diag.reason;
+                }
+              }
+            }
+            if (!retriedOk) {
+              failedCloudCount += 1;
+              if (!firstCloudError) {
+                firstCloudError = cachedPermissionDiag?.reason || info.userMessage;
+              }
             }
           } finally {
             inFlightCloudIdsRef.current.delete(enriched.id);
           }
+        }
+
+        if (repairedServerBus && !repairedServerBus.archived) {
+          await putBusLocal(repairedServerBus).catch(() => {});
+          setBuses((prev) =>
+            prev.some((b) => b.id === repairedServerBus!.id)
+              ? prev.map((b) => (b.id === repairedServerBus!.id ? repairedServerBus! : b))
+              : [...prev, repairedServerBus!]
+          );
         }
 
         if (updatedMap.size > 0) {
@@ -2586,42 +2714,33 @@ export default function App() {
     }
     const resolvedActive = activeBusRef.current;
     const targetBus =
-      (resolvedActive.id && resolvedActive.id !== 'placeholder_empty' && resolvedActive.id === record.busId
+      (resolvedActive.id &&
+      resolvedActive.id !== 'placeholder_empty' &&
+      resolvedActive.id !== 'bus_principal' &&
+      resolvedActive.id === record.busId
         ? resolvedActive
         : resolveBusForRecord(record, busesRef.current)) || resolvedActive;
     const actorEmail = (user?.email || '').toLowerCase();
     const auditEventId = makeAuditEventId('aud_crt');
-    const resolvedBusId =
-      record.busId && record.busId !== 'placeholder_empty'
-        ? record.busId
-        : targetBus.id !== 'placeholder_empty'
-        ? targetBus.id
-        : record.busId;
-    const reboundFromPlaceholder =
-      record.busId === 'placeholder_empty' &&
-      Boolean(resolvedBusId) &&
-      resolvedBusId !== 'placeholder_empty';
+    const driverAllowedBusIds = isAuthenticatedDriver
+      ? myGrant?.allowedBusIds ??
+        (offlineCachedBusIds.length > 0 ? offlineCachedBusIds : undefined)
+      : undefined;
+    const {record: enrichedNewRecord} = enrichDailyRecordForSync({
+      record: {
+        ...record,
+        correctionCount: record.correctionCount ?? 0,
+        syncedToCloud: false,
+      },
+      targetBus,
+      effectiveCompanyId,
+      fallbackOwnerEmail: activeCompany?.ownerEmail,
+      actorEmail,
+      allowedBusIds: driverAllowedBusIds,
+      forceRebindDriverBus: isAuthenticatedDriver,
+    });
     const finalRecord: DailyRecord = {
-      ...record,
-      busId: resolvedBusId,
-      plate:
-        reboundFromPlaceholder || !record.plate || record.plate === 'SIN-BUS'
-          ? targetBus.plate
-          : record.plate,
-      route:
-        reboundFromPlaceholder &&
-        (!record.route || record.route === 'Sin bus asignado' || record.route === 'Agrega un bus en Ajustes')
-          ? targetBus.route
-          : record.route,
-      driverName:
-        reboundFromPlaceholder && (!record.driverName || record.driverName === 'Sin asignar')
-          ? targetBus.driverName
-          : record.driverName,
-      company: record.company || targetBus.clientCompany,
-      companyId: record.companyId || targetBus.companyId || effectiveCompanyId || undefined,
-      companyOwnerEmail:
-        record.companyOwnerEmail || targetBus.companyOwnerEmail || activeCompany?.ownerEmail,
-      driverEmail: record.driverEmail || targetBus.driverEmail || actorEmail || undefined,
+      ...enrichedNewRecord,
       correctionCount: record.correctionCount ?? 0,
       syncedToCloud: false,
     };
@@ -2701,7 +2820,8 @@ export default function App() {
       !isSuspendedBlocked &&
       finalRecord.companyId &&
       finalRecord.busId &&
-      finalRecord.busId !== 'placeholder_empty'
+      finalRecord.busId !== 'placeholder_empty' &&
+      finalRecord.busId !== 'bus_principal'
     ) {
       inFlightCloudIdsRef.current.add(finalRecord.id);
       void pushDailyRecordToFirestore(finalRecord, user.uid, allowedEmails, {
@@ -2725,12 +2845,20 @@ export default function App() {
           await putScanAuditEventLocal({...localAudit, syncedToCloud: true}).catch(() => {});
           setRecords((prev) => prev.map((r) => (r.id === syncedRecord.id ? syncedRecord : r)));
         })
-        .catch((err) => {
+        .catch(async (err) => {
           const info = formatFirestoreSyncError(err);
           const nowWarn = Date.now();
           if (!info.isOffline && nowWarn - lastCloudWarnAtRef.current > 12_000) {
             lastCloudWarnAtRef.current = nowWarn;
-            showToast(info.userMessage, 'info');
+            if (info.isPermission) {
+              const diag = await diagnoseDailyRecordSyncPermission({
+                record: finalRecord,
+                fallbackCompanyId: effectiveCompanyId,
+              }).catch(() => null);
+              showToast(diag?.reason || info.userMessage, 'info');
+            } else {
+              showToast(info.userMessage, 'info');
+            }
           }
         })
         .finally(() => {
@@ -2776,6 +2904,10 @@ export default function App() {
       const auditEventId = makeAuditEventId('aud_sts');
       const nextCount = (targetRecord.correctionCount || 0) + 1;
       const targetBus = resolveBusForRecord(targetRecord, busesRef.current) || activeBusRef.current;
+      const driverAllowedBusIds = isAuthenticatedDriver
+        ? myGrant?.allowedBusIds ??
+          (offlineCachedBusIds.length > 0 ? offlineCachedBusIds : undefined)
+        : undefined;
       const {record: enrichedRecord, canSyncToCloud} = enrichDailyRecordForSync({
         record: {
           ...targetRecord,
@@ -2790,6 +2922,8 @@ export default function App() {
         effectiveCompanyId,
         fallbackOwnerEmail: activeCompany?.ownerEmail,
         actorEmail,
+        allowedBusIds: driverAllowedBusIds,
+        forceRebindDriverBus: isAuthenticatedDriver,
         nowMs,
       });
 
@@ -2946,6 +3080,10 @@ export default function App() {
     const auditEventId = makeAuditEventId('aud_edt');
     const targetBus = resolveBusForRecord(targetRecord, busesRef.current) || activeBusRef.current;
 
+    const driverAllowedBusIds = isAuthenticatedDriver
+      ? myGrant?.allowedBusIds ??
+        (offlineCachedBusIds.length > 0 ? offlineCachedBusIds : undefined)
+      : undefined;
     const {record: updatedRecord, canSyncToCloud} = enrichDailyRecordForSync({
       record: {
         ...targetRecord,
@@ -2966,6 +3104,8 @@ export default function App() {
       effectiveCompanyId,
       fallbackOwnerEmail: activeCompany?.ownerEmail,
       actorEmail,
+      allowedBusIds: driverAllowedBusIds,
+      forceRebindDriverBus: isAuthenticatedDriver,
       nowMs,
     });
 
@@ -3139,6 +3279,10 @@ export default function App() {
     const auditEventId = makeAuditEventId(voided ? 'aud_nul' : 'aud_und');
     const targetBus = resolveBusForRecord(targetRecord, busesRef.current) || activeBusRef.current;
 
+    const driverAllowedBusIds = isAuthenticatedDriver
+      ? myGrant?.allowedBusIds ??
+        (offlineCachedBusIds.length > 0 ? offlineCachedBusIds : undefined)
+      : undefined;
     const {record: updatedRecord, canSyncToCloud} = enrichDailyRecordForSync({
       record: {
         ...targetRecord,
@@ -3155,6 +3299,8 @@ export default function App() {
       effectiveCompanyId,
       fallbackOwnerEmail: activeCompany?.ownerEmail,
       actorEmail,
+      allowedBusIds: driverAllowedBusIds,
+      forceRebindDriverBus: isAuthenticatedDriver,
       nowMs,
     });
 

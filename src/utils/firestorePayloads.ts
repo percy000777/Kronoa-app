@@ -494,23 +494,56 @@ export function enrichDailyRecordForSync(params: {
   effectiveCompanyId?: string | null;
   fallbackOwnerEmail?: string;
   actorEmail?: string;
+  allowedBusIds?: string[];
+  forceRebindDriverBus?: boolean;
   nowMs?: number;
 }): EnrichDailyRecordResult {
-  const {record, targetBus, effectiveCompanyId, fallbackOwnerEmail, actorEmail} = params;
+  const {
+    record,
+    targetBus,
+    effectiveCompanyId,
+    fallbackOwnerEmail,
+    actorEmail,
+    allowedBusIds,
+    forceRebindDriverBus,
+  } = params;
   const nowMs = params.nowMs || Date.now();
-  const hasRealRecordBus = Boolean(record.busId && record.busId !== 'placeholder_empty');
-  const hasRealTargetBus = Boolean(targetBus?.id && targetBus.id !== 'placeholder_empty');
-  const resolvedBusId = hasRealRecordBus
-    ? record.busId!
+  const hasRealTargetBus = Boolean(
+    targetBus?.id && targetBus.id !== 'placeholder_empty' && targetBus.id !== 'bus_principal'
+  );
+  const cleanAllowedBusIds = (allowedBusIds || [])
+    .map((id) => String(id || '').trim())
+    .filter((id) => Boolean(id) && id !== '*');
+  const targetBusIsAllowed =
+    hasRealTargetBus &&
+    (cleanAllowedBusIds.length === 0 || cleanAllowedBusIds.includes(targetBus!.id));
+  const recordBusIsUnbound =
+    !record.busId ||
+    record.busId === 'placeholder_empty' ||
+    record.busId === 'bus_principal';
+  const recordBusNotInDriverGrant =
+    Boolean(forceRebindDriverBus) &&
+    cleanAllowedBusIds.length > 0 &&
+    Boolean(record.busId) &&
+    !cleanAllowedBusIds.includes(record.busId!) &&
+    targetBusIsAllowed;
+
+  const shouldRebindToTarget =
+    hasRealTargetBus && (recordBusIsUnbound || recordBusNotInDriverGrant);
+
+  const resolvedBusId = shouldRebindToTarget
+    ? targetBus!.id
+    : record.busId && record.busId !== 'placeholder_empty'
+    ? record.busId
     : hasRealTargetBus
     ? targetBus!.id
     : record.busId || '';
+
   const resolvedCompanyId =
-    record.companyId || targetBus?.companyId || effectiveCompanyId || undefined;
-  const reboundFromPlaceholder =
-    (!record.busId || record.busId === 'placeholder_empty') &&
-    Boolean(resolvedBusId) &&
-    resolvedBusId !== 'placeholder_empty';
+    (forceRebindDriverBus || recordBusIsUnbound
+      ? targetBus?.companyId || effectiveCompanyId || record.companyId
+      : record.companyId || targetBus?.companyId || effectiveCompanyId) || undefined;
+  const reboundFromPlaceholder = shouldRebindToTarget;
 
   const enriched: DailyRecord = {
     ...record,
@@ -547,7 +580,9 @@ export function enrichDailyRecordForSync(params: {
         : nowMs,
   };
 
-  const validBusId = Boolean(enriched.busId && enriched.busId !== 'placeholder_empty');
+  const validBusId = Boolean(
+    enriched.busId && enriched.busId !== 'placeholder_empty' && enriched.busId !== 'bus_principal'
+  );
   const validCompanyId = Boolean(enriched.companyId);
   const canSyncToCloud = validBusId && validCompanyId;
 

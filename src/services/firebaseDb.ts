@@ -1081,6 +1081,223 @@ export async function deleteDailyRecordFromFirestore(recordId: string): Promise<
   }
 }
 
+export interface DailyRecordPermissionDiagnostic {
+  reason: string;
+  tokenRole?: string | null;
+  tokenCompanyId?: string | null;
+  serverAllowedBusIds?: string[];
+  serverActiveBus?: BusUnit | null;
+  companySuspended?: boolean;
+  busArchived?: boolean;
+  existingServerRecordMismatch?: {
+    companyId?: string;
+    busId?: string;
+    plate?: string;
+  };
+}
+
+export async function fetchServerBusById(busId: string): Promise<BusUnit | null> {
+  if (!busId || busId === 'placeholder_empty' || busId === 'bus_principal') return null;
+  try {
+    const snap = await getDocFromServer(doc(db, 'buses', busId));
+    if (!snap.exists()) return null;
+    return mapBusDocData(snap.id, snap.data() as Record<string, unknown>);
+  } catch {
+    return null;
+  }
+}
+
+export async function diagnoseDailyRecordSyncPermission(params: {
+  record: DailyRecord;
+  fallbackCompanyId?: string | null;
+}): Promise<DailyRecordPermissionDiagnostic> {
+  const currentUser = auth.currentUser;
+  if (!currentUser) {
+    return {reason: 'No hay sesión activa en Firebase; inicia sesión nuevamente.'};
+  }
+
+  let tokenRole: string | null = null;
+  let tokenCompanyId: string | null = null;
+  try {
+    const tokenRes = await currentUser.getIdTokenResult(true);
+    tokenRole = typeof tokenRes.claims?.role === 'string' ? tokenRes.claims.role : null;
+    tokenCompanyId =
+      typeof tokenRes.claims?.companyId === 'string' && tokenRes.claims.companyId.trim()
+        ? tokenRes.claims.companyId.trim()
+        : null;
+  } catch {
+    // ignore token refresh errors offline
+  }
+
+  if (!tokenRole || (tokenRole !== 'creador' && !tokenCompanyId)) {
+    return {
+      reason:
+        'Tu sesión no tiene permisos de empresa activos en el token. Toca Salir e ingresa nuevamente.',
+      tokenRole,
+      tokenCompanyId,
+    };
+  }
+
+  const effectiveCompId = tokenCompanyId || params.record.companyId || params.fallbackCompanyId || '';
+  if (params.record.companyId && tokenCompanyId && params.record.companyId !== tokenCompanyId) {
+    return {
+      reason: `El registro tenía otra empresa (${params.record.companyId}) distinta a tu sesión (${tokenCompanyId}).`,
+      tokenRole,
+      tokenCompanyId,
+    };
+  }
+
+  let serverAllowedBusIds: string[] = [];
+  let serverActiveBus: BusUnit | null = null;
+  try {
+    const grantSnap = await getDocFromServer(doc(db, 'access_grants', currentUser.uid));
+    if (!grantSnap.exists()) {
+      return {
+        reason: 'Tu cuenta no tiene ficha de acceso en la nube; pide a tu Empresa que la verifique.',
+        tokenRole,
+        tokenCompanyId,
+      };
+    }
+    const g = grantSnap.data() || {};
+    if (g.active !== true || g.status === 'DISABLED' || g.status === 'BAJA') {
+      return {
+        reason: 'Tu cuenta de chofer fue desactivada o dada de baja por la Empresa.',
+        tokenRole,
+        tokenCompanyId,
+      };
+    }
+    if (Array.isArray(g.allowedBusIds)) {
+      serverAllowedBusIds = g.allowedBusIds
+        .map((id: unknown) => String(id || '').trim())
+        .filter(Boolean);
+    }
+    if (tokenRole === 'chofer') {
+      if (g.role !== 'chofer' || g.companyId !== tokenCompanyId) {
+        return {
+          reason: 'Tu ficha de acceso no coincide con tu rol o empresa asignada.',
+          tokenRole,
+          tokenCompanyId,
+          serverAllowedBusIds,
+        };
+      }
+      if (!params.record.busId || !serverAllowedBusIds.includes(params.record.busId)) {
+        const firstRealBusId = serverAllowedBusIds.find((id) => id && id !== '*');
+        if (firstRealBusId) {
+          serverActiveBus = await fetchServerBusById(firstRealBusId);
+        }
+        return {
+          reason: firstRealBusId
+            ? `El registro apuntaba al bus "${params.record.busId || 'sin bus'}", pero tu cuenta tiene asignado el bus "${serverActiveBus?.plate || firstRealBusId}".`
+            : 'Tu cuenta de chofer no tiene ningún bus asignado en la nube.',
+          tokenRole,
+          tokenCompanyId,
+          serverAllowedBusIds,
+          serverActiveBus,
+        };
+      }
+    }
+  } catch {
+    // continue checking remaining docs
+  }
+
+  if (effectiveCompId) {
+    try {
+      const compSnap = await getDocFromServer(doc(db, 'companies', effectiveCompId));
+      if (!compSnap.exists()) {
+        return {
+          reason: 'La empresa asociada no existe en la nube.',
+          tokenRole,
+          tokenCompanyId,
+          serverAllowedBusIds,
+        };
+      }
+      if (compSnap.data()?.manualSuspended === true) {
+        return {
+          reason: 'La empresa está suspendida temporalmente y no permite subir registros.',
+          tokenRole,
+          tokenCompanyId,
+          serverAllowedBusIds,
+          companySuspended: true,
+        };
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  if (params.record.busId) {
+    try {
+      const busSnap = await getDocFromServer(doc(db, 'buses', params.record.busId));
+      if (!busSnap.exists()) {
+        return {
+          reason: `El bus (${params.record.plate || params.record.busId}) no existe en la nube.`,
+          tokenRole,
+          tokenCompanyId,
+          serverAllowedBusIds,
+        };
+      }
+      const b = busSnap.data() || {};
+      if (b.archived === true) {
+        return {
+          reason: `El bus ${b.plate || params.record.busId} fue archivado por la Empresa.`,
+          tokenRole,
+          tokenCompanyId,
+          serverAllowedBusIds,
+          busArchived: true,
+        };
+      }
+      if (effectiveCompId && b.companyId !== effectiveCompId) {
+        return {
+          reason: `El bus ${b.plate || params.record.busId} pertenece a otra empresa.`,
+          tokenRole,
+          tokenCompanyId,
+          serverAllowedBusIds,
+        };
+      }
+    } catch {
+      return {
+        reason: `No tienes permiso sobre el bus (${params.record.plate || params.record.busId}); puede estar archivado o reasignado.`,
+        tokenRole,
+        tokenCompanyId,
+        serverAllowedBusIds,
+      };
+    }
+  }
+
+  const safeRecordId = sanitizeFirestoreId(params.record.id, 'rec');
+  try {
+    const recSnap = await getDocFromServer(doc(db, 'daily_records', safeRecordId));
+    if (recSnap.exists()) {
+      const existing = recSnap.data() || {};
+      if (
+        existing.busId !== params.record.busId ||
+        existing.companyId !== effectiveCompId
+      ) {
+        return {
+          reason: `El registro ya existe en la nube bajo otro bus (${existing.plate || existing.busId}).`,
+          tokenRole,
+          tokenCompanyId,
+          serverAllowedBusIds,
+          existingServerRecordMismatch: {
+            companyId: typeof existing.companyId === 'string' ? existing.companyId : undefined,
+            busId: typeof existing.busId === 'string' ? existing.busId : undefined,
+            plate: typeof existing.plate === 'string' ? existing.plate : undefined,
+          },
+        };
+      }
+    }
+  } catch {
+    // expected if existing doc belongs to another bus
+  }
+
+  return {
+    reason: `La nube rechazó el registro (${params.record.plate || params.record.busId || 'sin bus'}). Verifica que el bus siga activo y reintenta.`,
+    tokenRole,
+    tokenCompanyId,
+    serverAllowedBusIds,
+  };
+}
+
 export async function fetchScanAuditEventsForRecordIds(
   recordIds: string[]
 ): Promise<ScanAuditEvent[]> {
