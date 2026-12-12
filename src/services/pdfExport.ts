@@ -423,11 +423,20 @@ export function exportGaritaToPdf(
   triggerBlobDownload(pdfBlob, getGaritaPdfFilename(trip, dateStr));
 }
 
-export function exportGaritaToCsv(
+export function getGaritaCsvFilename(trip: TripConfig, dateStr: string): string {
+  const safeDate = dateStr.replace(/[^0-9-]/g, '');
+  const safePlate = (trip.plate || 'UNIDAD').replace(/[^a-zA-Z0-9-]/g, '');
+  const safeComp = (trip.company || 'KRONOS').replace(/[^a-zA-Z0-9]/g, '').slice(0, 16);
+  const tripSuffix = trip.tripNumber && trip.tripNumber > 1 ? `_V${trip.tripNumber}` : '';
+  return `Garita_KRONOS_${safeComp}_${safeDate}_${safePlate}${tripSuffix}.csv`;
+}
+
+export function buildGaritaCsvBlob(
   rows: GaritaPassengerRow[],
   trip: TripConfig,
-  dateStr: string
-) {
+  dateStr: string,
+  signatures?: GaritaSignatures
+): Blob {
   const dayLabel = trip.garitaDayLabel || getSpanishDayLabel(dateStr);
   const departureStr = trip.garitaManualDepartureTime?.trim() || 'No registrada';
   const arrivalStr = trip.garitaTime?.trim() || 'Pendiente';
@@ -436,25 +445,35 @@ export function exportGaritaToCsv(
     trip.tripNumber && trip.tripNumber >= 1
       ? `Viaje ${trip.tripNumber}${trip.tripLabel ? ` (${trip.tripLabel})` : ''}`
       : trip.tripLabel || 'Día completo';
+  const driverSig = signatures?.driver
+    ? `FIRMADO (${signatures.driver.signerName} · ${formatLocalHhMm(signatures.driver.signedAt)})`
+    : 'Pendiente';
+  const garitaSig = signatures?.garita
+    ? `FIRMADO (${signatures.garita.signerName} · ${formatLocalHhMm(signatures.garita.signedAt)})`
+    : 'Pendiente';
+
   const lines: string[] = [
-    [esc('KRONOS - HOJA DE CONTROL PARA GARITA'), '', '', ''].join(','),
+    [esc('KRONOS - HOJA DE CONTROL PARA GARITA'), '', '', '', ''].join(','),
     [
       esc('Empresa Cliente'),
       esc(trip.company || 'KRONOS'),
       esc('RUC Cliente'),
       esc(trip.companyRuc || '-'),
+      '',
     ].join(','),
     [
       esc('Empresa Transportista'),
       esc(trip.serviceCompany || 'KRONOS Flotas'),
       esc('RUC Transportista'),
       esc(trip.serviceRuc || '-'),
+      '',
     ].join(','),
     [
       esc('Día y Fecha'),
       esc(`${dayLabel ? `${dayLabel} ` : ''}${dateStr} · ${tripText}`),
       esc('Partida / Llegada Garita'),
       esc(`Partida: ${departureStr} · Llegada Garita: ${arrivalStr} (${trip.shift})`),
+      '',
     ].join(','),
     [
       esc('Conductor'),
@@ -465,28 +484,65 @@ export function exportGaritaToCsv(
       ),
       esc('Placa / Unidad'),
       esc(`${trip.plate || '-'}${trip.vehicleType ? ` · ${trip.vehicleType}` : ''}`),
+      '',
     ].join(','),
     [
       esc('Ruta del Servicio'),
       esc(trip.route || '-'),
       esc('Garita / Total Pax'),
       esc(`${trip.garitaCheckpoint || 'Garita Principal'} · ${rows.length} pasajeros`),
+      '',
     ].join(','),
+    [
+      esc('Firma Conductor'),
+      esc(driverSig),
+      esc('V°B° Garita'),
+      esc(garitaSig),
+      '',
+    ].join(','),
+    ...(signatures?.returnReceipt
+      ? [
+          [
+            esc('Conformidad Garita'),
+            esc(
+              `${signatures.returnReceipt.status} · ${
+                signatures.returnReceipt.format === 'impresa_devuelta'
+                  ? 'Hoja Impresa Devuelta'
+                  : 'Hoja Digital Firmada'
+              }`
+            ),
+            esc('Devuelto por'),
+            esc(
+              `${signatures.returnReceipt.returnedByName} (${formatLocalHhMm(
+                signatures.returnReceipt.returnedAt
+              )})`
+            ),
+            esc(signatures.returnReceipt.notes || ''),
+          ].join(','),
+        ]
+      : []),
     ...(trip.garitaNotes?.trim()
-      ? [[esc('Observaciones Garita'), esc(trip.garitaNotes.trim()), '', ''].join(',')]
+      ? [[esc('Observaciones Garita'), esc(trip.garitaNotes.trim()), '', '', ''].join(',')]
       : []),
     '',
-    ['N°', 'DNI', 'Nombres Completos', 'Ruta'].map(esc).join(','),
-    ...rows.map((r) => [String(r.index), r.dni, r.fullName, r.route].map(esc).join(',')),
+    ['N°', 'Documento', 'N° Doc.', 'Nombres Completos', 'Ruta'].map(esc).join(','),
+    ...rows.map((r) =>
+      [String(r.index), r.documentType || 'DNI', r.dni, r.fullName, r.route].map(esc).join(',')
+    ),
   ];
 
   const bom = '\uFEFF';
-  const blob = new Blob([bom + lines.join('\r\n')], {type: 'text/csv;charset=utf-8;'});
-  const safeDate = dateStr.replace(/[^0-9-]/g, '');
-  const safePlate = (trip.plate || 'UNIDAD').replace(/[^a-zA-Z0-9-]/g, '');
-  const safeComp = (trip.company || 'KRONOS').replace(/[^a-zA-Z0-9]/g, '').slice(0, 16);
-  const tripSuffix = trip.tripNumber && trip.tripNumber > 1 ? `_V${trip.tripNumber}` : '';
-  triggerBlobDownload(blob, `Garita_KRONOS_${safeComp}_${safeDate}_${safePlate}${tripSuffix}.csv`);
+  return new Blob([bom + lines.join('\r\n')], {type: 'text/csv;charset=utf-8;'});
+}
+
+export function exportGaritaToCsv(
+  rows: GaritaPassengerRow[],
+  trip: TripConfig,
+  dateStr: string,
+  signatures?: GaritaSignatures
+) {
+  const blob = buildGaritaCsvBlob(rows, trip, dateStr, signatures);
+  triggerBlobDownload(blob, getGaritaCsvFilename(trip, dateStr));
 }
 
 async function loadExcelJs(): Promise<typeof ExcelJSType> {

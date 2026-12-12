@@ -314,15 +314,15 @@ export const GaritaDeliveryCard: React.FC<GaritaDeliveryCardProps> = ({
           </div>
 
           {lastWaShare && (
-            <div className="rounded-xl border border-emerald-200 bg-emerald-50/80 px-3 py-2 text-xs text-emerald-950 flex flex-wrap items-center justify-between gap-2">
-              <span className="min-w-0 truncate font-medium">
-                <strong>{lastWaShare.label}</strong> descargado ({lastWaShare.filename}). Adjúntalo en el chat.
+            <div className="rounded-xl border border-emerald-200 bg-emerald-50/80 px-3 py-2 text-xs text-emerald-950 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+              <span className="min-w-0 break-words font-medium">
+                <strong>{lastWaShare.label}</strong> listo ({lastWaShare.filename}). Toca para abrir WhatsApp y adjuntarlo en el chat.
               </span>
               <a
                 href={lastWaShare.waHref}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="min-h-[36px] inline-flex items-center gap-1 rounded-xl bg-[#15803d] px-3 py-1 text-xs font-extrabold text-white hover:bg-[#166534] shrink-0"
+                className="min-h-[38px] inline-flex items-center justify-center gap-1 rounded-xl bg-[#15803d] px-3 py-1 text-xs font-extrabold text-white hover:bg-[#166534] shrink-0"
               >
                 <span>Abrir WhatsApp</span>
                 <ExternalLink className="h-3 w-3 shrink-0" />

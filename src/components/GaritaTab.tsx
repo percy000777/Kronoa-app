@@ -23,11 +23,13 @@ import type {
 import {extractDniFromRawScan, resolveRucThreeTier} from '../services/dniResolver';
 import {
   EXCEL_MIME_TYPE,
+  buildGaritaCsvBlob,
   buildGaritaRows,
   exportGaritaToExcel,
   exportGaritaToPdf,
   formatLocalHhMm,
   getDeviceHhMm,
+  getGaritaCsvFilename,
   getGaritaExcelFilename,
   getGaritaPdfFilename,
   getSpanishDayLabel,
@@ -834,24 +836,19 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
     setSendingWaTarget(target);
     try {
       const isPdf = target === 'pdf';
-      const blob = isPdf
-        ? exportGaritaToPdf(garitaRows, trip, todayStr, signatures, {returnBlob: true})
-        : await exportGaritaToExcel(garitaRows, trip, todayStr, signatures, {returnBlob: true});
-      const filename = isPdf
-        ? getGaritaPdfFilename(trip, todayStr)
-        : getGaritaExcelFilename(trip, todayStr);
-      const mimeType = isPdf ? 'application/pdf' : EXCEL_MIME_TYPE;
       const label = isPdf ? 'PDF' : 'Excel';
-
-      const waMessage = `*${isPdf ? 'MANIFIESTO PDF DE GARITA' : 'HOJA EXCEL DE GARITA'} — ${trip.plate} (${todayStr})*\nArchivo: ${filename}\n\n${whatsappGaritaText}`;
       const formattedWa = formatWaPhone(waPhone);
-      const waHref = formattedWa
-        ? `https://wa.me/${formattedWa}?text=${encodeURIComponent(waMessage)}`
-        : `https://wa.me/?text=${encodeURIComponent(waMessage)}`;
+      const waMessageFor = (fileLabel: string, fileName: string) =>
+        `*${fileLabel} — ${trip.plate} (${todayStr})*\nArchivo: ${fileName}\n\n${whatsappGaritaText}`;
+      const buildWaHref = (msg: string) =>
+        formattedWa
+          ? `https://wa.me/${formattedWa}?text=${encodeURIComponent(msg)}`
+          : `https://wa.me/?text=${encodeURIComponent(msg)}`;
 
-      const isMobileDevice =
-        typeof navigator !== 'undefined' &&
-        /Android|iPhone|iPad|iPod/i.test(navigator.userAgent || '');
+      const ua = typeof navigator !== 'undefined' ? navigator.userAgent || '' : '';
+      const maxTouch = typeof navigator !== 'undefined' ? navigator.maxTouchPoints || 0 : 0;
+      const isMobileOrTouch =
+        /Android|iPhone|iPad|iPod/i.test(ua) || (/Macintosh/i.test(ua) && maxTouch > 1);
 
       const navShare =
         typeof navigator !== 'undefined'
@@ -861,50 +858,152 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
             })
           : null;
 
-      if (isMobileDevice && blob && navShare && typeof navShare.share === 'function') {
-        const files = [new File([blob], filename, {type: mimeType})];
-        const supportsFiles = !navShare.canShare || navShare.canShare({files});
-        if (supportsFiles) {
-          try {
-            await navShare.share({
-              title: `Garita ${label} · ${trip.plate} (${todayStr})`,
-              text: waMessage,
-              files,
-            });
-            setLastWaShare(null);
-            onNotify?.(`${label} de Garita enviado por WhatsApp correctamente.`, 'ok');
-            return;
-          } catch (err) {
-            if (err instanceof DOMException && err.name === 'AbortError') {
-              return;
-            }
-            try {
-              await navShare.share({files});
-              setLastWaShare(null);
-              onNotify?.(`${label} de Garita enviado por WhatsApp correctamente.`, 'ok');
-              return;
-            } catch (err2) {
-              if (err2 instanceof DOMException && err2.name === 'AbortError') {
-                return;
-              }
-            }
+      const tryShareFile = async (
+        file: File,
+        shareTitle: string,
+        shareText: string
+      ): Promise<'shared' | 'aborted' | 'unsupported'> => {
+        if (!navShare || typeof navShare.share !== 'function') return 'unsupported';
+        if (typeof navShare.canShare === 'function' && !navShare.canShare({files: [file]})) {
+          return 'unsupported';
+        }
+        try {
+          await navShare.share({title: shareTitle, text: shareText, files: [file]});
+          return 'shared';
+        } catch (err) {
+          if (err instanceof DOMException && err.name === 'AbortError') {
+            return 'aborted';
           }
+          try {
+            await navShare.share({files: [file]});
+            return 'shared';
+          } catch (err2) {
+            if (err2 instanceof DOMException && err2.name === 'AbortError') {
+              return 'aborted';
+            }
+            return 'unsupported';
+          }
+        }
+      };
+
+      if (isPdf) {
+        const filename = getGaritaPdfFilename(trip, todayStr);
+        const waMessage = waMessageFor('MANIFIESTO PDF DE GARITA', filename);
+        const waHref = buildWaHref(waMessage);
+        const pdfBlob = exportGaritaToPdf(garitaRows, trip, todayStr, signatures, {returnBlob: true});
+
+        if (isMobileOrTouch && pdfBlob) {
+          const pdfFile = new File([pdfBlob], filename, {type: 'application/pdf'});
+          const res = await tryShareFile(
+            pdfFile,
+            `Garita PDF · ${trip.plate} (${todayStr})`,
+            waMessage
+          );
+          if (res === 'shared') {
+            setLastWaShare(null);
+            onNotify?.('PDF de Garita enviado por WhatsApp correctamente.', 'ok');
+            return;
+          }
+          if (res === 'aborted') {
+            return;
+          }
+        }
+
+        if (pdfBlob) {
+          triggerFileBlobDownload(pdfBlob, filename);
+        } else {
+          exportGaritaToPdf(garitaRows, trip, todayStr, signatures);
+        }
+        setLastWaShare({label, filename, waHref});
+        triggerExternalLink(waHref);
+        onNotify?.(
+          `PDF descargado (${filename}) y WhatsApp abierto. Adjunta el archivo descargado en el chat.`,
+          'ok'
+        );
+        return;
+      }
+
+      // Envío de Excel por WhatsApp:
+      // 1) Comprobar de forma síncrona (antes de cualquier await) qué tipo de hoja permite compartir el navegador.
+      //    Chrome en Android bloquea .xlsx en Web Share, pero SÍ permite .csv compatible con Excel.
+      const hasNativeShare = Boolean(isMobileOrTouch && navShare && typeof navShare.share === 'function');
+      const canShareXlsx = Boolean(
+        hasNativeShare &&
+          typeof navShare?.canShare === 'function' &&
+          navShare.canShare({
+            files: [new File([new Uint8Array(1)], 'garita.xlsx', {type: EXCEL_MIME_TYPE})],
+          })
+      );
+      const canShareCsv = Boolean(
+        hasNativeShare &&
+          (!navShare?.canShare ||
+            navShare.canShare({
+              files: [new File([new Uint8Array(1)], 'garita.csv', {type: 'text/csv'})],
+            }))
+      );
+
+      // En Android Chrome (!canShareXlsx && canShareCsv): generar hoja .csv síncronamente (0 ms)
+      // para no perder el gesto del usuario y abrir WhatsApp con el archivo listo para enviar.
+      if (!canShareXlsx && canShareCsv) {
+        const csvFilename = getGaritaCsvFilename(trip, todayStr);
+        const csvBlob = buildGaritaCsvBlob(garitaRows, trip, todayStr, signatures);
+        const csvFile = new File([csvBlob], csvFilename, {type: 'text/csv'});
+        const csvMessage = waMessageFor('HOJA EXCEL DE GARITA', csvFilename);
+        const res = await tryShareFile(
+          csvFile,
+          `Garita Excel · ${trip.plate} (${todayStr})`,
+          csvMessage
+        );
+        if (res === 'shared') {
+          setLastWaShare(null);
+          onNotify?.(
+            'Hoja Excel (.csv compatible con Excel) enviada por WhatsApp correctamente.',
+            'ok'
+          );
+          return;
+        }
+        if (res === 'aborted') {
+          return;
         }
       }
 
-      if (blob) {
-        triggerFileBlobDownload(blob, filename);
-      } else if (isPdf) {
-        exportGaritaToPdf(garitaRows, trip, todayStr, signatures);
+      // Si el dispositivo sí soporta compartir .xlsx nativamente (ej. iPhone/iPad Safari):
+      const xlsxFilename = getGaritaExcelFilename(trip, todayStr);
+      const waMessage = waMessageFor('HOJA EXCEL DE GARITA', xlsxFilename);
+      const waHref = buildWaHref(waMessage);
+      const xlsxBlob = await exportGaritaToExcel(garitaRows, trip, todayStr, signatures, {
+        returnBlob: true,
+      });
+
+      if (canShareXlsx && xlsxBlob) {
+        const xlsxFile = new File([xlsxBlob], xlsxFilename, {type: EXCEL_MIME_TYPE});
+        const res = await tryShareFile(
+          xlsxFile,
+          `Garita Excel · ${trip.plate} (${todayStr})`,
+          waMessage
+        );
+        if (res === 'shared') {
+          setLastWaShare(null);
+          onNotify?.('Excel de Garita enviado por WhatsApp correctamente.', 'ok');
+          return;
+        }
+        if (res === 'aborted') {
+          return;
+        }
+      }
+
+      // Respaldo para PC o navegadores sin Web Share de archivos: descarga .xlsx y abre WhatsApp
+      if (xlsxBlob) {
+        triggerFileBlobDownload(xlsxBlob, xlsxFilename);
       } else {
         await exportGaritaToExcel(garitaRows, trip, todayStr, signatures);
       }
 
-      setLastWaShare({label, filename, waHref});
+      setLastWaShare({label, filename: xlsxFilename, waHref});
       triggerExternalLink(waHref);
 
       onNotify?.(
-        `${label} descargado (${filename}) y WhatsApp abierto. Adjunta el archivo descargado en el chat.`,
+        `Excel descargado (${xlsxFilename}) y WhatsApp abierto. Adjunta el archivo descargado en el chat.`,
         'ok'
       );
     } catch (err) {

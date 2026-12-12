@@ -37,6 +37,7 @@ import {
   generateSafeRecordId,
   reconcileCloudAndLocalRecords,
 } from '../src/utils/firestorePayloads.ts';
+import {buildGaritaCsvBlob, getGaritaCsvFilename} from '../src/services/pdfExport.ts';
 
 const ROOT = process.cwd();
 const readText = (rel: string) => fs.readFileSync(path.join(ROOT, rel), 'utf-8');
@@ -1018,6 +1019,69 @@ test('19) Reconciliación conserva el registro escaneado ante snapshot optimista
   assert.deepEqual(confirmedStep.confirmedIdsToClearFromRecent, ['rec_scan_1']);
   assert.equal(confirmedStep.mergedRecords.length, 1);
   assert.equal(confirmedStep.mergedRecords[0].syncedToCloud, true);
+});
+
+test('20) Hoja Excel de Garita para WhatsApp genera CSV compatible síncrono y respeta el gesto del usuario en Android Chrome', async () => {
+  const filename = getGaritaCsvFilename(
+    {
+      driverName: 'JUAN PEREZ',
+      plate: 'WFE-670',
+      route: 'ICA - FUNDO ALAMO',
+      company: 'AGRICOLA ALAMO',
+      shift: 'MAÑANA',
+      tripNumber: 1,
+    },
+    '2026-12-11'
+  );
+  assert.equal(filename, 'Garita_KRONOS_AGRICOLAALAMO_2026-12-11_WFE-670.csv');
+
+  const blob = buildGaritaCsvBlob(
+    [
+      {
+        index: 1,
+        documentType: 'DNI',
+        dni: '47052043',
+        fullName: 'ACUÑA ALACHE PERCY EDUARDO',
+        route: 'ICA - FUNDO ALAMO',
+      },
+    ],
+    {
+      driverName: 'JUAN PEREZ',
+      plate: 'WFE-670',
+      route: 'ICA - FUNDO ALAMO',
+      company: 'AGRICOLA ALAMO',
+      shift: 'MAÑANA',
+      tripNumber: 1,
+    },
+    '2026-12-11',
+    {
+      busId: 'bus_wfe670',
+      date: '2026-12-11',
+      driver: {
+        signerName: 'JUAN PEREZ',
+        signedAt: '2026-12-11T06:15:00-05:00',
+        dataUrl: 'data:image/png;base64,iVBORw0KGgo=',
+      },
+      returnReceipt: {
+        status: 'CONFORME',
+        format: 'digital_firmada',
+        returnedByName: 'GARITA 1',
+        returnedAt: '2026-12-11T07:05:00-05:00',
+      },
+    }
+  );
+  assert.equal(blob.type, 'text/csv;charset=utf-8;');
+  const csvText = await blob.text();
+  assert.ok(csvText.includes('ACUÑA ALACHE PERCY EDUARDO'));
+  assert.ok(csvText.includes('47052043'));
+  assert.ok(csvText.includes('FIRMADO (JUAN PEREZ'));
+  assert.ok(csvText.includes('CONFORME'));
+
+  // Verificar que GaritaTab verifica canShare síncronamente y comparte CSV antes de cualquier await pesado
+  const garitaCode = readText('src/components/GaritaTab.tsx');
+  const csvIdx = garitaCode.indexOf('if (!canShareXlsx && canShareCsv)');
+  const excelAwaitIdx = garitaCode.indexOf('const xlsxBlob = await exportGaritaToExcel');
+  assert.ok(csvIdx > 0 && excelAwaitIdx > csvIdx);
 });
 
 
