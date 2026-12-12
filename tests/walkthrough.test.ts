@@ -34,6 +34,8 @@ import {
   buildDailyRecordFirestorePayload,
   buildGaritaSignaturesFirestorePayload,
   buildScanAuditEventFirestorePayload,
+  enrichDailyRecordForSync,
+  formatFirestoreSyncError,
   generateSafeRecordId,
   reconcileCloudAndLocalRecords,
 } from '../src/utils/firestorePayloads.ts';
@@ -1083,6 +1085,119 @@ test('20) Hoja Excel de Garita para WhatsApp genera CSV compatible síncrono y r
   const excelAwaitIdx = garitaCode.indexOf('const xlsxBlob = await exportGaritaToExcel');
   assert.ok(csvIdx > 0 && excelAwaitIdx > csvIdx);
 });
+
+test('21) Sincronización offline-a-online: rebinding de placeholder_empty, formato de errores y transición Corregido -> Guardado', () => {
+  const realBus = {
+    id: 'bus_wfe670',
+    companyId: 'comp_alamo',
+    companyOwnerEmail: 'empresa@alamo.com',
+    driverEmail: 'chofer@alamo.com',
+    plate: 'WFE-670',
+    route: 'ICA - FUNDO ALAMO',
+    driverName: 'PERCY ACUÑA',
+    clientCompany: 'AGRICOLA ALAMO',
+    shift: 'MAÑANA' as const,
+    capacity: 44,
+    spreadsheetId: '',
+    spreadsheetTitle: '',
+    createdAt: '2026-12-11T05:00:00.000Z',
+    active: true,
+    createdAtMs: 1700000000000,
+  };
+
+  const editedPlaceholderRecord: DailyRecord = {
+    id: 'rec_offline_corregido',
+    dni: '47052043',
+    fullName: 'ACUÑA ALACHE PERCY EDUARDO',
+    workerStatus: 'LABORANDO',
+    mode: 'ingreso_manana',
+    busId: 'placeholder_empty',
+    plate: 'SIN-BUS',
+    route: 'Sin bus asignado',
+    driverName: 'Sin asignar',
+    company: '',
+    tripNumber: 1,
+    date: '2026-12-11',
+    time: '06:15:00',
+    syncedToSheets: false,
+    syncedToCloud: false,
+    tokenSpent: false,
+    pendingLookup: false,
+    isManual: false,
+    correctionCount: 1,
+    updatedAtMs: 1733915700000,
+  };
+
+  const enriched = enrichDailyRecordForSync({
+    record: editedPlaceholderRecord,
+    targetBus: realBus,
+    effectiveCompanyId: 'comp_alamo',
+    fallbackOwnerEmail: 'empresa@alamo.com',
+    actorEmail: 'chofer@alamo.com',
+    nowMs: 1733915800000,
+  });
+
+  assert.equal(enriched.canSyncToCloud, true);
+  assert.equal(enriched.record.busId, 'bus_wfe670');
+  assert.equal(enriched.record.companyId, 'comp_alamo');
+  assert.equal(enriched.record.plate, 'WFE-670');
+  assert.equal(enriched.record.route, 'ICA - FUNDO ALAMO');
+  assert.equal(enriched.record.correctionCount, 1);
+
+  const missingContext = enrichDailyRecordForSync({
+    record: editedPlaceholderRecord,
+    targetBus: undefined,
+    effectiveCompanyId: null,
+  });
+  assert.equal(missingContext.canSyncToCloud, false);
+  assert.ok(missingContext.missingReason?.includes('empresa o bus'));
+
+  const permissionErr = formatFirestoreSyncError(
+    new Error(
+      JSON.stringify({
+        error: 'FirebaseError: Missing or insufficient permissions (permission-denied)',
+        operationType: 'write',
+        path: 'daily_records/rec_1',
+      })
+    )
+  );
+  assert.equal(permissionErr.isPermission, true);
+  assert.ok(!permissionErr.userMessage.startsWith('{'));
+  assert.ok(permissionErr.userMessage.includes('Sin permiso'));
+
+  const offlineErr = formatFirestoreSyncError(new Error('Failed to get document because the client is offline'));
+  assert.equal(offlineErr.isOffline, true);
+  assert.ok(offlineErr.userMessage.includes('sin señal'));
+
+  // Mientras sigue offline o desde caché, el registro corregido permanece Pendiente (syncedToCloud: false)
+  const pendingRecon = reconcileCloudAndLocalRecords({
+    cloudRecords: [{...enriched.record, syncedToCloud: false}],
+    localAll: [enriched.record],
+    prevRecords: [enriched.record],
+    recentLocalRecords: new Map([[enriched.record.id, enriched.record]]),
+    deletedRecordIds: new Set(),
+    isFromCache: true,
+    todayStr: '2026-12-11',
+  });
+  assert.equal(pendingRecon.mergedRecords[0]?.syncedToCloud, false);
+  assert.equal(pendingRecon.mergedRecords[0]?.correctionCount, 1);
+
+  // Cuando vuelve la red y el servidor confirma la escritura, pasa a Guardado (syncedToCloud: true)
+  const syncedVersion: DailyRecord = {...enriched.record, syncedToCloud: true};
+  const confirmedRecon = reconcileCloudAndLocalRecords({
+    cloudRecords: [syncedVersion],
+    localAll: [enriched.record],
+    prevRecords: [enriched.record],
+    recentLocalRecords: new Map([[enriched.record.id, enriched.record]]),
+    deletedRecordIds: new Set(),
+    isFromCache: false,
+    todayStr: '2026-12-11',
+  });
+  assert.equal(confirmedRecon.mergedRecords[0]?.syncedToCloud, true);
+  assert.equal(confirmedRecon.mergedRecords[0]?.correctionCount, 1);
+  assert.ok(confirmedRecon.confirmedIdsToClearFromRecent.includes(enriched.record.id));
+});
+
 
 
 

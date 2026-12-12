@@ -1,4 +1,5 @@
 import type {
+  BusUnit,
   DailyRecord,
   GaritaSignatures,
   PassengerDocumentType,
@@ -478,5 +479,168 @@ export function reconcileCloudAndLocalRecords(
     toPersistLocally,
     confirmedIdsToClearFromRecent,
     conflicts,
+  };
+}
+
+export interface EnrichDailyRecordResult {
+  record: DailyRecord;
+  canSyncToCloud: boolean;
+  missingReason?: string;
+}
+
+export function enrichDailyRecordForSync(params: {
+  record: DailyRecord;
+  targetBus?: BusUnit;
+  effectiveCompanyId?: string | null;
+  fallbackOwnerEmail?: string;
+  actorEmail?: string;
+  nowMs?: number;
+}): EnrichDailyRecordResult {
+  const {record, targetBus, effectiveCompanyId, fallbackOwnerEmail, actorEmail} = params;
+  const nowMs = params.nowMs || Date.now();
+  const hasRealRecordBus = Boolean(record.busId && record.busId !== 'placeholder_empty');
+  const hasRealTargetBus = Boolean(targetBus?.id && targetBus.id !== 'placeholder_empty');
+  const resolvedBusId = hasRealRecordBus
+    ? record.busId!
+    : hasRealTargetBus
+    ? targetBus!.id
+    : record.busId || '';
+  const resolvedCompanyId =
+    record.companyId || targetBus?.companyId || effectiveCompanyId || undefined;
+  const reboundFromPlaceholder =
+    (!record.busId || record.busId === 'placeholder_empty') &&
+    Boolean(resolvedBusId) &&
+    resolvedBusId !== 'placeholder_empty';
+
+  const enriched: DailyRecord = {
+    ...record,
+    busId: resolvedBusId || undefined,
+    companyId: resolvedCompanyId,
+    companyOwnerEmail:
+      record.companyOwnerEmail ||
+      targetBus?.companyOwnerEmail ||
+      fallbackOwnerEmail ||
+      undefined,
+    driverEmail:
+      record.driverEmail ||
+      targetBus?.driverEmail ||
+      (actorEmail ? actorEmail.toLowerCase() : undefined),
+    plate:
+      reboundFromPlaceholder || !record.plate || record.plate === 'SIN-BUS'
+        ? targetBus?.plate || record.plate
+        : record.plate,
+    route:
+      reboundFromPlaceholder &&
+      (!record.route ||
+        record.route === 'Sin bus asignado' ||
+        record.route === 'Agrega un bus en Ajustes')
+        ? targetBus?.route || record.route
+        : record.route || targetBus?.route || '',
+    driverName:
+      reboundFromPlaceholder && (!record.driverName || record.driverName === 'Sin asignar')
+        ? targetBus?.driverName || record.driverName
+        : record.driverName || targetBus?.driverName || '',
+    company: record.company || targetBus?.clientCompany || '',
+    updatedAtMs:
+      typeof record.updatedAtMs === 'number' && record.updatedAtMs > 0
+        ? record.updatedAtMs
+        : nowMs,
+  };
+
+  const validBusId = Boolean(enriched.busId && enriched.busId !== 'placeholder_empty');
+  const validCompanyId = Boolean(enriched.companyId);
+  const canSyncToCloud = validBusId && validCompanyId;
+
+  return {
+    record: enriched,
+    canSyncToCloud,
+    missingReason: canSyncToCloud
+      ? undefined
+      : 'Falta asignar empresa o bus válido antes de sincronizar.',
+  };
+}
+
+export interface FormattedCloudError {
+  userMessage: string;
+  rawError: string;
+  isPermission: boolean;
+  isOffline: boolean;
+  isMissingContext: boolean;
+}
+
+export function formatFirestoreSyncError(err: unknown): FormattedCloudError {
+  const rawCode = String((err as {code?: unknown})?.code || '');
+  let rawMessage = err instanceof Error ? err.message : String(err || '');
+
+  if (rawMessage.trim().startsWith('{')) {
+    try {
+      const parsed = JSON.parse(rawMessage) as {error?: unknown};
+      if (typeof parsed?.error === 'string' && parsed.error.trim()) {
+        rawMessage = parsed.error;
+      }
+    } catch {
+      // keep raw message
+    }
+  }
+
+  const combined = `${rawCode} ${rawMessage}`.toLowerCase();
+  const isPermission =
+    combined.includes('permission') ||
+    combined.includes('insufficient permissions') ||
+    combined.includes('permission_denied');
+  const isOffline =
+    combined.includes('offline') ||
+    combined.includes('unavailable') ||
+    combined.includes('network') ||
+    combined.includes('failed to fetch') ||
+    combined.includes('deadline');
+  const isMissingContext =
+    combined.includes('companyid o busid') || combined.includes('sin companyid');
+
+  if (isMissingContext) {
+    return {
+      userMessage: 'Falta asignar empresa o bus válido antes de sincronizar.',
+      rawError: rawMessage,
+      isPermission: false,
+      isOffline: false,
+      isMissingContext: true,
+    };
+  }
+  if (isPermission) {
+    return {
+      userMessage:
+        'Sin permiso en la nube para este bus o empresa. Verifica tu sesión y que el bus siga asignado.',
+      rawError: rawMessage,
+      isPermission: true,
+      isOffline: false,
+      isMissingContext: false,
+    };
+  }
+  if (isOffline) {
+    return {
+      userMessage: 'Conexión inestable o sin señal; el registro sigue guardado en el celular.',
+      rawError: rawMessage,
+      isPermission: false,
+      isOffline: true,
+      isMissingContext: false,
+    };
+  }
+  if (combined.includes('quota')) {
+    return {
+      userMessage: 'Cuota diaria de la nube alcanzada; los datos siguen seguros en tu celular.',
+      rawError: rawMessage,
+      isPermission: false,
+      isOffline: false,
+      isMissingContext: false,
+    };
+  }
+
+  const trimmed = rawMessage.replace(/\s+/g, ' ').trim();
+  return {
+    userMessage: trimmed ? trimmed.slice(0, 140) : 'Error al subir registro a la nube.',
+    rawError: rawMessage,
+    isPermission: false,
+    isOffline: false,
+    isMissingContext: false,
   };
 }

@@ -126,6 +126,8 @@ import {
   resolveDriverVisibleBuses,
 } from './utils/recordVisibility';
 import {
+  enrichDailyRecordForSync,
+  formatFirestoreSyncError,
   generateSafeRecordId,
   reconcileCloudAndLocalRecords,
 } from './utils/firestorePayloads';
@@ -287,6 +289,7 @@ export default function App() {
   const [accessGrants, setAccessGrants] = useState<AccessGrant[]>([]);
   const [myGrant, setMyGrant] = useState<AccessGrant | null>(null);
   const [grantLoaded, setGrantLoaded] = useState(false);
+  const [offlineCachedBusIds, setOfflineCachedBusIds] = useState<string[]>([]);
   const [allPayments, setAllPayments] = useState<PaymentRequest[]>([]);
   const [myPayments, setMyPayments] = useState<PaymentRequest[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([]);
@@ -332,6 +335,8 @@ export default function App() {
   activeTripNumberRef.current = activeTripNumber;
   const rosterRef = useRef(roster);
   rosterRef.current = roster;
+  const recordsRef = useRef(records);
+  recordsRef.current = records;
   const busesRef = useRef(buses);
   busesRef.current = buses;
   const accessGrantsRef = useRef(accessGrants);
@@ -340,6 +345,8 @@ export default function App() {
   const deletedRecordIdsRef = useRef<Set<string>>(new Set());
   const inFlightCloudIdsRef = useRef<Set<string>>(new Set());
   const lastCloudWarnAtRef = useRef<number>(0);
+  const autoFlushPauseUntilRef = useRef<number>(0);
+  const pendingSyncCountRef = useRef<number>(0);
 
   const mergeDailyRecordIntoList = useCallback((list: DailyRecord[], incoming: DailyRecord): DailyRecord[] => {
     const map = new Map<string, DailyRecord>();
@@ -470,11 +477,19 @@ export default function App() {
       return resolveDriverVisibleBuses(
         activeCompanyBuses,
         user.email || '',
-        myGrant?.allowedBusIds
+        myGrant?.allowedBusIds ?? (offlineCachedBusIds.length > 0 ? offlineCachedBusIds : undefined)
       );
     }
     return activeCompanyBuses;
-  }, [user, isCreator, buses, companyAllBuses, isAuthenticatedDriver, myGrant?.allowedBusIds]);
+  }, [
+    user,
+    isCreator,
+    buses,
+    companyAllBuses,
+    isAuthenticatedDriver,
+    myGrant?.allowedBusIds,
+    offlineCachedBusIds,
+  ]);
 
   const activeBus = useMemo(() => {
     const matched = visibleBuses.find((b) => b.id === activeBusId) || visibleBuses[0];
@@ -844,6 +859,8 @@ export default function App() {
           });
         }
 
+        let pushedCount = 0;
+        let firstPushError = '';
         if (!isCreator) {
           const actorEmail = (user.email || '').toLowerCase();
           const unsyncedChrono = [...workingMap.values()]
@@ -858,24 +875,19 @@ export default function App() {
           for (const rec of unsyncedChrono) {
             if (inFlightCloudIdsRef.current.has(rec.id)) continue;
             const targetBus = resolveBusForRecord(rec, busesRef.current) || activeBusRef.current;
-            const resolvedCompanyId =
-              rec.companyId || targetBus.companyId || effectiveCompanyId || undefined;
-            const resolvedBusId = rec.busId || targetBus.id;
-            if (!resolvedCompanyId || !resolvedBusId || resolvedBusId === 'placeholder_empty') {
+            const {record: enriched, canSyncToCloud, missingReason} = enrichDailyRecordForSync({
+              record: rec,
+              targetBus,
+              effectiveCompanyId,
+              fallbackOwnerEmail: activeCompany?.ownerEmail,
+              actorEmail,
+            });
+            if (!canSyncToCloud) {
+              if (!firstPushError && missingReason) firstPushError = missingReason;
               continue;
             }
             inFlightCloudIdsRef.current.add(rec.id);
             try {
-              const enriched: DailyRecord = {
-                ...rec,
-                busId: resolvedBusId,
-                companyId: resolvedCompanyId,
-                companyOwnerEmail:
-                  rec.companyOwnerEmail ||
-                  targetBus.companyOwnerEmail ||
-                  activeCompany?.ownerEmail,
-                driverEmail: rec.driverEmail || targetBus.driverEmail || actorEmail,
-              };
               const allowedEmails = buildRecordAllowedEmails(
                 enriched,
                 targetBus,
@@ -893,8 +905,11 @@ export default function App() {
               recentLocalRecordsRef.current.set(rec.id, synced);
               pushedBatch.push(synced);
               pushedCount += 1;
-            } catch {
-              // reintentar luego
+            } catch (pushErr) {
+              if (!firstPushError) {
+                const info = formatFirestoreSyncError(pushErr);
+                if (!info.isOffline) firstPushError = info.userMessage;
+              }
             } finally {
               inFlightCloudIdsRef.current.delete(rec.id);
             }
@@ -902,6 +917,7 @@ export default function App() {
 
           if (pushedBatch.length > 0) {
             await bulkPutDailyRecordsLocal(pushedBatch).catch(() => {});
+            autoFlushPauseUntilRef.current = 0;
           }
         }
 
@@ -937,6 +953,8 @@ export default function App() {
             `Sincronizado: ${pushedCount} escaneo(s), ${completedDataCount} dato(s) completado(s).`,
             'ok'
           );
+        } else if (showFeedback && pushedCount === 0 && firstPushError) {
+          showToast(firstPushError, 'info');
         }
       } finally {
         isReconnectSyncingRef.current = false;
@@ -955,7 +973,7 @@ export default function App() {
     ]
   );
 
-  // Sync al reconectar
+  // Sync al reconectar o volver a la app con pendientes locales
   useEffect(() => {
     const cameOnline = !prevOnlineRef.current && isOnline;
     prevOnlineRef.current = isOnline;
@@ -972,6 +990,32 @@ export default function App() {
     };
   }, [isOnline, user, claimRole, isCreator, isSuspendedBlocked, runFullReconnectSync]);
 
+  useEffect(() => {
+    if (!user || !claimRole || isCreator || isSuspendedBlocked) return;
+    const triggerForegroundSync = () => {
+      if (
+        typeof document !== 'undefined' &&
+        document.visibilityState === 'hidden'
+      ) {
+        return;
+      }
+      if (!navigator.onLine || pendingSyncCountRef.current === 0 || isReconnectSyncingRef.current) {
+        return;
+      }
+      window.setTimeout(() => {
+        if (navigator.onLine && pendingSyncCountRef.current > 0 && !isReconnectSyncingRef.current) {
+          void runFullReconnectSync(false);
+        }
+      }, 250);
+    };
+    document.addEventListener('visibilitychange', triggerForegroundSync);
+    window.addEventListener('focus', triggerForegroundSync);
+    return () => {
+      document.removeEventListener('visibilitychange', triggerForegroundSync);
+      window.removeEventListener('focus', triggerForegroundSync);
+    };
+  }, [user, claimRole, isCreator, isSuspendedBlocked, runFullReconnectSync]);
+
   // Inicializar Firebase Auth + verificación estricta de Custom Claims
   useEffect(() => {
     let cancelled = false;
@@ -982,6 +1026,8 @@ export default function App() {
           const prevEmail = await getMeta<string>('last_auth_email', '').catch(() => '');
           if (prevEmail && prevEmail !== nextEmail) {
             await clearTenantDataLocal().catch(() => {});
+            await setMeta('last_auth_claims', null).catch(() => {});
+            setOfflineCachedBusIds([]);
             setBuses([]);
             setActiveBusId('');
             setRecords([]);
@@ -990,6 +1036,7 @@ export default function App() {
             initialBusCloudPushRef.current = false;
           }
           if (prevEmail !== nextEmail) {
+            await setMeta('last_auth_claims', null).catch(() => {});
             await setMeta('last_auth_email', nextEmail).catch(() => {});
           }
         }
@@ -998,10 +1045,22 @@ export default function App() {
         setAuthInitialized(true);
         setClaimsLoading(true);
 
+        type CachedAuthClaimsMeta = {
+          uid?: string;
+          email?: string;
+          role?: KronosClaimRole;
+          companyId?: string | null;
+          allowedBusIds?: string[];
+        } | null;
+
         try {
-          let resolved = await readCurrentUserClaims(u, false);
+          let resolved = await readCurrentUserClaims(u, false).catch(
+            () => ({role: null, companyId: null})
+          );
           if (!resolved.role && navigator.onLine) {
-            resolved = await readCurrentUserClaims(u, true);
+            resolved = await readCurrentUserClaims(u, true).catch(
+              () => ({role: null, companyId: null})
+            );
           }
           let setupErrorDetail: {code?: string; error?: string} | null = null;
           if (!resolved.role && navigator.onLine) {
@@ -1011,15 +1070,36 @@ export default function App() {
               error: undefined,
             }));
             if (setupRes.ok) {
-              resolved = await readCurrentUserClaims(u, true);
+              resolved = await readCurrentUserClaims(u, true).catch(
+                () => ({role: null, companyId: null})
+              );
             } else {
               setupErrorDetail = {code: setupRes.code, error: setupRes.error};
             }
           }
+
+          const cachedAuth = await getMeta<CachedAuthClaimsMeta>('last_auth_claims', null).catch(
+            () => null
+          );
+          const cachedMatchesUser = Boolean(
+            cachedAuth &&
+              cachedAuth.role &&
+              ((cachedAuth.uid && cachedAuth.uid === u.uid) ||
+                (nextEmail && cachedAuth.email === nextEmail))
+          );
+
+          if (!resolved.role && !navigator.onLine && cachedMatchesUser && cachedAuth?.role) {
+            resolved = {
+              role: cachedAuth.role,
+              companyId: cachedAuth.companyId ?? null,
+            };
+          }
+
           if (cancelled) return;
           if (!resolved.role) {
             setClaimRole(null);
             setClaimCompanyId(null);
+            setOfflineCachedBusIds([]);
             setClaimsLoading(false);
             const showServerConfigMsg =
               setupErrorDetail?.code === 'CREATOR_EMAIL_NOT_CONFIGURED' ||
@@ -1027,12 +1107,32 @@ export default function App() {
             setAuthExternalNotice(
               showServerConfigMsg && setupErrorDetail?.error
                 ? setupErrorDetail.error
+                : !navigator.onLine
+                ? 'Sin conexión a internet para verificar la sesión por primera vez. Conéctate e intenta de nuevo.'
                 : 'Este correo aún no tiene una empresa habilitada en KRONOS. El Creador debe crear la empresa primero en Empresas (con un correo distinto al del Creador) o escribir por WhatsApp.'
             );
-            await logout().catch(() => {});
-            setUser(null);
+            if (navigator.onLine) {
+              await logout().catch(() => {});
+              setUser(null);
+            }
             return;
           }
+
+          const preservedBusIds =
+            cachedMatchesUser && Array.isArray(cachedAuth?.allowedBusIds)
+              ? cachedAuth.allowedBusIds
+              : [];
+          if (preservedBusIds.length > 0) {
+            setOfflineCachedBusIds(preservedBusIds);
+          }
+          await setMeta('last_auth_claims', {
+            uid: u.uid,
+            email: nextEmail,
+            role: resolved.role,
+            companyId: resolved.companyId,
+            allowedBusIds: preservedBusIds,
+          }).catch(() => {});
+
           setAuthExternalNotice(null);
           setClaimRole(resolved.role);
           setClaimCompanyId(resolved.companyId);
@@ -1052,6 +1152,7 @@ export default function App() {
         setClaimsLoading(false);
         setClaimRole(null);
         setClaimCompanyId(null);
+        setOfflineCachedBusIds([]);
         setCompanies([]);
         setCompanyDataLoaded(false);
         setAccessGrants([]);
@@ -1119,6 +1220,16 @@ export default function App() {
         subscribeMyAccessGrant(user.uid, (g) => {
           setMyGrant(g);
           setGrantLoaded(true);
+          if (g && Array.isArray(g.allowedBusIds) && g.allowedBusIds.length > 0) {
+            setOfflineCachedBusIds(g.allowedBusIds);
+            void setMeta('last_auth_claims', {
+              uid: user.uid,
+              email: emailLower,
+              role: claimRole,
+              companyId: claimCompanyId || g.companyId || null,
+              allowedBusIds: g.allowedBusIds,
+            }).catch(() => {});
+          }
         })
       );
 
@@ -1319,7 +1430,8 @@ export default function App() {
       !isOnline ||
       isSuspendedBlocked ||
       mustChangePassword ||
-      isCloudFlushingRef.current
+      isCloudFlushingRef.current ||
+      Date.now() < autoFlushPauseUntilRef.current
     ) {
       return;
     }
@@ -1332,26 +1444,25 @@ export default function App() {
     (async () => {
       try {
         const pushedMap = new Map<string, DailyRecord>();
+        let nonOfflineErrorMsg = '';
+        let eligibleTried = 0;
         const actorEmail = (user.email || '').toLowerCase();
         for (const rec of unsyncedCloud.slice(0, 20)) {
           if (inFlightCloudIdsRef.current.has(rec.id)) continue;
           const targetBus = resolveBusForRecord(rec, busesRef.current) || activeBusRef.current;
-          const resolvedCompanyId =
-            rec.companyId || targetBus.companyId || effectiveCompanyId || undefined;
-          const resolvedBusId = rec.busId || targetBus.id;
-          if (!resolvedCompanyId || !resolvedBusId || resolvedBusId === 'placeholder_empty') {
+          const {record: enriched, canSyncToCloud} = enrichDailyRecordForSync({
+            record: rec,
+            targetBus,
+            effectiveCompanyId,
+            fallbackOwnerEmail: activeCompany?.ownerEmail,
+            actorEmail,
+          });
+          if (!canSyncToCloud) {
             continue;
           }
+          eligibleTried += 1;
           inFlightCloudIdsRef.current.add(rec.id);
           try {
-            const enriched: DailyRecord = {
-              ...rec,
-              busId: resolvedBusId,
-              companyId: resolvedCompanyId,
-              companyOwnerEmail:
-                rec.companyOwnerEmail || targetBus.companyOwnerEmail || activeCompany?.ownerEmail,
-              driverEmail: rec.driverEmail || targetBus.driverEmail || actorEmail,
-            };
             const allowedEmails = buildRecordAllowedEmails(
               enriched,
               targetBus,
@@ -1365,15 +1476,25 @@ export default function App() {
             const syncedRec: DailyRecord = {...enriched, syncedToCloud: true};
             pushedMap.set(rec.id, syncedRec);
             recentLocalRecordsRef.current.set(rec.id, syncedRec);
-          } catch {
-            // queda pendiente localmente para reintento sin perder datos
+          } catch (flushErr) {
+            const info = formatFirestoreSyncError(flushErr);
+            if (!info.isOffline && !nonOfflineErrorMsg) {
+              nonOfflineErrorMsg = info.userMessage;
+            }
           } finally {
             inFlightCloudIdsRef.current.delete(rec.id);
           }
         }
         if (pushedMap.size > 0) {
+          autoFlushPauseUntilRef.current = 0;
           await bulkPutDailyRecordsLocal([...pushedMap.values()]).catch(() => {});
           setRecords((prev) => prev.map((r) => pushedMap.get(r.id) || r));
+        } else if (eligibleTried > 0) {
+          autoFlushPauseUntilRef.current = Date.now() + 8000;
+          if (nonOfflineErrorMsg && Date.now() - lastCloudWarnAtRef.current > 15_000) {
+            lastCloudWarnAtRef.current = Date.now();
+            showToast(nonOfflineErrorMsg, 'info');
+          }
         }
       } finally {
         isCloudFlushingRef.current = false;
@@ -1392,6 +1513,7 @@ export default function App() {
     effectiveCompanyId,
     activeCompany?.ownerEmail,
     accessGrants,
+    showToast,
   ]);
 
   const handleSelectBus = async (busId: string) => {
@@ -1415,7 +1537,9 @@ export default function App() {
   const handleGoogleSignOut = async () => {
     await logout().catch(() => {});
     await clearSensitiveDataOnLogout().catch(() => {});
+    await setMeta('last_auth_claims', null).catch(() => {});
     setOfflinePlanSnapshot(null);
+    setOfflineCachedBusIds([]);
     setUser(null);
     setClaimRole(null);
     setClaimCompanyId(null);
@@ -1824,115 +1948,171 @@ export default function App() {
     const nextConfig: SheetConfig = {...sheetConfig, autoSyncOnScan: true};
     await handleSheetConfigUpdate(nextConfig);
 
-    if (!isOnline) {
+    if (!isOnline || (typeof navigator !== 'undefined' && !navigator.onLine)) {
+      const pendingNow = pendingSyncCountRef.current;
       showToast(
-        'Transferencia ACTIVADA en espera: apenas tengas internet se subirán los datos pendientes.',
+        pendingNow > 0
+          ? `Sin señal de internet: ${pendingNow} registro(s) guardado(s) en el celular subirán solos apenas vuelva la señal.`
+          : 'Transferencia ACTIVADA en espera: apenas tengas internet se subirán los datos pendientes.',
         'info'
       );
       return;
     }
 
+    if (!user) {
+      showToast('Inicia sesión con internet para subir los registros pendientes a la nube.', 'err');
+      return;
+    }
+
+    if (isSuspendedBlocked) {
+      showToast(
+        'Cuenta o unidad suspendida temporalmente; regulariza el acceso antes de subir datos.',
+        'err'
+      );
+      return;
+    }
+
     setManualTransferring(true);
+    autoFlushPauseUntilRef.current = 0;
     try {
-      if (user && !isCreator && visibleBuses.length > 0 && !isAuthenticatedDriver) {
-        await syncAllBusesToFirestore(visibleBuses, user.uid, accessGrants).catch(() => {});
+      // Esperar brevemente si hay una subida automática en curso para no omitir registros en vuelo
+      let waitSteps = 0;
+      while (
+        (isCloudFlushingRef.current ||
+          isReconnectSyncingRef.current ||
+          inFlightCloudIdsRef.current.size > 0) &&
+        waitSteps < 18
+      ) {
+        await new Promise((resolve) => setTimeout(resolve, 200));
+        waitSteps += 1;
+      }
+
+      if (!isCreator && visibleBuses.length > 0 && !isAuthenticatedDriver) {
+        await syncAllBusesToFirestore(visibleBuses, user.uid, accessGrantsRef.current).catch(
+          () => {}
+        );
       }
 
       let syncedCloudCount = 0;
       let failedCloudCount = 0;
+      let completedNamesCount = 0;
       let firstCloudError = '';
-      if (user && !isCreator && !isSuspendedBlocked) {
+      const updatedMap = new Map<string, DailyRecord>();
+
+      if (!isCreator) {
         const actorEmail = (user.email || '').toLowerCase();
-        const unsyncedCloud = records.filter((r) => !r.syncedToCloud);
-        if (unsyncedCloud.length > 0) {
-          const updatedMap = new Map<string, DailyRecord>();
-          for (const rec of unsyncedCloud) {
-            if (inFlightCloudIdsRef.current.has(rec.id)) continue;
-            const targetBus = resolveBusForRecord(rec, buses) || activeBus;
-            const resolvedCompanyId =
-              rec.companyId || targetBus.companyId || effectiveCompanyId || undefined;
-            const resolvedBusId =
-              rec.busId && rec.busId !== 'placeholder_empty'
-                ? rec.busId
-                : targetBus.id && targetBus.id !== 'placeholder_empty'
-                ? targetBus.id
-                : '';
+        const latestRecords = recordsRef.current;
+        const unsyncedCloud = latestRecords.filter((r) => !r.syncedToCloud);
 
-            if (!resolvedCompanyId || !resolvedBusId) {
-              failedCloudCount += 1;
-              if (!firstCloudError) {
-                firstCloudError = 'Falta asignar empresa o bus válido antes de sincronizar.';
-              }
-              continue;
-            }
-
-            const enriched: DailyRecord = {
-              ...rec,
-              busId: resolvedBusId,
-              companyId: resolvedCompanyId,
-              companyOwnerEmail:
-                rec.companyOwnerEmail || targetBus.companyOwnerEmail || activeCompany?.ownerEmail,
-              driverEmail: rec.driverEmail || targetBus.driverEmail || actorEmail,
-              plate: rec.plate || targetBus.plate,
-              company: rec.company || targetBus.clientCompany,
-              route: rec.route || targetBus.route,
-              driverName: rec.driverName || targetBus.driverName,
-            };
-            const allowedEmails = buildRecordAllowedEmails(
-              enriched,
-              targetBus,
-              accessGrants,
-              actorEmail,
-              undefined,
-              targetBus.companyOwnerEmail || activeCompany?.ownerEmail
-            );
-
-            inFlightCloudIdsRef.current.add(rec.id);
+        for (const rec of unsyncedCloud) {
+          let workingRec = rec;
+          const needsLookup =
+            Boolean(workingRec.pendingLookup) ||
+            /^PENDIENTE DE DATOS/i.test(String(workingRec.fullName || '').trim());
+          if (needsLookup && /^\d{8}$/.test(workingRec.dni)) {
             try {
-              await pushDailyRecordToFirestore(enriched, user.uid, allowedEmails, {
-                createOnly: false,
-              });
-              await markScanAuditSyncedForRecordLocal(rec.id).catch(() => {});
-              const syncedRecord: DailyRecord = {...enriched, syncedToCloud: true};
-              updatedMap.set(rec.id, syncedRecord);
-              recentLocalRecordsRef.current.set(rec.id, syncedRecord);
-            } catch (pushErr) {
-              failedCloudCount += 1;
-              if (!firstCloudError) {
-                firstCloudError =
-                  pushErr instanceof Error ? pushErr.message : 'Error al subir registro a la nube.';
+              const lookup = await resolveDniZeroToken(workingRec.dni, rosterRef.current, true);
+              if (lookup.found && lookup.fullName && !lookup.fullName.startsWith('PENDIENTE')) {
+                workingRec = {
+                  ...workingRec,
+                  fullName: lookup.fullName,
+                  pendingLookup: false,
+                  tokenSpent: workingRec.tokenSpent || lookup.tokenSpent,
+                  updatedAtMs: Date.now(),
+                };
+                completedNamesCount += 1;
               }
-            } finally {
-              inFlightCloudIdsRef.current.delete(rec.id);
+            } catch {
+              // continuar con subida del registro con datos actuales
             }
           }
-          if (updatedMap.size > 0) {
-            syncedCloudCount = updatedMap.size;
-            const nextCloudUpdated = records.map((r) => updatedMap.get(r.id) || r);
-            await bulkPutDailyRecordsLocal(nextCloudUpdated);
-            setRecords(nextCloudUpdated);
+
+          if (inFlightCloudIdsRef.current.has(workingRec.id)) {
+            failedCloudCount += 1;
+            if (!firstCloudError) {
+              firstCloudError = 'Hay una subida en curso; intenta de nuevo en unos segundos.';
+            }
+            continue;
           }
+
+          const targetBus =
+            resolveBusForRecord(workingRec, busesRef.current) || activeBusRef.current;
+          const {record: enriched, canSyncToCloud, missingReason} = enrichDailyRecordForSync({
+            record: workingRec,
+            targetBus,
+            effectiveCompanyId,
+            fallbackOwnerEmail: activeCompany?.ownerEmail,
+            actorEmail,
+          });
+
+          if (!canSyncToCloud) {
+            failedCloudCount += 1;
+            if (!firstCloudError && missingReason) {
+              firstCloudError = missingReason;
+            }
+            continue;
+          }
+
+          const allowedEmails = buildRecordAllowedEmails(
+            enriched,
+            targetBus,
+            accessGrantsRef.current,
+            actorEmail,
+            undefined,
+            targetBus.companyOwnerEmail || activeCompany?.ownerEmail
+          );
+
+          inFlightCloudIdsRef.current.add(enriched.id);
+          try {
+            await pushDailyRecordToFirestore(enriched, user.uid, allowedEmails, {
+              createOnly: false,
+            });
+            await markScanAuditSyncedForRecordLocal(enriched.id).catch(() => {});
+            const syncedRecord: DailyRecord = {...enriched, syncedToCloud: true};
+            updatedMap.set(enriched.id, syncedRecord);
+            recentLocalRecordsRef.current.set(enriched.id, syncedRecord);
+          } catch (pushErr) {
+            failedCloudCount += 1;
+            if (!firstCloudError) {
+              firstCloudError = formatFirestoreSyncError(pushErr).userMessage;
+            }
+          } finally {
+            inFlightCloudIdsRef.current.delete(enriched.id);
+          }
+        }
+
+        if (updatedMap.size > 0) {
+          syncedCloudCount = updatedMap.size;
+          await bulkPutDailyRecordsLocal([...updatedMap.values()]).catch(() => {});
+          setRecords((prev) => prev.map((r) => updatedMap.get(r.id) || r));
         }
 
         if (garitaSignatures.driver || garitaSignatures.garita || garitaSignatures.returnReceipt) {
           const sigPayload: GaritaSignatures = {
             ...garitaSignatures,
             companyId:
-              garitaSignatures.companyId || activeBus.companyId || effectiveCompanyId || undefined,
+              garitaSignatures.companyId ||
+              activeBusRef.current.companyId ||
+              effectiveCompanyId ||
+              undefined,
             companyOwnerEmail:
               garitaSignatures.companyOwnerEmail ||
-              activeBus.companyOwnerEmail ||
+              activeBusRef.current.companyOwnerEmail ||
               activeCompany?.ownerEmail,
-            plate: garitaSignatures.plate || activeBus.plate,
-            clientCompany: garitaSignatures.clientCompany || activeBus.clientCompany,
-            route: garitaSignatures.route || activeBus.route,
-            driverName: garitaSignatures.driverName || activeBus.driverName,
+            plate: garitaSignatures.plate || activeBusRef.current.plate,
+            clientCompany: garitaSignatures.clientCompany || activeBusRef.current.clientCompany,
+            route: garitaSignatures.route || activeBusRef.current.route,
+            driverName: garitaSignatures.driverName || activeBusRef.current.driverName,
             garitaCheckpoint:
-              garitaSignatures.garitaCheckpoint || activeBus.garitaCheckpoint || 'Garita Principal',
+              garitaSignatures.garitaCheckpoint ||
+              activeBusRef.current.garitaCheckpoint ||
+              'Garita Principal',
             garitaControlTime:
-              garitaSignatures.garitaControlTime || activeBus.garitaDepartureTime || '',
+              garitaSignatures.garitaControlTime || activeBusRef.current.garitaDepartureTime || '',
             manualDepartureTime:
-              garitaSignatures.manualDepartureTime || activeBus.garitaManualDepartureTime || '',
+              garitaSignatures.manualDepartureTime ||
+              activeBusRef.current.garitaManualDepartureTime ||
+              '',
           };
           const sigAllowed = buildRecordAllowedEmails(
             {
@@ -1946,39 +2126,54 @@ export default function App() {
               dni: '00000000',
               fullName: 'GARITA',
               workerStatus: 'LABORANDO',
-              route: activeBus.route,
-              plate: activeBus.plate,
-              driverName: activeBus.driverName,
-              driverEmail: activeBus.driverEmail,
-              company: activeBus.clientCompany,
+              route: activeBusRef.current.route,
+              plate: activeBusRef.current.plate,
+              driverName: activeBusRef.current.driverName,
+              driverEmail: activeBusRef.current.driverEmail,
+              company: activeBusRef.current.clientCompany,
               syncedToSheets: false,
               tokenSpent: false,
             },
-            activeBus,
-            accessGrants,
+            activeBusRef.current,
+            accessGrantsRef.current,
             actorEmail,
             undefined,
-            activeBus.companyOwnerEmail || activeCompany?.ownerEmail
+            activeBusRef.current.companyOwnerEmail || activeCompany?.ownerEmail
           );
-          await pushGaritaSignaturesToFirestore(sigPayload, user.uid, sigAllowed).catch(() => {});
+          await pushGaritaSignaturesToFirestore(sigPayload, user.uid, sigAllowed).catch((sigErr) => {
+            if (!firstCloudError) {
+              firstCloudError = formatFirestoreSyncError(sigErr).userMessage;
+            }
+          });
         }
       }
+
+      const remainingAfter = recordsRef.current.filter(
+        (r) => !r.syncedToCloud && !updatedMap.has(r.id)
+      ).length;
 
       if (failedCloudCount > 0) {
         showToast(
           `Se subieron ${syncedCloudCount} registro(s), pero ${failedCloudCount} siguen pendientes (${firstCloudError || 'revisa tu conexión'}).`,
           'err'
         );
+      } else if (remainingAfter > 0) {
+        showToast(
+          `Aún quedan ${remainingAfter} registro(s) pendientes por confirmar. Intenta sincronizar nuevamente en unos segundos.`,
+          'info'
+        );
       } else {
+        const extraLookup =
+          completedNamesCount > 0 ? ` y ${completedNamesCount} nombre(s) completado(s)` : '';
         showToast(
           syncedCloudCount > 0
-            ? `Sincronización en nube completada (${syncedCloudCount} registro(s)).`
+            ? `Sincronización en nube completada (${syncedCloudCount} registro(s)${extraLookup}).`
             : 'Sincronización en nube al día.',
           'ok'
         );
       }
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Error sincronizando datos.', 'err');
+      showToast(formatFirestoreSyncError(err).userMessage, 'err');
     } finally {
       setManualTransferring(false);
     }
@@ -2531,18 +2726,11 @@ export default function App() {
           setRecords((prev) => prev.map((r) => (r.id === syncedRecord.id ? syncedRecord : r)));
         })
         .catch((err) => {
-          const code = (err as {code?: string})?.code || '';
-          const msg = err instanceof Error ? err.message : '';
+          const info = formatFirestoreSyncError(err);
           const nowWarn = Date.now();
-          if (
-            (code.includes('permission') || msg.toLowerCase().includes('permission')) &&
-            nowWarn - lastCloudWarnAtRef.current > 12_000
-          ) {
+          if (!info.isOffline && nowWarn - lastCloudWarnAtRef.current > 12_000) {
             lastCloudWarnAtRef.current = nowWarn;
-            showToast(
-              'Guardado en el celular; falta autorización en la nube para subir ahora.',
-              'info'
-            );
+            showToast(info.userMessage, 'info');
           }
         })
         .finally(() => {
@@ -2581,61 +2769,69 @@ export default function App() {
     nextStatus: 'NUEVO' | 'LABORANDO'
   ) => {
     if (isCreator) return;
-    const targetRecord = records.find((r) => r.id === recordId);
+    const targetRecord = recordsRef.current.find((r) => r.id === recordId);
     if (targetRecord) {
       const actorEmail = (user?.email || '').toLowerCase();
       const nowMs = Date.now();
       const auditEventId = makeAuditEventId('aud_sts');
       const nextCount = (targetRecord.correctionCount || 0) + 1;
-      const updatedRecord: DailyRecord = {
-        ...targetRecord,
-        workerStatus: nextStatus,
-        correctionCount: nextCount,
-        lastCorrectedAtMs: nowMs,
-        lastCorrectedByEmail: actorEmail || 'usuario',
-        updatedAtMs: nowMs,
-        syncedToCloud: false,
-      };
-      recentLocalRecordsRef.current.set(updatedRecord.id, updatedRecord);
-      await putDailyRecordLocal(updatedRecord);
-      setRecords((prev) => prev.map((r) => (r.id === recordId ? updatedRecord : r)));
+      const targetBus = resolveBusForRecord(targetRecord, busesRef.current) || activeBusRef.current;
+      const {record: enrichedRecord, canSyncToCloud} = enrichDailyRecordForSync({
+        record: {
+          ...targetRecord,
+          workerStatus: nextStatus,
+          correctionCount: nextCount,
+          lastCorrectedAtMs: nowMs,
+          lastCorrectedByEmail: actorEmail || 'usuario',
+          updatedAtMs: nowMs,
+          syncedToCloud: false,
+        },
+        targetBus,
+        effectiveCompanyId,
+        fallbackOwnerEmail: activeCompany?.ownerEmail,
+        actorEmail,
+        nowMs,
+      });
+
+      recentLocalRecordsRef.current.set(enrichedRecord.id, enrichedRecord);
+      await putDailyRecordLocal(enrichedRecord);
+      setRecords((prev) => prev.map((r) => (r.id === recordId ? enrichedRecord : r)));
 
       const localAudit: ScanAuditEvent = {
         id: auditEventId,
-        recordId: updatedRecord.id,
-        busId: updatedRecord.busId || activeBus.id,
-        plate: updatedRecord.plate,
-        date: updatedRecord.date,
+        recordId: enrichedRecord.id,
+        busId: enrichedRecord.busId || targetBus.id,
+        plate: enrichedRecord.plate,
+        date: enrichedRecord.date,
         action: 'STATUS_CHANGED',
         actorUid: user?.uid,
         actorEmail: actorEmail || 'usuario',
         actorRole: currentAuditRole,
-        deviceId: updatedRecord.deviceId,
-        scanSource: updatedRecord.scanSource,
-        payloadHash: updatedRecord.payloadHash,
+        deviceId: enrichedRecord.deviceId,
+        scanSource: enrichedRecord.scanSource,
+        payloadHash: enrichedRecord.payloadHash,
         changedFields: ['workerStatus'],
         previousStatus: targetRecord.workerStatus,
         nextStatus,
         reason: `Campo workerStatus (${targetRecord.workerStatus} -> ${nextStatus})`,
-        companyId: updatedRecord.companyId,
-        companyOwnerEmail: updatedRecord.companyOwnerEmail,
+        companyId: enrichedRecord.companyId,
+        companyOwnerEmail: enrichedRecord.companyOwnerEmail,
         createdAtMs: nowMs,
         syncedToCloud: false,
       };
       await putScanAuditEventLocal(localAudit).catch(() => {});
 
-      if (user && isOnline && !isSuspendedBlocked) {
-        const targetBus = resolveBusForRecord(updatedRecord, buses) || activeBus;
+      if (user && isOnline && !isSuspendedBlocked && canSyncToCloud) {
         const allowed = buildRecordAllowedEmails(
-          updatedRecord,
+          enrichedRecord,
           targetBus,
-          accessGrants,
+          accessGrantsRef.current,
           actorEmail,
           undefined,
           targetBus.companyOwnerEmail || activeCompany?.ownerEmail
         );
-        inFlightCloudIdsRef.current.add(updatedRecord.id);
-        pushDailyRecordToFirestore(updatedRecord, user.uid, allowed, {
+        inFlightCloudIdsRef.current.add(enrichedRecord.id);
+        pushDailyRecordToFirestore(enrichedRecord, user.uid, allowed, {
           audit: {
             eventId: auditEventId,
             action: 'STATUS_CHANGED',
@@ -2650,30 +2846,37 @@ export default function App() {
         })
           .then(async () => {
             await putScanAuditEventLocal({...localAudit, syncedToCloud: true}).catch(() => {});
-            const synced = {...updatedRecord, syncedToCloud: true};
+            const synced = {...enrichedRecord, syncedToCloud: true};
             recentLocalRecordsRef.current.set(synced.id, synced);
             await putDailyRecordLocal(synced).catch(() => {});
             setRecords((prev) => prev.map((r) => (r.id === recordId ? synced : r)));
           })
-          .catch(() => {})
+          .catch((err) => {
+            const info = formatFirestoreSyncError(err);
+            const nowWarn = Date.now();
+            if (!info.isOffline && nowWarn - lastCloudWarnAtRef.current > 12_000) {
+              lastCloudWarnAtRef.current = nowWarn;
+              showToast(info.userMessage, 'info');
+            }
+          })
           .finally(() => {
-            inFlightCloudIdsRef.current.delete(updatedRecord.id);
+            inFlightCloudIdsRef.current.delete(enrichedRecord.id);
           });
         logAuditAction({
           quien: actorEmail || 'usuario',
           actorUid: user.uid,
           actorRole: currentAuditRole,
-          companyId: updatedRecord.companyId,
+          companyId: enrichedRecord.companyId,
           accion: 'ESTADO_ACTUALIZADO',
-          objetivo: updatedRecord.plate,
+          objetivo: enrichedRecord.plate,
           detalle: `Estado cambiado (${targetRecord.workerStatus} -> ${nextStatus})`,
         }).catch(() => {});
       }
 
       await markClosedGaritaAsCorrected(
-        updatedRecord.busId || activeBus.id,
-        updatedRecord.date,
-        updatedRecord.tripNumber,
+        enrichedRecord.busId || targetBus.id,
+        enrichedRecord.date,
+        enrichedRecord.tripNumber,
         'Cambio de estado en garita cerrada'
       );
     }
@@ -2720,7 +2923,7 @@ export default function App() {
       supervisorNote?: string;
     }
   ) => {
-    const targetRecord = records.find((r) => r.id === recordId);
+    const targetRecord = recordsRef.current.find((r) => r.id === recordId);
     if (!targetRecord) return;
     if (!canModifyRecordItem(targetRecord)) {
       showToast('Solo puedes editar registros de tu bus en el día actual.', 'err');
@@ -2741,22 +2944,31 @@ export default function App() {
     const actorEmail = (user?.email || '').toLowerCase();
     const nowMs = Date.now();
     const auditEventId = makeAuditEventId('aud_edt');
+    const targetBus = resolveBusForRecord(targetRecord, busesRef.current) || activeBusRef.current;
 
-    const updatedRecord: DailyRecord = {
-      ...targetRecord,
-      documentType: nextDocType,
-      dni: nextDocNum || targetRecord.dni,
-      fullName: cleanName,
-      workerStatus: updates.workerStatus,
-      mode: updates.mode,
-      supervisorNote: cleanNote,
-      pendingLookup: false,
-      correctionCount: (targetRecord.correctionCount || 0) + 1,
-      lastCorrectedAtMs: nowMs,
-      lastCorrectedByEmail: actorEmail || 'usuario',
-      updatedAtMs: nowMs,
-      syncedToCloud: false,
-    };
+    const {record: updatedRecord, canSyncToCloud} = enrichDailyRecordForSync({
+      record: {
+        ...targetRecord,
+        documentType: nextDocType,
+        dni: nextDocNum || targetRecord.dni,
+        fullName: cleanName,
+        workerStatus: updates.workerStatus,
+        mode: updates.mode,
+        supervisorNote: cleanNote,
+        pendingLookup: false,
+        correctionCount: (targetRecord.correctionCount || 0) + 1,
+        lastCorrectedAtMs: nowMs,
+        lastCorrectedByEmail: actorEmail || 'usuario',
+        updatedAtMs: nowMs,
+        syncedToCloud: false,
+      },
+      targetBus,
+      effectiveCompanyId,
+      fallbackOwnerEmail: activeCompany?.ownerEmail,
+      actorEmail,
+      nowMs,
+    });
+
     recentLocalRecordsRef.current.set(updatedRecord.id, updatedRecord);
     await putDailyRecordLocal(updatedRecord);
     setRecords((prev) => prev.map((r) => (r.id === recordId ? updatedRecord : r)));
@@ -2782,7 +2994,7 @@ export default function App() {
     const localAudit: ScanAuditEvent = {
       id: auditEventId,
       recordId: updatedRecord.id,
-      busId: updatedRecord.busId || activeBus.id,
+      busId: updatedRecord.busId || targetBus.id,
       plate: updatedRecord.plate,
       date: updatedRecord.date,
       action,
@@ -2834,8 +3046,8 @@ export default function App() {
           dni: updatedRecord.dni,
           fullName: cleanName,
           status: updates.workerStatus,
-          route: updatedRecord.route || activeBus.route,
-          company: updatedRecord.company || activeBus.clientCompany,
+          route: updatedRecord.route || targetBus.route,
+          company: updatedRecord.company || targetBus.clientCompany,
           firstSeenAt: updatedRecord.date || todayStr,
           lastSeenAt: updatedRecord.date || todayStr,
           source: 'manual',
@@ -2845,14 +3057,14 @@ export default function App() {
       }
     }
 
-    if (user && isOnline && !isSuspendedBlocked) {
+    let syncErrorNote = '';
+    if (user && isOnline && !isSuspendedBlocked && canSyncToCloud) {
       inFlightCloudIdsRef.current.add(updatedRecord.id);
       try {
-        const targetBus = resolveBusForRecord(updatedRecord, buses) || activeBus;
         const allowed = buildRecordAllowedEmails(
           updatedRecord,
           targetBus,
-          accessGrants,
+          accessGrantsRef.current,
           actorEmail,
           undefined,
           targetBus.companyOwnerEmail || activeCompany?.ownerEmail
@@ -2886,25 +3098,32 @@ export default function App() {
           objetivo: updatedRecord.plate,
           detalle: `Campos modificados: ${changedFields.join(', ') || 'ajuste'}`,
         }).catch(() => {});
-      } catch {
-        // reintenta en siguiente ciclo
+      } catch (err) {
+        const info = formatFirestoreSyncError(err);
+        if (!info.isOffline) {
+          syncErrorNote = info.userMessage;
+        }
       } finally {
         inFlightCloudIdsRef.current.delete(updatedRecord.id);
       }
     }
 
     await markClosedGaritaAsCorrected(
-      updatedRecord.busId || activeBus.id,
+      updatedRecord.busId || targetBus.id,
       updatedRecord.date,
       updatedRecord.tripNumber,
       'Edición de registro en garita cerrada'
     );
 
-    showToast('Registro actualizado y marcado como Corregido.', 'ok');
+    if (syncErrorNote) {
+      showToast(`Guardado en el celular como Corregido (${syncErrorNote}).`, 'info');
+    } else {
+      showToast('Registro actualizado y marcado como Corregido.', 'ok');
+    }
   };
 
   const handleToggleVoidRecord = async (recordId: string, voided: boolean) => {
-    const targetRecord = records.find((r) => r.id === recordId);
+    const targetRecord = recordsRef.current.find((r) => r.id === recordId);
     if (!targetRecord) return;
     if (!canModifyRecordItem(targetRecord)) {
       showToast('Solo puedes anular o deshacer registros del día actual en tu bus.', 'err');
@@ -2918,17 +3137,26 @@ export default function App() {
     const actorEmail = (user?.email || '').toLowerCase();
     const nowMs = Date.now();
     const auditEventId = makeAuditEventId(voided ? 'aud_nul' : 'aud_und');
-    const updatedRecord: DailyRecord = {
-      ...targetRecord,
-      voided,
-      voidedAtMs: voided ? nowMs : undefined,
-      voidedByEmail: voided ? actorEmail || 'usuario' : undefined,
-      correctionCount: (targetRecord.correctionCount || 0) + 1,
-      lastCorrectedAtMs: nowMs,
-      lastCorrectedByEmail: actorEmail || 'usuario',
-      updatedAtMs: nowMs,
-      syncedToCloud: false,
-    };
+    const targetBus = resolveBusForRecord(targetRecord, busesRef.current) || activeBusRef.current;
+
+    const {record: updatedRecord, canSyncToCloud} = enrichDailyRecordForSync({
+      record: {
+        ...targetRecord,
+        voided,
+        voidedAtMs: voided ? nowMs : undefined,
+        voidedByEmail: voided ? actorEmail || 'usuario' : undefined,
+        correctionCount: (targetRecord.correctionCount || 0) + 1,
+        lastCorrectedAtMs: nowMs,
+        lastCorrectedByEmail: actorEmail || 'usuario',
+        updatedAtMs: nowMs,
+        syncedToCloud: false,
+      },
+      targetBus,
+      effectiveCompanyId,
+      fallbackOwnerEmail: activeCompany?.ownerEmail,
+      actorEmail,
+      nowMs,
+    });
 
     recentLocalRecordsRef.current.set(updatedRecord.id, updatedRecord);
     await putDailyRecordLocal(updatedRecord);
@@ -2938,7 +3166,7 @@ export default function App() {
     const localAudit: ScanAuditEvent = {
       id: auditEventId,
       recordId: updatedRecord.id,
-      busId: updatedRecord.busId || activeBus.id,
+      busId: updatedRecord.busId || targetBus.id,
       plate: updatedRecord.plate,
       date: updatedRecord.date,
       action: 'EDITED',
@@ -2957,14 +3185,14 @@ export default function App() {
     };
     await putScanAuditEventLocal(localAudit).catch(() => {});
 
-    if (user && isOnline && !isSuspendedBlocked) {
+    let syncErrorNote = '';
+    if (user && isOnline && !isSuspendedBlocked && canSyncToCloud) {
       inFlightCloudIdsRef.current.add(updatedRecord.id);
       try {
-        const targetBus = resolveBusForRecord(updatedRecord, buses) || activeBus;
         const allowed = buildRecordAllowedEmails(
           updatedRecord,
           targetBus,
-          accessGrants,
+          accessGrantsRef.current,
           actorEmail,
           undefined,
           targetBus.companyOwnerEmail || activeCompany?.ownerEmail
@@ -2994,25 +3222,30 @@ export default function App() {
           objetivo: updatedRecord.plate,
           detalle: reasonText,
         }).catch(() => {});
-      } catch {
-        // reintenta en siguiente ciclo
+      } catch (err) {
+        const info = formatFirestoreSyncError(err);
+        if (!info.isOffline) {
+          syncErrorNote = info.userMessage;
+        }
       } finally {
         inFlightCloudIdsRef.current.delete(updatedRecord.id);
       }
     }
 
     await markClosedGaritaAsCorrected(
-      updatedRecord.busId || activeBus.id,
+      updatedRecord.busId || targetBus.id,
       updatedRecord.date,
       updatedRecord.tripNumber,
       voided ? 'Pasajero anulado en garita cerrada' : 'Anulación revertida en garita cerrada'
     );
 
     showToast(
-      voided
+      syncErrorNote
+        ? `${voided ? 'Anulado' : 'Restaurado'} en el celular (${syncErrorNote}).`
+        : voided
         ? 'Registro anulado. Puedes deshacerlo hoy desde Lista de hoy.'
         : 'Anulación revertida. El registro vuelve a estar activo.',
-      voided ? 'info' : 'ok'
+      syncErrorNote ? 'info' : voided ? 'info' : 'ok'
     );
   };
 
@@ -3172,6 +3405,7 @@ export default function App() {
     () => visibleRecords.filter((r) => !r.syncedToCloud).length,
     [visibleRecords]
   );
+  pendingSyncCountRef.current = pendingSyncCount;
 
   const pendingLookupCount = useMemo(
     () => visibleRecords.filter((r) => r.pendingLookup).length,
