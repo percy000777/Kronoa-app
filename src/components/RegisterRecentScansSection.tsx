@@ -1,6 +1,7 @@
 import React from 'react';
 import {
   Ban,
+  Calendar,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -13,7 +14,14 @@ import {
   UserPlus,
 } from 'lucide-react';
 import type {DailyRecord, PassengerDocumentType, PendingConfirmation} from '../types';
+import {formatShortDmy} from '../utils/operationalDate';
 import {Button, Field, Modal, SelectInput, StatusChip, TextInput} from './ui';
+
+export interface ScannerHistoryDateOption {
+  ymd: string;
+  label: string;
+  count: number;
+}
 
 interface RegisterRecentScansSectionProps {
   recentToday: DailyRecord[];
@@ -22,6 +30,10 @@ interface RegisterRecentScansSectionProps {
   isDriverView: boolean;
   recentScansOpen: boolean;
   onToggleAccordion: () => void;
+  todayStr?: string;
+  selectedListDate?: string;
+  historyDateOptions?: ScannerHistoryDateOption[];
+  onSelectListDate?: (ymd: string) => void;
   canQuickAdjustStatus?: boolean;
   onQuickChangeStatus: (
     recordId: string,
@@ -68,6 +80,10 @@ export const RegisterRecentScansSection: React.FC<RegisterRecentScansSectionProp
   isDriverView,
   recentScansOpen,
   onToggleAccordion,
+  todayStr,
+  selectedListDate,
+  historyDateOptions,
+  onSelectListDate,
   canQuickAdjustStatus,
   onQuickChangeStatus,
   onUpdateRecord,
@@ -93,6 +109,10 @@ export const RegisterRecentScansSection: React.FC<RegisterRecentScansSectionProp
   onSaveRecentEdit,
 }) => {
   const activeCount = recentToday.filter((r) => !r.voided).length;
+  const isViewingHistory = Boolean(
+    selectedListDate && todayStr && selectedListDate !== todayStr
+  );
+  const currentSelectedDate = selectedListDate || todayStr || '';
 
   return (
     <>
@@ -105,10 +125,14 @@ export const RegisterRecentScansSection: React.FC<RegisterRecentScansSectionProp
         >
           <div className="flex items-center gap-2 min-w-0">
             <h3 className="text-sm font-extrabold text-zinc-900 truncate">
-              Lista de hoy ({activeCount})
+              {isViewingHistory && currentSelectedDate
+                ? `Historial ${formatShortDmy(currentSelectedDate)} (${activeCount})`
+                : `Lista de hoy (${activeCount})`}
             </h3>
             <span className="text-xs font-medium text-zinc-500 truncate hidden sm:inline">
-              · {activeBusPlate} · Viaje {activeTripNumber} · Guardado para Garita
+              {isViewingHistory
+                ? `· ${activeBusPlate} · Todos los viajes`
+                : `· ${activeBusPlate} · Viaje ${activeTripNumber} · Guardado para Garita`}
             </span>
           </div>
           <ChevronDown
@@ -124,15 +148,58 @@ export const RegisterRecentScansSection: React.FC<RegisterRecentScansSectionProp
           }`}
         >
           <div className="overflow-hidden">
-            <div className="border-t border-zinc-100 p-3.5 sm:p-4">
+            <div className="border-t border-zinc-100 p-3.5 sm:p-4 space-y-3">
+              {historyDateOptions && historyDateOptions.length > 0 && onSelectListDate && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50/90 px-3 py-2">
+                  <div className="flex flex-wrap items-center gap-2 min-w-0 flex-1">
+                    <label
+                      htmlFor="scanner-history-date-select"
+                      className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-700 whitespace-nowrap"
+                    >
+                      <Calendar className="h-3.5 w-3.5 text-emerald-700 shrink-0" />
+                      <span>Historial (14 días):</span>
+                    </label>
+                    <select
+                      id="scanner-history-date-select"
+                      value={currentSelectedDate}
+                      onChange={(e) => onSelectListDate(e.target.value)}
+                      className="min-h-[38px] max-w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-bold text-slate-900 focus:border-emerald-600 focus:outline-none"
+                    >
+                      {historyDateOptions.map((opt) => (
+                        <option key={opt.ymd} value={opt.ymd}>
+                          {opt.label} ({opt.count})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  {isViewingHistory && todayStr && (
+                    <div className="flex items-center gap-2 shrink-0">
+                      <StatusChip tone="sky">Historial · Todos los viajes</StatusChip>
+                      <button
+                        type="button"
+                        onClick={() => onSelectListDate(todayStr)}
+                        className="min-h-[36px] rounded-lg border border-emerald-600 bg-emerald-600 px-3 py-1 text-xs font-extrabold text-white hover:bg-emerald-700 transition-colors"
+                      >
+                        Volver a hoy
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+
               {recentToday.length === 0 ? (
                 <div className="rounded-xl border border-dashed border-slate-200 py-8 px-4 text-center">
                   <ClipboardCheck className="mx-auto h-7 w-7 text-slate-400" />
                   <p className="mt-2 text-sm font-semibold text-slate-700">
-                    Aún no hay registros hoy
+                    {isViewingHistory && currentSelectedDate
+                      ? `No hay registros guardados el ${formatShortDmy(currentSelectedDate)}`
+                      : 'Aún no hay registros hoy'}
                   </p>
                   <p className="mt-1 text-sm text-slate-500">
-                    Escanea un DNI con cámara, lector Bluetooth o usa Registro Manual para comenzar la lista.
+                    {isViewingHistory
+                      ? 'Selecciona otra fecha del historial de 14 días o vuelve a hoy para seguir escaneando.'
+                      : 'Escanea un DNI con cámara, lector Bluetooth o usa Registro Manual para comenzar la lista.'}
                   </p>
                 </div>
               ) : (
@@ -209,6 +276,14 @@ export const RegisterRecentScansSection: React.FC<RegisterRecentScansSectionProp
                               <span className="whitespace-nowrap">
                                 {rec.mode === 'salida_bus' ? 'Salida Bus' : 'Ingreso'}
                               </span>
+                              {isViewingHistory && (
+                                <>
+                                  <span aria-hidden="true">·</span>
+                                  <span className="whitespace-nowrap font-semibold text-sky-700">
+                                    Viaje {rec.tripNumber ?? 1}
+                                  </span>
+                                </>
+                              )}
                               <span aria-hidden="true">·</span>
                               <span
                                 className={`font-semibold whitespace-nowrap ${

@@ -7,6 +7,7 @@ import type {
   ScanAuditEvent,
   ScanSource,
 } from '../types';
+import {getLocalYmd, shiftYmd} from './operationalDate';
 
 const VALID_SCAN_SOURCES = new Set<ScanSource>([
   'camera_pdf417',
@@ -81,6 +82,18 @@ export function normalizeAllowedEmails(emails: string[]): string[] {
   ).slice(0, 50);
 }
 
+function normalizeRecordDateYmd(raw?: string): string {
+  const cleaned = String(raw || '').trim().slice(0, 10);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(cleaned)) return cleaned;
+  return getLocalYmd();
+}
+
+function normalizeRecordTimeStr(raw?: string): string {
+  const cleaned = String(raw || '').trim().slice(0, 16);
+  if (cleaned.length >= 4 && cleaned.length <= 16) return cleaned;
+  return '00:00:00';
+}
+
 export function buildDailyRecordFirestorePayload(
   record: DailyRecord,
   actorUid: string,
@@ -101,16 +114,23 @@ export function buildDailyRecordFirestorePayload(
   const docType: PassengerDocumentType = record.documentType || 'DNI';
   const cleanDni = String(record.dni || '').trim().slice(0, 20);
   const safeDni = cleanDni.length >= 4 ? cleanDni : cleanDni.padEnd(4, '0');
-  const cleanName = String(record.fullName || '').replace(/\s+/g, ' ').trim().slice(0, 140) || `DNI ${safeDni}`;
-  const updatedAtMs = Number(record.updatedAtMs) > 0 ? Number(record.updatedAtMs) : nowMs;
+  const cleanName =
+    String(record.fullName || '').replace(/\s+/g, ' ').trim().slice(0, 140) || `DNI ${safeDni}`;
+  const safeNowMs = Number.isFinite(nowMs) && nowMs > 0 ? Math.floor(nowMs) : Date.now();
+  const updatedAtMs =
+    typeof record.updatedAtMs === 'number' &&
+    Number.isFinite(record.updatedAtMs) &&
+    record.updatedAtMs > 0
+      ? Math.floor(record.updatedAtMs)
+      : safeNowMs;
 
   const payload: Record<string, unknown> = {
     id: sanitizeFirestoreId(record.id, 'rec'),
     companyId: sanitizeFirestoreId(record.companyId || '', ''),
     companyOwnerEmail: (record.companyOwnerEmail || '').trim().toLowerCase().slice(0, 120),
     busId: sanitizeFirestoreId(record.busId || '', ''),
-    date: String(record.date || '').slice(0, 10),
-    time: String(record.time || '00:00:00').slice(0, 16),
+    date: normalizeRecordDateYmd(record.date),
+    time: normalizeRecordTimeStr(record.time),
     tripNumber,
     tripLabel: (record.tripLabel || '').trim().slice(0, 60),
     mode,
@@ -118,23 +138,28 @@ export function buildDailyRecordFirestorePayload(
     dni: safeDni,
     fullName: cleanName,
     workerStatus,
-    route: String(record.route || '').slice(0, 120),
-    plate: String(record.plate || '').slice(0, 20),
-    driverName: String(record.driverName || '').slice(0, 80),
+    route: String(record.route || '').trim().slice(0, 120),
+    plate: String(record.plate || '').trim().slice(0, 20),
+    driverName: String(record.driverName || '').trim().slice(0, 80),
     driverEmail: (record.driverEmail || '').trim().toLowerCase().slice(0, 120),
-    company: String(record.company || '').slice(0, 120),
-    supervisorNote: String(record.supervisorNote || '').slice(0, 240),
+    company: String(record.company || '').trim().slice(0, 120),
+    supervisorNote: String(record.supervisorNote || '').trim().slice(0, 240),
     syncedToSheets: Boolean(record.syncedToSheets),
     syncedToCloud: true,
     tokenSpent: Boolean(record.tokenSpent),
     pendingLookup: Boolean(record.pendingLookup),
     isManual: Boolean(record.isManual),
     voided: Boolean(record.voided),
-    voidedAtMs: typeof record.voidedAtMs === 'number' && record.voidedAtMs >= 0 ? record.voidedAtMs : null,
+    voidedAtMs:
+      typeof record.voidedAtMs === 'number' &&
+      Number.isFinite(record.voidedAtMs) &&
+      record.voidedAtMs >= 0
+        ? Math.floor(record.voidedAtMs)
+        : null,
     voidedByEmail: record.voidedByEmail
       ? String(record.voidedByEmail).trim().toLowerCase().slice(0, 120)
       : null,
-    deviceId: String(record.deviceId || '').slice(0, 80),
+    deviceId: String(record.deviceId || '').trim().slice(0, 80),
     scanSource: normalizeScanSource(record.scanSource),
     payloadHash: normalizePayloadHash(record.payloadHash),
     correctionCount,
@@ -143,8 +168,12 @@ export function buildDailyRecordFirestorePayload(
     updatedAtMs,
   };
 
-  if (typeof record.lastCorrectedAtMs === 'number' && record.lastCorrectedAtMs >= 0) {
-    payload.lastCorrectedAtMs = record.lastCorrectedAtMs;
+  if (
+    typeof record.lastCorrectedAtMs === 'number' &&
+    Number.isFinite(record.lastCorrectedAtMs) &&
+    record.lastCorrectedAtMs >= 0
+  ) {
+    payload.lastCorrectedAtMs = Math.floor(record.lastCorrectedAtMs);
   }
   if (record.lastCorrectedByEmail) {
     payload.lastCorrectedByEmail = String(record.lastCorrectedByEmail)
@@ -157,6 +186,82 @@ export function buildDailyRecordFirestorePayload(
   }
 
   return payload;
+}
+
+export function validateDailyRecordPayloadForRules(
+  recordId: string,
+  payload: Record<string, unknown>
+): {valid: boolean; issues: string[]} {
+  const issues: string[] = [];
+  const idRegex = /^[a-zA-Z0-9_-]{1,128}$/;
+
+  if (!idRegex.test(recordId)) {
+    issues.push(`recordId inválido (${recordId || 'vacío'})`);
+  }
+  if (typeof payload.id !== 'string' || !idRegex.test(payload.id) || payload.id !== recordId) {
+    issues.push('id no coincide con el documento');
+  }
+  if (typeof payload.companyId !== 'string' || !idRegex.test(payload.companyId)) {
+    issues.push('companyId inválido o faltante');
+  }
+  if (typeof payload.busId !== 'string' || !idRegex.test(payload.busId)) {
+    issues.push('busId inválido o faltante');
+  }
+  if (typeof payload.date !== 'string' || payload.date.length !== 10) {
+    issues.push(`date inválido (${String(payload.date || '')})`);
+  }
+  if (typeof payload.time !== 'string' || payload.time.length < 4 || payload.time.length > 16) {
+    issues.push(`time inválido (${String(payload.time || '')})`);
+  }
+  if (
+    typeof payload.tripNumber !== 'number' ||
+    !Number.isInteger(payload.tripNumber) ||
+    payload.tripNumber < 1 ||
+    payload.tripNumber > 20
+  ) {
+    issues.push(`tripNumber fuera de rango (${String(payload.tripNumber)})`);
+  }
+  if (typeof payload.mode !== 'string' || !VALID_MODES.has(payload.mode as DailyRecord['mode'])) {
+    issues.push(`mode inválido (${String(payload.mode)})`);
+  }
+  if (typeof payload.dni !== 'string' || payload.dni.length < 4 || payload.dni.length > 20) {
+    issues.push(`dni inválido (${String(payload.dni || '')})`);
+  }
+  if (
+    typeof payload.fullName !== 'string' ||
+    payload.fullName.length < 1 ||
+    payload.fullName.length > 140
+  ) {
+    issues.push('fullName vacío o excede 140 caracteres');
+  }
+  if (
+    typeof payload.workerStatus !== 'string' ||
+    !VALID_STATUSES.has(payload.workerStatus as DailyRecord['workerStatus'])
+  ) {
+    issues.push(`workerStatus inválido (${String(payload.workerStatus)})`);
+  }
+  if (
+    typeof payload.ownerUid !== 'string' ||
+    payload.ownerUid.length < 1 ||
+    payload.ownerUid.length > 128
+  ) {
+    issues.push('ownerUid vacío');
+  }
+  if (!Array.isArray(payload.allowedEmails) || payload.allowedEmails.length > 50) {
+    issues.push('allowedEmails inválido');
+  }
+  if (
+    typeof payload.updatedAtMs !== 'number' ||
+    !Number.isFinite(payload.updatedAtMs) ||
+    payload.updatedAtMs <= 0
+  ) {
+    issues.push('updatedAtMs inválido');
+  }
+
+  return {
+    valid: issues.length === 0,
+    issues,
+  };
 }
 
 export interface ScanAuditInput
@@ -427,15 +532,17 @@ export function reconcileCloudAndLocalRecords(
     }
   }
 
-  // Preservar registros locales que no vinieron en el snapshot (pendientes de subir, recién creados o fuera del límite)
+  // Preservar registros locales que no vinieron en el snapshot (pendientes de subir, recién creados, ventana de 14 días en caché o límite)
+  const historyCutoffYmd = shiftYmd(todayStr, -14);
   for (const lr of localAll) {
     if (deletedRecordIds.has(lr.id)) continue;
+    const isWithinTwoWeeks = Boolean(lr.date) && lr.date >= historyCutoffYmd;
     if (
       !cloudMap.has(lr.id) &&
       (!lr.syncedToCloud ||
         recentLocalRecords.has(lr.id) ||
-        (isFromCache && lr.date === todayStr) ||
-        cloudRecords.length >= 2700)
+        (isFromCache && isWithinTwoWeeks) ||
+        cloudRecords.length >= 4500)
     ) {
       cloudMap.set(lr.id, lr);
     }

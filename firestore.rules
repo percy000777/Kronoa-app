@@ -88,18 +88,25 @@ service cloud.firestore {
       return isEmpresaOf(companyId) && isCompanyNotSuspended(companyId);
     }
 
+    function isActiveBusDataForCompany(busData, companyId) {
+      return busData.companyId == companyId && busData.archived != true;
+    }
+
+    function isActiveChoferGrantForBus(grantData, companyId, busId) {
+      return grantData.active == true &&
+        grantData.role == 'chofer' &&
+        grantData.companyId == companyId &&
+        (busId in grantData.allowedBusIds);
+    }
+
     function isActiveChoferForBus(companyId, busId) {
       return isChoferOf(companyId) &&
-        isCompanyNotSuspended(companyId) &&
         isValidId(busId) &&
+        isCompanyNotSuspended(companyId) &&
         exists(/databases/$(database)/documents/buses/$(busId)) &&
-        get(/databases/$(database)/documents/buses/$(busId)).data.companyId == companyId &&
-        get(/databases/$(database)/documents/buses/$(busId)).data.archived != true &&
+        isActiveBusDataForCompany(get(/databases/$(database)/documents/buses/$(busId)).data, companyId) &&
         exists(/databases/$(database)/documents/access_grants/$(request.auth.uid)) &&
-        get(/databases/$(database)/documents/access_grants/$(request.auth.uid)).data.active == true &&
-        get(/databases/$(database)/documents/access_grants/$(request.auth.uid)).data.role == 'chofer' &&
-        get(/databases/$(database)/documents/access_grants/$(request.auth.uid)).data.companyId == companyId &&
-        (busId in get(/databases/$(database)/documents/access_grants/$(request.auth.uid)).data.allowedBusIds);
+        isActiveChoferGrantForBus(get(/databases/$(database)/documents/access_grants/$(request.auth.uid)).data, companyId, busId);
     }
 
     // Validadores de tipos opcionales

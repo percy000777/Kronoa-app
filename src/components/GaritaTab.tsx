@@ -1,5 +1,6 @@
-import React, {useEffect, useMemo, useState} from 'react';
+import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {
+  Calendar,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -37,7 +38,12 @@ import {
   type GaritaPassengerRow,
 } from '../services/pdfExport';
 import {triggerDuplicateFeedback, triggerScanFeedback} from '../services/sound';
-import {formatShortDmy, getLocalYmd} from '../utils/operationalDate';
+import {
+  formatHistoryDayOptionLabel,
+  formatShortDmy,
+  getLastNDaysYmd,
+  getLocalYmd,
+} from '../utils/operationalDate';
 import {BluetoothHidCapture} from './BluetoothHidCapture';
 import {GaritaArchiveSection} from './GaritaArchiveSection';
 import {GaritaDeliveryCard} from './GaritaDeliveryCard';
@@ -67,11 +73,21 @@ interface GaritaTabProps {
   onSaveSignature: (
     party: 'driver' | 'garita',
     sig: GaritaPartySignature,
-    meta?: {garitaControlTime?: string; manualDepartureTime?: string}
+    meta?: {
+      garitaControlTime?: string;
+      manualDepartureTime?: string;
+      dateStr?: string;
+      tripNumber?: number;
+    }
   ) => Promise<void>;
   onSaveReturnReceipt: (
     receipt: GaritaReturnReceipt | undefined,
-    meta?: {garitaControlTime?: string; manualDepartureTime?: string}
+    meta?: {
+      garitaControlTime?: string;
+      manualDepartureTime?: string;
+      dateStr?: string;
+      tripNumber?: number;
+    }
   ) => Promise<void>;
   onUpdateRecord?: (
     recordId: string,
@@ -249,24 +265,130 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
   const [manualRowNote, setManualRowNote] = useState('');
   const [savingManualRow, setSavingManualRow] = useState(false);
 
-  const effectiveTripNumber = viewAllDay ? 0 : activeTripNumber;
-  const sealStorageKey = `kronos_seal_name__${activeBus.id}__${todayStr}__${effectiveTripNumber}`;
+  const [selectedDate, setSelectedDate] = useState<string>(todayStr);
+  const [historyTripNumber, setHistoryTripNumber] = useState<number>(1);
+  const prevTodayStrRef = useRef<string>(todayStr);
+
+  useEffect(() => {
+    if (prevTodayStrRef.current !== todayStr) {
+      if (selectedDate === prevTodayStrRef.current) {
+        setSelectedDate(todayStr);
+      }
+      prevTodayStrRef.current = todayStr;
+    }
+  }, [todayStr, selectedDate]);
+
+  const isViewingToday = selectedDate === todayStr;
+
+  const historyDateOptions = useMemo(() => {
+    const busPlateUpper = (activeBus.plate || '').trim().toUpperCase();
+    const datesWithData = new Set<string>(getLastNDaysYmd(todayStr, 14));
+    for (const r of records) {
+      if (!r.date || !/^\d{4}-\d{2}-\d{2}$/.test(r.date)) continue;
+      const matchesBus =
+        activeBus.id === 'placeholder_empty'
+          ? true
+          : r.busId === activeBus.id ||
+            (Boolean(busPlateUpper) &&
+              busPlateUpper !== 'SIN-BUS' &&
+              (r.plate || '').trim().toUpperCase() === busPlateUpper);
+      if (matchesBus) datesWithData.add(r.date);
+    }
+    for (const s of archiveSignatures) {
+      if (!s.date || !/^\d{4}-\d{2}-\d{2}$/.test(s.date)) continue;
+      const matchesBus =
+        activeBus.id === 'placeholder_empty'
+          ? true
+          : s.busId === activeBus.id ||
+            (Boolean(busPlateUpper) &&
+              busPlateUpper !== 'SIN-BUS' &&
+              (s.plate || '').trim().toUpperCase() === busPlateUpper);
+      if (matchesBus) datesWithData.add(s.date);
+    }
+    return [...datesWithData]
+      .filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d) && d <= todayStr)
+      .sort((a, b) => b.localeCompare(a))
+      .map((ymd) => ({
+        ymd,
+        label: formatHistoryDayOptionLabel(ymd, todayStr),
+        count: buildGaritaRows(records, ymd, activeBus.id, activeBus.plate, 0).length,
+      }));
+  }, [records, archiveSignatures, activeBus.id, activeBus.plate, todayStr]);
+
+  const effectiveAvailableTrips = useMemo(() => {
+    if (isViewingToday) return availableTrips;
+    const busPlateUpper = (activeBus.plate || '').trim().toUpperCase();
+    const trips = new Set<number>([1]);
+    for (const r of records) {
+      if (r.date !== selectedDate || r.voided) continue;
+      const matchesBus =
+        activeBus.id === 'placeholder_empty'
+          ? true
+          : r.busId === activeBus.id ||
+            (Boolean(busPlateUpper) &&
+              busPlateUpper !== 'SIN-BUS' &&
+              (r.plate || '').trim().toUpperCase() === busPlateUpper);
+      if (matchesBus) {
+        trips.add(Math.max(1, Number(r.tripNumber) || 1));
+      }
+    }
+    for (const s of archiveSignatures) {
+      if (s.date !== selectedDate) continue;
+      if (s.busId === activeBus.id) {
+        trips.add(Math.max(1, Number(s.tripNumber) || 1));
+      }
+    }
+    return [...trips].sort((a, b) => a - b);
+  }, [isViewingToday, availableTrips, records, archiveSignatures, selectedDate, activeBus.id, activeBus.plate]);
+
+  const currentTripNumber = isViewingToday
+    ? activeTripNumber
+    : effectiveAvailableTrips.includes(historyTripNumber)
+    ? historyTripNumber
+    : effectiveAvailableTrips[0] || 1;
+  const effectiveTripNumber = viewAllDay ? 0 : currentTripNumber;
+
+  const activeSignatures = useMemo<GaritaSignatures>(() => {
+    const targetTrip = currentTripNumber || 1;
+    if (
+      isViewingToday &&
+      signatures.busId === activeBus.id &&
+      signatures.date === todayStr &&
+      (signatures.tripNumber ?? 1) === targetTrip
+    ) {
+      return signatures;
+    }
+    const matched = archiveSignatures.find(
+      (s) =>
+        s.busId === activeBus.id &&
+        s.date === selectedDate &&
+        (s.tripNumber ?? 1) === targetTrip
+    );
+    if (matched) return matched;
+    return {
+      busId: activeBus.id,
+      date: selectedDate,
+      tripNumber: targetTrip,
+    };
+  }, [isViewingToday, signatures, archiveSignatures, activeBus.id, todayStr, selectedDate, currentTripNumber]);
+
+  const sealStorageKey = `kronos_seal_name__${activeBus.id}__${selectedDate}__${effectiveTripNumber}`;
   const busRefKey = `kronos_garita_ref__${currentUserKey}__bus__${activeBus.id}`;
   const lastRefKey = `kronos_garita_ref__${currentUserKey}__last`;
 
   // Devolución y Conformidad de Garita
   const [returnFormat, setReturnFormat] = useState<GaritaReturnReceipt['format']>(
-    signatures.returnReceipt?.format || 'digital_firmada'
+    activeSignatures.returnReceipt?.format || 'digital_firmada'
   );
   const [returnStatus, setReturnStatus] = useState<GaritaReturnReceipt['status']>(
-    signatures.returnReceipt?.status || 'CONFORME'
+    activeSignatures.returnReceipt?.status || 'CONFORME'
   );
   const [returnedByName, setReturnedByName] = useState(
-    signatures.returnReceipt?.returnedByName || signatures.garita?.signerName || ''
+    activeSignatures.returnReceipt?.returnedByName || activeSignatures.garita?.signerName || ''
   );
-  const [returnNotes, setReturnNotes] = useState(signatures.returnReceipt?.notes || '');
+  const [returnNotes, setReturnNotes] = useState(activeSignatures.returnReceipt?.notes || '');
   const [returnPhotoDataUrl, setReturnPhotoDataUrl] = useState(
-    signatures.returnReceipt?.photoDataUrl || ''
+    activeSignatures.returnReceipt?.photoDataUrl || ''
   );
   const [sealFileName, setSealFileName] = useState(() => readLocalSealName(sealStorageKey));
   const [waPhone, setWaPhone] = useState(garitaPhone || ownerPhone || '');
@@ -315,9 +437,9 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
   const [garitaCheckpoint, setGaritaCheckpoint] = useState(
     activeBus.garitaCheckpoint || savedRefInitial.garitaCheckpoint || 'Garita Principal'
   );
-  const [garitaTime, setGaritaTime] = useState(signatures.garitaControlTime || '');
+  const [garitaTime, setGaritaTime] = useState(activeSignatures.garitaControlTime || '');
   const [garitaManualDepartureTime, setGaritaManualDepartureTime] = useState(
-    signatures.manualDepartureTime ??
+    activeSignatures.manualDepartureTime ??
       activeBus.garitaManualDepartureTime ??
       savedRefInitial.garitaManualDepartureTime ??
       ''
@@ -326,12 +448,14 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
     activeBus.garitaNotes || savedRefInitial.garitaNotes || ''
   );
 
-  const isConformitySaved = Boolean(signatures.returnReceipt);
+  const isConformitySaved = Boolean(activeSignatures.returnReceipt);
   const isClosedGarita = Boolean(
-    signatures.driver || signatures.garita || signatures.returnReceipt
+    activeSignatures.driver || activeSignatures.garita || activeSignatures.returnReceipt
   );
   const canEditGaritaRows = Boolean(
-    canEditBusDetails && (onUpdateRecord || onToggleVoidRecord || onAddManualPassenger)
+    canEditBusDetails &&
+      (isViewingToday || !isDriverSimple) &&
+      (onUpdateRecord || onToggleVoidRecord || onAddManualPassenger)
   );
 
   useEffect(() => {
@@ -356,39 +480,40 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
 
   useEffect(() => {
     const ref = readDriverReference(busRefKey) || readDriverReference(lastRefKey) || {};
-    setGaritaTime(signatures.garitaControlTime || '');
+    setGaritaTime(activeSignatures.garitaControlTime || '');
     setGaritaManualDepartureTime(
-      signatures.manualDepartureTime ??
+      activeSignatures.manualDepartureTime ??
         (activeBus.garitaManualDepartureTime || ref.garitaManualDepartureTime || '')
     );
   }, [
     activeBus.id,
     activeBus.garitaManualDepartureTime,
-    activeTripNumber,
-    signatures.garitaControlTime,
-    signatures.manualDepartureTime,
+    selectedDate,
+    currentTripNumber,
+    activeSignatures.garitaControlTime,
+    activeSignatures.manualDepartureTime,
     busRefKey,
     lastRefKey,
   ]);
 
   useEffect(() => {
     const savedName = readLocalSealName(sealStorageKey);
-    if (signatures.returnReceipt) {
-      setReturnFormat(signatures.returnReceipt.format);
-      setReturnStatus(signatures.returnReceipt.status);
-      setReturnedByName(signatures.returnReceipt.returnedByName);
-      setReturnNotes(signatures.returnReceipt.notes || '');
-      setReturnPhotoDataUrl(signatures.returnReceipt.photoDataUrl || '');
+    if (activeSignatures.returnReceipt) {
+      setReturnFormat(activeSignatures.returnReceipt.format);
+      setReturnStatus(activeSignatures.returnReceipt.status);
+      setReturnedByName(activeSignatures.returnReceipt.returnedByName);
+      setReturnNotes(activeSignatures.returnReceipt.notes || '');
+      setReturnPhotoDataUrl(activeSignatures.returnReceipt.photoDataUrl || '');
       setSealFileName(
-        savedName || (signatures.returnReceipt.photoDataUrl ? 'sello_garita.jpg' : '')
+        savedName || (activeSignatures.returnReceipt.photoDataUrl ? 'sello_garita.jpg' : '')
       );
     } else {
-      setReturnedByName((prev) => prev || signatures.garita?.signerName || '');
+      setReturnedByName(activeSignatures.garita?.signerName || '');
       setReturnNotes('');
       setReturnPhotoDataUrl('');
       setSealFileName(savedName);
     }
-  }, [signatures.returnReceipt, signatures.garita?.signerName, sealStorageKey]);
+  }, [activeSignatures.returnReceipt, activeSignatures.garita?.signerName, sealStorageKey]);
 
   useEffect(() => {
     if (garitaPhone) {
@@ -398,9 +523,11 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
     }
   }, [garitaPhone, ownerPhone]);
 
-  const dayLabel = useMemo(() => getSpanishDayLabel(todayStr), [todayStr]);
+  const dayLabel = useMemo(() => getSpanishDayLabel(selectedDate), [selectedDate]);
   const activeTripLabel =
-    effectiveTripNumber > 0 ? (tripLabels[effectiveTripNumber] || '').trim() : '';
+    effectiveTripNumber > 0 && isViewingToday
+      ? (tripLabels[effectiveTripNumber] || '').trim()
+      : activeSignatures.tripLabel || '';
 
   const trip: TripConfig = useMemo(
     () => ({
@@ -451,8 +578,8 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
   );
 
   const garitaRows = useMemo(
-    () => buildGaritaRows(records, todayStr, activeBus.id, activeBus.plate, effectiveTripNumber),
-    [records, todayStr, activeBus.id, activeBus.plate, effectiveTripNumber]
+    () => buildGaritaRows(records, selectedDate, activeBus.id, activeBus.plate, effectiveTripNumber),
+    [records, selectedDate, activeBus.id, activeBus.plate, effectiveTripNumber]
   );
 
   const mergedArchiveSignatures = useMemo(() => {
@@ -461,36 +588,36 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
       const k = s.key || `${s.busId}__${s.date}__v${s.tripNumber ?? 1}`;
       map.set(k, s);
     }
-    if (signatures.driver || signatures.garita || signatures.returnReceipt) {
+    if (activeSignatures.driver || activeSignatures.garita || activeSignatures.returnReceipt) {
       const currentKey =
-        signatures.key ||
-        `${signatures.busId || activeBus.id}__${signatures.date || todayStr}__v${
-          signatures.tripNumber ?? (activeTripNumber || 1)
+        activeSignatures.key ||
+        `${activeSignatures.busId || activeBus.id}__${activeSignatures.date || selectedDate}__v${
+          activeSignatures.tripNumber ?? (currentTripNumber || 1)
         }`;
       map.set(currentKey, {
-        ...signatures,
+        ...activeSignatures,
         key: currentKey,
-        busId: signatures.busId || activeBus.id,
-        date: signatures.date || todayStr,
-        tripNumber: signatures.tripNumber ?? (activeTripNumber || 1),
-        plate: signatures.plate || trip.plate,
-        clientCompany: signatures.clientCompany || trip.company,
-        route: signatures.route || trip.route,
-        driverName: signatures.driverName || trip.driverName,
-        garitaCheckpoint: signatures.garitaCheckpoint || trip.garitaCheckpoint,
-        garitaControlTime: signatures.garitaControlTime || trip.garitaTime,
+        busId: activeSignatures.busId || activeBus.id,
+        date: activeSignatures.date || selectedDate,
+        tripNumber: activeSignatures.tripNumber ?? (currentTripNumber || 1),
+        plate: activeSignatures.plate || trip.plate,
+        clientCompany: activeSignatures.clientCompany || trip.company,
+        route: activeSignatures.route || trip.route,
+        driverName: activeSignatures.driverName || trip.driverName,
+        garitaCheckpoint: activeSignatures.garitaCheckpoint || trip.garitaCheckpoint,
+        garitaControlTime: activeSignatures.garitaControlTime || trip.garitaTime,
         manualDepartureTime:
-          signatures.manualDepartureTime || trip.garitaManualDepartureTime,
-        passengerCount: signatures.passengerCount ?? garitaRows.length,
+          activeSignatures.manualDepartureTime || trip.garitaManualDepartureTime,
+        passengerCount: activeSignatures.passengerCount ?? garitaRows.length,
       });
     }
     return [...map.values()];
   }, [
     archiveSignatures,
-    signatures,
+    activeSignatures,
     activeBus.id,
-    todayStr,
-    activeTripNumber,
+    selectedDate,
+    currentTripNumber,
     trip.plate,
     trip.company,
     trip.route,
@@ -510,11 +637,11 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
   );
 
   const whatsappGaritaText = useMemo(() => {
-    const driverSigTxt = signatures.driver
-      ? `FIRMADO (${signatures.driver.signerName} · ${formatLocalHhMm(signatures.driver.signedAt)})`
+    const driverSigTxt = activeSignatures.driver
+      ? `FIRMADO (${activeSignatures.driver.signerName} · ${formatLocalHhMm(activeSignatures.driver.signedAt)})`
       : 'Pendiente';
-    const garitaSigTxt = signatures.garita
-      ? `FIRMADO (${signatures.garita.signerName} · ${formatLocalHhMm(signatures.garita.signedAt)})`
+    const garitaSigTxt = activeSignatures.garita
+      ? `FIRMADO (${activeSignatures.garita.signerName} · ${formatLocalHhMm(activeSignatures.garita.signedAt)})`
       : 'Pendiente';
 
     const driverExtra = [
@@ -532,7 +659,7 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
       `Empresa Cliente: *${trip.company}*${
         trip.companyRuc ? ` (RUC ${trip.companyRuc})` : ''
       }`,
-      `Día / Fecha / Horario: ${dayLabel ? `${dayLabel} ` : ''}${todayStr} · Partida: ${
+      `Día / Fecha / Horario: ${dayLabel ? `${dayLabel} ` : ''}${selectedDate} · Partida: ${
         trip.garitaManualDepartureTime || 'Pendiente'
       } · Llegada Garita: ${trip.garitaTime || 'Pendiente'} (${trip.shift})`,
       `Viaje: ${
@@ -548,15 +675,15 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
       `Total Pasajeros: *${garitaRows.length}*`,
       `Firma Conductor: ${driverSigTxt}`,
       `V°B° Garita: ${garitaSigTxt}`,
-      ...(signatures.returnReceipt
+      ...(activeSignatures.returnReceipt
         ? [
-            `Devolución / Conformidad Garita: *${signatures.returnReceipt.status}* (${
-              signatures.returnReceipt.format === 'impresa_devuelta'
+            `Devolución / Conformidad Garita: *${activeSignatures.returnReceipt.status}* (${
+              activeSignatures.returnReceipt.format === 'impresa_devuelta'
                 ? 'Hoja Impresa Devuelta'
                 : 'Hoja Digital Firmada'
-            }) · ${signatures.returnReceipt.returnedByName} (${formatLocalHhMm(signatures.returnReceipt.returnedAt)})`,
-            ...(signatures.returnReceipt.notes
-              ? [`Obs. Devolución: ${signatures.returnReceipt.notes}`]
+            }) · ${activeSignatures.returnReceipt.returnedByName} (${formatLocalHhMm(activeSignatures.returnReceipt.returnedAt)})`,
+            ...(activeSignatures.returnReceipt.notes
+              ? [`Obs. Devolución: ${activeSignatures.returnReceipt.notes}`]
               : []),
           ]
         : []),
@@ -567,7 +694,7 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
         : ['- Sin pasajeros registrados aún']),
     ];
     return lines.join('\n');
-  }, [trip, dayLabel, todayStr, garitaRows, signatures, effectiveTripNumber, activeTripLabel]);
+  }, [trip, dayLabel, selectedDate, garitaRows, activeSignatures, effectiveTripNumber, activeTripLabel]);
 
   const handleReturnPhotoChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -648,7 +775,7 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
 
   const handleSaveReturnSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const officerName = (returnedByName || signatures.garita?.signerName || '').trim();
+    const officerName = (returnedByName || activeSignatures.garita?.signerName || '').trim();
     if (!officerName) {
       onNotify?.('Ingresa el nombre del responsable de Garita o Puerta.', 'err');
       return;
@@ -673,6 +800,8 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
         {
           garitaControlTime: arrivalNow,
           manualDepartureTime: cleanDeparture,
+          dateStr: selectedDate,
+          tripNumber: currentTripNumber || 1,
         }
       );
       if (sealFileName) {
@@ -808,7 +937,7 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
   const handleExportPdf = () => {
     if (!ensureCanExport()) return;
     try {
-      exportGaritaToPdf(garitaRows, trip, todayStr, signatures);
+      exportGaritaToPdf(garitaRows, trip, selectedDate, activeSignatures);
       onNotify?.('PDF de Garita descargado correctamente.', 'ok');
     } catch (err) {
       onNotify?.(
@@ -821,7 +950,7 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
   const handleExportExcel = async () => {
     if (!ensureCanExport()) return;
     try {
-      await exportGaritaToExcel(garitaRows, trip, todayStr, signatures);
+      await exportGaritaToExcel(garitaRows, trip, selectedDate, activeSignatures);
       onNotify?.('Hoja Excel de Garita descargada correctamente.', 'ok');
     } catch (err) {
       onNotify?.(
@@ -839,7 +968,7 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
       const label = isPdf ? 'PDF' : 'Excel';
       const formattedWa = formatWaPhone(waPhone);
       const waMessageFor = (fileLabel: string, fileName: string) =>
-        `*${fileLabel} — ${trip.plate} (${todayStr})*\nArchivo: ${fileName}\n\n${whatsappGaritaText}`;
+        `*${fileLabel} — ${trip.plate} (${selectedDate})*\nArchivo: ${fileName}\n\n${whatsappGaritaText}`;
       const buildWaHref = (msg: string) =>
         formattedWa
           ? `https://wa.me/${formattedWa}?text=${encodeURIComponent(msg)}`
@@ -887,16 +1016,18 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
       };
 
       if (isPdf) {
-        const filename = getGaritaPdfFilename(trip, todayStr);
+        const filename = getGaritaPdfFilename(trip, selectedDate);
         const waMessage = waMessageFor('MANIFIESTO PDF DE GARITA', filename);
         const waHref = buildWaHref(waMessage);
-        const pdfBlob = exportGaritaToPdf(garitaRows, trip, todayStr, signatures, {returnBlob: true});
+        const pdfBlob = exportGaritaToPdf(garitaRows, trip, selectedDate, activeSignatures, {
+          returnBlob: true,
+        });
 
         if (isMobileOrTouch && pdfBlob) {
           const pdfFile = new File([pdfBlob], filename, {type: 'application/pdf'});
           const res = await tryShareFile(
             pdfFile,
-            `Garita PDF · ${trip.plate} (${todayStr})`,
+            `Garita PDF · ${trip.plate} (${selectedDate})`,
             waMessage
           );
           if (res === 'shared') {
@@ -912,7 +1043,7 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
         if (pdfBlob) {
           triggerFileBlobDownload(pdfBlob, filename);
         } else {
-          exportGaritaToPdf(garitaRows, trip, todayStr, signatures);
+          exportGaritaToPdf(garitaRows, trip, selectedDate, activeSignatures);
         }
         setLastWaShare({label, filename, waHref});
         triggerExternalLink(waHref);
@@ -945,13 +1076,13 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
       // En Android Chrome (!canShareXlsx && canShareCsv): generar hoja .csv síncronamente (0 ms)
       // para no perder el gesto del usuario y abrir WhatsApp con el archivo listo para enviar.
       if (!canShareXlsx && canShareCsv) {
-        const csvFilename = getGaritaCsvFilename(trip, todayStr);
-        const csvBlob = buildGaritaCsvBlob(garitaRows, trip, todayStr, signatures);
+        const csvFilename = getGaritaCsvFilename(trip, selectedDate);
+        const csvBlob = buildGaritaCsvBlob(garitaRows, trip, selectedDate, activeSignatures);
         const csvFile = new File([csvBlob], csvFilename, {type: 'text/csv'});
         const csvMessage = waMessageFor('HOJA EXCEL DE GARITA', csvFilename);
         const res = await tryShareFile(
           csvFile,
-          `Garita Excel · ${trip.plate} (${todayStr})`,
+          `Garita Excel · ${trip.plate} (${selectedDate})`,
           csvMessage
         );
         if (res === 'shared') {
@@ -968,18 +1099,24 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
       }
 
       // Si el dispositivo sí soporta compartir .xlsx nativamente (ej. iPhone/iPad Safari):
-      const xlsxFilename = getGaritaExcelFilename(trip, todayStr);
+      const xlsxFilename = getGaritaExcelFilename(trip, selectedDate);
       const waMessage = waMessageFor('HOJA EXCEL DE GARITA', xlsxFilename);
       const waHref = buildWaHref(waMessage);
-      const xlsxBlob = await exportGaritaToExcel(garitaRows, trip, todayStr, signatures, {
-        returnBlob: true,
-      });
+      const xlsxBlob = await exportGaritaToExcel(
+        garitaRows,
+        trip,
+        selectedDate,
+        activeSignatures,
+        {
+          returnBlob: true,
+        }
+      );
 
       if (canShareXlsx && xlsxBlob) {
         const xlsxFile = new File([xlsxBlob], xlsxFilename, {type: EXCEL_MIME_TYPE});
         const res = await tryShareFile(
           xlsxFile,
-          `Garita Excel · ${trip.plate} (${todayStr})`,
+          `Garita Excel · ${trip.plate} (${selectedDate})`,
           waMessage
         );
         if (res === 'shared') {
@@ -996,7 +1133,7 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
       if (xlsxBlob) {
         triggerFileBlobDownload(xlsxBlob, xlsxFilename);
       } else {
-        await exportGaritaToExcel(garitaRows, trip, todayStr, signatures);
+        await exportGaritaToExcel(garitaRows, trip, selectedDate, activeSignatures);
       }
 
       setLastWaShare({label, filename: xlsxFilename, waHref});
@@ -1074,10 +1211,10 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
             <span className="font-bold uppercase tracking-wide text-slate-300 tabular-nums">
               {garitaRows.length} PASAJERO{garitaRows.length === 1 ? '' : 'S'}
             </span>
-            {(isClosedGarita || signatures.corrected) && (
+            {(isClosedGarita || activeSignatures.corrected) && (
               <>
                 <span aria-hidden="true" className="text-slate-500">·</span>
-                {signatures.corrected ? (
+                {activeSignatures.corrected ? (
                   <StatusChip tone="amber" className="uppercase">
                     Garita Corregida
                   </StatusChip>
@@ -1089,7 +1226,15 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
                 )}
               </>
             )}
-            {activeBus.shift === 'NOCHE' && todayStr !== getLocalYmd() && (
+            {!isViewingToday && (
+              <>
+                <span aria-hidden="true" className="text-slate-500">·</span>
+                <span className="font-extrabold uppercase tracking-wide text-sky-300">
+                  HISTORIAL · {formatShortDmy(selectedDate)}
+                </span>
+              </>
+            )}
+            {activeBus.shift === 'NOCHE' && isViewingToday && todayStr !== getLocalYmd() && (
               <>
                 <span aria-hidden="true" className="text-slate-500">·</span>
                 <span className="font-bold text-amber-200">
@@ -1133,9 +1278,48 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
 
         {/* Contenido operativo de Garita */}
         <div className="p-3.5 sm:p-5 space-y-3.5">
-          {/* Fila 1: Selector de viaje + Más opciones */}
+          {/* Fila 1: Selector de fecha (14 días) + viaje + Más opciones */}
           <div className="flex flex-wrap items-center justify-between gap-2.5">
             <div className="flex flex-wrap items-center gap-2">
+              <label
+                htmlFor="garita-date-select"
+                className="inline-flex items-center gap-1.5 text-sm font-bold text-slate-800 whitespace-nowrap"
+              >
+                <Calendar className="h-4 w-4 text-emerald-700 shrink-0" />
+                <span>Fecha:</span>
+              </label>
+
+              <select
+                id="garita-date-select"
+                value={selectedDate}
+                onChange={(e) => {
+                  const nextDate = e.target.value;
+                  setViewAllDay(false);
+                  setSelectedDate(nextDate);
+                  setHistoryTripNumber(1);
+                }}
+                className="min-h-[44px] rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-sm font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500 cursor-pointer"
+              >
+                {historyDateOptions.map((opt) => (
+                  <option key={opt.ymd} value={opt.ymd}>
+                    {opt.label} ({opt.count})
+                  </option>
+                ))}
+              </select>
+
+              {!isViewingToday && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setViewAllDay(false);
+                    setSelectedDate(todayStr);
+                  }}
+                  className="min-h-[44px] rounded-xl bg-emerald-600 px-3.5 py-1.5 text-sm font-extrabold text-white hover:bg-emerald-700 transition-colors"
+                >
+                  Volver a hoy
+                </button>
+              )}
+
               <label
                 htmlFor="garita-trip-select"
                 className="text-sm font-bold text-slate-800 whitespace-nowrap"
@@ -1145,15 +1329,20 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
 
               <select
                 id="garita-trip-select"
-                value={String(activeTripNumber)}
+                value={String(currentTripNumber)}
                 onChange={(e) => {
+                  const nextTrip = Number(e.target.value);
                   setViewAllDay(false);
-                  onSelectTrip(Number(e.target.value));
+                  if (isViewingToday) {
+                    onSelectTrip(nextTrip);
+                  } else {
+                    setHistoryTripNumber(nextTrip);
+                  }
                 }}
                 className="min-h-[44px] rounded-xl border border-slate-800 bg-[#161d29] px-3.5 py-1.5 text-sm font-extrabold text-amber-300 focus:outline-none focus:ring-2 focus:ring-emerald-500 cursor-pointer"
               >
-                {availableTrips.map((t) => {
-                  const lbl = (tripLabels[t] || '').trim();
+                {effectiveAvailableTrips.map((t) => {
+                  const lbl = isViewingToday ? (tripLabels[t] || '').trim() : '';
                   return (
                     <option key={t} value={t}>
                       Viaje {t}{lbl ? ` · ${lbl}` : ''}
@@ -1331,7 +1520,7 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
             sealFileName={sealFileName}
             savingReturn={savingReturn}
             isConformitySaved={isConformitySaved}
-            signatures={signatures}
+            signatures={activeSignatures}
             waPhone={waPhone}
             onChangeWaPhone={(val) => {
               setWaPhone(val);
@@ -1342,7 +1531,12 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
             onSaveReturnSubmit={handleSaveReturnSubmit}
             onReturnPhotoChange={handleReturnPhotoChange}
             onRemoveSealPhoto={handleRemoveSealPhoto}
-            onClearReturnReceipt={() => onSaveReturnReceipt(undefined)}
+            onClearReturnReceipt={() =>
+              onSaveReturnReceipt(undefined, {
+                dateStr: selectedDate,
+                tripNumber: currentTripNumber || 1,
+              })
+            }
             onSendWhatsApp={(kind) => {
               void handleSendSingleFileWhatsApp(kind);
             }}
@@ -1355,17 +1549,17 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
       <GaritaPrintSheet
         trip={trip}
         activeBus={activeBus}
-        todayStr={todayStr}
+        todayStr={selectedDate}
         dayLabel={dayLabel}
         effectiveTripNumber={effectiveTripNumber}
         activeTripLabel={activeTripLabel}
         garitaRows={garitaRows}
         highlightedDni={highlightedDni}
-        signatures={signatures}
+        signatures={activeSignatures}
         onStartSigning={setSigningParty}
         canEditRows={canEditGaritaRows}
         onAddManualRow={
-          onAddManualPassenger
+          canEditGaritaRows && onAddManualPassenger && isViewingToday
             ? () => {
                 setManualRowDocType('DNI');
                 setManualRowDni('');
@@ -1377,7 +1571,7 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
             : undefined
         }
         onEditRow={
-          onUpdateRecord
+          canEditGaritaRows && onUpdateRecord
             ? (row: GaritaPassengerRow) => {
                 if (!row.recordId) return;
                 const matched = records.find((r) => r.id === row.recordId);
@@ -1391,7 +1585,7 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
             : undefined
         }
         onVoidRow={
-          onToggleVoidRecord
+          canEditGaritaRows && onToggleVoidRecord
             ? (row: GaritaPassengerRow) => {
                 if (!row.recordId) return;
                 const recordId = row.recordId;
@@ -1678,7 +1872,9 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
         open={signingParty !== null}
         roleLabel={signingParty === 'driver' ? 'Conductor de Unidad' : 'Responsable de Garita / Vigilancia'}
         defaultSignerName={signingParty === 'driver' ? activeBus.driverName : ''}
-        existingSignature={signingParty === 'driver' ? signatures.driver : signatures.garita}
+        existingSignature={
+          signingParty === 'driver' ? activeSignatures.driver : activeSignatures.garita
+        }
         onClose={() => setSigningParty(null)}
         onSave={async (sig) => {
           if (!signingParty) return;
@@ -1686,6 +1882,8 @@ export const GaritaTab: React.FC<GaritaTabProps> = ({
           await onSaveSignature(signingParty, sig, {
             garitaControlTime: arrivalNow,
             manualDepartureTime: cleanDeparture,
+            dateStr: selectedDate,
+            tripNumber: currentTripNumber || 1,
           });
         }}
       />

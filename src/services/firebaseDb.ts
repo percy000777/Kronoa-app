@@ -44,6 +44,7 @@ import {
   buildGaritaSignaturesFirestorePayload,
   buildScanAuditEventFirestorePayload,
   sanitizeFirestoreId,
+  validateDailyRecordPayloadForRules,
 } from '../utils/firestorePayloads';
 import {app, auth} from './googleAuth';
 
@@ -1014,12 +1015,12 @@ export async function pushDailyRecordToFirestore(
     throw new Error('Registro sin companyId o busId válido para sincronizar en Firestore.');
   }
   const safeRecordId = sanitizeFirestoreId(record.id, 'rec');
+  const nowMs = Date.now();
+  const normalizedRecord: DailyRecord =
+    safeRecordId === record.id ? record : {...record, id: safeRecordId};
+
   try {
     const recRef = doc(db, 'daily_records', safeRecordId);
-    const nowMs = Date.now();
-    const normalizedRecord: DailyRecord =
-      safeRecordId === record.id ? record : {...record, id: safeRecordId};
-
     const payload = buildDailyRecordFirestorePayload(
       normalizedRecord,
       actorUid,
@@ -1028,7 +1029,6 @@ export async function pushDailyRecordToFirestore(
       serverTimestamp()
     );
 
-    const batch = writeBatch(db);
     if (options?.createOnly) {
       await runTransaction(db, async (tx) => {
         const existing = await tx.get(recRef);
@@ -1042,34 +1042,31 @@ export async function pushDailyRecordToFirestore(
         }
       });
     } else {
-      batch.set(recRef, payload, {merge: true});
-    }
-
-    if (options?.audit) {
-      const auditId = sanitizeFirestoreId(
-        options.audit.eventId ||
-          `aud_${nowMs.toString(36)}_${Math.random().toString(36).slice(2, 7)}`,
-        'aud'
-      );
-      const auditRef = doc(db, 'scan_audit_events', auditId);
-      const auditPayload = buildScanAuditEventFirestorePayload({
-        record: normalizedRecord,
-        audit: options.audit,
-        auditId,
-        actorUid,
-        fallbackActorEmail: auth.currentUser?.email || normalizedRecord.driverEmail || 'local@kronos',
-        allowedEmails,
-        nowMs,
-        serverTimestampValue: serverTimestamp(),
-      });
-      batch.set(auditRef, auditPayload);
-    }
-
-    if (!options?.createOnly || options?.audit) {
-      await batch.commit();
+      await setDoc(recRef, payload, {merge: true});
     }
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, `daily_records/${safeRecordId}`);
+  }
+
+  // Auditoría se escribe aparte y nunca bloquea ni rechaza el registro operacional del pasajero
+  if (options?.audit) {
+    const auditId = sanitizeFirestoreId(
+      options.audit.eventId ||
+        `aud_${nowMs.toString(36)}_${Math.random().toString(36).slice(2, 7)}`,
+      'aud'
+    );
+    const auditRef = doc(db, 'scan_audit_events', auditId);
+    const auditPayload = buildScanAuditEventFirestorePayload({
+      record: normalizedRecord,
+      audit: options.audit,
+      auditId,
+      actorUid,
+      fallbackActorEmail: auth.currentUser?.email || normalizedRecord.driverEmail || 'local@kronos',
+      allowedEmails,
+      nowMs,
+      serverTimestampValue: serverTimestamp(),
+    });
+    await setDoc(auditRef, auditPayload).catch(() => {});
   }
 }
 
@@ -1147,6 +1144,25 @@ export async function diagnoseDailyRecordSyncPermission(params: {
     };
   }
 
+  const safeRecordId = sanitizeFirestoreId(params.record.id, 'rec');
+  const candidatePayload = buildDailyRecordFirestorePayload(
+    {
+      ...params.record,
+      id: safeRecordId,
+      companyId: effectiveCompId || params.record.companyId,
+    },
+    currentUser.uid,
+    currentUser.email ? [currentUser.email] : []
+  );
+  const schemaCheck = validateDailyRecordPayloadForRules(safeRecordId, candidatePayload);
+  if (!schemaCheck.valid) {
+    return {
+      reason: `El registro tiene datos fuera de formato (${schemaCheck.issues.join(', ')}).`,
+      tokenRole,
+      tokenCompanyId,
+    };
+  }
+
   let serverAllowedBusIds: string[] = [];
   let serverActiveBus: BusUnit | null = null;
   try {
@@ -1196,8 +1212,15 @@ export async function diagnoseDailyRecordSyncPermission(params: {
         };
       }
     }
-  } catch {
-    // continue checking remaining docs
+  } catch (grantErr) {
+    const code = String((grantErr as {code?: unknown})?.code || '');
+    if (code && !code.includes('unavailable')) {
+      return {
+        reason: `No se pudo verificar tu ficha de acceso en la nube (${code}).`,
+        tokenRole,
+        tokenCompanyId,
+      };
+    }
   }
 
   if (effectiveCompId) {
@@ -1220,8 +1243,16 @@ export async function diagnoseDailyRecordSyncPermission(params: {
           companySuspended: true,
         };
       }
-    } catch {
-      // ignore
+    } catch (compErr) {
+      const code = String((compErr as {code?: unknown})?.code || '');
+      if (code && !code.includes('unavailable')) {
+        return {
+          reason: `No se pudo validar el estado de la empresa (${code}).`,
+          tokenRole,
+          tokenCompanyId,
+          serverAllowedBusIds,
+        };
+      }
     }
   }
 
@@ -1264,7 +1295,6 @@ export async function diagnoseDailyRecordSyncPermission(params: {
     }
   }
 
-  const safeRecordId = sanitizeFirestoreId(params.record.id, 'rec');
   try {
     const recSnap = await getDocFromServer(doc(db, 'daily_records', safeRecordId));
     if (recSnap.exists()) {
@@ -1286,12 +1316,20 @@ export async function diagnoseDailyRecordSyncPermission(params: {
         };
       }
     }
-  } catch {
-    // expected if existing doc belongs to another bus
+  } catch (recErr) {
+    const code = String((recErr as {code?: unknown})?.code || '');
+    if (code.includes('permission')) {
+      return {
+        reason: `Conflicto de permisos con un registro previo en la nube (${safeRecordId.slice(0, 12)}).`,
+        tokenRole,
+        tokenCompanyId,
+        serverAllowedBusIds,
+      };
+    }
   }
 
   return {
-    reason: `La nube rechazó el registro (${params.record.plate || params.record.busId || 'sin bus'}). Verifica que el bus siga activo y reintenta.`,
+    reason: `No se pudo confirmar la subida para (${params.record.plate || params.record.busId || 'sin bus'}). Toca "Sincronizar ahora" para reintentar.`,
     tokenRole,
     tokenCompanyId,
     serverAllowedBusIds,
@@ -1333,7 +1371,7 @@ export function subscribeDailyRecords(
     return () => {};
   }
 
-  const maxItems = options.maxRecords || 3000;
+  const maxItems = options.maxRecords || 5000;
   const q = options.isCreator
     ? query(collection(db, 'daily_records'), orderBy('updatedAtMs', 'desc'), limit(maxItems))
     : query(
@@ -1439,11 +1477,11 @@ export function subscribeGaritaSignatures(
   }
 
   const q = options.isCreator
-    ? query(collection(db, 'garita_signatures'), limit(300))
+    ? query(collection(db, 'garita_signatures'), limit(500))
     : query(
         collection(db, 'garita_signatures'),
         where('companyId', '==', options.companyId),
-        limit(300)
+        limit(500)
       );
 
   return onSnapshot(

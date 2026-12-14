@@ -38,8 +38,13 @@ import {
   formatFirestoreSyncError,
   generateSafeRecordId,
   reconcileCloudAndLocalRecords,
+  validateDailyRecordPayloadForRules,
 } from '../src/utils/firestorePayloads.ts';
 import {buildGaritaCsvBlob, getGaritaCsvFilename} from '../src/services/pdfExport.ts';
+import {
+  formatHistoryDayOptionLabel,
+  getLastNDaysYmd,
+} from '../src/utils/operationalDate.ts';
 
 const ROOT = process.cwd();
 const readText = (rel: string) => fs.readFileSync(path.join(ROOT, rel), 'utf-8');
@@ -1233,8 +1238,76 @@ test('21) Sincronización offline-a-online: rebinding de placeholder_empty, form
   assert.equal(reboundStale.record.companyId, 'comp_alamo');
 });
 
+test('22) Validación previa de payload para Firestore, retención histórica de 14 días y protección al cerrar sesión', () => {
+  const nowMs = 1765560000000;
+  const sampleRecord: DailyRecord = {
+    id: 'rec_hist_1',
+    companyId: 'cmp_1',
+    busId: 'bus_wfe670',
+    plate: 'WFE670',
+    date: '2026-12-01',
+    time: '06:30:00',
+    tripNumber: 1,
+    mode: 'ingreso_manana',
+    documentType: 'DNI',
+    dni: '47299205',
+    fullName: 'ACUÑA ALACHE PERCY EDUARDO',
+    workerStatus: 'LABORANDO',
+    route: 'RUTA NORTE',
+    driverName: 'Chofer 1',
+    company: 'Minera A',
+    syncedToSheets: false,
+    syncedToCloud: true,
+    tokenSpent: false,
+    updatedAtMs: nowMs,
+  };
 
+  const validPayload = buildDailyRecordFirestorePayload(
+    sampleRecord,
+    'uid_chofer',
+    ['chofer@kronos.pe'],
+    nowMs,
+    'SERVER_TS'
+  );
+  const checkOk = validateDailyRecordPayloadForRules('rec_hist_1', validPayload);
+  assert.equal(checkOk.valid, true);
+  assert.deepEqual(checkOk.issues, []);
 
+  const invalidCheck = validateDailyRecordPayloadForRules('rec_bad', {
+    ...validPayload,
+    id: 'other_id',
+    companyId: '',
+    busId: '',
+  });
+  assert.equal(invalidCheck.valid, false);
+  assert.ok(invalidCheck.issues.length >= 2);
 
+  // Ventana de caché de 14 días en reconciliación y etiquetas en español
+  const last14 = getLastNDaysYmd('2026-12-13', 14);
+  assert.equal(last14.length, 14);
+  assert.equal(last14[0], '2026-11-30');
+  assert.equal(last14[13], '2026-12-13');
+  assert.equal(formatHistoryDayOptionLabel('2026-12-13', '2026-12-13'), 'Hoy · 13/12');
+  assert.equal(formatHistoryDayOptionLabel('2026-12-12', '2026-12-13'), 'Ayer · 12/12');
 
+  const agedWithin14Days: DailyRecord = {...sampleRecord, id: 'rec_12d', date: '2026-12-01'};
+  const agedTooOld: DailyRecord = {...sampleRecord, id: 'rec_30d', date: '2026-11-10'};
+  const cachedStep = reconcileCloudAndLocalRecords({
+    cloudRecords: [],
+    localAll: [agedWithin14Days, agedTooOld],
+    prevRecords: [],
+    recentLocalRecords: new Map(),
+    deletedRecordIds: new Set(),
+    isFromCache: true,
+    todayStr: '2026-12-13',
+  });
+  assert.deepEqual(
+    cachedStep.mergedRecords.map((r) => r.id),
+    ['rec_12d']
+  );
 
+  // Protección de cierre de sesión cuando hay pendientes por subir
+  const appCode = readText('src/App.tsx');
+  assert.ok(appCode.includes('pendingSyncCount > 0'));
+  assert.ok(appCode.includes('Salir y borrar pendientes'));
+});

@@ -66,6 +66,19 @@ export function getLastNDaysYmd(endYmd: string, count = 7): string[] {
   return out;
 }
 
+const HISTORY_WEEKDAYS_ES = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'] as const;
+
+export function formatHistoryDayOptionLabel(ymd: string, todayStr: string): string {
+  if (ymd === todayStr) return `Hoy · ${formatDayMonthShort(ymd)}`;
+  if (ymd === shiftYmd(todayStr, -1)) return `Ayer · ${formatDayMonthShort(ymd)}`;
+  const match = ymd.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!match) return ymd;
+  const weekday = new Date(
+    Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]))
+  ).getUTCDay();
+  return `${HISTORY_WEEKDAYS_ES[weekday] || ''} ${formatShortDmy(ymd)}`.trim();
+}
+
 const LIMA_OFFSET_MS = 5 * 60 * 60 * 1000;
 
 export function getLimaCurrentHhMm(now = new Date()): string {

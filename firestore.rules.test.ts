@@ -120,13 +120,15 @@ test('firebase-blueprint.json documents active Fase 4 collections including /usa
 test('firestore.rules blocks deactivated choferes and archived buses even when phone session token is active', () => {
   const rules = fs.readFileSync(RULES_PATH, 'utf-8');
 
-  // isActiveChoferForBus debe verificar tanto grant activo como bus no archivado
+  // isActiveChoferForBus debe verificar tanto grant activo como bus no archivado (sin lecturas repetidas)
   assert.ok(
-    rules.includes("get(/databases/$(database)/documents/access_grants/$(request.auth.uid)).data.active == true"),
+    rules.includes('grantData.active == true') &&
+      rules.includes('/databases/$(database)/documents/access_grants/$(request.auth.uid)'),
     'isActiveChoferForBus must enforce grant.active == true'
   );
   assert.ok(
-    rules.includes("get(/databases/$(database)/documents/buses/$(busId)).data.archived != true"),
+    rules.includes('busData.archived != true') &&
+      rules.includes('/databases/$(database)/documents/buses/$(busId)'),
     'isActiveChoferForBus must block archived buses'
   );
 

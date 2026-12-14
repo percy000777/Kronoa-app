@@ -49,7 +49,12 @@ import {
 } from '../services/sound';
 import {extractSpokenDni} from '../services/voiceInput';
 import {evaluateExitBusMembership} from '../utils/exitValidation';
-import {formatShortDmy, getLocalYmd} from '../utils/operationalDate';
+import {
+  formatHistoryDayOptionLabel,
+  formatShortDmy,
+  getLastNDaysYmd,
+  getLocalYmd,
+} from '../utils/operationalDate';
 import {generateSafeRecordId} from '../utils/firestorePayloads';
 import {computeScanPayloadHash} from '../utils/scanCrypto';
 import {BarcodeScanner} from './BarcodeScanner';
@@ -323,12 +328,22 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
 
   const activeTripLabel = (tripLabels[activeTripNumber] || '').trim();
 
-  const busRecordsToday = useMemo(() => {
+  const [selectedListDate, setSelectedListDate] = useState<string>(todayStr);
+  const prevTodayStrRef = useRef<string>(todayStr);
+  useEffect(() => {
+    if (prevTodayStrRef.current !== todayStr) {
+      if (selectedListDate === prevTodayStrRef.current) {
+        setSelectedListDate(todayStr);
+      }
+      prevTodayStrRef.current = todayStr;
+    }
+  }, [todayStr, selectedListDate]);
+
+  const busRecordsAllDates = useMemo(() => {
     const isPlaceholderDriver = isDriverView && activeBus.id === 'placeholder_empty';
     const activePlateUpper = (activeBus.plate || '').trim().toUpperCase();
     return todayRecords.filter((r) => {
-      if (r.date !== todayStr) return false;
-      const sameBus = isPlaceholderDriver
+      return isPlaceholderDriver
         ? true
         : r.busId && r.busId !== 'placeholder_empty'
         ? r.busId === activeBus.id ||
@@ -340,10 +355,38 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
         : isDriverView ||
           (Boolean(activePlateUpper) &&
             (r.plate || '').trim().toUpperCase() === activePlateUpper);
-      if (!sameBus) return false;
-      return (r.tripNumber ?? 1) === activeTripNumber;
     });
-  }, [todayRecords, todayStr, activeBus, activeTripNumber, isDriverView, busSelectionLocked]);
+  }, [todayRecords, activeBus, isDriverView, busSelectionLocked]);
+
+  const busRecordsToday = useMemo(
+    () =>
+      busRecordsAllDates.filter(
+        (r) => r.date === todayStr && (r.tripNumber ?? 1) === activeTripNumber
+      ),
+    [busRecordsAllDates, todayStr, activeTripNumber]
+  );
+
+  const historyDateOptions = useMemo(() => {
+    const countsByDate = new Map<string, number>();
+    for (const r of busRecordsAllDates) {
+      if (!r.date || !/^\d{4}-\d{2}-\d{2}$/.test(r.date)) continue;
+      if (!r.voided) {
+        countsByDate.set(r.date, (countsByDate.get(r.date) || 0) + 1);
+      } else if (!countsByDate.has(r.date)) {
+        countsByDate.set(r.date, 0);
+      }
+    }
+    const baseTwoWeeks = getLastNDaysYmd(todayStr, 14);
+    const mergedDates = new Set<string>([...baseTwoWeeks, ...countsByDate.keys()]);
+    return [...mergedDates]
+      .filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d) && d <= todayStr)
+      .sort((a, b) => b.localeCompare(a))
+      .map((ymd) => ({
+        ymd,
+        label: formatHistoryDayOptionLabel(ymd, todayStr),
+        count: countsByDate.get(ymd) || 0,
+      }));
+  }, [busRecordsAllDates, todayStr]);
 
   const busRecordsTodayRef = useRef(busRecordsToday);
   busRecordsTodayRef.current = busRecordsToday;
@@ -565,6 +608,9 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
   ) => {
     const effectiveMode = overrides?.mode ?? mode;
     const effectiveDocType: PassengerDocumentType = extraMeta?.documentType || 'DNI';
+    if (selectedListDate !== todayStr) {
+      setSelectedListDate(todayStr);
+    }
     const existingDuplicate = findDuplicateInTrip(dni, effectiveDocType, effectiveMode);
     if (existingDuplicate) {
       showDuplicateBlockedBanner(existingDuplicate, effectiveMode);
@@ -1417,7 +1463,18 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
     }
   }, [banner]);
 
-  const recentToday = useMemo(() => busRecordsToday, [busRecordsToday]);
+  const isViewingListToday = selectedListDate === todayStr;
+
+  const recentToday = useMemo(() => {
+    if (isViewingListToday) return busRecordsToday;
+    return busRecordsAllDates
+      .filter((r) => r.date === selectedListDate)
+      .sort(
+        (a, b) =>
+          (b.time || '').localeCompare(a.time || '') ||
+          (b.updatedAtMs || 0) - (a.updatedAtMs || 0)
+      );
+  }, [isViewingListToday, busRecordsToday, busRecordsAllDates, selectedListDate]);
 
   return (
     <div className="space-y-4 min-w-0 overflow-x-clip">
@@ -2150,7 +2207,7 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
         </div>
       </div>
 
-      {/* Lista de hoy — Acordeón suave persistido + Editar / Anular / Deshacer */}
+      {/* Lista de hoy e Historial de 14 días — Acordeón suave persistido + Editar / Anular / Deshacer */}
       <RegisterRecentScansSection
         recentToday={recentToday}
         activeBusPlate={activeBus.plate}
@@ -2158,11 +2215,15 @@ export const RegisterTab: React.FC<RegisterTabProps> = ({
         isDriverView={isDriverView}
         recentScansOpen={recentScansOpen}
         onToggleAccordion={toggleRecentScansAccordion}
-        canQuickAdjustStatus={canQuickAdjustStatus}
+        todayStr={todayStr}
+        selectedListDate={selectedListDate}
+        historyDateOptions={historyDateOptions}
+        onSelectListDate={setSelectedListDate}
+        canQuickAdjustStatus={isViewingListToday || !isDriverView ? canQuickAdjustStatus : false}
         onQuickChangeStatus={onQuickChangeStatus}
-        onUpdateRecord={onUpdateRecord}
-        onToggleVoidRecord={onToggleVoidRecord}
-        onDeleteRecord={onDeleteRecord}
+        onUpdateRecord={isViewingListToday || !isDriverView ? onUpdateRecord : undefined}
+        onToggleVoidRecord={isViewingListToday || !isDriverView ? onToggleVoidRecord : undefined}
+        onDeleteRecord={isViewingListToday || !isDriverView ? onDeleteRecord : undefined}
         onRequestConfirm={onRequestConfirm}
         editingRecent={editingRecent}
         onOpenEditModal={(rec) => {
