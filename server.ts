@@ -35,6 +35,10 @@ import {
   recordCompanyMonthUsageInFirestore,
   saveGlobalMonthlyLimitToFirestore,
 } from './server/apisperuUsage.ts';
+import {
+  syncDailyRecordsForCaller,
+  type SyncRecordItemInput,
+} from './server/recordsSync.ts';
 
 dotenv.config({path: '.env.local'});
 dotenv.config();
@@ -2520,6 +2524,72 @@ app.post(
       companyId: caller.companyId || null,
       serverTimeLima: limaIso,
     });
+  }
+);
+
+app.post(
+  '/api/records/sync',
+  rateLimitIpMiddleware(120, 60_000, 'records_sync'),
+  requireAuthedCaller({roles: ['empresa', 'chofer'], requireActiveCompany: true}),
+  async (req: AuthedRequest, res) => {
+    try {
+      const caller = req.caller!;
+      if (caller.role !== 'empresa' && caller.role !== 'chofer') {
+        return res.status(403).json({
+          ok: false,
+          code: 'FORBIDDEN_ROLE',
+          error: 'Tu rol no permite sincronizar registros operativos.',
+        });
+      }
+      if (!caller.companyId) {
+        return res.status(403).json({
+          ok: false,
+          code: 'MISSING_COMPANY',
+          error: 'Tu cuenta no tiene empresa asignada.',
+        });
+      }
+      const syncUidLimit = checkUidRateLimit(caller.uid, 'records_sync_uid', 120, 60_000);
+      if (!syncUidLimit.allowed) {
+        res.setHeader('Retry-After', String(syncUidLimit.retryAfterSeconds));
+        return res.status(429).json({
+          ok: false,
+          code: 'RATE_LIMITED',
+          error: `Demasiadas sincronizaciones seguidas. Espera ${syncUidLimit.retryAfterSeconds}s.`,
+        });
+      }
+
+      const admin = req.firebaseAdmin || requireFirebaseAdmin(res);
+      if (!admin) return;
+
+      const rawItems = Array.isArray(req.body?.items) ? (req.body.items as SyncRecordItemInput[]) : [];
+      const result = await syncDailyRecordsForCaller(
+        {db: admin.db},
+        {
+          caller: {
+            uid: caller.uid,
+            email: caller.email,
+            role: caller.role,
+            companyId: caller.companyId,
+          },
+          items: rawItems,
+        }
+      );
+
+      return res.status(result.httpStatus).json({
+        ok: result.ok,
+        code: result.code,
+        error: result.error,
+        syncedIds: result.syncedIds,
+        failed: result.failed,
+      });
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : 'No se pudieron guardar los registros en el servidor.';
+      return res.status(500).json({
+        ok: false,
+        code: 'SERVER_SYNC_ERROR',
+        error: message,
+      });
+    }
   }
 );
 

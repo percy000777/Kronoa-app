@@ -378,7 +378,7 @@ export function validateDailyRecordPayloadForRules(
     }
   }
   checkOptInt('correctionCount', 0, 500);
-  if ('lastCorrectedAtMs' in payload) {
+  if ('lastCorrectedAtMs' in payload && payload.lastCorrectedAtMs !== null) {
     if (
       typeof payload.lastCorrectedAtMs !== 'number' ||
       !Number.isFinite(payload.lastCorrectedAtMs) ||
@@ -387,7 +387,7 @@ export function validateDailyRecordPayloadForRules(
       issues.push('lastCorrectedAtMs inválido');
     }
   }
-  checkOptStr('lastCorrectedByEmail', 120);
+  checkOptNullableStr('lastCorrectedByEmail', 120);
 
   if (
     typeof payload.ownerUid !== 'string' ||

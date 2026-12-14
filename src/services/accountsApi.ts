@@ -448,3 +448,44 @@ export async function fetchSystemSyncStatus(): Promise<SystemSyncStatusOverview 
   return res.ok ? res.data : null;
 }
 
+export interface BackendRecordSyncItem {
+  record: Record<string, unknown>;
+  allowedEmails?: string[];
+  audit?: Record<string, unknown>;
+}
+
+export interface BackendRecordSyncResponse {
+  ok: boolean;
+  status: number;
+  syncedIds: string[];
+  failed: Array<{
+    id: string;
+    originalId: string;
+    code: string;
+    error: string;
+    conflictPlate?: string;
+  }>;
+  code?: string;
+  error?: string;
+}
+
+export async function syncDailyRecordsViaBackend(
+  items: BackendRecordSyncItem[]
+): Promise<BackendRecordSyncResponse> {
+  const res = await callAccountApi<{
+    ok?: boolean;
+    syncedIds?: string[];
+    failed?: BackendRecordSyncResponse['failed'];
+  }>('/api/records/sync', {
+    method: 'POST',
+    body: JSON.stringify({items}),
+  });
+  return {
+    ok: Boolean(res.ok && res.data?.ok !== false),
+    status: res.status,
+    syncedIds: Array.isArray(res.data?.syncedIds) ? res.data.syncedIds : [],
+    failed: Array.isArray(res.data?.failed) ? res.data.failed : [],
+    code: res.data?.code,
+    error: res.data?.error,
+  };
+}

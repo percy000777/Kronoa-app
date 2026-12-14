@@ -407,7 +407,7 @@ service cloud.firestore {
         data.busId is string && data.busId.size() >= 1 && data.busId.size() <= 128 &&
         data.date is string && data.date.size() == 10 &&
         data.time is string && data.time.size() >= 4 && data.time.size() <= 16 &&
-        optInt(data, 'tripNumber', 1, 20) &&
+        optNumRange(data, 'tripNumber', 1, 20) &&
         optStr(data, 'tripLabel', 60) &&
         data.mode in ['ingreso_manana', 'salida_bus', 'permiso', 'abandono'] &&
         optStr(data, 'documentType', 20) &&
@@ -431,9 +431,9 @@ service cloud.firestore {
         optStr(data, 'deviceId', 80) &&
         (!('scanSource' in data) || data.scanSource in ['camera_pdf417', 'bluetooth_hid', 'manual_dni', 'voice_dni', 'manual_control']) &&
         (!('payloadHash' in data) || (data.payloadHash is string && (data.payloadHash == '' || (data.payloadHash.size() == 64 && data.payloadHash.matches('^[a-f0-9]{64}$'))))) &&
-        optInt(data, 'correctionCount', 0, 500) &&
-        optNum(data, 'lastCorrectedAtMs') &&
-        optStr(data, 'lastCorrectedByEmail', 120) &&
+        optNumRange(data, 'correctionCount', 0, 500) &&
+        optNullableNum(data, 'lastCorrectedAtMs') &&
+        optNullableStr(data, 'lastCorrectedByEmail', 120) &&
         data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
         isValidEmailList(data.allowedEmails) &&
         data.updatedAtMs is number && data.updatedAtMs > 0 &&
@@ -606,7 +606,7 @@ service cloud.firestore {
         optStr(data, 'companyOwnerEmail', 120) &&
         data.busId is string && data.busId.size() >= 1 && data.busId.size() <= 128 &&
         data.date is string && data.date.size() == 10 &&
-        optInt(data, 'tripNumber', 1, 20) &&
+        optNumRange(data, 'tripNumber', 1, 20) &&
         optStr(data, 'tripLabel', 60) &&
         optStr(data, 'plate', 24) &&
         optStr(data, 'clientCompany', 140) &&
@@ -616,10 +616,10 @@ service cloud.firestore {
         optStr(data, 'garitaCheckpoint', 100) &&
         optStr(data, 'garitaControlTime', 20) &&
         optStr(data, 'manualDepartureTime', 20) &&
-        optInt(data, 'passengerCount', 0, 1000) &&
+        optNumRange(data, 'passengerCount', 0, 1000) &&
         optBool(data, 'corrected') &&
-        optNum(data, 'correctedAtMs') &&
-        optStr(data, 'correctedByEmail', 120) &&
+        optNullableNum(data, 'correctedAtMs') &&
+        optNullableStr(data, 'correctedByEmail', 120) &&
         optNullableMap(data, 'driver') &&
         optNullableMap(data, 'garita') &&
         optNullableMap(data, 'returnReceipt') &&
@@ -842,7 +842,8 @@ service cloud.firestore {
         (isActiveEmpresaFor(incoming().companyId) || isActiveChoferForBus(incoming().companyId, incoming().busId));
       allow update: if isValidId(recordId) &&
         isValidDailyRecord(incoming()) &&
-        incoming().id == existing().id &&
+        incoming().id == recordId &&
+        (!('id' in existing()) || incoming().id == existing().id) &&
         incoming().companyId == existing().companyId &&
         incoming().busId == existing().busId &&
         (isActiveEmpresaFor(existing().companyId) || isActiveChoferForBus(existing().companyId, existing().busId));

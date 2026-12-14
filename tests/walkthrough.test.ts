@@ -1376,3 +1376,162 @@ test('23) Validación estricta de los 37 campos de DailyRecord y preservación d
   assert.ok(argFormatted.userMessage.includes('rechazó el formato'));
 });
 
+test('24) Respaldo autorizado en servidor (/api/records/sync) sincroniza chofer activo y bloquea buses/empresas no autorizados', async () => {
+  const {syncDailyRecordsForCaller} = await import('../server/recordsSync.ts');
+
+  function makeMockFirestore(seed: {
+    companies?: Record<string, Record<string, unknown>>;
+    access_grants?: Record<string, Record<string, unknown>>;
+    buses?: Record<string, Record<string, unknown>>;
+    daily_records?: Record<string, Record<string, unknown>>;
+  }) {
+    const store: Record<string, Record<string, Record<string, unknown>>> = {
+      companies: {...(seed.companies || {})},
+      access_grants: {...(seed.access_grants || {})},
+      buses: {...(seed.buses || {})},
+      daily_records: {...(seed.daily_records || {})},
+      scan_audit_events: {},
+    };
+    const db = {
+      collection(name: string) {
+        return {
+          doc(id: string) {
+            return {
+              _col: name,
+              _id: id,
+              async get() {
+                const data = store[name]?.[id];
+                return {
+                  exists: Boolean(data),
+                  data: () => (data ? {...data} : undefined),
+                };
+              },
+            };
+          },
+        };
+      },
+      batch() {
+        const ops: Array<{col: string; id: string; payload: Record<string, unknown>}> = [];
+        return {
+          set(ref: {_col: string; _id: string}, payload: Record<string, unknown>) {
+            ops.push({col: ref._col, id: ref._id, payload});
+          },
+          async commit() {
+            for (const op of ops) {
+              if (!store[op.col]) store[op.col] = {};
+              store[op.col][op.id] = {...op.payload};
+            }
+          },
+        };
+      },
+    };
+    return {db: db as unknown as import('firebase-admin/firestore').Firestore, store};
+  }
+
+  // Caso 1: Chofer activo con bus activo sube registro + auditoría; servidor fuerza companyId & ownerUid
+  const okMock = makeMockFirestore({
+    companies: {cmp_alamo: {ownerEmail: 'dueno@alamo.pe', manualSuspended: false}},
+    access_grants: {
+      uid_juan: {role: 'chofer', companyId: 'cmp_alamo', active: true, allowedBusIds: ['bus_wfe670']},
+    },
+    buses: {
+      bus_wfe670: {
+        companyId: 'cmp_alamo',
+        plate: 'WFE670',
+        driverName: 'juan',
+        driverEmail: 'juan@chofer.kronos.invalid',
+        route: 'ALAMO',
+        clientCompany: 'Alamo',
+        archived: false,
+      },
+    },
+  });
+
+  const okRes = await syncDailyRecordsForCaller(
+    {db: okMock.db, serverTimestamp: () => 'SERVER_TS'},
+    {
+      caller: {uid: 'uid_juan', email: 'juan@chofer.kronos.invalid', role: 'chofer', companyId: 'cmp_alamo'},
+      nowMs: 1765600000000,
+      items: [
+        {
+          record: {
+            id: 'rec_wfe_1',
+            companyId: 'spoofed_cmp',
+            busId: 'bus_wfe670',
+            plate: 'WFE670',
+            date: '2026-12-13',
+            time: '21:10:00',
+            dni: '47052043',
+            fullName: 'AMARINGO SANGAMA DOYLITH',
+            workerStatus: 'NUEVO',
+            mode: 'ingreso_manana',
+            ownerUid: 'other_uid',
+          },
+          audit: {eventId: 'aud_1', action: 'CREATED', reason: 'Escaneo de abordaje'},
+        },
+      ],
+    }
+  );
+  assert.equal(okRes.ok, true);
+  assert.deepEqual(okRes.syncedIds, ['rec_wfe_1']);
+  assert.equal(okMock.store.daily_records.rec_wfe_1.companyId, 'cmp_alamo');
+  assert.equal(okMock.store.daily_records.rec_wfe_1.ownerUid, 'uid_juan');
+  assert.equal(okMock.store.daily_records.rec_wfe_1.syncedToCloud, true);
+  assert.equal(okMock.store.scan_audit_events.aud_1.recordId, 'rec_wfe_1');
+
+  // Caso 2: Bus no asignado -> 403 BUS_NOT_ASSIGNED
+  const wrongBusRes = await syncDailyRecordsForCaller(
+    {db: okMock.db, serverTimestamp: () => 'SERVER_TS'},
+    {
+      caller: {uid: 'uid_juan', email: 'juan@chofer.kronos.invalid', role: 'chofer', companyId: 'cmp_alamo'},
+      items: [{record: {id: 'rec_x', busId: 'bus_otro', dni: '12345678', fullName: 'X'}}],
+    }
+  );
+  assert.equal(wrongBusRes.ok, false);
+  assert.equal(wrongBusRes.httpStatus, 403);
+  assert.equal(wrongBusRes.code, 'BUS_NOT_ASSIGNED');
+
+  // Caso 3: Chofer desactivado -> 403 ACCOUNT_DISABLED
+  const disabledMock = makeMockFirestore({
+    companies: {cmp_alamo: {manualSuspended: false}},
+    access_grants: {
+      uid_juan: {role: 'chofer', companyId: 'cmp_alamo', active: false, status: 'DISABLED', allowedBusIds: ['bus_wfe670']},
+    },
+    buses: {bus_wfe670: {companyId: 'cmp_alamo', archived: false}},
+  });
+  const disabledRes = await syncDailyRecordsForCaller(
+    {db: disabledMock.db, serverTimestamp: () => 'SERVER_TS'},
+    {
+      caller: {uid: 'uid_juan', email: 'juan@chofer.kronos.invalid', role: 'chofer', companyId: 'cmp_alamo'},
+      items: [{record: {id: 'rec_x', busId: 'bus_wfe670', dni: '12345678', fullName: 'X'}}],
+    }
+  );
+  assert.equal(disabledRes.httpStatus, 403);
+  assert.equal(disabledRes.code, 'ACCOUNT_DISABLED');
+
+  // Caso 4: Colisión de ID con otro bus -> 409 CONFLICT
+  const conflictMock = makeMockFirestore({
+    companies: {cmp_alamo: {manualSuspended: false}},
+    access_grants: {
+      uid_juan: {role: 'chofer', companyId: 'cmp_alamo', active: true, allowedBusIds: ['bus_wfe670']},
+    },
+    buses: {bus_wfe670: {companyId: 'cmp_alamo', plate: 'WFE670', archived: false}},
+    daily_records: {rec_col: {id: 'rec_col', companyId: 'cmp_alamo', busId: 'bus_other', plate: 'XYZ999'}},
+  });
+  const conflictRes = await syncDailyRecordsForCaller(
+    {db: conflictMock.db, serverTimestamp: () => 'SERVER_TS'},
+    {
+      caller: {uid: 'uid_juan', email: 'juan@chofer.kronos.invalid', role: 'chofer', companyId: 'cmp_alamo'},
+      items: [{record: {id: 'rec_col', busId: 'bus_wfe670', dni: '12345678', fullName: 'X'}}],
+    }
+  );
+  assert.equal(conflictRes.httpStatus, 409);
+  assert.equal(conflictRes.code, 'CONFLICT');
+
+  // Caso 5: App.tsx conecta tryBackendRecordSyncFallback con /api/records/sync
+  const appCode = readText('src/App.tsx');
+  assert.ok(appCode.includes('tryBackendRecordSyncFallback'));
+  assert.ok(appCode.includes('syncDailyRecordsViaBackend'));
+});
+
+

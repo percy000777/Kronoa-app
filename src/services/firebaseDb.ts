@@ -1047,12 +1047,12 @@ export async function pushDailyRecordToFirestore(
         } else {
           const existingUpdated = Number(existing.data()?.updatedAtMs || 0);
           if (Number(payload.updatedAtMs) > existingUpdated) {
-            tx.set(recRef, payload, {merge: true});
+            tx.set(recRef, payload);
           }
         }
       });
     } else {
-      await setDoc(recRef, payload, {merge: true});
+      await setDoc(recRef, payload);
     }
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, `daily_records/${safeRecordId}`);
@@ -1339,12 +1339,15 @@ export async function diagnoseDailyRecordSyncPermission(params: {
     const recSnap = await getDocFromServer(doc(db, 'daily_records', safeRecordId));
     if (recSnap.exists()) {
       const existing = recSnap.data() || {};
+      const existingIdMismatch =
+        typeof existing.id === 'string' && existing.id.trim() !== '' && existing.id !== safeRecordId;
       if (
+        existingIdMismatch ||
         existing.busId !== params.record.busId ||
         existing.companyId !== effectiveCompId
       ) {
         return {
-          reason: `El registro ya existe en la nube bajo otro bus (${existing.plate || existing.busId}).`,
+          reason: `El registro ya existe en la nube bajo otro bus o ficha (${existing.plate || existing.busId || safeRecordId}).`,
           errorCode: pushErrorCode,
           tokenRole,
           tokenCompanyId,
@@ -1361,8 +1364,7 @@ export async function diagnoseDailyRecordSyncPermission(params: {
     const code = String((recErr as {code?: unknown})?.code || '');
     if (code.includes('permission')) {
       return {
-        reason:
-          'Las reglas de seguridad en Firebase bloquearon el acceso a este registro. Verifica que las reglas actuales de Firestore estén publicadas.',
+        reason: `Las reglas de seguridad en Firebase bloquearon el acceso a este registro (${code || pushErrorCode || 'permission-denied'}).`,
         errorCode: code || pushErrorCode,
         tokenRole,
         tokenCompanyId,
@@ -1374,8 +1376,7 @@ export async function diagnoseDailyRecordSyncPermission(params: {
 
   if (grantVerified && companyVerified && busVerified) {
     return {
-      reason:
-        'Tu cuenta, empresa y bus están activos, pero Firestore rechazó el guardado. Verifica que las reglas actuales de Firestore estén publicadas.',
+      reason: `Tu cuenta, empresa y bus están activos, pero Firestore rechazó el guardado (${pushErrorCode || 'permission-denied'}). Verifica que las reglas actuales estén publicadas y reintenta.`,
       errorCode: pushErrorCode,
       tokenRole,
       tokenCompanyId,

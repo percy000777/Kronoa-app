@@ -46,6 +46,7 @@ import {
   fetchBackendHealth,
   permanentlyDeleteBusAccount,
   restoreBusAccount,
+  syncDailyRecordsViaBackend,
 } from './services/accountsApi';
 import {
   fetchMyApisPeruQuota,
@@ -133,6 +134,7 @@ import {
   formatFirestoreSyncError,
   generateSafeRecordId,
   reconcileCloudAndLocalRecords,
+  sanitizeFirestoreId,
 } from './utils/firestorePayloads';
 import {computeScanPayloadHash} from './utils/scanCrypto';
 import type {
@@ -236,6 +238,68 @@ function resolveBusForRecord(record: DailyRecord, buses: BusUnit[]): BusUnit | u
     buses.find((b) => !b.archived && (b.plate || '').trim().toUpperCase() === plateUpper) ||
     buses.find((b) => (b.plate || '').trim().toUpperCase() === plateUpper)
   );
+}
+
+type BackendSyncFallbackResult =
+  | {status: 'synced'; syncedId: string}
+  | {status: 'conflict'; conflictPlate?: string; message: string}
+  | {status: 'blocked'; code?: string; message: string}
+  | {status: 'unavailable'; message?: string};
+
+type DailyRecordAuditOption = NonNullable<Parameters<typeof pushDailyRecordToFirestore>[3]>['audit'];
+
+async function tryBackendRecordSyncFallback(
+  record: DailyRecord,
+  allowedEmails: string[],
+  audit?: DailyRecordAuditOption
+): Promise<BackendSyncFallbackResult> {
+  try {
+    const res = await syncDailyRecordsViaBackend([
+      {
+        record: record as unknown as Record<string, unknown>,
+        allowedEmails,
+        audit: audit ? ({...audit} as unknown as Record<string, unknown>) : undefined,
+      },
+    ]);
+    const canonicalId = sanitizeFirestoreId(record.id, 'rec');
+    if (res.ok && (res.syncedIds.includes(canonicalId) || res.syncedIds.includes(record.id))) {
+      return {status: 'synced', syncedId: canonicalId};
+    }
+    const itemErr = res.failed[0];
+    if (itemErr?.code === 'CONFLICT') {
+      return {
+        status: 'conflict',
+        conflictPlate: itemErr.conflictPlate,
+        message: itemErr.error || 'Conflicto con registro previo en la nube.',
+      };
+    }
+    if (
+      res.status === 401 ||
+      res.status === 403 ||
+      res.status === 400 ||
+      itemErr?.code === 'ACCOUNT_DISABLED' ||
+      itemErr?.code === 'BUS_ARCHIVED' ||
+      itemErr?.code === 'BUS_NOT_ASSIGNED' ||
+      itemErr?.code === 'COMPANY_SUSPENDED' ||
+      itemErr?.code === 'WRONG_COMPANY' ||
+      itemErr?.code === 'GRANT_NOT_FOUND'
+    ) {
+      return {
+        status: 'blocked',
+        code: itemErr?.code || res.code,
+        message: itemErr?.error || res.error || 'El servidor rechazó el guardado.',
+      };
+    }
+    return {
+      status: 'unavailable',
+      message: itemErr?.error || res.error,
+    };
+  } catch (err) {
+    return {
+      status: 'unavailable',
+      message: err instanceof Error ? err.message : undefined,
+    };
+  }
 }
 
 export default function App() {
@@ -899,6 +963,7 @@ export default function App() {
             : undefined;
           let cachedGlobalDiag: DailyRecordPermissionDiagnostic | null = null;
           let repairedServerBus: BusUnit | null = null;
+          let backendBlockedMsg = '';
 
           for (const rec of unsyncedChrono) {
             if (inFlightCloudIdsRef.current.has(rec.id)) continue;
@@ -940,6 +1005,18 @@ export default function App() {
               const info = formatFirestoreSyncError(pushErr);
               let retriedOk = false;
               let recordDiag: DailyRecordPermissionDiagnostic | null = cachedGlobalDiag;
+              let fallbackRecord = enriched;
+              let fallbackAllowed = buildRecordAllowedEmails(
+                enriched,
+                targetBus,
+                accessGrantsRef.current,
+                actorEmail,
+                undefined,
+                targetBus.companyOwnerEmail || activeCompany?.ownerEmail
+              );
+              let fallbackBus = targetBus;
+              let fallbackComp = effectiveSyncCompanyId;
+
               if (info.isPermission) {
                 if (!recordDiag) {
                   recordDiag = await diagnoseDailyRecordSyncPermission({
@@ -962,6 +1039,8 @@ export default function App() {
                   const repairComp = diag.tokenCompanyId || effectiveSyncCompanyId;
                   const repairBus =
                     repairedServerBus && !repairedServerBus.archived ? repairedServerBus : targetBus;
+                  fallbackBus = repairBus;
+                  fallbackComp = repairComp;
                   const needsNewIdForCollision = Boolean(diag.existingServerRecordMismatch);
                   const canRepairAndRetry =
                     !diag.companySuspended &&
@@ -994,6 +1073,8 @@ export default function App() {
                         undefined,
                         repairBus.companyOwnerEmail || activeCompany?.ownerEmail
                       );
+                      fallbackRecord = repaired.record;
+                      fallbackAllowed = repairedAllowed;
                       try {
                         await pushDailyRecordToFirestore(
                           repaired.record,
@@ -1026,8 +1107,63 @@ export default function App() {
                   }
                 }
               }
+
+              if (
+                !retriedOk &&
+                !info.isOffline &&
+                !backendBlockedMsg &&
+                !recordDiag?.companySuspended &&
+                !recordDiag?.busArchived
+              ) {
+                let fb = await tryBackendRecordSyncFallback(fallbackRecord, fallbackAllowed);
+                let committedRec = fallbackRecord;
+                if (fb.status === 'conflict') {
+                  const reidRec = {...rec, id: generateSafeRecordId(rec.date, rec.time, rec.dni)};
+                  const reidEnriched = enrichDailyRecordForSync({
+                    record: reidRec,
+                    targetBus: fallbackBus,
+                    effectiveCompanyId: fallbackComp,
+                    fallbackOwnerEmail: activeCompany?.ownerEmail,
+                    actorEmail,
+                    allowedBusIds: fallbackBus?.id ? [fallbackBus.id] : recordDiag?.serverAllowedBusIds,
+                    forceRebindDriverBus: true,
+                  });
+                  if (reidEnriched.canSyncToCloud) {
+                    const reidAllowed = buildRecordAllowedEmails(
+                      reidEnriched.record,
+                      fallbackBus,
+                      accessGrantsRef.current,
+                      actorEmail,
+                      undefined,
+                      fallbackBus.companyOwnerEmail || activeCompany?.ownerEmail
+                    );
+                    committedRec = reidEnriched.record;
+                    fb = await tryBackendRecordSyncFallback(committedRec, reidAllowed);
+                  }
+                }
+                if (fb.status === 'synced') {
+                  await markScanAuditSyncedForRecordLocal(committedRec.id).catch(() => {});
+                  const synced: DailyRecord = {...committedRec, id: fb.syncedId || committedRec.id, syncedToCloud: true};
+                  if (synced.id !== rec.id) {
+                    replacedLocalIds.add(rec.id);
+                    workingMap.delete(rec.id);
+                    recentLocalRecordsRef.current.delete(rec.id);
+                    await deleteDailyRecordLocal(rec.id).catch(() => {});
+                  }
+                  workingMap.set(synced.id, synced);
+                  recentLocalRecordsRef.current.set(synced.id, synced);
+                  pushedBatch.push(synced);
+                  pushedCount += 1;
+                  retriedOk = true;
+                  firstPushError = '';
+                } else if (fb.status === 'blocked') {
+                  backendBlockedMsg = fb.message;
+                  if (!firstPushError) firstPushError = fb.message;
+                }
+              }
+
               if (!retriedOk && !firstPushError && !info.isOffline) {
-                firstPushError = recordDiag?.reason || info.userMessage;
+                firstPushError = backendBlockedMsg || recordDiag?.reason || info.userMessage;
               }
             } finally {
               inFlightCloudIdsRef.current.delete(rec.id);
@@ -1590,6 +1726,7 @@ export default function App() {
         let diagnosedPermissionReason = '';
         let cachedGlobalDiag: DailyRecordPermissionDiagnostic | null = null;
         let repairedServerBus: BusUnit | null = null;
+        let backendBlockedMsg = '';
         for (const rec of unsyncedCloud.slice(0, 40)) {
           if (inFlightCloudIdsRef.current.has(rec.id)) continue;
           const targetBus =
@@ -1626,6 +1763,18 @@ export default function App() {
             const info = formatFirestoreSyncError(flushErr);
             let retriedOk = false;
             let recordDiag: DailyRecordPermissionDiagnostic | null = cachedGlobalDiag;
+            let fallbackRecord = enriched;
+            let fallbackAllowed = buildRecordAllowedEmails(
+              enriched,
+              targetBus,
+              accessGrantsRef.current,
+              actorEmail,
+              undefined,
+              targetBus.companyOwnerEmail || activeCompany?.ownerEmail
+            );
+            let fallbackBus = targetBus;
+            let fallbackComp = effectiveCompanyId;
+
             if (info.isPermission) {
               if (!recordDiag) {
                 recordDiag = await diagnoseDailyRecordSyncPermission({
@@ -1649,6 +1798,8 @@ export default function App() {
                 const repairComp = diag.tokenCompanyId || effectiveCompanyId;
                 const repairBus =
                   repairedServerBus && !repairedServerBus.archived ? repairedServerBus : targetBus;
+                fallbackBus = repairBus;
+                fallbackComp = repairComp;
                 const needsNewIdForCollision = Boolean(diag.existingServerRecordMismatch);
                 const canRepairAndRetry =
                   !diag.companySuspended &&
@@ -1681,6 +1832,8 @@ export default function App() {
                       undefined,
                       repairBus.companyOwnerEmail || activeCompany?.ownerEmail
                     );
+                    fallbackRecord = repaired.record;
+                    fallbackAllowed = repairedAllowed;
                     try {
                       await pushDailyRecordToFirestore(
                         repaired.record,
@@ -1698,14 +1851,66 @@ export default function App() {
                       recentLocalRecordsRef.current.set(syncedRec.id, syncedRec);
                       retriedOk = true;
                     } catch {
-                      // keep diagnosedPermissionReason
+                      // fallback below handles remaining rejection
                     }
                   }
                 }
               }
             }
+
+            if (
+              !retriedOk &&
+              !info.isOffline &&
+              !backendBlockedMsg &&
+              !recordDiag?.companySuspended &&
+              !recordDiag?.busArchived
+            ) {
+              let fb = await tryBackendRecordSyncFallback(fallbackRecord, fallbackAllowed);
+              let committedRec = fallbackRecord;
+              if (fb.status === 'conflict') {
+                const reidRec = {...rec, id: generateSafeRecordId(rec.date, rec.time, rec.dni)};
+                const reidEnriched = enrichDailyRecordForSync({
+                  record: reidRec,
+                  targetBus: fallbackBus,
+                  effectiveCompanyId: fallbackComp,
+                  fallbackOwnerEmail: activeCompany?.ownerEmail,
+                  actorEmail,
+                  allowedBusIds: fallbackBus?.id ? [fallbackBus.id] : recordDiag?.serverAllowedBusIds,
+                  forceRebindDriverBus: true,
+                });
+                if (reidEnriched.canSyncToCloud) {
+                  const reidAllowed = buildRecordAllowedEmails(
+                    reidEnriched.record,
+                    fallbackBus,
+                    accessGrantsRef.current,
+                    actorEmail,
+                    undefined,
+                    fallbackBus.companyOwnerEmail || activeCompany?.ownerEmail
+                  );
+                  committedRec = reidEnriched.record;
+                  fb = await tryBackendRecordSyncFallback(committedRec, reidAllowed);
+                }
+              }
+              if (fb.status === 'synced') {
+                await markScanAuditSyncedForRecordLocal(committedRec.id).catch(() => {});
+                const syncedRec: DailyRecord = {...committedRec, id: fb.syncedId || committedRec.id, syncedToCloud: true};
+                if (syncedRec.id !== rec.id) {
+                  recentLocalRecordsRef.current.delete(rec.id);
+                  await deleteDailyRecordLocal(rec.id).catch(() => {});
+                }
+                pushedMap.set(rec.id, syncedRec);
+                recentLocalRecordsRef.current.set(syncedRec.id, syncedRec);
+                retriedOk = true;
+                nonOfflineErrorMsg = '';
+              } else if (fb.status === 'blocked') {
+                backendBlockedMsg = fb.message;
+                nonOfflineErrorMsg = fb.message;
+              }
+            }
+
             if (!retriedOk && !info.isOffline && !nonOfflineErrorMsg) {
-              nonOfflineErrorMsg = diagnosedPermissionReason || recordDiag?.reason || info.userMessage;
+              nonOfflineErrorMsg =
+                backendBlockedMsg || diagnosedPermissionReason || recordDiag?.reason || info.userMessage;
             }
           } finally {
             inFlightCloudIdsRef.current.delete(rec.id);
@@ -2291,6 +2496,7 @@ export default function App() {
           : undefined;
         let cachedGlobalDiag: DailyRecordPermissionDiagnostic | null = null;
         let repairedServerBus: BusUnit | null = null;
+        let backendBlockedMsg = '';
 
         for (const rec of unsyncedCloud) {
           let workingRec = rec;
@@ -2369,6 +2575,11 @@ export default function App() {
             const info = formatFirestoreSyncError(pushErr);
             let retriedOk = false;
             let recordDiag: DailyRecordPermissionDiagnostic | null = cachedGlobalDiag;
+            let fallbackRecord = enriched;
+            let fallbackAllowed = allowedEmails;
+            let fallbackBus = targetBus;
+            let fallbackComp = effectiveSyncCompanyId;
+
             if (info.isPermission) {
               if (!recordDiag) {
                 recordDiag = await diagnoseDailyRecordSyncPermission({
@@ -2392,6 +2603,8 @@ export default function App() {
                 const repairComp = diag.tokenCompanyId || effectiveSyncCompanyId;
                 const repairBus =
                   repairedServerBus && !repairedServerBus.archived ? repairedServerBus : targetBus;
+                fallbackBus = repairBus;
+                fallbackComp = repairComp;
                 const needsNewIdForCollision = Boolean(diag.existingServerRecordMismatch);
                 const canRepairAndRetry =
                   !diag.companySuspended &&
@@ -2428,6 +2641,8 @@ export default function App() {
                       undefined,
                       repairBus.companyOwnerEmail || activeCompany?.ownerEmail
                     );
+                    fallbackRecord = repaired.record;
+                    fallbackAllowed = repairedAllowed;
                     try {
                       await pushDailyRecordToFirestore(
                         repaired.record,
@@ -2456,10 +2671,68 @@ export default function App() {
                 }
               }
             }
+
+            if (
+              !retriedOk &&
+              !info.isOffline &&
+              !backendBlockedMsg &&
+              !recordDiag?.companySuspended &&
+              !recordDiag?.busArchived
+            ) {
+              let fb = await tryBackendRecordSyncFallback(fallbackRecord, fallbackAllowed);
+              let committedRec = fallbackRecord;
+              if (fb.status === 'conflict') {
+                const reidRec = {
+                  ...workingRec,
+                  id: generateSafeRecordId(workingRec.date, workingRec.time, workingRec.dni),
+                };
+                const reidEnriched = enrichDailyRecordForSync({
+                  record: reidRec,
+                  targetBus: fallbackBus,
+                  effectiveCompanyId: fallbackComp,
+                  fallbackOwnerEmail: activeCompany?.ownerEmail,
+                  actorEmail,
+                  allowedBusIds: fallbackBus?.id ? [fallbackBus.id] : recordDiag?.serverAllowedBusIds,
+                  forceRebindDriverBus: true,
+                });
+                if (reidEnriched.canSyncToCloud) {
+                  const reidAllowed = buildRecordAllowedEmails(
+                    reidEnriched.record,
+                    fallbackBus,
+                    accessGrantsRef.current,
+                    actorEmail,
+                    undefined,
+                    fallbackBus.companyOwnerEmail || activeCompany?.ownerEmail
+                  );
+                  committedRec = reidEnriched.record;
+                  fb = await tryBackendRecordSyncFallback(committedRec, reidAllowed);
+                }
+              }
+              if (fb.status === 'synced') {
+                await markScanAuditSyncedForRecordLocal(committedRec.id).catch(() => {});
+                const syncedRecord: DailyRecord = {
+                  ...committedRec,
+                  id: fb.syncedId || committedRec.id,
+                  syncedToCloud: true,
+                };
+                if (syncedRecord.id !== workingRec.id) {
+                  recentLocalRecordsRef.current.delete(workingRec.id);
+                  await deleteDailyRecordLocal(workingRec.id).catch(() => {});
+                }
+                updatedMap.set(workingRec.id, syncedRecord);
+                recentLocalRecordsRef.current.set(syncedRecord.id, syncedRecord);
+                retriedOk = true;
+                firstCloudError = '';
+              } else if (fb.status === 'blocked') {
+                backendBlockedMsg = fb.message;
+                if (!firstCloudError) firstCloudError = fb.message;
+              }
+            }
+
             if (!retriedOk) {
               failedCloudCount += 1;
               if (!firstCloudError) {
-                firstCloudError = recordDiag?.reason || info.userMessage;
+                firstCloudError = backendBlockedMsg || recordDiag?.reason || info.userMessage;
               }
             }
           } finally {
@@ -3152,8 +3425,25 @@ export default function App() {
         })
         .catch(async (err) => {
           const info = formatFirestoreSyncError(err);
+          const createAuditPayload: DailyRecordAuditOption = {
+            eventId: auditEventId,
+            action: 'CREATED',
+            actorUid: user.uid,
+            actorEmail: actorEmail || 'local@kronos',
+            actorRole: currentAuditRole,
+            changedFields: createChangedFields,
+            nextStatus: finalRecord.workerStatus,
+            nextMode: finalRecord.mode,
+            reason: finalRecord.isManual ? 'Registro manual' : 'Escaneo de abordaje',
+          };
+          let fallbackRecord = finalRecord;
+          let fallbackAllowed = allowedEmails;
+          let fallbackBus = targetBus;
+          let fallbackComp = effectiveCompanyId;
+          let diag: DailyRecordPermissionDiagnostic | null = null;
+
           if (info.isPermission) {
-            const diag = await diagnoseDailyRecordSyncPermission({
+            diag = await diagnoseDailyRecordSyncPermission({
               record: finalRecord,
               fallbackCompanyId: effectiveCompanyId,
               pushError: err,
@@ -3168,6 +3458,8 @@ export default function App() {
                   ? await fetchServerBusById(diagBusId).catch(() => null)
                   : targetBus;
               const repairComp = diag.tokenCompanyId || effectiveCompanyId;
+              fallbackBus = repairBus || targetBus;
+              fallbackComp = repairComp;
               const needsNewIdForCollision = Boolean(diag.existingServerRecordMismatch);
               const shouldRetryRepair = Boolean(
                 needsNewIdForCollision ||
@@ -3203,6 +3495,8 @@ export default function App() {
                     undefined,
                     (repairBus || targetBus).companyOwnerEmail || activeCompany?.ownerEmail
                   );
+                  fallbackRecord = repaired.record;
+                  fallbackAllowed = repairedAllowed;
                   const retried = await pushDailyRecordToFirestore(
                     repaired.record,
                     user.uid,
@@ -3230,18 +3524,81 @@ export default function App() {
                 }
               }
             }
-
-            const nowWarn = Date.now();
-            if (nowWarn - lastCloudWarnAtRef.current > 12_000) {
-              lastCloudWarnAtRef.current = nowWarn;
-              showToast(diag?.reason || info.userMessage, 'info');
-            }
-            return;
           }
+
+          if (!info.isOffline && !diag?.companySuspended && !diag?.busArchived) {
+            let fb = await tryBackendRecordSyncFallback(
+              fallbackRecord,
+              fallbackAllowed,
+              createAuditPayload
+            );
+            let committedRec = fallbackRecord;
+            if (fb.status === 'conflict') {
+              const reidRec = {
+                ...finalRecord,
+                id: generateSafeRecordId(finalRecord.date, finalRecord.time, finalRecord.dni),
+              };
+              const reidEnriched = enrichDailyRecordForSync({
+                record: reidRec,
+                targetBus: fallbackBus,
+                effectiveCompanyId: fallbackComp,
+                fallbackOwnerEmail: activeCompany?.ownerEmail,
+                actorEmail,
+                allowedBusIds: fallbackBus?.id ? [fallbackBus.id] : diag?.serverAllowedBusIds,
+                forceRebindDriverBus: true,
+              });
+              if (reidEnriched.canSyncToCloud) {
+                const reidAllowed = buildRecordAllowedEmails(
+                  reidEnriched.record,
+                  fallbackBus,
+                  accessGrantsRef.current,
+                  actorEmail,
+                  undefined,
+                  fallbackBus.companyOwnerEmail || activeCompany?.ownerEmail
+                );
+                committedRec = reidEnriched.record;
+                fb = await tryBackendRecordSyncFallback(committedRec, reidAllowed, {
+                  ...createAuditPayload,
+                  eventId: makeAuditEventId('aud_reg'),
+                });
+              }
+            }
+            if (fb.status === 'synced') {
+              const syncedRecord: DailyRecord = {
+                ...committedRec,
+                id: fb.syncedId || committedRec.id,
+                syncedToCloud: true,
+              };
+              if (syncedRecord.id !== finalRecord.id) {
+                recentLocalRecordsRef.current.delete(finalRecord.id);
+                await deleteDailyRecordLocal(finalRecord.id).catch(() => {});
+              }
+              recentLocalRecordsRef.current.set(syncedRecord.id, syncedRecord);
+              await putDailyRecordLocal(syncedRecord).catch(() => {});
+              await putScanAuditEventLocal({
+                ...localAudit,
+                recordId: syncedRecord.id,
+                syncedToCloud: true,
+              }).catch(() => {});
+              setRecords((prev) =>
+                prev.map((r) => (r.id === finalRecord.id ? syncedRecord : r))
+              );
+              return;
+            }
+            if (fb.status === 'blocked') {
+              const nowWarn = Date.now();
+              if (nowWarn - lastCloudWarnAtRef.current > 12_000) {
+                lastCloudWarnAtRef.current = nowWarn;
+                showToast(fb.message, 'info');
+              }
+              return;
+            }
+          }
+
           const nowWarn = Date.now();
           if (!info.isOffline && nowWarn - lastCloudWarnAtRef.current > 12_000) {
             lastCloudWarnAtRef.current = nowWarn;
-            showToast(info.userMessage, 'info');
+            showToast(diag?.reason || info.userMessage, 'info');
           }
         })
         .finally(() => {
@@ -3348,18 +3705,19 @@ export default function App() {
           targetBus.companyOwnerEmail || activeCompany?.ownerEmail
         );
         inFlightCloudIdsRef.current.add(enrichedRecord.id);
+        const statusAuditPayload: DailyRecordAuditOption = {
+          eventId: auditEventId,
+          action: 'STATUS_CHANGED',
+          actorUid: user.uid,
+          actorEmail: actorEmail || 'usuario@kronos',
+          actorRole: currentAuditRole,
+          changedFields: ['workerStatus'],
+          previousStatus: targetRecord.workerStatus,
+          nextStatus,
+          reason: `Campo workerStatus (${targetRecord.workerStatus} -> ${nextStatus})`,
+        };
         pushDailyRecordToFirestore(enrichedRecord, user.uid, allowed, {
-          audit: {
-            eventId: auditEventId,
-            action: 'STATUS_CHANGED',
-            actorUid: user.uid,
-            actorEmail: actorEmail || 'usuario@kronos',
-            actorRole: currentAuditRole,
-            changedFields: ['workerStatus'],
-            previousStatus: targetRecord.workerStatus,
-            nextStatus,
-            reason: `Campo workerStatus (${targetRecord.workerStatus} -> ${nextStatus})`,
-          },
+          audit: statusAuditPayload,
         })
           .then(async () => {
             await putScanAuditEventLocal({...localAudit, syncedToCloud: true}).catch(() => {});
@@ -3368,12 +3726,27 @@ export default function App() {
             await putDailyRecordLocal(synced).catch(() => {});
             setRecords((prev) => prev.map((r) => (r.id === recordId ? synced : r)));
           })
-          .catch((err) => {
+          .catch(async (err) => {
             const info = formatFirestoreSyncError(err);
-            const nowWarn = Date.now();
-            if (!info.isOffline && nowWarn - lastCloudWarnAtRef.current > 12_000) {
-              lastCloudWarnAtRef.current = nowWarn;
-              showToast(info.userMessage, 'info');
+            if (!info.isOffline) {
+              const fb = await tryBackendRecordSyncFallback(
+                enrichedRecord,
+                allowed,
+                statusAuditPayload
+              );
+              if (fb.status === 'synced') {
+                await putScanAuditEventLocal({...localAudit, syncedToCloud: true}).catch(() => {});
+                const synced = {...enrichedRecord, syncedToCloud: true};
+                recentLocalRecordsRef.current.set(synced.id, synced);
+                await putDailyRecordLocal(synced).catch(() => {});
+                setRecords((prev) => prev.map((r) => (r.id === recordId ? synced : r)));
+                return;
+              }
+              const nowWarn = Date.now();
+              if (nowWarn - lastCloudWarnAtRef.current > 12_000) {
+                lastCloudWarnAtRef.current = nowWarn;
+                showToast(fb.status === 'blocked' ? fb.message : info.userMessage, 'info');
+              }
             }
           })
           .finally(() => {
@@ -3583,29 +3956,30 @@ export default function App() {
     let syncErrorNote = '';
     if (user && isOnline && !isSuspendedBlocked && canSyncToCloud) {
       inFlightCloudIdsRef.current.add(updatedRecord.id);
+      const editAuditPayload: DailyRecordAuditOption = {
+        eventId: auditEventId,
+        action,
+        actorUid: user.uid,
+        actorEmail: actorEmail || 'usuario@kronos',
+        actorRole: currentAuditRole,
+        changedFields,
+        previousStatus: targetRecord.workerStatus,
+        nextStatus: updates.workerStatus,
+        previousMode: targetRecord.mode,
+        nextMode: updates.mode,
+        reason: editAuditReason,
+      };
+      const allowed = buildRecordAllowedEmails(
+        updatedRecord,
+        targetBus,
+        accessGrantsRef.current,
+        actorEmail,
+        undefined,
+        targetBus.companyOwnerEmail || activeCompany?.ownerEmail
+      );
       try {
-        const allowed = buildRecordAllowedEmails(
-          updatedRecord,
-          targetBus,
-          accessGrantsRef.current,
-          actorEmail,
-          undefined,
-          targetBus.companyOwnerEmail || activeCompany?.ownerEmail
-        );
         await pushDailyRecordToFirestore(updatedRecord, user.uid, allowed, {
-          audit: {
-            eventId: auditEventId,
-            action,
-            actorUid: user.uid,
-            actorEmail: actorEmail || 'usuario@kronos',
-            actorRole: currentAuditRole,
-            changedFields,
-            previousStatus: targetRecord.workerStatus,
-            nextStatus: updates.workerStatus,
-            previousMode: targetRecord.mode,
-            nextMode: updates.mode,
-            reason: editAuditReason,
-          },
+          audit: editAuditPayload,
         });
         await putScanAuditEventLocal({...localAudit, syncedToCloud: true}).catch(() => {});
         const syncedRecord: DailyRecord = {...updatedRecord, syncedToCloud: true};
@@ -3624,7 +3998,30 @@ export default function App() {
       } catch (err) {
         const info = formatFirestoreSyncError(err);
         if (!info.isOffline) {
-          syncErrorNote = info.userMessage;
+          const fb = await tryBackendRecordSyncFallback(
+            updatedRecord,
+            allowed,
+            editAuditPayload
+          );
+          if (fb.status === 'synced') {
+            await putScanAuditEventLocal({...localAudit, syncedToCloud: true}).catch(() => {});
+            const syncedRecord: DailyRecord = {...updatedRecord, syncedToCloud: true};
+            recentLocalRecordsRef.current.set(syncedRecord.id, syncedRecord);
+            await putDailyRecordLocal(syncedRecord);
+            setRecords((prev) => prev.map((r) => (r.id === recordId ? syncedRecord : r)));
+            logAuditAction({
+              quien: actorEmail || 'usuario',
+              actorUid: user.uid,
+              actorRole: currentAuditRole,
+              companyId: updatedRecord.companyId,
+              accion: 'REGISTRO_EDITADO',
+              objetivo: updatedRecord.plate,
+              detalle: `Campos modificados: ${changedFields.join(', ') || 'ajuste'}`,
+            }).catch(() => {});
+          } else {
+            syncErrorNote =
+              fb.status === 'blocked' || fb.status === 'conflict' ? fb.message : info.userMessage;
+          }
         }
       } finally {
         inFlightCloudIdsRef.current.delete(updatedRecord.id);
@@ -3717,25 +4114,26 @@ export default function App() {
     let syncErrorNote = '';
     if (user && isOnline && !isSuspendedBlocked && canSyncToCloud) {
       inFlightCloudIdsRef.current.add(updatedRecord.id);
+      const voidAuditPayload: DailyRecordAuditOption = {
+        eventId: auditEventId,
+        action: 'EDITED',
+        actorUid: user.uid,
+        actorEmail: actorEmail || 'usuario@kronos',
+        actorRole: currentAuditRole,
+        changedFields: ['voided'],
+        reason: reasonText,
+      };
+      const allowed = buildRecordAllowedEmails(
+        updatedRecord,
+        targetBus,
+        accessGrantsRef.current,
+        actorEmail,
+        undefined,
+        targetBus.companyOwnerEmail || activeCompany?.ownerEmail
+      );
       try {
-        const allowed = buildRecordAllowedEmails(
-          updatedRecord,
-          targetBus,
-          accessGrantsRef.current,
-          actorEmail,
-          undefined,
-          targetBus.companyOwnerEmail || activeCompany?.ownerEmail
-        );
         await pushDailyRecordToFirestore(updatedRecord, user.uid, allowed, {
-          audit: {
-            eventId: auditEventId,
-            action: 'EDITED',
-            actorUid: user.uid,
-            actorEmail: actorEmail || 'usuario@kronos',
-            actorRole: currentAuditRole,
-            changedFields: ['voided'],
-            reason: reasonText,
-          },
+          audit: voidAuditPayload,
         });
         await putScanAuditEventLocal({...localAudit, syncedToCloud: true}).catch(() => {});
         const syncedRecord: DailyRecord = {...updatedRecord, syncedToCloud: true};
@@ -3754,7 +4152,30 @@ export default function App() {
       } catch (err) {
         const info = formatFirestoreSyncError(err);
         if (!info.isOffline) {
-          syncErrorNote = info.userMessage;
+          const fb = await tryBackendRecordSyncFallback(
+            updatedRecord,
+            allowed,
+            voidAuditPayload
+          );
+          if (fb.status === 'synced') {
+            await putScanAuditEventLocal({...localAudit, syncedToCloud: true}).catch(() => {});
+            const syncedRecord: DailyRecord = {...updatedRecord, syncedToCloud: true};
+            recentLocalRecordsRef.current.set(syncedRecord.id, syncedRecord);
+            await putDailyRecordLocal(syncedRecord);
+            setRecords((prev) => prev.map((r) => (r.id === recordId ? syncedRecord : r)));
+            logAuditAction({
+              quien: actorEmail || 'usuario',
+              actorUid: user.uid,
+              actorRole: currentAuditRole,
+              companyId: updatedRecord.companyId,
+              accion: voided ? 'REGISTRO_ANULADO' : 'REGISTRO_RESTAURADO',
+              objetivo: updatedRecord.plate,
+              detalle: reasonText,
+            }).catch(() => {});
+          } else {
+            syncErrorNote =
+              fb.status === 'blocked' || fb.status === 'conflict' ? fb.message : info.userMessage;
+          }
         }
       } finally {
         inFlightCloudIdsRef.current.delete(updatedRecord.id);

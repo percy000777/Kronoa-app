@@ -252,3 +252,26 @@ test('firestore.rules guards allow get for non-existent documents (resource == n
   }
 });
 
+test('firestore.rules tolerates float/nullable telemetry fields and legacy docs missing existing().id on update', () => {
+  const rules = fs.readFileSync(RULES_PATH, 'utf-8');
+
+  assert.ok(
+    rules.includes("optNumRange(data, 'tripNumber', 1, 20)"),
+    'isValidDailyRecord must use optNumRange for tripNumber'
+  );
+  assert.ok(
+    rules.includes("optNumRange(data, 'correctionCount', 0, 500)"),
+    'isValidDailyRecord must use optNumRange for correctionCount'
+  );
+  assert.ok(
+    rules.includes("optNullableNum(data, 'lastCorrectedAtMs')") &&
+      rules.includes("optNullableStr(data, 'lastCorrectedByEmail', 120)"),
+    'isValidDailyRecord must accept null for lastCorrectedAtMs and lastCorrectedByEmail'
+  );
+  assert.ok(
+    rules.includes("(!('id' in existing()) || incoming().id == existing().id)"),
+    '/daily_records update must tolerate legacy docs missing id field'
+  );
+});
+
+
