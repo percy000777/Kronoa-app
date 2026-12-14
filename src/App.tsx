@@ -78,6 +78,7 @@ import {
   syncAllBusesToFirestore,
   syncBusToFirestore,
   testFirestoreConnection,
+  type DailyRecordPermissionDiagnostic,
 } from './services/firebaseDb';
 import {
   initAuth,
@@ -192,6 +193,16 @@ const EmpresaDashboardTab = lazyWithRetry(() =>
 );
 
 type ActiveTab = 'registro' | 'control' | 'garita' | 'empresa' | 'empresas' | 'config';
+
+function isGlobalSyncBlocker(diag: DailyRecordPermissionDiagnostic | null): boolean {
+  return Boolean(
+    diag &&
+      (diag.companySuspended ||
+        diag.rulesMismatchSuspected ||
+        !diag.tokenRole ||
+        (diag.tokenRole !== 'creador' && !diag.tokenCompanyId))
+  );
+}
 
 function hasExplicitTabInUrl(): boolean {
   if (typeof window === 'undefined') return false;
@@ -862,6 +873,7 @@ export default function App() {
         }
 
         let firstPushError = '';
+        const replacedLocalIds = new Set<string>();
         if (!isCreator) {
           const refreshedClaims = await readCurrentUserClaims(user, true).catch(() => null);
           if (refreshedClaims?.role && refreshedClaims.role !== claimRole) {
@@ -885,9 +897,7 @@ export default function App() {
             ? myGrant?.allowedBusIds ??
               (offlineCachedBusIds.length > 0 ? offlineCachedBusIds : undefined)
             : undefined;
-          let cachedDiag: Awaited<
-            ReturnType<typeof diagnoseDailyRecordSyncPermission>
-          > | null = null;
+          let cachedGlobalDiag: DailyRecordPermissionDiagnostic | null = null;
           let repairedServerBus: BusUnit | null = null;
 
           for (const rec of unsyncedChrono) {
@@ -929,14 +939,19 @@ export default function App() {
             } catch (pushErr) {
               const info = formatFirestoreSyncError(pushErr);
               let retriedOk = false;
+              let recordDiag: DailyRecordPermissionDiagnostic | null = cachedGlobalDiag;
               if (info.isPermission) {
-                if (!cachedDiag) {
-                  cachedDiag = await diagnoseDailyRecordSyncPermission({
+                if (!recordDiag) {
+                  recordDiag = await diagnoseDailyRecordSyncPermission({
                     record: enriched,
                     fallbackCompanyId: effectiveSyncCompanyId,
+                    pushError: pushErr,
                   }).catch(() => null);
+                  if (isGlobalSyncBlocker(recordDiag)) {
+                    cachedGlobalDiag = recordDiag;
+                  }
                 }
-                const diag = cachedDiag;
+                const diag = recordDiag;
                 if (diag) {
                   const diagBusId = diag.serverAllowedBusIds?.find((id) => id && id !== '*');
                   if (!repairedServerBus && diag.serverActiveBus && !diag.serverActiveBus.archived) {
@@ -947,16 +962,22 @@ export default function App() {
                   const repairComp = diag.tokenCompanyId || effectiveSyncCompanyId;
                   const repairBus =
                     repairedServerBus && !repairedServerBus.archived ? repairedServerBus : targetBus;
+                  const needsNewIdForCollision = Boolean(diag.existingServerRecordMismatch);
                   const canRepairAndRetry =
                     !diag.companySuspended &&
                     !diag.busArchived &&
+                    !diag.rulesMismatchSuspected &&
                     Boolean(
-                      (repairedServerBus && !repairedServerBus.archived && repairedServerBus.id !== enriched.busId) ||
+                      needsNewIdForCollision ||
+                        (repairedServerBus && !repairedServerBus.archived && repairedServerBus.id !== enriched.busId) ||
                         (repairComp && repairComp !== enriched.companyId)
                     );
                   if (canRepairAndRetry) {
+                    const candidateRec = needsNewIdForCollision
+                      ? {...rec, id: generateSafeRecordId(rec.date, rec.time, rec.dni)}
+                      : rec;
                     const repaired = enrichDailyRecordForSync({
-                      record: rec,
+                      record: candidateRec,
                       targetBus: repairBus,
                       effectiveCompanyId: repairComp,
                       fallbackOwnerEmail: activeCompany?.ownerEmail,
@@ -982,8 +1003,14 @@ export default function App() {
                         );
                         await markScanAuditSyncedForRecordLocal(repaired.record.id).catch(() => {});
                         const synced = {...repaired.record, syncedToCloud: true};
-                        workingMap.set(rec.id, synced);
-                        recentLocalRecordsRef.current.set(rec.id, synced);
+                        if (synced.id !== rec.id) {
+                          replacedLocalIds.add(rec.id);
+                          workingMap.delete(rec.id);
+                          recentLocalRecordsRef.current.delete(rec.id);
+                          await deleteDailyRecordLocal(rec.id).catch(() => {});
+                        }
+                        workingMap.set(synced.id, synced);
+                        recentLocalRecordsRef.current.set(synced.id, synced);
                         pushedBatch.push(synced);
                         pushedCount += 1;
                         retriedOk = true;
@@ -1000,7 +1027,7 @@ export default function App() {
                 }
               }
               if (!retriedOk && !firstPushError && !info.isOffline) {
-                firstPushError = cachedDiag?.reason || info.userMessage;
+                firstPushError = recordDiag?.reason || info.userMessage;
               }
             } finally {
               inFlightCloudIdsRef.current.delete(rec.id);
@@ -1040,6 +1067,9 @@ export default function App() {
               ) {
                 mergedMap.set(r.id, r);
               }
+            }
+            for (const oldId of replacedLocalIds) {
+              mergedMap.delete(oldId);
             }
             return [...mergedMap.values()].sort(
               (a, b) =>
@@ -1558,9 +1588,7 @@ export default function App() {
             (offlineCachedBusIds.length > 0 ? offlineCachedBusIds : undefined)
           : undefined;
         let diagnosedPermissionReason = '';
-        let cachedDiag: Awaited<
-          ReturnType<typeof diagnoseDailyRecordSyncPermission>
-        > | null = null;
+        let cachedGlobalDiag: DailyRecordPermissionDiagnostic | null = null;
         let repairedServerBus: BusUnit | null = null;
         for (const rec of unsyncedCloud.slice(0, 40)) {
           if (inFlightCloudIdsRef.current.has(rec.id)) continue;
@@ -1597,14 +1625,19 @@ export default function App() {
           } catch (flushErr) {
             const info = formatFirestoreSyncError(flushErr);
             let retriedOk = false;
+            let recordDiag: DailyRecordPermissionDiagnostic | null = cachedGlobalDiag;
             if (info.isPermission) {
-              if (!cachedDiag) {
-                cachedDiag = await diagnoseDailyRecordSyncPermission({
+              if (!recordDiag) {
+                recordDiag = await diagnoseDailyRecordSyncPermission({
                   record: enriched,
                   fallbackCompanyId: effectiveCompanyId,
+                  pushError: flushErr,
                 }).catch(() => null);
+                if (isGlobalSyncBlocker(recordDiag)) {
+                  cachedGlobalDiag = recordDiag;
+                }
               }
-              const diag = cachedDiag;
+              const diag = recordDiag;
               if (diag) {
                 diagnosedPermissionReason = diag.reason || info.userMessage;
                 const diagBusId = diag.serverAllowedBusIds?.find((id) => id && id !== '*');
@@ -1616,16 +1649,22 @@ export default function App() {
                 const repairComp = diag.tokenCompanyId || effectiveCompanyId;
                 const repairBus =
                   repairedServerBus && !repairedServerBus.archived ? repairedServerBus : targetBus;
+                const needsNewIdForCollision = Boolean(diag.existingServerRecordMismatch);
                 const canRepairAndRetry =
                   !diag.companySuspended &&
                   !diag.busArchived &&
+                  !diag.rulesMismatchSuspected &&
                   Boolean(
-                    (repairedServerBus && !repairedServerBus.archived && repairedServerBus.id !== enriched.busId) ||
+                    needsNewIdForCollision ||
+                      (repairedServerBus && !repairedServerBus.archived && repairedServerBus.id !== enriched.busId) ||
                       (repairComp && repairComp !== enriched.companyId)
                   );
                 if (canRepairAndRetry) {
+                  const candidateRec = needsNewIdForCollision
+                    ? {...rec, id: generateSafeRecordId(rec.date, rec.time, rec.dni)}
+                    : rec;
                   const repaired = enrichDailyRecordForSync({
-                    record: rec,
+                    record: candidateRec,
                     targetBus: repairBus,
                     effectiveCompanyId: repairComp,
                     fallbackOwnerEmail: activeCompany?.ownerEmail,
@@ -1651,8 +1690,12 @@ export default function App() {
                       );
                       await markScanAuditSyncedForRecordLocal(repaired.record.id).catch(() => {});
                       const syncedRec: DailyRecord = {...repaired.record, syncedToCloud: true};
+                      if (syncedRec.id !== rec.id) {
+                        recentLocalRecordsRef.current.delete(rec.id);
+                        await deleteDailyRecordLocal(rec.id).catch(() => {});
+                      }
                       pushedMap.set(rec.id, syncedRec);
-                      recentLocalRecordsRef.current.set(rec.id, syncedRec);
+                      recentLocalRecordsRef.current.set(syncedRec.id, syncedRec);
                       retriedOk = true;
                     } catch {
                       // keep diagnosedPermissionReason
@@ -1662,7 +1705,7 @@ export default function App() {
               }
             }
             if (!retriedOk && !info.isOffline && !nonOfflineErrorMsg) {
-              nonOfflineErrorMsg = diagnosedPermissionReason || info.userMessage;
+              nonOfflineErrorMsg = diagnosedPermissionReason || recordDiag?.reason || info.userMessage;
             }
           } finally {
             inFlightCloudIdsRef.current.delete(rec.id);
@@ -2235,14 +2278,18 @@ export default function App() {
         const effectiveSyncCompanyId = refreshedClaims?.companyId || effectiveCompanyId;
         const actorEmail = (user.email || '').toLowerCase();
         const latestRecords = recordsRef.current;
-        const unsyncedCloud = latestRecords.filter((r) => !r.syncedToCloud);
+        const unsyncedCloud = latestRecords
+          .filter((r) => !r.syncedToCloud)
+          .sort(
+            (a, b) =>
+              `${a.date} ${a.time}`.localeCompare(`${b.date} ${b.time}`) ||
+              (a.updatedAtMs || 0) - (b.updatedAtMs || 0)
+          );
         const driverAllowedBusIds = isAuthenticatedDriver
           ? myGrant?.allowedBusIds ??
             (offlineCachedBusIds.length > 0 ? offlineCachedBusIds : undefined)
           : undefined;
-        let cachedPermissionDiag: Awaited<
-          ReturnType<typeof diagnoseDailyRecordSyncPermission>
-        > | null = null;
+        let cachedGlobalDiag: DailyRecordPermissionDiagnostic | null = null;
         let repairedServerBus: BusUnit | null = null;
 
         for (const rec of unsyncedCloud) {
@@ -2316,19 +2363,24 @@ export default function App() {
             });
             await markScanAuditSyncedForRecordLocal(enriched.id).catch(() => {});
             const syncedRecord: DailyRecord = {...enriched, syncedToCloud: true};
-            updatedMap.set(enriched.id, syncedRecord);
-            recentLocalRecordsRef.current.set(enriched.id, syncedRecord);
+            updatedMap.set(workingRec.id, syncedRecord);
+            recentLocalRecordsRef.current.set(syncedRecord.id, syncedRecord);
           } catch (pushErr) {
             const info = formatFirestoreSyncError(pushErr);
             let retriedOk = false;
+            let recordDiag: DailyRecordPermissionDiagnostic | null = cachedGlobalDiag;
             if (info.isPermission) {
-              if (!cachedPermissionDiag) {
-                cachedPermissionDiag = await diagnoseDailyRecordSyncPermission({
+              if (!recordDiag) {
+                recordDiag = await diagnoseDailyRecordSyncPermission({
                   record: enriched,
                   fallbackCompanyId: effectiveSyncCompanyId,
+                  pushError: pushErr,
                 }).catch(() => null);
+                if (isGlobalSyncBlocker(recordDiag)) {
+                  cachedGlobalDiag = recordDiag;
+                }
               }
-              const diag = cachedPermissionDiag;
+              const diag = recordDiag;
               if (diag) {
                 const diagBusId = diag.serverAllowedBusIds?.find((id) => id && id !== '*');
                 if (!repairedServerBus && diag.serverActiveBus && !diag.serverActiveBus.archived) {
@@ -2340,17 +2392,26 @@ export default function App() {
                 const repairComp = diag.tokenCompanyId || effectiveSyncCompanyId;
                 const repairBus =
                   repairedServerBus && !repairedServerBus.archived ? repairedServerBus : targetBus;
+                const needsNewIdForCollision = Boolean(diag.existingServerRecordMismatch);
                 const canRepairAndRetry =
                   !diag.companySuspended &&
                   !diag.busArchived &&
+                  !diag.rulesMismatchSuspected &&
                   Boolean(
-                    (repairedServerBus && !repairedServerBus.archived && repairedServerBus.id !== enriched.busId) ||
+                    needsNewIdForCollision ||
+                      (repairedServerBus && !repairedServerBus.archived && repairedServerBus.id !== enriched.busId) ||
                       (repairComp && repairComp !== enriched.companyId)
                   );
 
                 if (canRepairAndRetry) {
+                  const candidateRec = needsNewIdForCollision
+                    ? {
+                        ...workingRec,
+                        id: generateSafeRecordId(workingRec.date, workingRec.time, workingRec.dni),
+                      }
+                    : workingRec;
                   const repaired = enrichDailyRecordForSync({
-                    record: workingRec,
+                    record: candidateRec,
                     targetBus: repairBus,
                     effectiveCompanyId: repairComp,
                     fallbackOwnerEmail: activeCompany?.ownerEmail,
@@ -2376,8 +2437,12 @@ export default function App() {
                       );
                       await markScanAuditSyncedForRecordLocal(repaired.record.id).catch(() => {});
                       const syncedRecord: DailyRecord = {...repaired.record, syncedToCloud: true};
-                      updatedMap.set(repaired.record.id, syncedRecord);
-                      recentLocalRecordsRef.current.set(repaired.record.id, syncedRecord);
+                      if (syncedRecord.id !== workingRec.id) {
+                        recentLocalRecordsRef.current.delete(workingRec.id);
+                        await deleteDailyRecordLocal(workingRec.id).catch(() => {});
+                      }
+                      updatedMap.set(workingRec.id, syncedRecord);
+                      recentLocalRecordsRef.current.set(syncedRecord.id, syncedRecord);
                       retriedOk = true;
                     } catch (retryErr) {
                       if (!firstCloudError) {
@@ -2394,7 +2459,7 @@ export default function App() {
             if (!retriedOk) {
               failedCloudCount += 1;
               if (!firstCloudError) {
-                firstCloudError = cachedPermissionDiag?.reason || info.userMessage;
+                firstCloudError = recordDiag?.reason || info.userMessage;
               }
             }
           } finally {
@@ -3091,9 +3156,10 @@ export default function App() {
             const diag = await diagnoseDailyRecordSyncPermission({
               record: finalRecord,
               fallbackCompanyId: effectiveCompanyId,
+              pushError: err,
             }).catch(() => null);
 
-            if (diag && !diag.companySuspended && !diag.busArchived) {
+            if (diag && !diag.companySuspended && !diag.busArchived && !diag.rulesMismatchSuspected) {
               const diagBusId = diag.serverAllowedBusIds?.find((id) => id && id !== '*');
               const repairBus =
                 diag.serverActiveBus && !diag.serverActiveBus.archived
@@ -3102,13 +3168,25 @@ export default function App() {
                   ? await fetchServerBusById(diagBusId).catch(() => null)
                   : targetBus;
               const repairComp = diag.tokenCompanyId || effectiveCompanyId;
+              const needsNewIdForCollision = Boolean(diag.existingServerRecordMismatch);
               const shouldRetryRepair = Boolean(
-                (repairBus && !repairBus.archived && repairBus.id !== finalRecord.busId) ||
+                needsNewIdForCollision ||
+                  (repairBus && !repairBus.archived && repairBus.id !== finalRecord.busId) ||
                   (repairComp && repairComp !== finalRecord.companyId)
               );
               if (shouldRetryRepair) {
+                const candidateRec = needsNewIdForCollision
+                  ? {
+                      ...finalRecord,
+                      id: generateSafeRecordId(
+                        finalRecord.date,
+                        finalRecord.time,
+                        finalRecord.dni
+                      ),
+                    }
+                  : finalRecord;
                 const repaired = enrichDailyRecordForSync({
-                  record: finalRecord,
+                  record: candidateRec,
                   targetBus: repairBus || targetBus,
                   effectiveCompanyId: repairComp,
                   fallbackOwnerEmail: activeCompany?.ownerEmail,
@@ -3135,13 +3213,17 @@ export default function App() {
                     .catch(() => false);
                   if (retried) {
                     const syncedRecord: DailyRecord = {...repaired.record, syncedToCloud: true};
+                    if (syncedRecord.id !== finalRecord.id) {
+                      recentLocalRecordsRef.current.delete(finalRecord.id);
+                      await deleteDailyRecordLocal(finalRecord.id).catch(() => {});
+                    }
                     recentLocalRecordsRef.current.set(syncedRecord.id, syncedRecord);
                     await putDailyRecordLocal(syncedRecord).catch(() => {});
                     await putScanAuditEventLocal({...localAudit, syncedToCloud: true}).catch(
                       () => {}
                     );
                     setRecords((prev) =>
-                      prev.map((r) => (r.id === syncedRecord.id ? syncedRecord : r))
+                      prev.map((r) => (r.id === finalRecord.id ? syncedRecord : r))
                     );
                     return;
                   }

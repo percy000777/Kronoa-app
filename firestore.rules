@@ -78,10 +78,14 @@ service cloud.firestore {
 
     // Bloqueo operacional únicamente por suspensión manual (el vencimiento de fecha NO bloquea escaneo/sync)
     // NO se invoca dentro de reglas `allow list` (Pillar 8)
+    function isActiveCompanyData(compData) {
+      return !('manualSuspended' in compData) || compData.manualSuspended != true;
+    }
+
     function isCompanyNotSuspended(companyId) {
       return isValidId(companyId) &&
         exists(/databases/$(database)/documents/companies/$(companyId)) &&
-        get(/databases/$(database)/documents/companies/$(companyId)).data.manualSuspended != true;
+        isActiveCompanyData(get(/databases/$(database)/documents/companies/$(companyId)).data);
     }
 
     function isActiveEmpresaFor(companyId) {
@@ -89,13 +93,20 @@ service cloud.firestore {
     }
 
     function isActiveBusDataForCompany(busData, companyId) {
-      return busData.companyId == companyId && busData.archived != true;
+      return 'companyId' in busData &&
+        busData.companyId == companyId &&
+        (!('archived' in busData) || busData.archived != true);
     }
 
     function isActiveChoferGrantForBus(grantData, companyId, busId) {
-      return grantData.active == true &&
+      return 'active' in grantData &&
+        grantData.active == true &&
+        'role' in grantData &&
         grantData.role == 'chofer' &&
+        'companyId' in grantData &&
         grantData.companyId == companyId &&
+        'allowedBusIds' in grantData &&
+        grantData.allowedBusIds is list &&
         (busId in grantData.allowedBusIds);
     }
 
@@ -769,8 +780,11 @@ service cloud.firestore {
 
     // Accesos por usuario (/access_grants/{uid}): mutados exclusivamente desde servidor Admin SDK
     match /access_grants/{uid} {
-      allow get: if isValidId(uid) && isAuthed() &&
-        (isCreator() || request.auth.uid == uid || (isEmpresaClaim() && existing().companyId == request.auth.token.companyId));
+      allow get: if isValidId(uid) && isAuthed() && (
+        isCreator() ||
+        request.auth.uid == uid ||
+        (isEmpresaClaim() && (resource == null || existing().companyId == request.auth.token.companyId))
+      );
       allow list: if isAuthed() &&
         (isCreator() || (isEmpresaClaim() && resource.data.companyId == request.auth.token.companyId));
       allow create, update, delete: if false;
@@ -778,8 +792,11 @@ service cloud.firestore {
 
     // Unidades de flota (/buses/{busId}) - CREADOR es solo lectura; choferes no listan archivados
     match /buses/{busId} {
-      allow get: if isValidId(busId) &&
-        (isCreator() || isEmpresaOf(existing().companyId) || isActiveChoferForBus(existing().companyId, busId));
+      allow get: if isValidId(busId) && (
+        isCreator() ||
+        (resource == null && (isEmpresaClaim() || isChoferClaim())) ||
+        (resource != null && (isEmpresaOf(existing().companyId) || isActiveChoferForBus(existing().companyId, busId)))
+      );
       allow list: if isCreator() ||
         (isEmpresaClaim() && resource.data.companyId == request.auth.token.companyId);
       allow create: if isValidId(busId) &&
@@ -811,8 +828,11 @@ service cloud.firestore {
 
     // Registros diarios de embarque (/daily_records/{recordId}) - CREADOR es solo lectura
     match /daily_records/{recordId} {
-      allow get: if isValidId(recordId) &&
-        (isCreator() || isEmpresaOf(existing().companyId) || isActiveChoferForBus(existing().companyId, existing().busId));
+      allow get: if isValidId(recordId) && (
+        isCreator() ||
+        (resource == null && (isEmpresaClaim() || isChoferClaim())) ||
+        (resource != null && (isEmpresaOf(existing().companyId) || isActiveChoferForBus(existing().companyId, existing().busId)))
+      );
       allow list: if isCreator() ||
         ((isEmpresaClaim() || isChoferClaim()) && resource.data.companyId == request.auth.token.companyId);
       allow create: if isValidId(recordId) &&
@@ -831,8 +851,11 @@ service cloud.firestore {
 
     // Auditoría inmutable de escaneos (/scan_audit_events/{eventId})
     match /scan_audit_events/{eventId} {
-      allow get: if isValidId(eventId) &&
-        (isCreator() || isEmpresaOf(existing().companyId) || isActiveChoferForBus(existing().companyId, existing().busId));
+      allow get: if isValidId(eventId) && (
+        isCreator() ||
+        (resource == null && (isEmpresaClaim() || isChoferClaim())) ||
+        (resource != null && (isEmpresaOf(existing().companyId) || isActiveChoferForBus(existing().companyId, existing().busId)))
+      );
       allow list: if isCreator() ||
         ((isEmpresaClaim() || isChoferClaim()) && resource.data.companyId == request.auth.token.companyId);
       allow create: if isValidId(eventId) &&
@@ -845,8 +868,11 @@ service cloud.firestore {
 
     // Auditoría inmutable de buses y garita (/bus_audit_events/{eventId})
     match /bus_audit_events/{eventId} {
-      allow get: if isValidId(eventId) &&
-        (isCreator() || isEmpresaOf(existing().companyId) || isActiveChoferForBus(existing().companyId, existing().busId));
+      allow get: if isValidId(eventId) && (
+        isCreator() ||
+        (resource == null && (isEmpresaClaim() || isChoferClaim())) ||
+        (resource != null && (isEmpresaOf(existing().companyId) || isActiveChoferForBus(existing().companyId, existing().busId)))
+      );
       allow list: if isCreator() ||
         ((isEmpresaClaim() || isChoferClaim()) && resource.data.companyId == request.auth.token.companyId);
       allow create: if isValidId(eventId) &&
@@ -859,8 +885,11 @@ service cloud.firestore {
 
     // Firmas de hoja de garita (/garita_signatures/{sigId}) - CREADOR es solo lectura
     match /garita_signatures/{sigId} {
-      allow get: if isValidId(sigId) &&
-        (isCreator() || isEmpresaOf(existing().companyId) || isActiveChoferForBus(existing().companyId, existing().busId));
+      allow get: if isValidId(sigId) && (
+        isCreator() ||
+        (resource == null && (isEmpresaClaim() || isChoferClaim())) ||
+        (resource != null && (isEmpresaOf(existing().companyId) || isActiveChoferForBus(existing().companyId, existing().busId)))
+      );
       allow list: if isCreator() ||
         ((isEmpresaClaim() || isChoferClaim()) && resource.data.companyId == request.auth.token.companyId);
       allow create: if isValidId(sigId) &&
@@ -878,8 +907,10 @@ service cloud.firestore {
 
     // Reportes manuales de pago (/pagos/{pagoId})
     match /pagos/{pagoId} {
-      allow get: if isValidId(pagoId) &&
-        (isCreator() || isEmpresaOf(existing().empresa_id));
+      allow get: if isValidId(pagoId) && (
+        isCreator() ||
+        (isEmpresaClaim() && (resource == null || existing().empresa_id == request.auth.token.companyId))
+      );
       allow list: if isCreator() ||
         (isEmpresaClaim() && resource.data.empresa_id == request.auth.token.companyId);
       allow create: if isValidId(pagoId) &&
@@ -908,8 +939,10 @@ service cloud.firestore {
 
     // Bitácora general (/auditoria/{auditId}): Creador y Empresa leen; Chofer puede crear eventos sin PII de su empresa
     match /auditoria/{auditId} {
-      allow get: if isValidId(auditId) &&
-        (isCreator() || (isEmpresaClaim() && existing().companyId == request.auth.token.companyId));
+      allow get: if isValidId(auditId) && (
+        isCreator() ||
+        (isEmpresaClaim() && (resource == null || existing().companyId == request.auth.token.companyId))
+      );
       allow list: if isCreator() ||
         (isEmpresaClaim() && resource.data.companyId == request.auth.token.companyId);
       allow create: if isValidId(auditId) &&

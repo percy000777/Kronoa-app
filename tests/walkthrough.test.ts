@@ -1311,3 +1311,68 @@ test('22) Validación previa de payload para Firestore, retención histórica de
   assert.ok(appCode.includes('pendingSyncCount > 0'));
   assert.ok(appCode.includes('Salir y borrar pendientes'));
 });
+
+test('23) Validación estricta de los 37 campos de DailyRecord y preservación de códigos de error Firestore', () => {
+  const nowMs = 1765560000000;
+  const basePayload = buildDailyRecordFirestorePayload(
+    {
+      id: 'rec_37',
+      companyId: 'cmp_1',
+      busId: 'bus_wfe670',
+      plate: 'WFE670',
+      date: '2026-12-13',
+      time: '20:57:55',
+      tripNumber: 1,
+      mode: 'ingreso_manana',
+      documentType: 'DNI',
+      dni: '47052043',
+      fullName: 'AMARINGO SANGAMA DOYLITH',
+      workerStatus: 'NUEVO',
+      route: 'ALAMO',
+      driverName: 'juan',
+      company: 'Alamo',
+      syncedToSheets: false,
+      syncedToCloud: true,
+      tokenSpent: true,
+      updatedAtMs: nowMs,
+      lastCorrectedAtMs: nowMs,
+      lastCorrectedByEmail: 'chofer@kronos.pe',
+    },
+    'uid_chofer',
+    ['chofer@kronos.pe'],
+    nowMs,
+    'SERVER_TS'
+  );
+  assert.equal(validateDailyRecordPayloadForRules('rec_37', basePayload).valid, true);
+
+  // Rechaza campos no permitidos (hasOnly 37 campos), payloadHash corrupto, supervisorNote largo y updatedAtServer null
+  const invalidExtra = validateDailyRecordPayloadForRules('rec_37', {
+    ...basePayload,
+    extraShadowField: 'nope',
+    payloadHash: 'not-sha256',
+    supervisorNote: 'x'.repeat(241),
+    updatedAtServer: null,
+  });
+  assert.equal(invalidExtra.valid, false);
+  assert.ok(invalidExtra.issues.some((i) => i.includes('campo no permitido')));
+  assert.ok(invalidExtra.issues.some((i) => i.includes('payloadHash inválido')));
+  assert.ok(invalidExtra.issues.some((i) => i.includes('supervisorNote inválido')));
+  assert.ok(invalidExtra.issues.some((i) => i.includes('updatedAtServer inválido')));
+
+  // formatFirestoreSyncError extrae .code desde Error envuelto JSON y desde propiedad .code
+  const wrappedJsonErr = new Error(
+    JSON.stringify({error: 'Missing or insufficient permissions.', code: 'permission-denied'})
+  );
+  const permFormatted = formatFirestoreSyncError(wrappedJsonErr);
+  assert.equal(permFormatted.isPermission, true);
+  assert.equal(permFormatted.code, 'permission-denied');
+
+  const invalidArgErr = Object.assign(new Error('Invalid field value'), {
+    code: 'invalid-argument',
+  });
+  const argFormatted = formatFirestoreSyncError(invalidArgErr);
+  assert.equal(argFormatted.isPermission, false);
+  assert.equal(argFormatted.code, 'invalid-argument');
+  assert.ok(argFormatted.userMessage.includes('rechazó el formato'));
+});
+

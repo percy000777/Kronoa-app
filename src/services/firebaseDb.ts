@@ -43,6 +43,7 @@ import {
   buildDailyRecordFirestorePayload,
   buildGaritaSignaturesFirestorePayload,
   buildScanAuditEventFirestorePayload,
+  formatFirestoreSyncError,
   sanitizeFirestoreId,
   validateDailyRecordPayloadForRules,
 } from '../utils/firestorePayloads';
@@ -87,8 +88,13 @@ export function handleFirestoreError(
   operationType: OperationType,
   path: string | null
 ): never {
-  const errInfo: FirestoreErrorInfo = {
+  const rawCode =
+    typeof (error as {code?: unknown})?.code === 'string'
+      ? String((error as {code?: unknown}).code)
+      : undefined;
+  const errInfo: FirestoreErrorInfo & {code?: string} = {
     error: error instanceof Error ? error.message : String(error),
+    ...(rawCode ? {code: rawCode} : {}),
     authInfo: {
       userId: auth.currentUser?.uid,
       email: auth.currentUser?.email,
@@ -105,7 +111,11 @@ export function handleFirestoreError(
     path,
   };
   console.error('Firestore Error: ', JSON.stringify(errInfo));
-  throw new Error(JSON.stringify(errInfo));
+  const wrapped = new Error(JSON.stringify(errInfo)) as Error & {code?: string};
+  if (rawCode) {
+    wrapped.code = rawCode;
+  }
+  throw wrapped;
 }
 
 export async function testFirestoreConnection(): Promise<boolean> {
@@ -1080,12 +1090,14 @@ export async function deleteDailyRecordFromFirestore(recordId: string): Promise<
 
 export interface DailyRecordPermissionDiagnostic {
   reason: string;
+  errorCode?: string;
   tokenRole?: string | null;
   tokenCompanyId?: string | null;
   serverAllowedBusIds?: string[];
   serverActiveBus?: BusUnit | null;
   companySuspended?: boolean;
   busArchived?: boolean;
+  rulesMismatchSuspected?: boolean;
   existingServerRecordMismatch?: {
     companyId?: string;
     busId?: string;
@@ -1107,10 +1119,17 @@ export async function fetchServerBusById(busId: string): Promise<BusUnit | null>
 export async function diagnoseDailyRecordSyncPermission(params: {
   record: DailyRecord;
   fallbackCompanyId?: string | null;
+  pushError?: unknown;
 }): Promise<DailyRecordPermissionDiagnostic> {
+  const pushErrorCode = params.pushError
+    ? formatFirestoreSyncError(params.pushError).code
+    : undefined;
   const currentUser = auth.currentUser;
   if (!currentUser) {
-    return {reason: 'No hay sesión activa en Firebase; inicia sesión nuevamente.'};
+    return {
+      reason: 'No hay sesión activa en Firebase; inicia sesión nuevamente.',
+      errorCode: pushErrorCode,
+    };
   }
 
   let tokenRole: string | null = null;
@@ -1130,6 +1149,7 @@ export async function diagnoseDailyRecordSyncPermission(params: {
     return {
       reason:
         'Tu sesión no tiene permisos de empresa activos en el token. Toca Salir e ingresa nuevamente.',
+      errorCode: pushErrorCode,
       tokenRole,
       tokenCompanyId,
     };
@@ -1139,6 +1159,7 @@ export async function diagnoseDailyRecordSyncPermission(params: {
   if (params.record.companyId && tokenCompanyId && params.record.companyId !== tokenCompanyId) {
     return {
       reason: `El registro tenía otra empresa (${params.record.companyId}) distinta a tu sesión (${tokenCompanyId}).`,
+      errorCode: pushErrorCode,
       tokenRole,
       tokenCompanyId,
     };
@@ -1158,11 +1179,15 @@ export async function diagnoseDailyRecordSyncPermission(params: {
   if (!schemaCheck.valid) {
     return {
       reason: `El registro tiene datos fuera de formato (${schemaCheck.issues.join(', ')}).`,
+      errorCode: pushErrorCode,
       tokenRole,
       tokenCompanyId,
     };
   }
 
+  let grantVerified = false;
+  let companyVerified = false;
+  let busVerified = false;
   let serverAllowedBusIds: string[] = [];
   let serverActiveBus: BusUnit | null = null;
   try {
@@ -1170,6 +1195,7 @@ export async function diagnoseDailyRecordSyncPermission(params: {
     if (!grantSnap.exists()) {
       return {
         reason: 'Tu cuenta no tiene ficha de acceso en la nube; pide a tu Empresa que la verifique.',
+        errorCode: pushErrorCode,
         tokenRole,
         tokenCompanyId,
       };
@@ -1178,6 +1204,7 @@ export async function diagnoseDailyRecordSyncPermission(params: {
     if (g.active !== true || g.status === 'DISABLED' || g.status === 'BAJA') {
       return {
         reason: 'Tu cuenta de chofer fue desactivada o dada de baja por la Empresa.',
+        errorCode: pushErrorCode,
         tokenRole,
         tokenCompanyId,
       };
@@ -1191,6 +1218,7 @@ export async function diagnoseDailyRecordSyncPermission(params: {
       if (g.role !== 'chofer' || g.companyId !== tokenCompanyId) {
         return {
           reason: 'Tu ficha de acceso no coincide con tu rol o empresa asignada.',
+          errorCode: pushErrorCode,
           tokenRole,
           tokenCompanyId,
           serverAllowedBusIds,
@@ -1205,6 +1233,7 @@ export async function diagnoseDailyRecordSyncPermission(params: {
           reason: firstRealBusId
             ? `El registro apuntaba al bus "${params.record.busId || 'sin bus'}", pero tu cuenta tiene asignado el bus "${serverActiveBus?.plate || firstRealBusId}".`
             : 'Tu cuenta de chofer no tiene ningún bus asignado en la nube.',
+          errorCode: pushErrorCode,
           tokenRole,
           tokenCompanyId,
           serverAllowedBusIds,
@@ -1212,11 +1241,13 @@ export async function diagnoseDailyRecordSyncPermission(params: {
         };
       }
     }
+    grantVerified = true;
   } catch (grantErr) {
     const code = String((grantErr as {code?: unknown})?.code || '');
     if (code && !code.includes('unavailable')) {
       return {
         reason: `No se pudo verificar tu ficha de acceso en la nube (${code}).`,
+        errorCode: code || pushErrorCode,
         tokenRole,
         tokenCompanyId,
       };
@@ -1229,6 +1260,7 @@ export async function diagnoseDailyRecordSyncPermission(params: {
       if (!compSnap.exists()) {
         return {
           reason: 'La empresa asociada no existe en la nube.',
+          errorCode: pushErrorCode,
           tokenRole,
           tokenCompanyId,
           serverAllowedBusIds,
@@ -1237,17 +1269,20 @@ export async function diagnoseDailyRecordSyncPermission(params: {
       if (compSnap.data()?.manualSuspended === true) {
         return {
           reason: 'La empresa está suspendida temporalmente y no permite subir registros.',
+          errorCode: pushErrorCode,
           tokenRole,
           tokenCompanyId,
           serverAllowedBusIds,
           companySuspended: true,
         };
       }
+      companyVerified = true;
     } catch (compErr) {
       const code = String((compErr as {code?: unknown})?.code || '');
       if (code && !code.includes('unavailable')) {
         return {
           reason: `No se pudo validar el estado de la empresa (${code}).`,
+          errorCode: code || pushErrorCode,
           tokenRole,
           tokenCompanyId,
           serverAllowedBusIds,
@@ -1262,6 +1297,7 @@ export async function diagnoseDailyRecordSyncPermission(params: {
       if (!busSnap.exists()) {
         return {
           reason: `El bus (${params.record.plate || params.record.busId}) no existe en la nube.`,
+          errorCode: pushErrorCode,
           tokenRole,
           tokenCompanyId,
           serverAllowedBusIds,
@@ -1271,6 +1307,7 @@ export async function diagnoseDailyRecordSyncPermission(params: {
       if (b.archived === true) {
         return {
           reason: `El bus ${b.plate || params.record.busId} fue archivado por la Empresa.`,
+          errorCode: pushErrorCode,
           tokenRole,
           tokenCompanyId,
           serverAllowedBusIds,
@@ -1280,14 +1317,17 @@ export async function diagnoseDailyRecordSyncPermission(params: {
       if (effectiveCompId && b.companyId !== effectiveCompId) {
         return {
           reason: `El bus ${b.plate || params.record.busId} pertenece a otra empresa.`,
+          errorCode: pushErrorCode,
           tokenRole,
           tokenCompanyId,
           serverAllowedBusIds,
         };
       }
+      busVerified = true;
     } catch {
       return {
         reason: `No tienes permiso sobre el bus (${params.record.plate || params.record.busId}); puede estar archivado o reasignado.`,
+        errorCode: pushErrorCode,
         tokenRole,
         tokenCompanyId,
         serverAllowedBusIds,
@@ -1305,6 +1345,7 @@ export async function diagnoseDailyRecordSyncPermission(params: {
       ) {
         return {
           reason: `El registro ya existe en la nube bajo otro bus (${existing.plate || existing.busId}).`,
+          errorCode: pushErrorCode,
           tokenRole,
           tokenCompanyId,
           serverAllowedBusIds,
@@ -1320,16 +1361,32 @@ export async function diagnoseDailyRecordSyncPermission(params: {
     const code = String((recErr as {code?: unknown})?.code || '');
     if (code.includes('permission')) {
       return {
-        reason: `Conflicto de permisos con un registro previo en la nube (${safeRecordId.slice(0, 12)}).`,
+        reason:
+          'Las reglas de seguridad en Firebase bloquearon el acceso a este registro. Verifica que las reglas actuales de Firestore estén publicadas.',
+        errorCode: code || pushErrorCode,
         tokenRole,
         tokenCompanyId,
         serverAllowedBusIds,
+        rulesMismatchSuspected: grantVerified && companyVerified && busVerified,
       };
     }
   }
 
+  if (grantVerified && companyVerified && busVerified) {
+    return {
+      reason:
+        'Tu cuenta, empresa y bus están activos, pero Firestore rechazó el guardado. Verifica que las reglas actuales de Firestore estén publicadas.',
+      errorCode: pushErrorCode,
+      tokenRole,
+      tokenCompanyId,
+      serverAllowedBusIds,
+      rulesMismatchSuspected: true,
+    };
+  }
+
   return {
     reason: `No se pudo confirmar la subida para (${params.record.plate || params.record.busId || 'sin bus'}). Toca "Sincronizar ahora" para reintentar.`,
+    errorCode: pushErrorCode,
     tokenRole,
     tokenCompanyId,
     serverAllowedBusIds,

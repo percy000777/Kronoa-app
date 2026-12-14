@@ -199,7 +199,7 @@
         "tripLabel": { "type": "string", "maxLength": 60 },
         "mode": { "type": "string", "enum": ["ingreso_manana", "salida_bus", "permiso", "abandono"] },
         "documentType": { "type": "string", "maxLength": 20 },
-        "dni": { "type": "string", "minLength": 6, "maxLength": 20 },
+        "dni": { "type": "string", "minLength": 4, "maxLength": 20 },
         "fullName": { "type": "string", "minLength": 1, "maxLength": 140 },
         "workerStatus": { "type": "string", "enum": ["LABORANDO", "NUEVO", "CESADO", "NO_PERTENECE"] },
         "route": { "type": "string", "maxLength": 120 },

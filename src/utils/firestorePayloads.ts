@@ -188,12 +188,108 @@ export function buildDailyRecordFirestorePayload(
   return payload;
 }
 
+export const DAILY_RECORD_REQUIRED_KEYS = [
+  'id',
+  'companyId',
+  'busId',
+  'date',
+  'time',
+  'mode',
+  'dni',
+  'fullName',
+  'workerStatus',
+  'syncedToSheets',
+  'tokenSpent',
+  'ownerUid',
+  'allowedEmails',
+  'updatedAtMs',
+] as const;
+
+export const DAILY_RECORD_ALLOWED_KEYS = new Set<string>([
+  'id',
+  'companyId',
+  'companyOwnerEmail',
+  'busId',
+  'date',
+  'time',
+  'tripNumber',
+  'tripLabel',
+  'mode',
+  'documentType',
+  'dni',
+  'fullName',
+  'workerStatus',
+  'route',
+  'plate',
+  'driverName',
+  'driverEmail',
+  'company',
+  'supervisorNote',
+  'syncedToSheets',
+  'syncedToCloud',
+  'tokenSpent',
+  'pendingLookup',
+  'isManual',
+  'voided',
+  'voidedAtMs',
+  'voidedByEmail',
+  'deviceId',
+  'scanSource',
+  'payloadHash',
+  'correctionCount',
+  'lastCorrectedAtMs',
+  'lastCorrectedByEmail',
+  'ownerUid',
+  'allowedEmails',
+  'updatedAtMs',
+  'updatedAtServer',
+]);
+
 export function validateDailyRecordPayloadForRules(
   recordId: string,
   payload: Record<string, unknown>
 ): {valid: boolean; issues: string[]} {
   const issues: string[] = [];
   const idRegex = /^[a-zA-Z0-9_-]{1,128}$/;
+
+  const checkOptStr = (key: string, maxLen: number) => {
+    if (!(key in payload)) return;
+    const v = payload[key];
+    if (typeof v !== 'string' || v.length > maxLen) {
+      issues.push(`${key} inválido (máx ${maxLen})`);
+    }
+  };
+  const checkOptNullableStr = (key: string, maxLen: number) => {
+    if (!(key in payload) || payload[key] === null) return;
+    const v = payload[key];
+    if (typeof v !== 'string' || v.length > maxLen) {
+      issues.push(`${key} inválido (máx ${maxLen})`);
+    }
+  };
+  const checkOptBool = (key: string) => {
+    if (!(key in payload)) return;
+    if (typeof payload[key] !== 'boolean') {
+      issues.push(`${key} debe ser booleano`);
+    }
+  };
+  const checkOptInt = (key: string, minVal: number, maxVal: number) => {
+    if (!(key in payload)) return;
+    const v = payload[key];
+    if (typeof v !== 'number' || !Number.isInteger(v) || v < minVal || v > maxVal) {
+      issues.push(`${key} fuera de rango (${String(v)})`);
+    }
+  };
+
+  for (const reqKey of DAILY_RECORD_REQUIRED_KEYS) {
+    if (!(reqKey in payload) || payload[reqKey] === undefined) {
+      issues.push(`falta campo requerido ${reqKey}`);
+    }
+  }
+  for (const key of Object.keys(payload)) {
+    if (!DAILY_RECORD_ALLOWED_KEYS.has(key)) {
+      issues.push(`campo no permitido (${key})`);
+    }
+  }
 
   if (!idRegex.test(recordId)) {
     issues.push(`recordId inválido (${recordId || 'vacío'})`);
@@ -204,6 +300,7 @@ export function validateDailyRecordPayloadForRules(
   if (typeof payload.companyId !== 'string' || !idRegex.test(payload.companyId)) {
     issues.push('companyId inválido o faltante');
   }
+  checkOptStr('companyOwnerEmail', 120);
   if (typeof payload.busId !== 'string' || !idRegex.test(payload.busId)) {
     issues.push('busId inválido o faltante');
   }
@@ -213,17 +310,12 @@ export function validateDailyRecordPayloadForRules(
   if (typeof payload.time !== 'string' || payload.time.length < 4 || payload.time.length > 16) {
     issues.push(`time inválido (${String(payload.time || '')})`);
   }
-  if (
-    typeof payload.tripNumber !== 'number' ||
-    !Number.isInteger(payload.tripNumber) ||
-    payload.tripNumber < 1 ||
-    payload.tripNumber > 20
-  ) {
-    issues.push(`tripNumber fuera de rango (${String(payload.tripNumber)})`);
-  }
+  checkOptInt('tripNumber', 1, 20);
+  checkOptStr('tripLabel', 60);
   if (typeof payload.mode !== 'string' || !VALID_MODES.has(payload.mode as DailyRecord['mode'])) {
     issues.push(`mode inválido (${String(payload.mode)})`);
   }
+  checkOptStr('documentType', 20);
   if (typeof payload.dni !== 'string' || payload.dni.length < 4 || payload.dni.length > 20) {
     issues.push(`dni inválido (${String(payload.dni || '')})`);
   }
@@ -240,6 +332,63 @@ export function validateDailyRecordPayloadForRules(
   ) {
     issues.push(`workerStatus inválido (${String(payload.workerStatus)})`);
   }
+  checkOptStr('route', 120);
+  checkOptStr('plate', 20);
+  checkOptStr('driverName', 80);
+  checkOptStr('driverEmail', 120);
+  checkOptStr('company', 120);
+  checkOptStr('supervisorNote', 240);
+
+  if (typeof payload.syncedToSheets !== 'boolean') {
+    issues.push('syncedToSheets debe ser booleano');
+  }
+  checkOptBool('syncedToCloud');
+  if (typeof payload.tokenSpent !== 'boolean') {
+    issues.push('tokenSpent debe ser booleano');
+  }
+  checkOptBool('pendingLookup');
+  checkOptBool('isManual');
+  checkOptBool('voided');
+
+  if ('voidedAtMs' in payload && payload.voidedAtMs !== null) {
+    if (
+      typeof payload.voidedAtMs !== 'number' ||
+      !Number.isFinite(payload.voidedAtMs) ||
+      payload.voidedAtMs < 0
+    ) {
+      issues.push('voidedAtMs inválido');
+    }
+  }
+  checkOptNullableStr('voidedByEmail', 120);
+  checkOptStr('deviceId', 80);
+
+  if (
+    'scanSource' in payload &&
+    (typeof payload.scanSource !== 'string' ||
+      !VALID_SCAN_SOURCES.has(payload.scanSource as ScanSource))
+  ) {
+    issues.push(`scanSource inválido (${String(payload.scanSource)})`);
+  }
+  if ('payloadHash' in payload) {
+    if (
+      typeof payload.payloadHash !== 'string' ||
+      (payload.payloadHash !== '' && !/^[a-f0-9]{64}$/.test(payload.payloadHash))
+    ) {
+      issues.push('payloadHash inválido');
+    }
+  }
+  checkOptInt('correctionCount', 0, 500);
+  if ('lastCorrectedAtMs' in payload) {
+    if (
+      typeof payload.lastCorrectedAtMs !== 'number' ||
+      !Number.isFinite(payload.lastCorrectedAtMs) ||
+      payload.lastCorrectedAtMs < 0
+    ) {
+      issues.push('lastCorrectedAtMs inválido');
+    }
+  }
+  checkOptStr('lastCorrectedByEmail', 120);
+
   if (
     typeof payload.ownerUid !== 'string' ||
     payload.ownerUid.length < 1 ||
@@ -247,7 +396,11 @@ export function validateDailyRecordPayloadForRules(
   ) {
     issues.push('ownerUid vacío');
   }
-  if (!Array.isArray(payload.allowedEmails) || payload.allowedEmails.length > 50) {
+  if (
+    !Array.isArray(payload.allowedEmails) ||
+    payload.allowedEmails.length > 50 ||
+    (payload.allowedEmails.length > 0 && typeof payload.allowedEmails[0] !== 'string')
+  ) {
     issues.push('allowedEmails inválido');
   }
   if (
@@ -256,6 +409,17 @@ export function validateDailyRecordPayloadForRules(
     payload.updatedAtMs <= 0
   ) {
     issues.push('updatedAtMs inválido');
+  }
+  if ('updatedAtServer' in payload) {
+    const ts = payload.updatedAtServer;
+    if (
+      ts === null ||
+      typeof ts === 'number' ||
+      typeof ts === 'boolean' ||
+      (typeof ts === 'string' && ts !== 'SERVER_TS')
+    ) {
+      issues.push('updatedAtServer inválido');
+    }
   }
 
   return {
@@ -705,20 +869,24 @@ export function enrichDailyRecordForSync(params: {
 export interface FormattedCloudError {
   userMessage: string;
   rawError: string;
+  code?: string;
   isPermission: boolean;
   isOffline: boolean;
   isMissingContext: boolean;
 }
 
 export function formatFirestoreSyncError(err: unknown): FormattedCloudError {
-  const rawCode = String((err as {code?: unknown})?.code || '');
+  let rawCode = String((err as {code?: unknown})?.code || '').trim();
   let rawMessage = err instanceof Error ? err.message : String(err || '');
 
   if (rawMessage.trim().startsWith('{')) {
     try {
-      const parsed = JSON.parse(rawMessage) as {error?: unknown};
+      const parsed = JSON.parse(rawMessage) as {error?: unknown; code?: unknown};
       if (typeof parsed?.error === 'string' && parsed.error.trim()) {
         rawMessage = parsed.error;
+      }
+      if (!rawCode && typeof parsed?.code === 'string' && parsed.code.trim()) {
+        rawCode = parsed.code.trim();
       }
     } catch {
       // keep raw message
@@ -743,6 +911,7 @@ export function formatFirestoreSyncError(err: unknown): FormattedCloudError {
     return {
       userMessage: 'Falta asignar empresa o bus válido antes de sincronizar.',
       rawError: rawMessage,
+      code: rawCode || undefined,
       isPermission: false,
       isOffline: false,
       isMissingContext: true,
@@ -753,6 +922,7 @@ export function formatFirestoreSyncError(err: unknown): FormattedCloudError {
       userMessage:
         'Sin permiso en la nube para este bus o empresa. Verifica tu sesión y que el bus siga asignado.',
       rawError: rawMessage,
+      code: rawCode || 'permission-denied',
       isPermission: true,
       isOffline: false,
       isMissingContext: false,
@@ -762,8 +932,19 @@ export function formatFirestoreSyncError(err: unknown): FormattedCloudError {
     return {
       userMessage: 'Conexión inestable o sin señal; el registro sigue guardado en el celular.',
       rawError: rawMessage,
+      code: rawCode || 'unavailable',
       isPermission: false,
       isOffline: true,
+      isMissingContext: false,
+    };
+  }
+  if (combined.includes('invalid-argument') || combined.includes('failed-precondition')) {
+    return {
+      userMessage: 'La nube rechazó el formato o condición del registro; revisa los datos e intenta de nuevo.',
+      rawError: rawMessage,
+      code: rawCode || undefined,
+      isPermission: false,
+      isOffline: false,
       isMissingContext: false,
     };
   }
@@ -771,6 +952,7 @@ export function formatFirestoreSyncError(err: unknown): FormattedCloudError {
     return {
       userMessage: 'Cuota diaria de la nube alcanzada; los datos siguen seguros en tu celular.',
       rawError: rawMessage,
+      code: rawCode || 'resource-exhausted',
       isPermission: false,
       isOffline: false,
       isMissingContext: false,
@@ -781,6 +963,7 @@ export function formatFirestoreSyncError(err: unknown): FormattedCloudError {
   return {
     userMessage: trimmed ? trimmed.slice(0, 140) : 'Error al subir registro a la nube.',
     rawError: rawMessage,
+    code: rawCode || undefined,
     isPermission: false,
     isOffline: false,
     isMissingContext: false,

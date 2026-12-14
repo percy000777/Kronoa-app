@@ -146,8 +146,10 @@ test('firestore.rules blocks deactivated choferes and archived buses even when p
   const busesSectionStart = rules.indexOf('match /buses/{busId}');
   const dailySectionStart = rules.indexOf('match /daily_records/{recordId}');
   const busesBlock = rules.slice(busesSectionStart, dailySectionStart);
+  const busesListRule = busesBlock.match(/allow list:[^;]+;/)?.[0] || '';
+  assert.ok(busesListRule.length > 0, 'Missing allow list rule in /buses/{busId}');
   assert.equal(
-    busesBlock.includes('isChoferClaim()'),
+    busesListRule.includes('isChoferClaim()'),
     false,
     'Choferes must not appear in /buses allow list rule'
   );
@@ -208,3 +210,45 @@ test('firestore.rules supports Fase 4 manual docs, voiding, PII-free scan_audit_
     'Chofer must NOT list or read company-wide /auditoria'
   );
 });
+
+test('firestore.rules guards allow get for non-existent documents (resource == null) and missing optional fields', () => {
+  const rules = fs.readFileSync(RULES_PATH, 'utf-8');
+
+  // Helper predicates must guard against missing keys with `'key' in data`
+  for (const predicateToken of [
+    "function isActiveCompanyData(compData)",
+    "!('manualSuspended' in compData) || compData.manualSuspended != true",
+    "function isActiveBusDataForCompany(busData, companyId)",
+    "'companyId' in busData &&",
+    "!('archived' in busData) || busData.archived != true",
+    "function isActiveChoferGrantForBus(grantData, companyId, busId)",
+    "'allowedBusIds' in grantData &&",
+  ]) {
+    assert.ok(
+      rules.includes(predicateToken),
+      `Expected field-presence guard fragment in firestore.rules: ${predicateToken}`
+    );
+  }
+
+  // Every tenant allow get rule that inspects existing() must short-circuit when resource == null
+  for (const sectionHeader of [
+    'match /access_grants/{uid}',
+    'match /buses/{busId}',
+    'match /daily_records/{recordId}',
+    'match /scan_audit_events/{eventId}',
+    'match /bus_audit_events/{eventId}',
+    'match /garita_signatures/{sigId}',
+    'match /pagos/{pagoId}',
+    'match /auditoria/{auditId}',
+  ]) {
+    const start = rules.indexOf(sectionHeader);
+    assert.ok(start >= 0, `Missing section ${sectionHeader}`);
+    const allowGetMatch = rules.slice(start, start + 500).match(/allow get:[\s\S]*?;/);
+    assert.ok(allowGetMatch, `Missing allow get rule in ${sectionHeader}`);
+    assert.ok(
+      allowGetMatch[0].includes('resource == null'),
+      `${sectionHeader} allow get must guard against resource == null before reading existing()`
+    );
+  }
+});
+
